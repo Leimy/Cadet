@@ -15,6 +15,7 @@
 
 extern int journal_attach(lua_State *);
 extern int journal_branch(lua_State *);
+extern void guest_api(lua_State *);
 static const char *root;
 
 static int names(lua_State *L) {
@@ -60,6 +61,7 @@ int main(int argc,char **argv) {
     }
     lua_State *L=luaL_newstate();
     luaL_openlibs(L);
+    guest_api(L);
     lua_register(L,"attach_log",journal_attach);
     lua_register(L,"create_log",journal_branch);
     lua_register(L,"list_spaces",names);

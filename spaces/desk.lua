@@ -85,6 +85,21 @@ function api.reads(name,key)
     for k,v in pairs(reads) do out[k]=v end
     return out
 end
+api.inputs=api.reads
+function api.history(name,key)
+    local state=open(name).state()
+    keyname(key)
+    local entries={}
+    local function record(row,kind)
+        if row.key==key then
+            entries[#entries+1]={version=row.version,action=kind or row.kind,
+                value=row.kind~="Delete" and value(row) or nil}
+        end
+    end
+    for _,row in ipairs(state.frozen) do record(row,"snapshot") end
+    for _,row in ipairs(state.events) do record(row) end
+    return {cut=state.cut,entries=entries}
+end
 function api.fork(parent,name)
     label(name)
     local state=open(parent).state()
@@ -150,6 +165,7 @@ local function write(s,key,v,expected,id,reads)
     return result
 end
 formulas=assert(loadfile("spaces/formulas.lua"))(api,open,write,value,keyname,label,inputs)
+assert(loadfile("spaces/guest.lua"))(api,open,write,value,keyname,label,inputs,formulas)
 local function editable(s,key)
     assert(not formulas.managed(s.state(),keyname(key)),"remove the formula with cadet.undefine first")
 end
@@ -281,6 +297,12 @@ local commands={
     {"bindings"," :worker","Show this actor's local names."},
     {"run"," :worker :work (fn [s k] (s.get k)) :rate","Resolve work for worker. Call the function with that Space view, then any extra arguments."},
     {"reads"," :trial :total","Which inputs produced total? Returns saved versions, {} for no inputs or nil for unknown."},
+    {"inputs"," :trial :total","Alias of reads. Show the inputs to one saved output."},
+    {"history"," :trial :rate","Show the retained snapshot and subsequent changes to this name."},
+    {"connect"," :hvf","Boot a four-CPU guest once. Use :tcg for emulation."},
+    {"submit",' :trial :total :billing 50 "(fn [s] (* (s.get :units) (s.get :rate)))"',"Send fork inputs and a millisecond grant. Omit source for a saved formula."},
+    {"collect","","Wait for the guest reply and store it if the fork still matches."},
+    {"disconnect","","Stop this session's guest and abandon any uncollected result."},
     {"define",' :main :total "(fn [s] (* (s.get :units) (s.get :rate)))"',"Save source. Each new definition starts unfunded."},
     {"fund"," :main :total :billing 5000","Give this formula a session allowance of Lua instructions and run pending work."},
     {"formula"," :main :total","Inspect source, last result, status and grant. Omit the key to list formulas."},

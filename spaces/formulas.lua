@@ -28,6 +28,7 @@ local function matches(state,reads)
     end
     return true
 end
+M.matches=matches
 function M.current(state,key)
     local def=state.rows[definition(key)]
     if not def then return true end

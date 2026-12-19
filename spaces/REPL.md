@@ -88,6 +88,10 @@ Both return 126. The extra arguments are ordinary Fennel values. A read made thr
 
 For a removed key, `reads` reports the inputs of the deletion when available. For a pending formula, it describes the last saved result. Use `cadet.formula` to check freshness.
 
+### What changed over time?
+
+Use `(cadet.inputs :trial :total)` to see the same dependencies as `reads`. Use `(cadet.history :trial :total)` for a timeline. In the demo the fork inherited 0 and then wrote 42. The timeline contains a snapshot entry and a change. The result's `cut` is the cursor of the initial fork snapshot or latest compaction. Compaction preserves current versions and deletion markers, but discards older events. A key already absent at the cut has no snapshot value to show. The history can show a previously computed value even when that result is now pending.
+
 ## What if the rate changes before merge?
 
 The [demo program](demo.fnl) forked `trial` from `main`, bound the worker to it and computed 7 × 6. The parent then deleted `note` and compacted. First inspect the calculation. Then change only the parent's rate.
@@ -148,6 +152,12 @@ The worker gets 7 and 8. `local` names the product for the duration of the funct
 | `(cadet.bindings :worker)` | Returns a copy of this actor's slot-to-Space table. |
 | `(cadet.run :worker :work compute)` | Calls the function with the resolved view followed by any arguments after `compute`. Writes take effect as the function runs. |
 | `(cadet.reads :trial :total)` | Returns the input versions saved with the current output. An empty table means no tracked reads. `nil` means no record of the inputs. |
+| `(cadet.inputs :trial :total)` | Same as `reads`. Which inputs produced this value? |
+| `(cadet.history :trial :total)` | What values and deletions survive in the snapshot and subsequent journal entries? |
+| `(cadet.connect :hvf)` | Boot the [live guest](../formula/LIVE.md) once. Use `:tcg` for emulation. |
+| `(cadet.submit :trial :total :billing 50 "(fn [s] (* (s.get :units) (s.get :rate)))")` | Submit a fork calculation with a 50 ms grant and return a ticket. Omit source for a saved formula. |
+| `(cadet.collect)` | Wait for the outstanding reply. Store it only if the fork still matches. Check the returned status and tick counts. |
+| `(cadet.disconnect)` | Close the guest, discarding an outstanding reply. |
 | `(cadet.define :main :total "(fn [s] (* (s.get :units) (s.get :rate)))")` | Stores Fennel source and reserves the output name. Replacing the definition retires its grant and invalidates the previous value. |
 | `(cadet.fund :main :total :billing 5000)` | Grants or adds Lua instructions for this formula in this session. Runs pending work and returns a report. The same sponsor can top up to a balance of 1,000,000. |
 | `(cadet.formula :main :total)` | Reports source, status, last value, sponsor, runs, spent, left and any failure reason. Omit the key to list formula names. |

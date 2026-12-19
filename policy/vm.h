@@ -30,7 +30,7 @@ static const char *reader(lua_State *L, void *arg, size_t *len) {
     return *len ? p : NULL;
 }
 
-static word init(word language) {
+static inline word init(word language) {
     if (!language) return 0;
     vm = lua_newstate(allocate, NULL);
     struct chunk code = language == 1 ? (struct chunk){lua_start,lua_end}

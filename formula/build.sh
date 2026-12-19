@@ -23,19 +23,27 @@ set -- -O2 -ffreestanding -fno-stack-protector -fno-pie -fno-unwind-tables \
     -fno-asynchronous-unwind-tables -ffunction-sections -fdata-sections \
     -Wall -Wextra -Werror -I"$src" -Icoalesce -Ipolicy -I"$d"
 "$cc" "$@" -c formula/worker.c -o "$d/worker.o"
+"$cc" "$@" -c formula/live-worker.c -o "$d/live-worker.o"
 set -- "$@" -mgeneral-regs-only -fno-jump-tables
 "$cc" "$@" -c formula/dispatch.c -o "$d/dispatch.o"
 if aarch64-elf-nm -u "$d/fuel.o" "$d/credit.o" "$d/dispatch.o" | grep -E ' (memset|memcpy)$'; then
     echo "Kernel code must not call the user-mode C library" >&2
     exit 1
 fi
-for name in resume stale; do
+for name in resume stale live; do
     reprice=0
+    worker=worker
     if [ "$name" = stale ]; then reprice=1; fi
-    "$cc" "$@" -DREPRICE=$reprice -c formula/actors.c -o "$d/supervisor.o"
+    if [ "$name" = live ]; then
+        worker=live-worker
+        "$cc" "$@" -c formula/live.c -o "$d/dispatch.o"
+        "$cc" "$@" -c formula/live-actors.c -o "$d/supervisor.o"
+    else
+        "$cc" "$@" -DREPRICE=$reprice -c formula/actors.c -o "$d/supervisor.o"
+    fi
     "$cc" -nostdlib -Wl,-z,max-page-size=4096 -T policy/map.ld -Wl,--gc-sections,-Map="$d/$name.map" \
         "$d/entry.o" "$p/enable.o" "$d/supervisor.o" "$d/dispatch.o" "$d/credit.o" "$d/fuel.o" \
-        build/coalesce/pages.o build/coalesce/mapping.o "$p/service.o" "$d/worker.o" "$d/chunks.o" \
+        build/coalesce/pages.o build/coalesce/mapping.o "$p/service.o" "$d/$worker.o" "$d/chunks.o" \
         "$p"/core/*.o -Wl,--start-group -lc -lm -lgcc -Wl,--end-group -o "$d/$name.elf"
     aarch64-elf-objcopy -O binary "$d/$name.elf" "$d/$name.img"
     aarch64-elf-objdump -d "$d/$name.elf" > "$d/$name.dis"

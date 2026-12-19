@@ -29,4 +29,16 @@ package body Fuel is
       Revoke (Money, Money.Epoch, OK);
       return (if OK then Money.Left (Root) else Word'Last);
    end Refund;
+
+   -- Live requests have independent sponsors. Settle the old account
+   -- before accepting a new deposit, retaining the monotonically rising epoch.
+   function Finish return Word is
+      Left : constant Word := Refund;
+   begin
+      if Left /= Word'Last then
+         Money.Left (Root) := 0;
+         Money.Left (Spent) := 0;
+      end if;
+      return Left;
+   end Finish;
 end Fuel;

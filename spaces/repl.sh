@@ -9,7 +9,7 @@ fi
 mkdir -p build/spaces
 # Separate build output lets a demo run alongside the persistent session.
 bin="$(/bin/pwd)/build/spaces/cadet"
-cc -std=c17 -Wall -Wextra -Werror -O2 -I"$src" spaces/shell.c spaces/journal.c \
+cc -std=c17 -Wall -Wextra -Werror -O2 -I"$src" spaces/shell.c spaces/journal.c spaces/guest-repl.c \
     "$src/liblua.a" -lm -o "$bin.$$"
 mv "$bin.$$" "$bin"
 case "$#" in

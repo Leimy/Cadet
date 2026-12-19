@@ -12,7 +12,7 @@ local function head() return cut+#events end
 if storage.named then
     function storage.inspect()
         return {g=generation,n=head(),rows=rows,removed=removed,removedReads=removedReads,
-                copying=copying,room=8-#events}
+                copying=copying,room=8-#events,cut=cut,frozen=frozen,events=events}
     end
 end
 local function manifest()

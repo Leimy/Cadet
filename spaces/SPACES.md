@@ -4,6 +4,8 @@ Imagine a repair shop. A customer asks for a quote for seven hours of work. The 
 
 Three decisions matter. **Which prices did the clerk see? Which of their changes should the shop accept? Who pays to keep a quote up to date?** Cadet lets you make those decisions separately.
 
+**Keep working through disconnection.** A clerk can prepare a quote on a train without locking the shop's prices for the journey. The price of that freedom comes due at merge. [What can the shop promise while you're offline?](OFFLINE.md)
+
 A **Space** is a named place where programs leave information for one another. In this example `main` is the shop's shared book. Inside it, `units` and `rate` are names for records. Each write gives a record a version. The clerk can come back tomorrow and read what the shop left there, even if the program that wrote it has exited.
 
 A Space can also hold a calculation and the evidence behind its last answer. That makes it possible to tell the difference between a quote someone prepared once and a total you want Cadet to keep current.
@@ -98,6 +100,8 @@ If you see **`nil`** instead of `{}`, Cadet has no saved read information. For i
 
 Cadet saves the reads accumulated up to each write in a job. Even the reminder in this example carries the earlier price inputs. A separate job starts with a fresh list.
 
+For a clearer spelling, try `(cadet.inputs :quote :total)`. It means exactly the same thing as `reads`. To ask “how has this value changed over time?” use `(cadet.history :quote :total)`. History starts at the most recent snapshot and shows subsequent changes. Compaction discards older events.
+
 ## Publish just the answer
 
 ```fennel
@@ -188,4 +192,4 @@ Reopening a Space can serve a still-current result immediately. A changed input 
 
 This is a hosted experiment. The Mac runs the computation synchronously. The meter counts Lua instructions in the function and its read operations. The host still pays for compilation, scheduling and disk writes. Sponsor names are labels supplied by a trusted REPL user. The [four-CPU Keel experiment](../formula/README.md) takes this formula into a guest where a real timer can interrupt it and the writer can continue independently.
 
-See the [command reference](REPL.md#command-reference) for limits and the [formula tests](formulas.fnl) for a computation that deliberately loops until its grant expires.
+Try [sending the clerk's work to a running four-CPU guest](../formula/LIVE.md). See the [command reference](REPL.md#command-reference) for limits and the [formula tests](formulas.fnl) for a computation that deliberately loops until its grant expires.

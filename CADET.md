@@ -4,6 +4,7 @@ Cadet is a distributed operating system experiment. Keel is its small AArch64 ke
 
 ## Design choices to carry forward
 
+- **Keep working through disconnection.** An actor with a local copy should be able to do useful work without holding a distributed lock or asking a remote owner for each edit. A local commit belongs to that fork. On reconnection, validate proposed changes against the parent, preserve unresolved work and explain any refusal. [The cost of working offline](spaces/OFFLINE.md) describes the trade-off and its limits.
 - **Keep Keel small.** Give it IPC, address spaces, capability checks and CPU budget accounting. Leave policy, supervision, protocols and storage to actors. [SPARK](LANGUAGE.md) expresses kernel decisions. The experiments also use C and assembly, with [Lua and Fennel](policy/README.md) for user-space policy.
 - **Bind services per actor.** The Plan 9 inspiration is binding another machine's `/net` into one process. A Cadet actor should be able to name a network service or compiler locally and let deployment choose the provider. Remote calls still need explicit retry and failure semantics.
 - **Treat I/O as messages.** A Space is a place to publish structured facts. Independent readers can observe the same event, filter by interest and resume from their own cursors. Keep the identity of an operation stable across retries.
@@ -15,6 +16,7 @@ These are separate experiments. There is no single image running all of Cadet.
 
 | Experiment | What to follow |
 |---|---|
+| [Live guest from Fennel](formula/LIVE.md) | Submit a calculation against a named fork, keep editing while the four-CPU guest runs, then collect a version-checked result. Publication to the parent is a separate decision. |
 | [Why work in a Space?](spaces/SPACES.md) | Run `./spaces/repl.sh --fresh`. Bind a fork, merge a quote and fund a stored Fennel formula. The hosted meter charges Lua instructions to an explicit session grant for one formula in one Space. |
 | [Guest formula](formula/README.md) | Export the stored price function into a four-CPU image. The writer continues while Keel parks the Lua worker at zero credit. Refuel it, then check the rate version before publication. |
 | [Fennel REPL](spaces/REPL.md) | Run `./spaces/repl.sh --demo` on the Mac without a guest. Inspect storage with `(cadet.where)` and dependencies with `(cadet.reads :trial :total)`. A changed parent input blocks the computed result even after compaction. |

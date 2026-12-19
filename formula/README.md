@@ -54,4 +54,4 @@ On 19 December 2026, 30 repetitions per accelerator passed, 120 boots in total. 
 
 ## Boundary with the REPL
 
-This is a build-time transfer from a Space into a guest. It does not route interactive `cadet.put` calls to a running guest or write results back to your journal. Hosted `cadet.fund` still counts Lua instructions and runs synchronously. The guest uses a real timer and an explicit sponsor on another CPU. The fixed test schedule uses polling and a single writer. The guest does not yet provide general asynchronous scheduling for arbitrary Spaces.
+The two timer fixtures above transfer the function at build time. The [live bridge](LIVE.md) uses a third image. From the REPL, send a new function and fork inputs to the same guest across multiple requests. Collect the result into the fork's journal. Hosted `cadet.fund` still counts Lua instructions and runs synchronously. The live bridge uses one explicit timer grant per submission. Only the two timer fixtures exercise resumption at the interrupted instruction.
