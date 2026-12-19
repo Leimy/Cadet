@@ -1,5 +1,7 @@
 # Cadet on your Mac
 
+New to Spaces? [Why work in a Space?](SPACES.md) starts with an empty Space and a shop preparing a quote. It explains how to choose where work happens, what a fork buys you and who pays to keep a calculation current.
+
 The hosted edition lets you try Spaces, run Fennel functions and merge work without booting a virtual machine. You type an expression, Fennel evaluates it, prints the result and waits for the next expression. That's the read–eval–print loop, or REPL.
 
 **Start with the demo.** From the Keel directory in Terminal, run
@@ -32,7 +34,9 @@ Try these read-only expressions in any session, one at a time.
 | Terminal command from Keel | Storage and lifetime |
 |---|---|
 | `./spaces/repl.sh` | Opens saved Spaces under `.cadet/`. Creates `main` on first use. |
+| `./spaces/repl.sh --fresh` | Starts with an empty `main` in a new directory under `build/spaces/`. |
 | `./spaces/repl.sh --demo` | Creates an isolated example under `build/spaces/demo.XXXXXX/`. |
+| `./spaces/repl.sh --archive` | Moves the whole saved collection into a new Git-ignored `.cadet-archive/session.…/.cadet` directory and prints the path. Requires the saved session to be closed. The next launch creates an empty `main`. |
 | `./spaces/repl.sh program.fnl` | Runs a trusted Fennel file against saved Spaces and exits. Paths are relative to Keel or absolute. |
 | `./spaces/repl.sh --check` | Runs tests in fresh directories under `build/spaces/`. |
 
@@ -59,7 +63,7 @@ The slash above separates the actor from its slot. It is not a filesystem path. 
 (cadet.run :worker :work read-total)
 ```
 
-The answers are 0 and 42. `fn` defines the function and `[s]` names its argument. Cadet passes a view of the selected Space as `s`. The function only needs the local record name. Bindings and function definitions last for this session. The written records survive exit.
+The answers are 0 and 42. `fn` defines the function and `[s]` names its argument. Cadet passes a view of the selected Space as `s`. The function only needs the local record name. Bindings and ordinary prompt functions last for this session. Written records and source saved with `cadet.define` survive exit.
 
 ## What if the rate changes before merge?
 
@@ -112,8 +116,8 @@ The worker gets 7 and 8. `local` names the product for the duration of the funct
 | `(cadet.spaces)` | Lists Space directories in this session's storage root. |
 | `(cadet.where :main)` | Prints the directory and journal path, plus the origin path for a fork. Omit the name for the storage root. |
 | `(cadet.info :trial)` | Reports the current cursor, generation and fork point. |
-| `(cadet.show :main)` | Returns all current records. |
-| `(cadet.get :main :rate)` | Returns one value or `nil`. |
+| `(cadet.show :main)` | Returns the current values. Pending formula results are omitted. |
+| `(cadet.get :main :rate)` | Returns one value or `nil` for a missing name. Raises an error for a pending formula. |
 | `(cadet.put :main :rate 8)` | Immediately creates or replaces the value in the named Space. Explicit writes to the parent take effect without a merge. |
 | `(cadet.remove :main :note)` | Deletes an existing record and records the deletion cursor. |
 | `(cadet.fork :main :trial)` | Copies the current records into an independent named Space. The destination must be new. Forks can themselves be forked. |
@@ -121,6 +125,10 @@ The worker gets 7 and 8. `local` names the product for the duration of the funct
 | `(cadet.bindings :worker)` | Returns a copy of this actor's slot-to-Space table. |
 | `(cadet.run :worker :work compute)` | Resolves the slot, calls the function with the bound view, and returns its result. Writes take effect as the function runs. |
 | `(cadet.reads :trial :total)` | Returns the input versions saved with the current output. An empty table means no tracked reads. `nil` means no record of the inputs. |
+| `(cadet.define :main :total "(fn [s] (* (s.get :units) (s.get :rate)))")` | Stores Fennel source and reserves the output name. Replacing the definition retires its grant and invalidates the previous value. |
+| `(cadet.fund :main :total :billing 5000)` | Grants or adds Lua instructions for this formula in this session. Runs pending work and returns a report. The same sponsor can top up to a balance of 1,000,000. |
+| `(cadet.formula :main :total)` | Reports source, status, last value, sponsor, runs, spent, left and any failure reason. Omit the key to list formula names. |
+| `(cadet.undefine :main :total)` | Deletes the calculation, its result and its grant. This frees the name for ordinary writes. |
 | `(cadet.diff :trial)` | Compares the original parent, current parent and fork. It previews each change and identifies stale inputs. |
 | `(cadet.merge :trial [:total :note])` | Rechecks selected names against the immediate parent and commits eligible changes separately. It leaves the fork intact. |
 | `(cadet.compact :main)` | Replaces old events with a snapshot, keeps current versions and deletion markers, and opens room for new events. It leaves existing forks on their original bases. |
@@ -135,11 +143,26 @@ Inside a job, `s.name` gives the bound Space name. `(s.get :rate)`, `(s.show)`, 
 | `stored N` | The parent accepted the change at cursor N. |
 | `already` | The same result is present or the requested deletion already holds. |
 | `stale` | An input changed. Inspect `cadet.diff` and recompute from a fresh fork. |
+| `managed` | A formula owns that output in the parent or fork. Merge the desired inputs instead. Definitions and grants never merge. |
 | `untracked` | The write predates read tracking and the parent has advanced. Its dependencies cannot be reconstructed. Recompute from a new fork. |
 | `deleted` | The parent deleted the target, including a name created and deleted after the fork. |
 | `changed` | The parent edited or replaced the target itself. Recreating the same value still produces a different version. |
 | `occupied` | Both sides independently created the same name. |
 | `unchanged` | The selected key has no fork change. |
+
+## Reading a formula report
+
+The [worked example](SPACES.md#make-the-total-follow-the-rate) saves source text. A formula receives a read-only view with `s.get` and returns one integer or token. It has no captured REPL variables. Only trusted local code belongs here. Source is limited to 120 bytes because the journal stores it as a hexadecimal token. `cadet.reads` includes the version of the source under an internal name such as `_fn-total`.
+
+| Status | What to do |
+|---|---|
+| `current` | Read the result with `cadet.get`. A valid cached result can remain current with zero credit. |
+| `unfunded` | Review the source and fund the formula. Grants expire on exit and never follow a fork. |
+| `exhausted` | Add credit to retry from the beginning. The committed input is safe. |
+| `full` | Run `(cadet.compact :main)` to make room for the pending output. |
+| `failed` | Read `reason`. Correct a missing input, break a cycle or replace a faulty definition. |
+
+Only `current` means the reported `last` value is usable. A formula runs synchronously after funding, a relevant write or a merge. Each result is a separate journal event. Between commits, Cadet checks the recorded versions before exposing a cached answer. Failed attempts consume credit. A changed input can wake a failed calculation. Dynamic branches replace the read set on each success. See [the hosted implementation](formulas.lua) for the instruction meter and [the restart test](formulas-reopen.fnl) for examples.
 
 ## What the check covers
 
@@ -151,4 +174,4 @@ The hosted actors are Lua coroutines in one trusted macOS process. They share a 
 
 ## Setup and verification
 
-The launcher uses a Mac C compiler, Lua 5.4.8 and Fennel 1.5.3. On a fresh checkout, run `./policy/host.sh` once from Keel to fetch and build missing tools locally. It requires no guest cross-compiler. The launcher works offline once the tools are present. Run `./spaces/repl.sh --check` for the [actor](forks.fnl), [restart](resume.fnl), [read tracking](reads.fnl) and [cold reopen](reads-reopen.fnl) tests.
+The launcher uses a Mac C compiler, Lua 5.4.8 and Fennel 1.5.3. On a fresh checkout, run `./policy/host.sh` once from Keel to fetch and build missing tools locally. It requires no guest cross-compiler. The launcher works offline once the tools are present. Run `./spaces/repl.sh --check` for the [actor](forks.fnl), [restart](resume.fnl), [read tracking](reads.fnl), [cold reopen](reads-reopen.fnl), [formula](formulas.fnl) and [formula restart](formulas-reopen.fnl) tests.

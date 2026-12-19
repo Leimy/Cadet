@@ -38,7 +38,7 @@ local function restore(line)
     elseif line:match("^removed ") then
         local marker,reads=inputs.split(line)
         if not marker then return false end
-        local key,n=marker:match("^removed ([%w-]+) (%d+)$")
+        local key,n=marker:match("^removed ([%w_-]+) (%d+)$")
         n=R.decimal(n)
         if not n or n==0 or n>cut or rows[key] or removed[key] then return false end
         removed[key],removedReads[key]=n,reads
@@ -85,7 +85,7 @@ return function(request,replay)
     if verb=="publish" then
         if #body>448 then return "invalid" end -- room for framing and versions
         local r=R.row(generation,head()+1,body)
-        if not r or (r.reads and not storage.named) then return "invalid" end
+        if not r or (not storage.named and (r.reads or r.key:find("_"))) then return "invalid" end
         local old=ids[r.id]
         if old then return old.body==body and "seen "..old.n or "conflict" end
         local conflict=R.check(rows,r)

@@ -9,7 +9,7 @@ local function positive(s)
     return decimal(s) and s~="0"
 end
 local function decode(body)
-    local op,action,key,rest=body:match("^v2 ([%w-]+) (%a+) ([%w-]+) (.+)$")
+    local op,action,key,rest=body:match("^v2 ([%w-]+) (%a+) ([%w_-]+) (.+)$")
     if op then
         local version,value,birth
         if action=="Create" then

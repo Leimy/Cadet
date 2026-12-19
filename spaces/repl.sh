@@ -15,6 +15,10 @@ mv "$bin.$$" "$bin"
 case "$#" in
     0) exec "$bin" .cadet ;;
     1) case "$1" in
+        --archive)
+            if [ ! -d .cadet/main ]; then echo "No saved Spaces to archive."; exit 0; fi
+            exec "$bin" .cadet --archive ;;
+        --fresh) exec "$bin" "$(mktemp -d build/spaces/fresh.XXXXXX)" ;;
         --demo) exec "$bin" "$(mktemp -d build/spaces/demo.XXXXXX)" --demo ;;
         --check)
             dir=$(mktemp -d build/spaces/actors.XXXXXX)
@@ -29,9 +33,19 @@ case "$#" in
             echo "Read tracking checks in $reads"
             "$bin" "$reads" spaces/reads.fnl
             "$bin" "$reads" spaces/reads-reopen.fnl
+            formulas=$(mktemp -d build/spaces/formulas.XXXXXX)
+            echo "Formula checks in $formulas"
+            "$bin" "$formulas" spaces/formulas.fnl
+            "$bin" "$formulas" spaces/formulas-reopen.fnl
+            backup=$(mktemp -d build/spaces/archive.XXXXXX)
+            cp -R "$formulas" "$backup/.cadet"
+            (cd "$backup" && "$bin" .cadet --archive)
+            test ! -d "$backup/.cadet"
+            diff -r "$formulas" "$backup"/.cadet-archive/*/.cadet
+            echo "PASS archive preserved all journals, definitions and fork origins"
             exit 0 ;;
         *.fnl) exec "$bin" .cadet "$1" ;;
     esac ;;
 esac
-echo "Usage: ./spaces/repl.sh [--demo|--check|file.fnl]" >&2
+echo "Usage: ./spaces/repl.sh [--fresh|--demo|--archive|--check|file.fnl]" >&2
 exit 2

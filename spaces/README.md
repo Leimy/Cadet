@@ -1,6 +1,6 @@
 # Restarting a hosted Space during publication
 
-For an interactive session, run `./spaces/repl.sh --demo` from Keel. The [Fennel walkthrough](REPL.md) covers named forks, actor bindings and selective merge after compaction.
+Start with [Why work in a Space?](SPACES.md) for a hands-on introduction to choosing a Space, forking, merging and paying for automatic updates. The [Fennel walkthrough and command reference](REPL.md) also includes a preloaded `./spaces/repl.sh --demo`. Both run locally on the Mac. The TCP experiments below use separate journals.
 
 For concurrent publication, snapshot transfer and offline edits, see [Catching up after compaction](COMPACTION.md). The original crash experiment below uses a single generation.
 

@@ -6,6 +6,7 @@ local function version(state,key)
     local r=state.rows[key]
     return r and r.version or "0-"..(state.removed[key] or 0)
 end
+M.version=version
 function M.encode(reads)
     if not reads then return "" end -- pre-tracking record
     local fields={}
@@ -18,7 +19,7 @@ function M.split(line)
     if not body then return line,nil end
     local reads={}
     for item in list:gmatch("[^,]+") do
-        local key,v=item:match("^([%w*-]+)=(.+)$")
+        local key,v=item:match("^([%w_*-]+)=(.+)$")
         if not v or (v~="mixed" and not v:match("^%d+%-%d+$")) or reads[key] then return nil end
         reads[key]=v
     end
@@ -75,6 +76,10 @@ function M.validate(name,output,reads,base,f,p)
             -- A previous selective merge may already have installed this
             -- exact local input under a new version in the parent.
             if now and localrow and now.id==M.operation(name,localrow) then same=true end
+            -- A new formula can take ownership before publishing its first
+            -- result. The old input version alone no longer proves freshness.
+            local def="_fn-"..key
+            if (p.rows[def] or f.rows[def]) and not reads[def] then same=false end
             if not same or observed=="mixed" or (key~=output and forkV~=observed) then
                 stale[key]={read=observed,parent=parentV,fork=forkV}
             end

@@ -10,7 +10,7 @@ local function tracking(name)
     local job=running[coroutine.running()]
     if job and job.name==name then return job.reads end
 end
-local api={}
+local api,formulas={}
 local function label(s)
     assert(type(s)=="string" and #s<=40 and s:match("^[a-z][a-z0-9-]*$"),
            "use a lowercase name of up to 40 letters, digits and hyphens")
@@ -38,7 +38,11 @@ local function origin(dir)
         assert(r.g<=base.g and r.n<=base.n and not base.rows[r.key])
         base.rows[r.key]=r
     end
-    assert(f:read("l")=="seal "..n and not f:read("l"))
+    local line=f:read("l")
+    -- Negative input versions are part of a fork's initial snapshot.
+    -- The merge base uses the cut cursor for all missing names.
+    while line and line:match("^removed ") do line=f:read("l") end
+    assert(line=="seal "..n and not f:read("l"))
     assert(f:close())
     return base
 end
@@ -88,6 +92,9 @@ function api.fork(parent,name)
     -- Child cursors continue above inherited versions, in a fresh generation.
     local seed={("base %d %d %d"):format(state.g+1,state.n,#rows)}
     for _,r in ipairs(rows) do seed[#seed+1]=R.encode(r) end
+    for key,n in pairs(state.removed) do
+        seed[#seed+1]=("removed %s %d"):format(key,n)..inputs.encode(state.removedReads[key])
+    end
     seed[#seed+1]="seal "..state.n
     create(root,name,parent,seed)
     return api.info(name)
@@ -97,13 +104,14 @@ function api.show(name)
     if reads then reads["*"]="0-0" end
     for k,r in pairs(state.rows) do
         if reads then inputs.observe(reads,state,k) end
-        out[k]=value(r)
+        if k:sub(1,1)~="_" and formulas.current(state,k) then out[k]=value(r) end
     end
     return out
 end
 function api.get(name,key)
     local state,reads=open(name).state(),tracking(name)
     keyname(key)
+    assert(formulas.current(state,key),"pending formula. Inspect (cadet.formula :"..name.." :"..key..")")
     if reads then inputs.observe(reads,state,key) end
     return value(state.rows[key])
 end
@@ -116,11 +124,11 @@ function api.compact(name)
         g=g+1
     end
     while s.state().copying do s.send("compact "..g.." step") end
+    formulas.refresh(s)
     return api.info(name)
 end
 
 local function write(s,key,v,expected,id,reads)
-    keyname(key)
     local state=s.state()
     local body
     if v==nil then
@@ -141,16 +149,25 @@ local function write(s,key,v,expected,id,reads)
     assert(result:match("^stored ") or result:match("^seen "),result)
     return result
 end
+formulas=assert(loadfile("spaces/formulas.lua"))(api,open,write,value,keyname,label,inputs)
+local function editable(s,key)
+    assert(not formulas.managed(s.state(),keyname(key)),"remove the formula with cadet.undefine first")
+end
 function api.put(name,key,v)
     assert(v~=nil,"use cadet.remove to delete a record")
     local s=open(name)
+    editable(s,key)
     write(s,key,v,s.state().rows[key])
+    formulas.refresh(s)
     -- Returning a write's value must not invent a read of that output.
     return value(s.state().rows[key])
 end
 function api.remove(name,key)
     local s=open(name)
-    return write(s,key,nil,s.state().rows[key])
+    editable(s,key)
+    local result=write(s,key,nil,s.state().rows[key])
+    formulas.refresh(s)
+    return result
 end
 
 -- Each actor owns a namespace and a coroutine. A job sees a view of the
@@ -199,11 +216,12 @@ local function plan(name)
     for key in pairs(f.rows) do keys[key]=true end
     for key in pairs(keys) do
         local was,now,want=base.rows[key],p.rows[key],f.rows[key]
-        if (not was or not want or was.version~=want.version) and key:sub(1,1)~="@" then
+        if (not was or not want or was.version~=want.version) and not key:match("^[@_]") then
             local op=want and inputs.operation(name,want) or ("from-"..name.."-del-"..f.removed[key])
             local reads=want and want.reads or f.removedReads[key]
             local status,stale,translated
-            if now and want and now.id==op and now.value==want.value then status="already"
+            if formulas.managed(p,key) or formulas.managed(f,key) then status="managed"
+            elseif now and want and now.id==op and now.value==want.value then status="already"
             elseif was and not now then status=want and "deleted" or "already"
             elseif was and now.version~=was.version then status="changed"
             elseif not was and now then status="occupied"
@@ -244,6 +262,7 @@ function api.merge(name,keys)
             results[key]=r.status=="ready" and write(parent,key,r.fork,r.expected,r.id,r.translated) or r.status
         end
     end
+    if needed>0 then formulas.refresh(parent) end
     return results
 end
 local commands={
@@ -259,6 +278,10 @@ local commands={
     {"bindings"," :worker","Show this actor's local names."},
     {"run"," :worker :work (fn [s] (s.get :rate))","Run a function with the Space bound to work."},
     {"reads"," :trial :total","Show the input versions recorded when total was written."},
+    {"define",' :main :total "(fn [s] (* (s.get :units) (s.get :rate)))"',"Save source. Each new definition starts unfunded."},
+    {"fund"," :main :total :billing 5000","Give this formula a session allowance of Lua instructions and run pending work."},
+    {"formula"," :main :total","Inspect source, last result, status and grant. Omit the key to list formulas."},
+    {"undefine"," :main :total","Remove the formula, its cached result and its grant."},
     {"diff"," :trial","Preview changes and stale inputs relative to the parent."},
     {"merge"," :trial [:total]","Publish selected records if their inputs and targets still match."},
     {"compact"," :main","Save current state and reclaim space in the event log."},

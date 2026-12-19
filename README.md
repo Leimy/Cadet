@@ -1,6 +1,6 @@
 # Keel · AArch64 SPARK feasibility experiment
 
-**Interact with Cadet** · Run `./spaces/repl.sh --demo` for a [guided Fennel session and Cadet command reference](spaces/REPL.md). Omit `--demo` to keep your work across sessions. A fresh checkout only needs `./policy/host.sh` to prepare the REPL tools. No VM is required.
+**[Why work in a Space?](spaces/SPACES.md)** Try `./spaces/repl.sh --fresh` to prepare a quote on a fork, publish selected work and fund a saved Fennel calculation that follows the price. The [REPL guide and command reference](spaces/REPL.md) also has a preloaded `--demo`. Omit the flags to keep your work across sessions. A fresh checkout only needs `./policy/host.sh` to prepare the REPL tools. No VM is required.
 
 18 December 2026 · Cadet research
 

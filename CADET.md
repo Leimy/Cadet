@@ -1,4 +1,4 @@
-# Cadet handoff · 18 December 2026
+# Cadet handoff · 19 December 2026
 
 Cadet is a distributed operating system experiment. Keel is its small AArch64 kernel. The guiding question is whether an actor can use the same operations to work with a local or remote service while still knowing when a request might have failed or a reply might have been lost.
 
@@ -15,6 +15,7 @@ These are separate experiments. There is no single image running all of Cadet.
 
 | Experiment | What to follow |
 |---|---|
+| [Why work in a Space?](spaces/SPACES.md) | Run `./spaces/repl.sh --fresh`. Bind a fork, merge a quote and fund a stored Fennel formula. The hosted meter charges Lua instructions to an explicit session grant for one formula in one Space. |
 | [Fennel REPL](spaces/REPL.md) | Run `./spaces/repl.sh --demo` on the Mac without a guest. Inspect storage with `(cadet.where)` and dependencies with `(cadet.reads :trial :total)`. A changed parent input blocks the computed result even after compaction. |
 | [IPC](ipc/README.md) and [capabilities](caps/README.md) | A caller lends CPU time to a server. Follow reply and cancellation through the [nested case](nested/README.md). |
 | [External supervision](relief/README.md) | Four CPUs, two sponsors racing to fund one replacement supervisor, one winner charged. |

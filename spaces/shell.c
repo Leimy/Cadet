@@ -46,6 +46,18 @@ int main(int argc,char **argv) {
         fprintf(stderr,"Cannot open %s. Another Cadet session may be using it.\n",root);
         return 1;
     }
+    // Move the complete collection, including fork origins, under the
+    // same exclusive lock used for normal sessions. Never replace a backup.
+    if (argc==3 && !strcmp(argv[2],"--archive") && !strcmp(root,".cadet")) {
+        char dir[]=".cadet-archive/session.XXXXXX", dest[128];
+        if (mkdir(".cadet-archive",0700) && errno!=EEXIST) { perror("archive"); return 1; }
+        if (!mkdtemp(dir)) { perror("archive directory"); return 1; }
+        snprintf(dest,sizeof dest,"%s/.cadet",dir);
+        if (rename(root,dest)) { perror("archive Spaces"); return 1; }
+        printf("Saved Spaces in %s. The next session will create an empty main.\n",dest);
+        close(fd);
+        return 0;
+    }
     lua_State *L=luaL_newstate();
     luaL_openlibs(L);
     lua_register(L,"attach_log",journal_attach);
