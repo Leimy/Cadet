@@ -1,0 +1,26 @@
+#!/bin/sh
+set -eu
+cd "$(dirname "$0")/.."
+export CADET_ACCEL=${1:-tcg}
+case "$CADET_ACCEL" in hvf|tcg) ;; *) exit 2;; esac
+d=$(mktemp -d build/native/check.XXXXXX)
+export CADET_TEST="$d"
+cp build/native/guest.img "$d/boot.img"
+./native/link.sh "$d/price.elf" native/clerk.c
+cat >"$d/units.c" <<'EOF'
+#include "actor.h"
+long actor(const Startup *start) { return cadet_get(start->work,UNITS); }
+EOF
+cat >"$d/loop.c" <<'EOF'
+#include "actor.h"
+long actor(const Startup *start) { (void)start; for (;;) {} }
+EOF
+./native/link.sh "$d/units.elf" "$d/units.c"
+./native/link.sh "$d/loop.elf" "$d/loop.c"
+./spaces/repl.sh --fresh native/check.fnl
+# Only the copies in the collection can be reopened.
+mv "$d/price.elf" "$d/original"
+mv "$d/fee.elf" "$d/replacement"
+build/spaces/cadet "$(cat "$d/root")" native/reopen.fnl
+cmp "$d/boot.img" build/native/guest.img
+echo "PASS unchanged guest image on $CADET_ACCEL"

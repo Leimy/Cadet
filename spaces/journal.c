@@ -8,6 +8,7 @@
 #include <string.h>
 #include <sys/file.h>
 #include <sys/stat.h>
+#include <time.h>
 #include <unistd.h>
 #include <lua.h>
 #include <lauxlib.h>
@@ -122,7 +123,18 @@ static Journal *attach(lua_State *L,const char *dir,int create,unsigned stop,int
         fail("invalid Space path");
     snprintf(j->temporary,sizeof j->temporary,"%s.new",j->name);
     j->journal=open(j->name,O_RDWR|O_APPEND|(create?O_CREAT|O_EXCL:0),0600);
-    if (j->journal<0 || flock(j->journal,LOCK_EX|LOCK_NB)) fail(strerror(errno));
+    if (j->journal<0) fail(strerror(errno));
+    // The named REPL already owns .session. Allow a brief delay for an
+    // individual file lock at cold reopen. Never replay without exclusivity.
+    int retries=storage==3 ? 10 : 0;
+    while (flock(j->journal,LOCK_EX|LOCK_NB)) {
+        if (errno==EINTR) continue;
+        if (errno!=EWOULDBLOCK || !retries--) {
+            fprintf(stderr,"Cannot lock %s: %s\n",j->name,strerror(errno));
+            exit(1);
+        }
+        nanosleep(&(struct timespec){.tv_nsec=10000000},NULL);
+    }
     j->stop_after=stop;
     if (create) {
         append(j->journal,j->header,len);

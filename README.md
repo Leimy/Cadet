@@ -92,4 +92,4 @@ All runs use one vCPU and 1 GiB of guest RAM. Host scheduling and launch variabi
 - [A Space formula on four CPUs](formula/README.md) exhausts a sponsor's timer grant while the writer continues. Refueling resumes the interrupted Lua call. A newer rate invalidates the old result.
 - [Talk to a running guest](formula/LIVE.md) from Fennel. Use a fork to keep working through disconnection and [reconcile changes at merge](spaces/OFFLINE.md).
 - [Boot twice, compute once](storage/README.md). The guest loads a Fennel program from a hosted SQLite Space. Sponsor balances survive reboots. Kill the server during publication and recover the paid answer without another charge.
-- [A first native actor](LOADER.md) proposes a linkable runtime and an ELF loader for independently built programs.
+- [Run a native clerk](LOADER.md). Link an AArch64 ELF with `libcadet.a`. Fork the program or its data, then change the executable while the four-CPU guest stays up.

@@ -17,10 +17,12 @@ caller:
     mov x1, x19
     b resume
 run_vm:
+#ifndef NATIVE
     // All other code uses general registers only. The VM retains exclusive
     // use of this CPU's FP/SIMD state, including while parked.
     mov x9, #0x300000
     msr cpacr_el1, x9
+#endif
     adr x9, vm_tables
     orr x9, x9, #(6 << 48)
     msr ttbr0_el1, x9

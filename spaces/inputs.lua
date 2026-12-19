@@ -3,6 +3,8 @@
 -- last deletion cursor. "*" records a scan, so additions also matter.
 local M={}
 local function version(state,key)
+    local name,field=key:match("^@([a-z][a-z0-9-]*):([%w-]+)$")
+    if name then return M.external(name,field) end
     local r=state.rows[key]
     return r and r.version or "0-"..(state.removed[key] or 0)
 end
@@ -20,6 +22,7 @@ function M.split(line)
     local reads={}
     for item in list:gmatch("[^,]+") do
         local key,v=item:match("^([%w_*-]+)=(.+)$")
+        if not key then key,v=item:match("^(@[a-z][a-z0-9-]*:[%w-]+)=(.+)$") end
         if not v or (v~="mixed" and not v:match("^%d+%-%d+$")) or reads[key] then return nil end
         reads[key]=v
     end
@@ -64,6 +67,14 @@ function M.validate(name,output,reads,base,f,p)
                     stale[k]={read="absent",fork=version(f,k)}
                 end
             end
+        elseif key:sub(1,1)=="@" then
+            -- A program dependency lives in its own named Space. Its
+            -- version needs no translation into the work fork's parent.
+            local current=version(f,key)
+            if current~=observed or observed=="mixed" then
+                stale[key]={read=observed,program=current}
+            end
+            translated[key]=observed
         else
             local inherited,now,localrow=base.rows[key],p.rows[key],f.rows[key]
             local parentV,forkV=version(p,key),version(f,key)

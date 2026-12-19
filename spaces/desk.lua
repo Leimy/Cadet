@@ -59,6 +59,15 @@ local function open(name)
     spaces[name]=s
     return s
 end
+function api.new(name)
+    create(root,label(name))
+    return api.info(name)
+end
+function inputs.external(name,key)
+    local state=open(name).state()
+    if formulas.managed(state,key) then return "mixed" end
+    return inputs.version(state,key)
+end
 function api.spaces()
     local all=list()
     table.sort(all)
@@ -285,6 +294,7 @@ function api.merge(name,keys)
     return results
 end
 local commands={
+    {"new"," :clerk","Create an empty Space with no parent."},
     {"spaces","","List saved Spaces."},
     {"where"," :main","Show files for a Space. Omit the name for the storage directory."},
     {"info"," :main","Show generation, cursor and fork ancestry."},
@@ -299,7 +309,9 @@ local commands={
     {"reads"," :trial :total","Which inputs produced total? Returns saved versions, {} for no inputs or nil for unknown."},
     {"inputs"," :trial :total","Alias of reads. Show the inputs to one saved output."},
     {"history"," :trial :rate","Show the retained snapshot and subsequent changes to this name."},
-    {"connect"," :hvf","Boot a four-CPU guest once. Use :tcg for emulation."},
+    {"connect"," :hvf","Boot a four-CPU guest once. Add :native for ELF actors. Use :tcg for emulation."},
+    {"executable",' :clerk :aarch64 "build/native/clerk.elf"',"Copy an ELF into the collection and publish its name in the program Space."},
+    {"spawn"," :worker :billing 50","Launch the bound program against the bound work fork. Use collect to save total."},
     {"install",' :shop :billing 50 "build/storage/shop.sqlite"',"Install the saved total formula, units and rate as a SQLite Space revision."},
     {"deposit",' :billing 100 :initial "build/storage/shop.sqlite"',"Add milliseconds of guest CPU credit once per sponsor and deposit ID."},
     {"balance",' :billing "build/storage/shop.sqlite"',"Read the SQLite sponsor balance in nanoseconds."},

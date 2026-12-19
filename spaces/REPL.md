@@ -65,6 +65,12 @@ Think of binding like mounting a filesystem. Each actor can mount a different Sp
 
 The answers are 0 and 42. `fn` defines the function and `[s]` names its argument. Cadet passes a view of the selected Space as `s`. The function only needs the local record name. Bindings and ordinary prompt functions last for this session. Written records and source saved with `cadet.define` survive exit.
 
+### Can a binding act like an environment variable?
+
+The actor can rely on a familiar name while the launcher decides what it means. A binding points to an entire Space. For example, bind `env` to a configuration Space and read `arch` inside it. A fork can override the setting without changing the original. Each fork starts from a snapshot. Bindings last for the session, and settings in a saved Space survive it.
+
+The [native clerk walkthrough](../LOADER.md) uses three bindings. `program` selects a Space with executable versions, `work` picks a data fork and `env` optionally supplies an architecture preference. Keel checks the actual machine type before running the program.
+
 ## Running a function with arguments
 
 `cadet.run` resolves the slot once and runs the function on the actor's coroutine. The first argument is the resolved view. Any additional arguments come next, in the order you supplied them. The caller waits and gets the function's return values. Try these equivalent ways to multiply a value.
@@ -141,6 +147,7 @@ The worker gets 7 and 8. `local` names the product for the duration of the funct
 |---|---|
 | `(cadet.help)` | Lists the commands. Pass a command name such as `:bind` to see its example. |
 | `(cadet.spaces)` | Lists Space directories in this session's storage root. |
+| `(cadet.new :clerk)` | Create an independent empty Space with no parent. |
 | `(cadet.where :main)` | Prints the directory and journal path, plus the origin path for a fork. Omit the name for the storage root. |
 | `(cadet.info :trial)` | Reports the current cursor, generation and fork point. |
 | `(cadet.show :main)` | Returns the current values. Pending formula results are omitted. |
@@ -155,6 +162,9 @@ The worker gets 7 and 8. `local` names the product for the duration of the funct
 | `(cadet.inputs :trial :total)` | Same as `reads`. Which inputs produced this value? |
 | `(cadet.history :trial :total)` | What values and deletions survive in the snapshot and subsequent journal entries? |
 | `(cadet.connect :hvf)` | Boot the [live guest](../formula/LIVE.md) once. Use `:tcg` for emulation. |
+| `(cadet.connect :hvf :native)` | Boot the four-CPU [native loader guest](../LOADER.md). Its handshake reports the machine architecture. |
+| `(cadet.executable :clerk :aarch64 "build/native/clerk.elf")` | Save a copy of the file and publish its object name under `:elf-aarch64` in the clerk Space. |
+| `(cadet.spawn :worker :billing 50)` | Resolve the worker's bindings, send a native actor and a 50 ms live grant, and return a ticket. `cadet.collect` checks versions and saves the result in the selected fork. |
 | `(cadet.install :shop :billing 50 "build/storage/shop.sqlite")` | Copy the current units, rate and saved total formula to a new [SQLite Space revision](../storage/README.md) with a 50 ms cap per attempt. Fund the sponsor separately. |
 | `(cadet.deposit :billing 100 :initial "build/storage/shop.sqlite")` | Add 100 ms of guest CPU time to billing across Spaces in this database. Repeating the same deposit ID and amount for billing is safe. Pick a new ID to add more. |
 | `(cadet.balance :billing "build/storage/shop.sqlite")` | Read funded, held, spent, forfeited and available credit in nanoseconds. This account survives reboots and is independent of the hosted instruction meter in `cadet.fund`. |

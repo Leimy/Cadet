@@ -14,13 +14,14 @@
 #include <unistd.h>
 #include <lua.h>
 #include <lauxlib.h>
+#include "../native/layout.h"
 
 extern char **environ;
 static int serial=-1;
 static pid_t child;
 static pthread_t reader;
 static char reply[48];
-static int pending,received,idle;
+static int pending,received,idle,native;
 static void join_reader(void) {
     if (pending) {
         pthread_join(reader,NULL);
@@ -86,7 +87,10 @@ static int connect_guest(lua_State *L) {
     int hvf=!strcmp(mode,"hvf");
     if (!hvf && strcmp(mode,"tcg")) return luaL_error(L,"choose :hvf or :tcg");
     if (child) return luaL_error(L,"already connected");
-    if (access("build/formula/live.img",R_OK)) return luaL_error(L,"run ./formula/build.sh first");
+    native=lua_toboolean(L,2);
+    char *image=native ? "build/native/guest.img" : "build/formula/live.img";
+    if (access(image,R_OK))
+        return luaL_error(L,"run %s first",native?"./native/build.sh":"./formula/build.sh");
     int pair[2];
     if (socketpair(AF_UNIX,SOCK_STREAM,0,pair)) return luaL_error(L,"serial socketpair failed");
     int yes=1;
@@ -94,7 +98,7 @@ static int connect_guest(lua_State *L) {
     char *args[]={"qemu-system-aarch64","-machine","virt,gic-version=3","-smp","4",
         "-m","1G","-nodefaults","-display","none","-nic","none","-no-reboot",
         "-serial","stdio","-cpu",hvf?"host":"cortex-a53","-accel",hvf?"hvf":"tcg",
-        "-kernel","build/formula/live.img",NULL};
+        "-kernel",image,NULL};
     posix_spawn_file_actions_t a;
     posix_spawn_file_actions_init(&a);
     posix_spawn_file_actions_addclose(&a,pair[0]);
@@ -110,18 +114,22 @@ static int connect_guest(lua_State *L) {
         shutdown_guest();
         return luaL_error(L,"QEMU startup failed: %s",strerror(err));
     }
-    uint64_t hello[2];
-    if (!transfer(hello,sizeof hello,0) || hello[0]!=0x434144455401 || !hello[1]) return lost(L);
+    uint64_t hello[3];
+    if (!transfer(hello,native?24:16,0) || !hello[1] ||
+        (native ? hello[0]!=0x434144455403 || hello[2]!=183 : hello[0]!=0x434144455401))
+        return lost(L);
     idle=1;
     kill(child,SIGSTOP);
     lua_pushinteger(L,hello[1]);
     lua_pushinteger(L,child);
-    return 2;
+    if (native) lua_pushliteral(L,"aarch64");
+    return native ? 3 : 2;
 }
 static int send_job(lua_State *L) {
     size_t size;
     const char *packet=luaL_checklstring(L,1,&size);
-    if (!child || pending || size<=40 || size>488) return luaL_error(L,"bad guest request");
+    if (!child || pending || size<=40 || size>40+(native?FILE_LIMIT:448))
+        return luaL_error(L,"bad guest request");
     idle=0;
     kill(child,SIGCONT);
     if (!transfer((void *)packet,size,1)) return lost(L);

@@ -1,6 +1,10 @@
 // A persistent, single-flight guest. Each phase has one owning CPU.
 // The release/acquire handoff also protects the request and reply buffers.
 #include "live.h"
+#ifdef NATIVE
+#include "layout.h"
+#include "actor.h"
+#endif
 typedef struct { word r[31],sp,pc,status; } frame;
 extern frame vm_frame;
 extern char vm_top[], worker[], vm_tables[];
@@ -13,6 +17,9 @@ static struct {
     word phase,epoch,grant,start;
     frame *scheduler;
     word reply[6];
+#ifdef NATIVE
+    word reads;
+#endif
 } s __attribute__((section(".data.port")));
 static void advance(word phase) {
     __atomic_store_n(&s.phase,phase,__ATOMIC_RELEASE);
@@ -33,9 +40,15 @@ static void receive(void *data,word count) {
         p[i]=uart[0];
     }
 }
+#ifdef NATIVE
+#include "../native/launch.inc"
+#endif
 static frame *launch(frame *scheduler) {
     s.scheduler=scheduler;
     check(deposit(s.grant,++s.epoch)==s.grant);
+#ifdef NATIVE
+    prepare(scheduler->r[0]);
+#else
     // The VM's private data becomes accessible only under its own root.
     word table=(word)vm_tables|(6UL<<48);
     asm volatile("msr ttbr0_el1,%0; isb"::"r"(table):"memory");
@@ -43,6 +56,7 @@ static frame *launch(frame *scheduler) {
         ((volatile char *)&inbox)[i]=((char *)&s.job)[i];
     vm_frame.sp=(word)vm_top;
     vm_frame.pc=(word)worker;
+#endif
     vm_frame.status=0x340;
     asm volatile("isb; mrs %0,cntvct_el0":"=r"(s.start));
     asm volatile("msr cntv_cval_el0,%0; msr cntv_ctl_el0,%1; isb"
@@ -76,6 +90,15 @@ frame *handle(word cpu,frame *f,word now,word irq) {
         word esr;
         asm volatile("mrs %0,esr_el1":"=r"(esr));
         if (!irq && esr!=0x56000000) f->r[8]=0;
+#ifdef NATIVE
+        if (!irq && f->r[8]==READ_WORK && f->r[0]==s.job.ticket &&
+            (f->r[1]==UNITS || f->r[1]==RATE)) {
+            s.reads|=f->r[1];
+            f->r[0]=f->r[1]==UNITS ? s.job.units : s.job.rate;
+            return f; // The same deadline continues across reads.
+        }
+        f->r[1]=s.reads;
+#endif
         return complete(f,now,irq);
     }
     check(!irq);
@@ -84,8 +107,12 @@ frame *handle(word cpu,frame *f,word now,word irq) {
 #ifdef STORAGE
         storage_read();
 #else
+#ifdef NATIVE
+        word hello[]={0x434144455403,report[0],183}; // EM_AARCH64
+#else
         word hello[]={0x434144455401,report[0]};
-        send_words(hello,2);
+#endif
+        send_words(hello,sizeof hello/sizeof *hello);
         advance(RECEIVE);
     } else if (cpu==1 && phase==RECEIVE) {
         receive(&s.job,5*8);
@@ -93,8 +120,13 @@ frame *handle(word cpu,frame *f,word now,word irq) {
             register word poweroff asm("x0")=0x84000008;
             asm volatile("hvc #0"::"r"(poweroff):"memory");
         }
+#ifdef NATIVE
+        check(s.job.size && s.job.size<=FILE_LIMIT);
+        receive((void *)FILE_BASE,s.job.size);
+#else
         check(s.job.size && s.job.size<=sizeof s.job.chunk);
         receive(s.job.chunk,s.job.size);
+#endif
         advance(SPONSOR);
 #endif
     } else if (cpu==2 && phase==SPONSOR) {
@@ -105,6 +137,21 @@ frame *handle(word cpu,frame *f,word now,word irq) {
         s.grant=report[0]*s.job.milliseconds/1000;
         advance(RUN);
     } else if (cpu==0 && phase==RUN) {
+#ifdef NATIVE
+        if (f->r[8]==STEP) {
+            f->r[0]=s.job.size;
+            return f;
+        }
+        check(f->r[8]==READY);
+        if (!f->r[0]) {
+            s.reply[0]=s.job.ticket;
+            s.reply[1]=3; // loader rejection, no actor grant issued
+            s.reply[2]=s.reply[3]=s.reply[4]=0;
+            s.reply[5]=s.grant;
+            advance(SEND);
+            return f;
+        }
+#endif
         return launch(f);
     } else if (cpu==3 && phase==SEND) {
 #ifdef STORAGE
