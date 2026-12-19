@@ -5,8 +5,10 @@ cd "$(dirname "$0")/.."
 . ./env.sh
 ./policy/host.sh
 d=build/native
-mkdir -p "$d" build/rts/adainclude build/rts/adalib
+mkdir -p "$d" build/storage build/rts/adainclude build/rts/adalib
 cp "$KEEL_TOOLS/system.ads" build/rts/adainclude/
+cc -std=c17 -Wall -Wextra -Werror -O2 storage/server.c -lsqlite3 -o build/storage/store.$
+mv build/storage/store.$ build/storage/store
 cc=aarch64-elf-gcc
 for unit in mmu/pages mux/mapping budget/credit formula/fuel; do
     "$cc" --RTS=build/rts -gnat2022 -mgeneral-regs-only -O2 -fno-pie \

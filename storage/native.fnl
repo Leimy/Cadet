@@ -74,6 +74,25 @@
       (recover :quote :stale)
       (assert (= nil (cadet.get :quote :total))))
 
+    (= phase :live)
+    (do
+      (cadet.connect (os.getenv :CADET_ACCEL) :native db)
+      (cadet.bind :worker :program :clerk)
+      (cadet.bind :worker :work :quote)
+      (local before (cadet.balance :billing))
+      (assert (= :unfunded (. (cadet.spawn :worker :billing 50 :interactive) :status)))
+      (cadet.deposit :billing 50 :refuel)
+      (assert (= :admitted (. (cadet.spawn :worker :billing 50 :interactive) :status)))
+      (local r (cadet.collect))
+      (assert (= 42 r.value))
+      (assert (= (+ before.spent r.charge_ns) (. (cadet.balance :billing db) :spent)))
+      (cadet.disconnect))
+
+    (= phase :receipt)
+    (do
+      (assert (= 1 (length (cadet.jobs db))))
+      (assert (= :already (. (cadet.collect :interactive db) :status))))
+
     (= phase :edit)
     (do
       (cadet.remove :obsolete :rate)

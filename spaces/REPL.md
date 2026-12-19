@@ -162,9 +162,11 @@ The worker gets 7 and 8. `local` names the product for the duration of the funct
 | `(cadet.inputs :trial :total)` | Same as `reads`. Which inputs produced this value? |
 | `(cadet.history :trial :total)` | What values and deletions survive in the snapshot and subsequent journal entries? |
 | `(cadet.connect :hvf)` | Boot the [live guest](../formula/LIVE.md) once. Use `:tcg` for emulation. |
-| `(cadet.connect :hvf :native)` | Boot the four-CPU [native loader guest](../LOADER.md). Its handshake reports the machine architecture. |
+| `(cadet.connect :hvf :native)` | Boot the four-CPU [native loader guest](../LOADER.md). The storage worker opens `sponsors.sqlite` in this collection. Append a path to use another database. |
 | `(cadet.executable :clerk :aarch64 "build/native/clerk.elf")` | Save a copy of the file and publish its object name under `:elf-aarch64` in the clerk Space. |
-| `(cadet.spawn :worker :billing 50)` | Resolve the worker's bindings, send a native actor and a 50 ms live grant, and return a ticket. `cadet.collect` checks versions and saves the result in the selected fork. |
+| `(cadet.spawn :worker :billing 50 :invoice)` | Reserve 50 ms from billing's persistent account and dispatch the bound actor. Omit the request ID to generate one. An unfunded request runs nothing. |
+| `(cadet.jobs)` | List native job IDs, work forks, ledger states and charges. An optional argument selects the database. |
+| `(cadet.collect :invoice)` | [Collect after disconnecting](../LOADER.md#disconnect-and-come-back). Optionally append a database path. The original fork must still match. |
 | `(cadet.stage :worker :billing 50 :first "build/storage/orders.sqlite")` | Save a native job for the [SQLite storage guest](../storage/NATIVE.md). The 50 ms cap draws on billing's persistent account at dispatch. Repeating an identical submission with ID `:first` is safe. |
 | `(cadet.recover :quote :first "build/storage/orders.sqlite")` | Check request `:first` and import a published answer into the original work fork once. Repeat after reopening the collection without reconnecting or rebinding. |
 | `(cadet.install :shop :billing 50 "build/storage/shop.sqlite")` | Copy the current units, rate and saved total formula to a new [SQLite Space revision](../storage/README.md) with a 50 ms cap per attempt. Fund the sponsor separately. |
@@ -172,7 +174,7 @@ The worker gets 7 and 8. `local` names the product for the duration of the funct
 | `(cadet.balance :billing "build/storage/shop.sqlite")` | Read funded, held, spent, forfeited and available credit in nanoseconds. This account survives reboots and is independent of the hosted instruction meter in `cadet.fund`. |
 | `(cadet.submit :trial :total :billing 50 "(fn [s] (* (s.get :units) (s.get :rate)))")` | Submit a fork calculation with a 50 ms grant and return a ticket. Omit source for a saved formula. |
 | `(cadet.collect)` | Wait for the outstanding reply. Store it only if the fork still matches. Check the returned status and tick counts. |
-| `(cadet.disconnect)` | Close the guest, discarding an outstanding reply. |
+| `(cadet.disconnect)` | Let an admitted native clerk finish and save its receipt. A direct Fennel `submit` still loses its outstanding reply. |
 | `(cadet.define :main :total "(fn [s] (* (s.get :units) (s.get :rate)))")` | Stores Fennel source and reserves the output name. Replacing the definition retires its grant and invalidates the previous value. |
 | `(cadet.fund :main :total :billing 5000)` | Grants or adds Lua instructions for this formula in this session. Runs pending work and returns a report. The same sponsor can top up to a balance of 1,000,000. |
 | `(cadet.formula :main :total)` | Reports source, status, last value, sponsor, runs, spent, left and any failure reason. Omit the key to list formula names. |

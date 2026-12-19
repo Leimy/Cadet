@@ -31,7 +31,7 @@ An earlier crash can lose the evidence of what ran. If the receipt never committ
 
 ## Run your own job
 
-The [live launcher](../LOADER.md) keeps a QEMU child connected to the REPL. Here the storage server supplies the job directly to a separately booted guest. You can stage the work before starting QEMU, exit the REPL and reopen it later.
+The [live launcher](../LOADER.md#disconnect-and-come-back) manages its own worker and guest. Here the storage server supplies the job directly to a separately booted guest. You can stage the work before starting QEMU, exit the REPL and reopen it later.
 
 After building, link the example clerk and open the usual collection. These examples assume unused names. For a disposable run use the automated test above.
 
@@ -84,4 +84,4 @@ Back in the original collection, import the answer. No bindings or connected gue
 
 SQLite and the fork journal have separate commits. The server publishes the answer for its pinned SQLite revision. The REPL decides whether that answer is still valid for the fork. It checks the original collection path, the selected object, the output and formula versions, and the dependencies selected by Keel's actual read mask. Keep the collection at its original path for import. The stable operation ID in the journal survives compaction.
 
-Native and Fennel storage guests share the same sponsor account in one database. A runtime mismatch is refused before reservation. Direct `cadet.spawn` and `cadet.submit` still use live grants. This experiment covers local process crashes and guest reboots, with trusted programs and a single journal writer. It does not recover a running CPU frame or undo arbitrary external effects.
+Native and Fennel storage guests share the same sponsor account in one database. A runtime mismatch is refused before reservation. Use the same SQLite file in `cadet.connect` to charge `cadet.spawn` to this account. Direct Fennel `cadet.submit` retains its session grant. This experiment covers local process crashes and guest reboots, with trusted programs and a single journal writer. It does not recover a running CPU frame or undo arbitrary external effects.

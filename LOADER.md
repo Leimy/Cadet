@@ -4,7 +4,7 @@ A clerk multiplies `units` by `rate`. You can change **which clerk** runs and **
 
 ## Build once
 
-From the Keel directory, use the [cross toolchain](README.md#reproduce-on-apple-silicon) and QEMU. The first command builds the guest and runtime. The second links a standalone program against that runtime. You can repeat the second command while the guest is running.
+From the Keel directory, use the [cross toolchain](README.md#reproduce-on-apple-silicon), QEMU and the system SQLite development headers. The first command builds the guest, runtime and storage worker. The second links a standalone program against that runtime. You can repeat the second command while the guest is running.
 
 ```sh
 ./native/build.sh
@@ -45,11 +45,14 @@ Now fork the data and give the worker its two required bindings. The worker call
 (cadet.bindings :worker)
 ```
 
-Boot once with `:hvf` on Apple Silicon or `:tcg` for emulation. `spawn` sends a pinned copy of the selected ELF, two input values and a 50 ms grant. It returns a ticket. `collect` waits for that ticket and writes a successful, current answer to the pinned fork. Rebinding while a job is pending affects the next dispatch.
+Boot once with `:hvf` on Apple Silicon or `:tcg` for emulation. The connection reports the ledger path. Give the sponsor 100 ms of credit under deposit ID `:initial`. Repeating the same deposit ID and amount is safe. The 50 ms in `spawn` is a ceiling for this job. Cadet reserves the full amount before dispatch and returns unused credit on settlement.
+
+`spawn` pins the selected ELF and input versions and returns a ticket. Without an explicit request name the ticket contains a generated ID. `collect` waits for this session's outstanding reply, checks the versions and writes a successful answer to the selected fork. Rebinding affects the next dispatch.
 
 ```fennel
 (cadet.connect :hvf :native)
-(cadet.spawn :worker :billing 50)
+(cadet.deposit :billing 100 :initial)
+(cadet.spawn :worker :billing 50 :invoice)
 (cadet.collect)
 (cadet.show :quote)
 (cadet.show :main)
@@ -63,6 +66,36 @@ The quote now has `total=42`. Main still has just the inputs. A typical read set
 ```
 
 The first two versions are the records the native actor actually requested. The other two identify records used to select the program in a different Space. Replacing the program or changing a used input while the job runs makes collection stale. Changing them later can block a merge. The version `"0-0"` means a key was absent and had no known deletion. Adding a previously missing selection key can also change the decision.
+
+## Disconnect and come back
+
+For this variation, use your regular collection (`./spaces/repl.sh`) in both sessions. Each `--fresh` creates a different collection. In the example above, stop just after `spawn` returns `:admitted`. Enter `(cadet.disconnect)` or exit the REPL with Ctrl-D. The storage worker owns QEMU. It finishes an admitted job, commits the receipt and measured charge to SQLite, then shuts the guest down. Only a REPL holding the collection's journal lock can import the result.
+
+Open the same collection again. You can collect without booting QEMU or reconstructing the worker's bindings.
+
+```fennel
+(cadet.jobs)
+(cadet.collect :invoice)
+(cadet.balance :billing)
+(cadet.show :quote)
+```
+
+`jobs` lists ledger states. `collect` checks a particular receipt against the fork. The two statuses describe different things.
+
+| What you see | Meaning |
+|---|---|
+| `unfunded` from spawn | The sponsor could not reserve the full cap. The saved request remains `pending`. Deposit enough credit and retry the identical request. |
+| `held` | There is an outstanding reservation. Check again later. If the worker itself died before saving a receipt, the [hold requires investigation](storage/README.md#does-a-retry-cost-another-grant). |
+| `ready` or `published` in jobs | SQLite has a paid answer. Collection can finish an interrupted publication. |
+| `stored` or `already` from collect | The answer was written to the fork, or the same write was already present. Neither case charges again. |
+| `stale` | A used input, program selection or target changed. A deleted answer stays deleted. |
+| `full` | Compact the fork, then retry collection with the same ID. |
+
+The default ledger is `sponsors.sqlite` under `(cadet.where)`. To share an existing database with [staged jobs](storage/NATIVE.md), use `(cadet.connect :hvf :native "build/storage/orders.sqlite")`. This selects the database for this session. In a new session, pass the same path to `jobs`, `balance` or `collect`, for example `(cadet.collect :invoice "build/storage/orders.sqlite")`. Keep the collection at the original path for import.
+
+Each live request ID identifies one immutable job in that database. Use a fresh ID for new work. An identical retry before import can retrieve the original receipt. Reusing the ID with changed work is refused. If you lose the ticket, look up its `request` in `cadet.jobs`. Another job on the same fork has its own receipt. Collecting either one still requires its target version to match.
+
+To continue the walkthrough after reconnecting, restore the two bindings above and reconnect to the guest. Leave the original deposit in place.
 
 ## Replace the program while QEMU stays up
 
@@ -106,13 +139,15 @@ Resolution tries the bound environment's `arch`, the program's `arch`, then the 
 
 ## What runs where
 
-- **Mac.** The REPL holds session bindings, snapshots the inputs and sends the executable over a private serial connection. The collection keeps immutable files named `.elf-XXXXXX` beside the Space directories. Forks and selective merges share them by reference. Keep these files with the collection when copying it. Old objects are retained. Bindings disappear when the REPL exits.
+- **Mac.** The REPL holds session bindings and saves a snapshot in SQLite. A [storage worker](storage/live.inc) sends the executable over a private serial connection. The collection keeps immutable files named `.elf-XXXXXX` beside the Space directories. Forks and selective merges share them by reference. Keep these files with the collection when copying it. Old objects are retained. Bindings disappear when the REPL exits.
 - **Guest CPU 1** receives the request. **CPU 2** admits a 1–250 ms grant. **CPU 0** runs [the user-mode loader](native/loader.c), then the clerk in a separate address space. **CPU 3** returns the reply. One request can be outstanding at a time.
 - **Runtime.** [The startup stub](native/crt0.c) receives a versioned [startup record](native/actor.h) in `x0` and calls `actor`. [libcadet.a](native/runtime.c) provides `cadet_get` and `cadet_reply`. Keel tracks actual input reads on calls through the launch's `work` handle. Returning a signed integer replies to the caller. The current interface supports integer `units` and `rate` and a single `total` result.
-- **Time.** Keel meters the clerk and its reads under one deadline. Loading and transport are outside this grant. An invalid image returns `invalid-elf` with zero clerk ticks. Exhaustion or a fault publishes nothing. These live grants are per dispatch. For persistent credit and recovery across boots, [stage the same clerk in SQLite](storage/NATIVE.md) with `cadet.stage` and run the native storage guest.
+- **Time.** Keel meters the clerk and its reads under one deadline. Loading and transport are outside this grant. An invalid image returns `invalid-elf` with zero clerk ticks. Exhaustion or a fault publishes nothing. Both live native dispatch and [staged jobs](storage/NATIVE.md) use the persistent ledger. A machine failure before a receipt is durable can leave a hold. Guest CPU state is never checkpointed.
 - **Format.** The [link script](native/actor.ld.S) emits a static little-endian AArch64 ELF64 `ET_EXEC` with exactly two [loadable segments](https://gabi.xinuos.com/elf/07-pheader.html). The loader checks bounds, permissions and the entry point, copies initialized bytes and clears the rest of both windows and the stack. [Fixed mappings](native/service.c) give the clerk 32 KiB of executable read-only code, 32 KiB of writable data and a 16 KiB stack. Images can be up to 64 KiB. Use trusted, integer-only actors linked with this runtime. Dynamic libraries, general OS binaries and persistent process state are outside this prototype.
 
 ## Repeat the checks
+
+Run `./native/detach.sh hvf` or `./native/detach.sh tcg` to watch a 150 ms clerk finish while its REPL is gone. This test also kills a disposable REPL on purpose. It checks a single charge, rejects a stale answer and verifies that the guest exits.
 
 Run `./native/check.sh hvf` and `./native/check.sh tcg` after the build. [The test](native/check.fnl) links a new actor during one boot, changes bindings and inputs, rejects incompatible images, exhausts a 2 ms grant and reuses the guest. It checks that the boot image is byte-for-byte unchanged. [A fresh session](native/reopen.fnl) reopens the compacted Spaces after moving the original ELF files, then selectively merges the program and launches it again.
 

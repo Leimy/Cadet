@@ -15,6 +15,7 @@
 #include "../native/layout.h"
 
 extern int journal_attach(lua_State *);
+extern int journal_lock(int,int);
 extern int journal_branch(lua_State *);
 extern void guest_api(lua_State *);
 static const char *root;
@@ -67,8 +68,8 @@ int main(int argc,char **argv) {
     char lock[1024];
     if (snprintf(lock,sizeof lock,"%s/.session",root)>=(int)sizeof lock) return 2;
     int fd=open(lock,O_CREAT|O_RDWR|O_CLOEXEC,0600);
-    if (fd<0 || flock(fd,LOCK_EX|LOCK_NB)) {
-        fprintf(stderr,"Cannot open %s. Another Cadet session may be using it.\n",root);
+    if (fd<0 || journal_lock(fd,10)) {
+        fprintf(stderr,"Cannot open %s (%s). Another Cadet session may be using it.\n",root,strerror(errno));
         return 1;
     }
     // Move the complete collection, including fork origins, under the

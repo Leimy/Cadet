@@ -20,7 +20,7 @@ These are separate experiments. There is no single image running all of Cadet.
 | Experiment | What to follow |
 |---|---|
 | [Native clerk recovery](storage/NATIVE.md) | Run `./storage/build.sh` and `./storage/check-native.sh hvf`. Stage the bound ELF and fork inputs in SQLite. Restart after settlement, then use `cadet.recover` to import the paid answer once. |
-| [Native actors](LOADER.md) | Run `./native/build.sh` and `./native/check.sh hvf`. The four-CPU guest loads independently linked ELF actors from forkable program Spaces. The live grant covers execution. Changing the selected executable can block a stale merge. |
+| [Native actors](LOADER.md) | Run `./native/build.sh` and `./native/check.sh hvf`. The four-CPU guest loads independently linked ELF actors from forkable program Spaces. The storage worker settles persistent credit after disconnect. Run `./native/detach.sh hvf` to test cold collection. Changing the selected executable can block a stale merge. |
 | [SQLite storage server](storage/README.md) | Deposit CPU credit, install a Space revision and run it on a four-CPU guest. Crash the server before or after publication. Reboot to recover the answer and verify the persistent sponsor balance. |
 | [Live guest from Fennel](formula/LIVE.md) | Submit a calculation against a named fork, keep editing while the four-CPU guest runs, then collect a version-checked result. Publication to the parent is a separate decision. |
 | [Why work in a Space?](spaces/SPACES.md) | Run `./spaces/repl.sh --fresh`. Bind a fork, merge a quote and fund a stored Fennel formula. The hosted meter charges Lua instructions to an explicit session grant for one formula in one Space. |

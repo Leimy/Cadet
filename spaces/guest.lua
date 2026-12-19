@@ -5,16 +5,26 @@ local boot,send,receive,stop=connect_guest,send_job,collect_guest,disconnect_gue
 connect_guest,send_job,collect_guest,disconnect_guest=nil,nil,nil,nil
 local save=save_image
 save_image=nil
-local hz,job,arch
+local new_id=native_request_id
+native_request_id=nil
+local hz,job,arch,ledger
+local function account_path(path)
+    path=path or ledger or (api.where().."/sponsors.sqlite")
+    assert(type(path)=="string" and #path>0 and not path:find("%z"),"expected ledger path")
+    return path
+end
 local sequence=0
-function api.connect(mode,kind)
+function api.connect(mode,kind,path)
     assert(not hz,"already connected")
     mode=mode or "hvf"
     assert(kind==nil or kind=="native","omit guest type for Lua or choose :native")
-    local frequency,pid,machine=boot(mode,kind=="native")
+    assert(not path or kind=="native","choose :native for a ledger connection")
+    local db=kind=="native" and account_path(path) or nil
+    local frequency,pid,machine=boot(mode,kind=="native",db)
+    if db then ledger=db end
     hz=frequency
     arch=machine
-    return {mode=mode,pid=pid,frequency=hz,cpus=4,arch=arch}
+    return {mode=mode,pid=pid,frequency=hz,cpus=4,arch=arch,ledger=db}
 end
 function api.disconnect()
     stop()
@@ -49,10 +59,10 @@ end
 function api.deposit(sponsor,ms,id,path)
     assert(math.type(ms)=="integer" and ms>=1 and ms<=1000000000,"deposit 1..1000000000 milliseconds")
     return account(("build/storage/store fund %s %s %d %s"):format(
-        database(path),label(sponsor),ms,label(id)),sponsor)
+        database(account_path(path)),label(sponsor),ms,label(id)),sponsor)
 end
 function api.balance(sponsor,path)
-    return account(("build/storage/store balance %s %s"):format(database(path),label(sponsor)),sponsor)
+    return account(("build/storage/store balance %s %s"):format(database(account_path(path)),label(sponsor)),sponsor)
 end
 
 -- Export one consistent application revision while the REPL owns the Space.
@@ -139,26 +149,17 @@ local function prepare(name,key,sponsor,ms,text,program,env,machine)
             program=program,external=external,image=id,definition=inputs.version(state,def),
             managed=formula~=nil,sponsor=sponsor},args,bytes
 end
-local function dispatch(name,key,sponsor,ms,text,program,env)
+function api.submit(name,key,sponsor,ms,text)
+    assert(not arch,"use cadet.spawn with the native guest")
     assert(hz,"connect a guest first")
     assert(not job,"collect the pending result first")
-    local j,args,bytes=prepare(name,key,sponsor,ms,text,program,env,arch)
+    local j,args,bytes=prepare(name,key,sponsor,ms,text)
     sequence=sequence+1
     local packet=string.pack("<i8i8i8i8i8",sequence,ms,args[1],args[2],#bytes)..bytes
     exchange(send,packet)
     j.grant,j.ticket=hz*ms//1000,sequence
     job=j
-    return {ticket=sequence,space=name,output=key,sponsor=sponsor,program=program,image=j.image,arch=arch}
-end
-function api.submit(name,key,sponsor,ms,text)
-    assert(not arch,"use cadet.spawn with the native guest")
-    return dispatch(name,key,sponsor,ms,text)
-end
-function api.spawn(actor,sponsor,ms)
-    assert(arch,"connect a native guest first")
-    local b=api.bindings(actor)
-    assert(b.work and b.program,"bind work and program for this actor")
-    return dispatch(b.work,"total",sponsor,ms,nil,b.program,b.env)
+    return {ticket=sequence,space=name,output=key,sponsor=sponsor}
 end
 
 local function publish(j,result,mask,out)
@@ -190,18 +191,18 @@ local function publish(j,result,mask,out)
     return out
 end
 
-function api.collect()
+local function collect_lua()
     local j=assert(job,"no pending result")
     local packet=exchange(receive)
     job=nil
     local ticket,status,result,mask,spent,left=string.unpack("<i8i8i8i8i8i8",packet)
     assert(ticket==j.ticket and spent>=0 and left>=0 and spent+left==j.grant and
-           mask>=0 and mask<=3 and status>=0 and status<=(arch and 3 or 2),"invalid guest response")
+           mask>=0 and mask<=3 and status>=0 and status<=2,"invalid guest response")
     local out={ticket=ticket,sponsor=j.sponsor,space=j.s.name,output=j.key,
                program=j.program,image=j.image,arch=arch,
                spent=spent,returned=left,frequency=hz}
     if status~=0 then
-        out.status=status==1 and "exhausted" or status==3 and "invalid-elf" or "failed"
+        out.status=status==1 and "exhausted" or "failed"
         return out
     end
     return publish(j,result,mask,out)
@@ -209,15 +210,21 @@ end
 
 -- Capture both candidate input histories. The native read mask determines
 -- which ones matter, possibly in a completely different REPL session.
-local manifest="<s4s4s4s4s4s4s4s4"
-function api.stage(actor,sponsor,ms,ref,path)
+local manifest="<s4s4s4s4s4s4s4"
+local function stage(actor,sponsor,ms,ref,path,live)
     local b=api.bindings(actor)
     assert(b.work and b.program,"bind work and program for this actor")
     local j,args,bytes=prepare(b.work,"total",sponsor,ms,nil,b.program,b.env,"aarch64")
-    local metadata=string.pack(manifest,api.where(),j.program,j.image,j.target,j.definition,
+    local metadata=string.pack(manifest,j.program,j.image,j.target,j.definition,
         inputs.encode(j.external),inputs.encode(j.dependencies[1]),inputs.encode(j.dependencies[2]))
+    -- Spawn requests have their own SQLite key. A later launch against
+    -- the same fork must not supersede an uncollected receipt.
+    local target=live and ("@"..label(ref)) or b.work
+    local prefix=live and string.pack("<s4s4",api.where(),b.work) or string.pack("<s4",api.where())
+    metadata=prefix..metadata
     local command=("build/storage/store stage %s %s %d %d %s %d %s"):format(
-        database(path),b.work,args[1],args[2],sponsor,ms,label(ref))
+        database(path),target,args[1],args[2],sponsor,ms,label(ref))
+    if live then command=command.." >/dev/null" end
     local pipe=assert(io.popen(command,"w"))
     local ok,err=pipe:write(string.pack("<s4s4",metadata,bytes))
     local closed=pipe:close()
@@ -226,32 +233,97 @@ function api.stage(actor,sponsor,ms,ref,path)
     return {space=b.work,request=ref,program=j.program,image=j.image,sponsor=sponsor}
 end
 
+function api.stage(actor,sponsor,ms,ref,path)
+    return stage(actor,sponsor,ms,ref,path,false)
+end
+
+function api.spawn(actor,sponsor,ms,ref)
+    assert(arch,"connect a native guest first")
+    assert(not job,"collect the pending result first")
+    ref=ref or new_id()
+    local ticket=stage(actor,sponsor,ms,ref,ledger,true)
+    ticket.ticket,ticket.arch,ticket.output,ticket.ledger=ref,arch,"total",ledger
+    ticket.status=exchange(send,ref)
+    if ticket.status=="admitted" or ticket.status=="finished" then
+        job={request=ref,waiting=ticket.status=="admitted"}
+    end
+    return ticket
+end
+
 local function observations(encoded)
     local body,reads=inputs.split("versions"..encoded)
     assert(body=="versions" and reads,"bad version manifest")
     return reads
 end
-function api.recover(name,ref,path)
-    local s=open(name)
-    assert(s.base,"choose the original work fork")
-    local command=("build/storage/store fetch %s %s %s"):format(database(path),name,label(ref))
+local function recover(name,ref,path)
+    local live=name==nil
+    local target=live and ("@"..label(ref)) or label(name)
+    local command=("build/storage/store fetch %s %s %s"):format(database(path),target,label(ref))
     local pipe=assert(io.popen(command,"r"))
     local packet=pipe:read("a")
     assert(pipe:close(),"cannot fetch native request")
     local status,revision,rest=packet:match("^([a-z]+) (%d+)\n(.*)$")
     assert(status,"invalid ledger response")
     local out={status=status,space=name,request=ref,revision=tonumber(revision)}
+    if live then
+        local sponsor,spent,left,freq,ns,tail=rest:match("^([%w-]+) (%d+) (%d+) (%d+) (%d+)\n(.*)$")
+        assert(sponsor,"invalid sponsor receipt")
+        out.sponsor,out.ticket,out.arch,out.output=sponsor,ref,"aarch64","total"
+        out.spent,out.returned,out.frequency,out.charge_ns=tonumber(spent),tonumber(left),tonumber(freq),tonumber(ns)
+        if status=="fault" then out.status=out.spent==0 and "invalid-elf" or "failed" end
+        rest=tail
+    end
     if status~="published" then return out end
     local op,total,mask,charge,data=rest:match("^(native%-%x+) (%-?%d+) ([0-3]) (%d+)\n(.*)$")
     assert(op,"invalid receipt")
-    local root,program,id,target,def,ext,units,rate,last=string.unpack(manifest,data)
-    assert(last==#data+1 and root==api.where(),"wrong Space collection")
+    local root,pos=string.unpack("<s4",data)
+    assert(root==api.where(),"wrong Space collection")
+    if live then
+        name,pos=string.unpack("<s4",data,pos)
+        out.space=name
+    end
+    local program,id,expected,def,ext,units,rate,last=string.unpack(manifest,data,pos)
+    assert(last==#data+1,"bad version manifest")
+    local s=open(name)
+    assert(s.base,"choose the original work fork")
     out.program,out.image,out.charge_ns=program,id,tonumber(charge)
     if value(open(program).state().rows["elf-aarch64"])~=id then
         out.status="stale"
         return out
     end
-    local j={s=s,key="total",operation=op,target=target,definition=def,
+    local j={s=s,key="total",operation=op,target=expected,definition=def,
              external=observations(ext),dependencies={observations(units),observations(rate)}}
     return publish(j,tonumber(total),tonumber(mask),out)
+end
+
+function api.recover(name,ref,path)
+    return recover(label(name),ref,path)
+end
+
+function api.collect(ref,path)
+    if not ref and job and not job.request then return collect_lua() end
+    ref=ref or assert(job,"specify a request ID from cadet.jobs").request
+    path=account_path(path)
+    if job and job.request==ref and ledger==path then
+        if job.waiting then exchange(receive) end
+        job=nil
+    end
+    return recover(nil,ref,path)
+end
+
+function api.jobs(path)
+    path=account_path(path)
+    local file,err,code=io.open(path,"rb")
+    if not file and code==2 then return {} end
+    assert(file,err):close()
+    local pipe=assert(io.popen(("build/storage/store jobs %s %s"):format(
+        database(path),database(api.where())),"r"))
+    local rows={}
+    for line in pipe:lines() do
+        local ref,status,sponsor,ns,work=line:match("^([%w-]+) (%w+) ([%w-]+) (%d+) ([%w-]+)$")
+        assert(ref,"invalid job listing")
+        rows[#rows+1]={request=ref,status=status,sponsor=sponsor,charge_ns=tonumber(ns),space=work}
+    end
+    assert(pipe:close(),"cannot list native jobs")
+    return rows
 end

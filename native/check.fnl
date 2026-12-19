@@ -17,6 +17,8 @@
 (cadet.put :other :rate 8)
 (cadet.bind :worker :program :clerk)
 (cadet.bind :worker :work :quote)
+(cadet.deposit :billing 500 :native-check)
+(cadet.deposit :test 2 :loop)
 (local boot (cadet.connect mode :native))
 (assert (and (= 4 boot.cpus) (= :aarch64 boot.arch)))
 (fn spawn [] (cadet.spawn :worker :billing 50))

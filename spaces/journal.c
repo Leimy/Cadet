@@ -62,7 +62,7 @@ static int persist(lua_State *L) {
 static int stage(lua_State *L) {
     Journal *j=lua_touserdata(L,lua_upvalueindex(1));
     if (j->candidate<0) {
-        j->candidate=open(j->temporary,O_RDWR|O_APPEND|O_CREAT|O_TRUNC|O_NOFOLLOW,0600);
+        j->candidate=open(j->temporary,O_RDWR|O_APPEND|O_CREAT|O_TRUNC|O_NOFOLLOW|O_CLOEXEC,0600);
         if (j->candidate<0 || flock(j->candidate,LOCK_EX|LOCK_NB)) fail("open candidate");
         append(j->candidate,j->header,strlen(j->header));
         j->staged=0;
@@ -106,6 +106,17 @@ static int close_journal(lua_State *L) {
     return 0;
 }
 
+// Give a just-exited writer up to 100 ms to release its file locks.
+// Never reopen a collection or a journal without exclusivity.
+int journal_lock(int fd,int retries) {
+    while (flock(fd,LOCK_EX|LOCK_NB)) {
+        if (errno==EINTR) continue;
+        if (errno!=EWOULDBLOCK || !retries--) return -1;
+        nanosleep(&(struct timespec){.tv_nsec=10000000},NULL);
+    }
+    return 0;
+}
+
 static Journal *attach(lua_State *L,const char *dir,int create,unsigned stop,int storage) {
     Journal *j=lua_newuserdatauv(L,sizeof *j,0);
     memset(j,0,sizeof *j);
@@ -122,18 +133,11 @@ static Journal *attach(lua_State *L,const char *dir,int create,unsigned stop,int
         snprintf(j->name,sizeof j->name,"%s/space.log",dir)>=(int)sizeof j->name)
         fail("invalid Space path");
     snprintf(j->temporary,sizeof j->temporary,"%s.new",j->name);
-    j->journal=open(j->name,O_RDWR|O_APPEND|(create?O_CREAT|O_EXCL:0),0600);
+    j->journal=open(j->name,O_RDWR|O_APPEND|O_CLOEXEC|(create?O_CREAT|O_EXCL:0),0600);
     if (j->journal<0) fail(strerror(errno));
-    // The named REPL already owns .session. Allow a brief delay for an
-    // individual file lock at cold reopen. Never replay without exclusivity.
-    int retries=storage==3 ? 10 : 0;
-    while (flock(j->journal,LOCK_EX|LOCK_NB)) {
-        if (errno==EINTR) continue;
-        if (errno!=EWOULDBLOCK || !retries--) {
-            fprintf(stderr,"Cannot lock %s: %s\n",j->name,strerror(errno));
-            exit(1);
-        }
-        nanosleep(&(struct timespec){.tv_nsec=10000000},NULL);
+    if (journal_lock(j->journal,storage==3 ? 10 : 0)) {
+        fprintf(stderr,"Cannot lock %s: %s\n",j->name,strerror(errno));
+        exit(1);
     }
     j->stop_after=stop;
     if (create) {

@@ -108,7 +108,7 @@ frame *handle(word cpu,frame *f,word now,word irq) {
         storage_read();
 #else
 #ifdef NATIVE
-        word hello[]={0x434144455403,report[0],183}; // EM_AARCH64
+        word hello[]={0x434144455404,report[0],183}; // EM_AARCH64
 #else
         word hello[]={0x434144455401,report[0]};
 #endif
@@ -143,6 +143,11 @@ frame *handle(word cpu,frame *f,word now,word irq) {
             return f;
         }
         check(f->r[8]==READY);
+#ifndef STORAGE
+        // The live worker acknowledges dispatch after the loader returns.
+        // This serial write is outside the clerk's timed interval.
+        send_words(&s.job.ticket,1);
+#endif
         if (!f->r[0]) {
             s.reply[0]=s.job.ticket;
             s.reply[1]=3; // loader rejection, no actor grant issued

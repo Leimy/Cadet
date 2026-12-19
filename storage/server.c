@@ -105,11 +105,19 @@ static void install(char **a,const char *ref) {
 
 // Only export a committed result for the requested, still current revision.
 // The REPL owns the fork journal and rechecks the saved version manifest.
+static void publish_ready(void);
 static void fetch(const char *ref) {
+    // A detached worker may have committed a receipt just before dying.
+    // Finish that publication without launching another guest.
+    if (space[0]=='@') {
+        exec("BEGIN IMMEDIATE");
+        publish_ready();
+        exec("COMMIT");
+    }
     sqlite3_stmt *q=query(
         "SELECT CASE WHEN p.revision!=(SELECT max(revision) FROM programs WHERE space=?1)"
         " THEN 'stale' ELSE coalesce(a.state,'pending') END,p.revision,n.operation,"
-        " r.total,r.reads,a.charge_ns,p.source FROM programs p"
+        " r.total,r.reads,a.charge_ns,p.source,p.sponsor,a.spent,a.returned,a.hz FROM programs p"
         " JOIN native_jobs n USING(space,revision) LEFT JOIN results r USING(space,revision)"
         " LEFT JOIN attempts a USING(space,revision) WHERE p.space=?1 AND n.ref=?2"
         " ORDER BY a.id DESC LIMIT 1");
@@ -117,6 +125,11 @@ static void fetch(const char *ref) {
     if (!row(q)) die("unknown native request");
     const char *state=(const char *)sqlite3_column_text(q,0);
     printf("%s %lld\n",state,sqlite3_column_int64(q,1));
+    if (space[0]=='@') {
+        printf("%s %lld %lld %lld %lld\n",sqlite3_column_text(q,7),
+               sqlite3_column_int64(q,8),sqlite3_column_int64(q,9),
+               sqlite3_column_int64(q,10),sqlite3_column_int64(q,5));
+    }
     if (!strcmp(state,"published")) {
         if (sqlite3_column_type(q,3)==SQLITE_NULL) die("missing native result");
         printf("%s %lld %d %lld\n",sqlite3_column_text(q,2),sqlite3_column_int64(q,3),
@@ -141,6 +154,22 @@ static int io(int fd,void *buf,size_t size,int sending) {
 
 #include "ledger.inc"
 
+static void load_request(word revision,int native,word job[5],char *chunk) {
+    sqlite3_stmt *q=query("SELECT ms,units,rate,chunk,sponsor FROM programs WHERE space=?1 AND revision=?2");
+    number(q,2,revision);
+    if (!row(q)) die("missing revision");
+    word fields[]={revision,sqlite3_column_int64(q,0),sqlite3_column_int64(q,1),
+                sqlite3_column_int64(q,2),sqlite3_column_bytes(q,3)};
+    memcpy(job,fields,sizeof fields);
+    if (!job[4] || job[4]>(native ? FILE_LIMIT : 448)) die("invalid chunk");
+    memcpy(chunk,sqlite3_column_blob(q,3),job[4]);
+    printf("LOAD %s rev=%" PRIu64 " bytes=%" PRIu64 " sponsor=%s ms=%" PRIu64 "\n",
+           space,job[0],job[4],sqlite3_column_text(q,4),job[1]);
+    sql(sqlite3_finalize(q));
+}
+
+#include "live.inc"
+
 static void session(int fd) {
     word readmsg[2],snapshot[3],op,ack,status,loads=0,spent=0;
     recvbuf(readmsg);
@@ -153,17 +182,9 @@ static void session(int fd) {
     if (!snapshot[1]) {
         recvbuf(op);
         if (op!=LOAD_PROGRAM) return;
-        sqlite3_stmt *q=query("SELECT ms,units,rate,chunk,sponsor FROM programs WHERE space=?1 AND revision=?2");
-        number(q,2,snapshot[0]);
-        if (!row(q)) die("missing revision");
-        word job[]={snapshot[0],sqlite3_column_int64(q,0),sqlite3_column_int64(q,1),
-                    sqlite3_column_int64(q,2),sqlite3_column_bytes(q,3)};
+        word job[5];
         char chunk[FILE_LIMIT];
-        if (!job[4] || job[4]>(native ? sizeof chunk : 448)) die("invalid chunk");
-        memcpy(chunk,sqlite3_column_blob(q,3),job[4]);
-        printf("LOAD %s rev=%" PRIu64 " bytes=%" PRIu64 " sponsor=%s ms=%" PRIu64 "\n",
-               space,job[0],job[4],sqlite3_column_text(q,4),job[1]);
-        sql(sqlite3_finalize(q));
+        load_request(snapshot[0],native,job,chunk);
         ms=job[1];
         sendbuf(job);
         if (!io(fd,chunk,job[4],1)) return;
@@ -223,20 +244,23 @@ static void serve(const char *path) {
 int main(int argc,char **argv) {
     umask(0077);
     setvbuf(stdout,NULL,_IOLBF,0);
+    int worker=argc==4 && !strcmp(argv[1],"live");
+    int listing=argc==4 && !strcmp(argv[1],"jobs");
     int installing=argc==8 && !strcmp(argv[1],"install");
     int staging=argc==9 && !strcmp(argv[1],"stage");
     int fetching=argc==5 && !strcmp(argv[1],"fetch");
     int funding=argc==6 && !strcmp(argv[1],"fund");
     int showing=argc==4 && !strcmp(argv[1],"balance");
     int closing=argc==5 && !strcmp(argv[1],"forfeit");
-    if (!(installing || staging || fetching || funding || showing || closing ||
+    if (!(worker || listing || installing || staging || fetching || funding || showing || closing ||
           ((argc==5 || argc==6) && !strcmp(argv[1],"serve"))))
-        die("store stage DB SPACE UNITS RATE SPONSOR MS ID < packet | fetch DB SPACE ID\n"
+        die("store live DB MODE | jobs DB COLLECTION\n"
+            "store stage DB SPACE UNITS RATE SPONSOR MS ID < packet | fetch DB SPACE ID\n"
             "store fund DB SPONSOR MS ID | balance DB SPONSOR | forfeit DB SPONSOR ATTEMPT\n"
             "store install DB SPACE UNITS RATE SPONSOR MS < packet | serve DB SPACE SOCKET [before|after|lost|pause]");
     space=argv[3];
     if (!*space) die("empty Space name");
-    sql(sqlite3_open_v2(argv[2],&db,SQLITE_OPEN_READWRITE|((installing||staging||funding) ? SQLITE_OPEN_CREATE : 0),NULL));
+    sql(sqlite3_open_v2(argv[2],&db,SQLITE_OPEN_READWRITE|((worker||installing||staging||funding) ? SQLITE_OPEN_CREATE : 0),NULL));
     sql(sqlite3_busy_timeout(db,3000));
     exec("PRAGMA journal_mode=WAL; PRAGMA synchronous=FULL; PRAGMA foreign_keys=ON;"
          "CREATE TABLE IF NOT EXISTS programs(space TEXT,revision INTEGER,source BLOB NOT NULL,"
@@ -246,7 +270,9 @@ int main(int argc,char **argv) {
          "spent INTEGER,returned INTEGER,hz INTEGER,PRIMARY KEY(space,revision),"
          "FOREIGN KEY(space,revision) REFERENCES programs(space,revision)) WITHOUT ROWID;");
     ledger_schema();
-    if (installing || staging) install(argv+4,staging ? argv[8] : NULL);
+    if (worker) live(argv[3]);
+    else if (listing) jobs();
+    else if (installing || staging) install(argv+4,staging ? argv[8] : NULL);
     else if (fetching) fetch(argv[4]);
     else if (funding) fund(integer(argv[4]),argv[5]);
     else if (showing) balance();

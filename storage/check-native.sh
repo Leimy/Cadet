@@ -4,6 +4,7 @@ cd "$(dirname "$0")/.."
 runtime=native
 . ./storage/harness.sh
 export CADET_DB="$db" CADET_TEST="$d"
+export CADET_ACCEL="$accel"
 cat >"$d/units.c" <<'EOF'
 #include "actor.h"
 long actor(const Startup *s) { return cadet_get(s->work,UNITS); }
@@ -53,6 +54,9 @@ boot 'shop wrong-runtime rev=1 .* loads=0 spent=0 '
 start shop
 boot 'shop unfunded rev=1 .* loads=0 spent=0 ' fennel
 test "$paid" = "$(balance billing)"
+reopen live
+reopen receipt
+checksql "SELECT count(*) FROM attempts WHERE sponsor='billing'" 2
 echo "PASS shared ledger and runtime check before admission"
 
 crash after
