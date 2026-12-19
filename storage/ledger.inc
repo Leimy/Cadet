@@ -1,7 +1,11 @@
 // The SQLite writer serializes short ledger transitions. No transaction
 // spans guest execution. Credit is in nanoseconds across differing guest clocks.
 static void ledger_schema(void) {
-    exec("CREATE TABLE IF NOT EXISTS funding("
+    exec("CREATE TABLE IF NOT EXISTS native_jobs("
+         " space TEXT NOT NULL,revision INTEGER NOT NULL,ref TEXT NOT NULL,"
+         " operation TEXT NOT NULL UNIQUE,PRIMARY KEY(space,revision),UNIQUE(space,ref),"
+         " FOREIGN KEY(space,revision) REFERENCES programs(space,revision)) WITHOUT ROWID;"
+         "CREATE TABLE IF NOT EXISTS funding("
          " sponsor TEXT NOT NULL,ref TEXT NOT NULL,ns INTEGER NOT NULL CHECK(ns>0),"
          " PRIMARY KEY(sponsor,ref)) WITHOUT ROWID;"
          "CREATE TABLE IF NOT EXISTS attempts("
@@ -90,8 +94,29 @@ static void publish_ready(void) {
 
 // Order competing servers, cached reads, stale receipts and reservations
 // under the same write lock. A second server cannot issue the same job.
-static word begin_attempt(word hz,word snapshot[3]) {
+static word begin_attempt(word hz,word snapshot[3],int native) {
     exec("BEGIN IMMEDIATE");
+    // Select the runtime under the same lock as admission. An incompatible
+    // guest cannot reserve funds, finish publication or receive the image.
+    sqlite3_stmt *kind=query(
+        "SELECT p.revision,n.ref IS NOT NULL,"
+        " (SELECT state FROM attempts WHERE space=?1 AND revision=p.revision ORDER BY id DESC LIMIT 1)"
+        " FROM programs p LEFT JOIN native_jobs n USING(space,revision)"
+        " WHERE p.space=?1 ORDER BY p.revision DESC LIMIT 1");
+    if (!row(kind)) die("install a program in this Space first");
+    snapshot[0]=sqlite3_column_int64(kind,0);
+    snapshot[1]=snapshot[2]=0;
+    const char *state=(const char *)sqlite3_column_text(kind,2);
+    if (native!=sqlite3_column_int(kind,1)) snapshot[1]=WRONG_RUNTIME;
+    // A native request ID covers one execution. Issue a new ID to retry
+    // a failed job, even when another grant would be affordable.
+    else if (native && state) {
+        if (!strcmp(state,"fault")) snapshot[1]=FAULT;
+        if (!strcmp(state,"exhausted")) snapshot[1]=EXHAUSTED;
+        if (!strcmp(state,"forfeited")) snapshot[1]=FORFEITED;
+    }
+    sql(sqlite3_finalize(kind));
+    if (snapshot[1]) { exec("COMMIT"); return 0; }
     publish_ready();
     sqlite3_stmt *q=query(
         "SELECT p.revision,t.total,p.ms,coalesce(b.available_ns,0),"

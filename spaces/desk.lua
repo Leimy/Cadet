@@ -312,6 +312,8 @@ local commands={
     {"connect"," :hvf","Boot a four-CPU guest once. Add :native for ELF actors. Use :tcg for emulation."},
     {"executable",' :clerk :aarch64 "build/native/clerk.elf"',"Copy an ELF into the collection and publish its name in the program Space."},
     {"spawn"," :worker :billing 50","Launch the bound program against the bound work fork. Use collect to save total."},
+    {"stage",' :worker :billing 50 :first "build/storage/orders.sqlite"',"Save the bound native job for a storage guest. Reuse the request ID only for an identical submission."},
+    {"recover",' :quote :first "build/storage/orders.sqlite"',"Check a published native receipt and import total into the original fork once."},
     {"install",' :shop :billing 50 "build/storage/shop.sqlite"',"Install the saved total formula, units and rate as a SQLite Space revision."},
     {"deposit",' :billing 100 :initial "build/storage/shop.sqlite"',"Add milliseconds of guest CPU credit once per sponsor and deposit ID."},
     {"balance",' :billing "build/storage/shop.sqlite"',"Read the SQLite sponsor balance in nanoseconds."},

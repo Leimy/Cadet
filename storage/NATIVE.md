@@ -1,0 +1,87 @@
+# Recover a paid native clerk after a server crash
+
+A native clerk computes `7 × 6` in a four-CPU Keel guest. Kill the SQLite server after it has recorded the answer and charge but before the answer becomes visible in `results`. Close the guest and the REPL. On restart the guest can report **42** without another grant, even when the sponsor has too little remaining credit for a second run.
+
+## Run the crash test
+
+From the Keel directory with the [toolchain](../README.md#reproduce-on-apple-silicon), SQLite, QEMU and `timeout` installed, run
+
+```sh
+./storage/build.sh
+./storage/check-native.sh hvf
+```
+
+Use `tcg` for emulation. The [test](check-native.sh) creates a new database and disposable collection. It deliberately reuses a request ID with changed work to verify rejection. The server kills and messages about signal 9 are expected.
+
+Look for `SETTLED`, `KILL before commit`, then `GUEST quote recovered rev=1 value=42 loads=0 spent=0`. The two printed balances should match exactly. The timing varies. The initial 50 ms deposit is just enough for one 50 ms reservation.
+
+## Where the answer lives
+
+| Step | Durable state | What a restart can do |
+|---|---|---|
+| Stage | The current SQLite revision contains the ELF, inputs and version information. | The original compiler output and REPL can go away. |
+| Reserve | The sponsor's full allowance for this attempt is held. | A second guest cannot launch the same request. |
+| Settle | One SQLite transaction saves the receipt and measured charge. It releases unused credit. | A `ready` receipt can finish publication. |
+| Publish | A separate transaction checks the revision, inserts the answer and marks the attempt `published`. | A new guest reads the answer and echoes it through its completion actor. |
+| Import | The REPL validates the saved versions and appends one record to the original fork. | Repeating the import returns `already` while that record is current. |
+
+The test kills the server **inside the publication transaction**. SQLite rolls back that transaction. The test checks for zero result rows and one paid `ready` receipt before restarting. The guest does no further clerk work. Boot and recovery still take machine time.
+
+An earlier crash can lose the evidence of what ran. If the receipt never committed, the server leaves the full grant `held`. The [ledger guide](README.md#does-a-retry-cost-another-grant) explains manual forfeiture. Faults, exhaustion and forfeiture end that native request. Give a deliberate new attempt a fresh ID. A clerk that exhausts its budget is billed for the grant. A loader rejection consumes zero clerk ticks.
+
+## Run your own job
+
+The [live launcher](../LOADER.md) keeps a QEMU child connected to the REPL. Here the storage server supplies the job directly to a separately booted guest. You can stage the work before starting QEMU, exit the REPL and reopen it later.
+
+After building, link the example clerk and open the usual collection. These examples assume unused names. For a disposable run use the automated test above.
+
+```sh
+./native/link.sh build/native/clerk.elf native/clerk.c
+./spaces/repl.sh
+```
+
+Create a program and fork in the REPL. The actor's `program` binding selects the ELF. The `work` binding selects the quote to read and later update. An optional `env` binding can select the architecture. This guest requires AArch64.
+
+```fennel
+(cadet.new :clerk)
+(cadet.executable :clerk :aarch64 "build/native/clerk.elf")
+(cadet.fork :main :quote)
+(cadet.put :quote :units 7)
+(cadet.put :quote :rate 6)
+(cadet.bind :worker :program :clerk)
+(cadet.bind :worker :work :quote)
+(cadet.deposit :billing 50 :initial "build/storage/orders.sqlite")
+(cadet.stage :worker :billing 50 :first "build/storage/orders.sqlite")
+```
+
+`:initial` identifies a deposit for the sponsor. `:first` identifies a native job for the work Space in this database. Repeating an identical stage request before import is safe. Changing the program, captured inputs, target version, settings, sponsor or cap requires a fresh request ID. A new ID creates a revision and supersedes the previous one. Only the latest revision is served. After a crash use the same database and skip staging.
+
+Start the listener in a terminal. Use a fresh socket path if a killed server left its old path behind.
+
+```sh
+build/storage/store serve build/storage/orders.sqlite quote build/storage/quote.sock
+```
+
+Boot from another terminal. Running the command a second time reads the committed answer.
+
+```sh
+./storage/boot.sh hvf build/storage/quote.sock native
+```
+
+Back in the original collection, import the answer. No bindings or connected guest are needed for this step.
+
+```fennel
+(cadet.recover :quote :first "build/storage/orders.sqlite")
+(cadet.balance :billing "build/storage/orders.sqlite")
+(cadet.reads :quote :total)
+(cadet.show :quote)
+(cadet.diff :quote)
+```
+
+`recover` reports `pending` before admission, `held` during an outstanding reservation or `ready` when publication still needs a guest boot. Once published, the first successful import returns `stored` with the answer and original `charge_ns`. A full fork can be compacted before retrying. A changed target, used input, environment selection or executable can make the answer `stale`. An edit to an unread input is harmless. Deleting an imported answer prevents an old receipt from recreating it. A parent merge is still a separate decision.
+
+## Scope
+
+SQLite and the fork journal have separate commits. The server publishes the answer for its pinned SQLite revision. The REPL decides whether that answer is still valid for the fork. It checks the original collection path, the selected object, the output and formula versions, and the dependencies selected by Keel's actual read mask. Keep the collection at its original path for import. The stable operation ID in the journal survives compaction.
+
+Native and Fennel storage guests share the same sponsor account in one database. A runtime mismatch is refused before reservation. Direct `cadet.spawn` and `cadet.submit` still use live grants. This experiment covers local process crashes and guest reboots, with trusted programs and a single journal writer. It does not recover a running CPU frame or undo arbitrary external effects.

@@ -18,15 +18,19 @@ done
 set -- -Os -ffreestanding -fno-stack-protector -fno-pie -fno-unwind-tables \
     -fno-asynchronous-unwind-tables -mgeneral-regs-only -fno-jump-tables \
     -Wall -Wextra -Werror -Inative -Icoalesce -Iformula
-"$cc" "$@" -DNATIVE -c formula/live.c -o "$d/dispatch.o"
 "$cc" "$@" -c native/service.c -o "$d/service.o"
-"$cc" "$@" -c native/loader.c -o "$d/supervisor.o"
-aarch64-elf-ld -z max-page-size=4096 -T policy/map.ld --gc-sections -Map="$d/guest.map" \
-    "$d/entry.o" "$d/enable.o" "$d/pages.o" "$d/mapping.o" "$d/service.o" \
-    "$d/supervisor.o" "$d/dispatch.o" "$d/credit.o" "$d/fuel.o" -o "$d/guest.elf"
-aarch64-elf-objcopy -O binary "$d/guest.elf" "$d/guest.img"
+for name in guest storage; do
+    flags=
+    if [ "$name" = storage ]; then flags=-DSTORAGE; fi
+    "$cc" "$@" -DNATIVE $flags -c formula/live.c -o "$d/dispatch.o"
+    "$cc" "$@" $flags -c native/loader.c -o "$d/supervisor.o"
+    aarch64-elf-ld -z max-page-size=4096 -T policy/map.ld --gc-sections -Map="$d/$name.map" \
+        "$d/entry.o" "$d/enable.o" "$d/pages.o" "$d/mapping.o" "$d/service.o" \
+        "$d/supervisor.o" "$d/dispatch.o" "$d/credit.o" "$d/fuel.o" -o "$d/$name.elf"
+    aarch64-elf-objcopy -O binary "$d/$name.elf" "$d/$name.img"
+done
 "$cc" "$@" -c native/crt0.c -o "$d/crt0.o"
 "$cc" "$@" -c native/runtime.c -o "$d/runtime.o"
 aarch64-elf-ar rcs "$d/libcadet.a" "$d/runtime.o"
 "$cc" -E -P native/actor.ld.S -o "$d/actor.ld"
-echo "Built $d/guest.img, crt0.o and libcadet.a"
+echo "Built $d/guest.img, storage.img, crt0.o and libcadet.a"

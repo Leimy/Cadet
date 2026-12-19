@@ -13,6 +13,7 @@
 #include <unistd.h>
 #include <sqlite3.h>
 #include "protocol.h"
+#include "../native/layout.h"
 
 typedef uint64_t word;
 static sqlite3 *db;
@@ -49,27 +50,80 @@ static int read_blob(char *buf,uint32_t limit) {
         die("missing or oversized source or chunk");
     return (int)n;
 }
-static void install(char **a) {
-    word ms=integer(a[3]);
-    if (!*a[2] || !ms || ms>250) die("expected sponsor and 1..250 ms");
-    char source[120],chunk[448];
-    int ns=read_blob(source,sizeof source);
-    int nc=read_blob(chunk,sizeof chunk);
-    exec("BEGIN IMMEDIATE");
-    sqlite3_stmt *q=query(
-        "INSERT INTO programs SELECT ?1,coalesce(max(revision),0)+1,?2,?3,?4,?5,?6,?7 "
-        "FROM programs WHERE space=?1 RETURNING revision");
+static void bind_program(sqlite3_stmt *q,char **a,const char *source,int ns,
+                         const char *chunk,int nc,word ms) {
     sql(sqlite3_bind_blob(q,2,source,ns,SQLITE_STATIC));
     sql(sqlite3_bind_blob(q,3,chunk,nc,SQLITE_STATIC));
     number(q,4,integer(a[0]));
     number(q,5,integer(a[1]));
     sql(sqlite3_bind_text(q,6,a[2],-1,SQLITE_STATIC));
     number(q,7,ms);
+}
+// Fennel revisions store source + bytecode. Native revisions store the
+// fork's version manifest + the actual ELF, independent of the build output.
+static void install(char **a,const char *ref) {
+    word ms=integer(a[3]);
+    if (!*a[2] || !ms || ms>250) die("expected sponsor and 1..250 ms");
+    char source[8192],chunk[FILE_LIMIT];
+    int ns=read_blob(source,ref ? sizeof source : 120);
+    int nc=read_blob(chunk,ref ? sizeof chunk : 448);
+    exec("BEGIN IMMEDIATE");
+    sqlite3_stmt *q;
+    if (ref) {
+        if (!*ref) die("missing request ID");
+        q=query("SELECT revision,source=?2 AND chunk=?3 AND units=?4 AND rate=?5"
+                " AND sponsor=?6 AND ms=?7 FROM programs JOIN native_jobs USING(space,revision)"
+                " WHERE space=?1 AND ref=?8");
+        bind_program(q,a,source,ns,chunk,nc,ms);
+        sql(sqlite3_bind_text(q,8,ref,-1,SQLITE_STATIC));
+        if (row(q)) {
+            if (!sqlite3_column_int(q,1)) die("native request ID reused for different work");
+            long long rev=sqlite3_column_int64(q,0);
+            sql(sqlite3_finalize(q));
+            exec("COMMIT");
+            printf("existing %s revision %lld request %s\n",space,rev,ref);
+            return;
+        }
+        sql(sqlite3_finalize(q));
+    }
+    q=query("INSERT INTO programs SELECT ?1,coalesce(max(revision),0)+1,?2,?3,?4,?5,?6,?7 "
+            "FROM programs WHERE space=?1 RETURNING revision");
+    bind_program(q,a,source,ns,chunk,nc,ms);
     if (!row(q)) die("installation failed");
     long long rev=sqlite3_column_int64(q,0);
     sql(sqlite3_finalize(q));
+    if (ref) {
+        q=query("INSERT INTO native_jobs VALUES(?1,?2,?3,'native-'||lower(hex(randomblob(16))))");
+        number(q,2,rev);
+        sql(sqlite3_bind_text(q,3,ref,-1,SQLITE_STATIC));
+        row(q);
+        sql(sqlite3_finalize(q));
+    }
     exec("COMMIT");
     printf("installed %s revision %lld sponsor %s grant %" PRIu64 " ms\n",space,rev,a[2],ms);
+}
+
+// Only export a committed result for the requested, still current revision.
+// The REPL owns the fork journal and rechecks the saved version manifest.
+static void fetch(const char *ref) {
+    sqlite3_stmt *q=query(
+        "SELECT CASE WHEN p.revision!=(SELECT max(revision) FROM programs WHERE space=?1)"
+        " THEN 'stale' ELSE coalesce(a.state,'pending') END,p.revision,n.operation,"
+        " r.total,r.reads,a.charge_ns,p.source FROM programs p"
+        " JOIN native_jobs n USING(space,revision) LEFT JOIN results r USING(space,revision)"
+        " LEFT JOIN attempts a USING(space,revision) WHERE p.space=?1 AND n.ref=?2"
+        " ORDER BY a.id DESC LIMIT 1");
+    sql(sqlite3_bind_text(q,2,ref,-1,SQLITE_STATIC));
+    if (!row(q)) die("unknown native request");
+    const char *state=(const char *)sqlite3_column_text(q,0);
+    printf("%s %lld\n",state,sqlite3_column_int64(q,1));
+    if (!strcmp(state,"published")) {
+        if (sqlite3_column_type(q,3)==SQLITE_NULL) die("missing native result");
+        printf("%s %lld %d %lld\n",sqlite3_column_text(q,2),sqlite3_column_int64(q,3),
+               sqlite3_column_int(q,4),sqlite3_column_int64(q,5));
+        fwrite(sqlite3_column_blob(q,6),1,sqlite3_column_bytes(q,6),stdout);
+    }
+    sql(sqlite3_finalize(q));
 }
 static int io(int fd,void *buf,size_t size,int sending) {
     char *p=buf;
@@ -90,9 +144,10 @@ static int io(int fd,void *buf,size_t size,int sending) {
 static void session(int fd) {
     word readmsg[2],snapshot[3],op,ack,status,loads=0,spent=0;
     recvbuf(readmsg);
-    if (readmsg[0]!=READ_TOTAL || readmsg[1]<1000 || readmsg[1]>10000000000ULL) return;
+    int native=readmsg[0]==READ_AARCH64;
+    if ((!native && readmsg[0]!=READ_TOTAL) || readmsg[1]<1000 || readmsg[1]>10000000000ULL) return;
     word hz=readmsg[1];
-    word attempt=begin_attempt(hz,snapshot),ms=0;
+    word attempt=begin_attempt(hz,snapshot,native),ms=0;
     status=snapshot[1];
     sendbuf(snapshot);
     if (!snapshot[1]) {
@@ -103,8 +158,8 @@ static void session(int fd) {
         if (!row(q)) die("missing revision");
         word job[]={snapshot[0],sqlite3_column_int64(q,0),sqlite3_column_int64(q,1),
                     sqlite3_column_int64(q,2),sqlite3_column_bytes(q,3)};
-        char chunk[448];
-        if (!job[4] || job[4]>sizeof chunk) die("invalid chunk");
+        char chunk[FILE_LIMIT];
+        if (!job[4] || job[4]>(native ? sizeof chunk : 448)) die("invalid chunk");
         memcpy(chunk,sqlite3_column_blob(q,3),job[4]);
         printf("LOAD %s rev=%" PRIu64 " bytes=%" PRIu64 " sponsor=%s ms=%" PRIu64 "\n",
                space,job[0],job[4],sqlite3_column_text(q,4),job[1]);
@@ -131,7 +186,8 @@ static void session(int fd) {
     recvbuf(done);
     if (!status || done[0]!=snapshot[0] || done[1]!=status || done[2]!=snapshot[2]
         || done[3]!=loads || done[4]!=spent) return;
-    static const char *names[]={"","stored","recovered","stale","exhausted","fault","held","unfunded"};
+    static const char *names[]={"","stored","recovered","stale","exhausted","fault",
+                                "held","unfunded","wrong-runtime","forfeited"};
     printf("GUEST %s %s rev=%" PRIu64 " value=%" PRId64 " loads=%" PRIu64
            " spent=%" PRIu64 " hz=%" PRIu64 "\n",space,names[status],done[0],
            (int64_t)done[2],done[3],done[4],hz);
@@ -168,16 +224,19 @@ int main(int argc,char **argv) {
     umask(0077);
     setvbuf(stdout,NULL,_IOLBF,0);
     int installing=argc==8 && !strcmp(argv[1],"install");
+    int staging=argc==9 && !strcmp(argv[1],"stage");
+    int fetching=argc==5 && !strcmp(argv[1],"fetch");
     int funding=argc==6 && !strcmp(argv[1],"fund");
     int showing=argc==4 && !strcmp(argv[1],"balance");
     int closing=argc==5 && !strcmp(argv[1],"forfeit");
-    if (!(installing || funding || showing || closing ||
+    if (!(installing || staging || fetching || funding || showing || closing ||
           ((argc==5 || argc==6) && !strcmp(argv[1],"serve"))))
-        die("store fund DB SPONSOR MS ID | balance DB SPONSOR | forfeit DB SPONSOR ATTEMPT\n"
+        die("store stage DB SPACE UNITS RATE SPONSOR MS ID < packet | fetch DB SPACE ID\n"
+            "store fund DB SPONSOR MS ID | balance DB SPONSOR | forfeit DB SPONSOR ATTEMPT\n"
             "store install DB SPACE UNITS RATE SPONSOR MS < packet | serve DB SPACE SOCKET [before|after|lost|pause]");
     space=argv[3];
     if (!*space) die("empty Space name");
-    sql(sqlite3_open_v2(argv[2],&db,SQLITE_OPEN_READWRITE|((installing||funding) ? SQLITE_OPEN_CREATE : 0),NULL));
+    sql(sqlite3_open_v2(argv[2],&db,SQLITE_OPEN_READWRITE|((installing||staging||funding) ? SQLITE_OPEN_CREATE : 0),NULL));
     sql(sqlite3_busy_timeout(db,3000));
     exec("PRAGMA journal_mode=WAL; PRAGMA synchronous=FULL; PRAGMA foreign_keys=ON;"
          "CREATE TABLE IF NOT EXISTS programs(space TEXT,revision INTEGER,source BLOB NOT NULL,"
@@ -187,7 +246,8 @@ int main(int argc,char **argv) {
          "spent INTEGER,returned INTEGER,hz INTEGER,PRIMARY KEY(space,revision),"
          "FOREIGN KEY(space,revision) REFERENCES programs(space,revision)) WITHOUT ROWID;");
     ledger_schema();
-    if (installing) install(argv+4);
+    if (installing || staging) install(argv+4,staging ? argv[8] : NULL);
+    else if (fetching) fetch(argv[4]);
     else if (funding) fund(integer(argv[4]),argv[5]);
     else if (showing) balance();
     else if (closing) forfeit(integer(argv[4]));

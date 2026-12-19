@@ -49,7 +49,11 @@ void scheduler(void) {
         if (size) invoke(READY,load(size),0);
     }
 }
+#ifdef STORAGE
+#include "../storage/client.inc"
+#else
 void client(word cpu) {
     word op=cpu==1 ? POST : cpu==2 ? OFFER : OBSERVE;
     for (;;) invoke(op,0,0);
 }
+#endif

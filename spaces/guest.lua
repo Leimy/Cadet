@@ -89,7 +89,7 @@ function api.executable(name,machine,path)
 end
 
 -- Resolve both bindings once. The guest still checks the ELF itself.
-local function resolve(name,env)
+local function resolve(name,env,machine)
     local deps={}
     local function field(space,key)
         local state=open(space).state()
@@ -97,17 +97,15 @@ local function resolve(name,env)
         deps["@"..space..":"..key]=inputs.version(state,key)
         return value(state.rows[key])
     end
-    local requested=(env and field(env,"arch")) or field(name,"arch") or arch
-    assert(requested==arch,"requested architecture does not match guest "..arch)
-    local key="elf-"..arch
+    local requested=(env and field(env,"arch")) or field(name,"arch") or machine
+    assert(requested==machine,"requested architecture does not match guest "..machine)
+    local key="elf-"..machine
     local id=field(name,key)
     assert(type(id)=="string" and id:match("^elf%-%w%w%w%w%w%w$"),"missing "..key)
     return image(api.where().."/."..id),deps,id
 end
 
-local function dispatch(name,key,sponsor,ms,text,program,env)
-    assert(hz,"connect a guest first")
-    assert(not job,"collect the pending result first")
+local function prepare(name,key,sponsor,ms,text,program,env,machine)
     local s=open(name)
     assert(s.base,"choose a fork")
     keyname(key)
@@ -120,7 +118,7 @@ local function dispatch(name,key,sponsor,ms,text,program,env)
     local bytes,external,id
     if program then
         assert(not formula,"native output already has a stored formula")
-        bytes,external,id=resolve(program,env)
+        bytes,external,id=resolve(program,env,machine)
     else
         if formula then
             assert(not text,"omit source to use the saved formula")
@@ -137,14 +135,20 @@ local function dispatch(name,key,sponsor,ms,text,program,env)
         dependencies[i]={}
         inputs.observe(dependencies[i],state,k)
     end
+    return {s=s,key=key,dependencies=dependencies,target=inputs.version(state,key),
+            program=program,external=external,image=id,definition=inputs.version(state,def),
+            managed=formula~=nil,sponsor=sponsor},args,bytes
+end
+local function dispatch(name,key,sponsor,ms,text,program,env)
+    assert(hz,"connect a guest first")
+    assert(not job,"collect the pending result first")
+    local j,args,bytes=prepare(name,key,sponsor,ms,text,program,env,arch)
     sequence=sequence+1
     local packet=string.pack("<i8i8i8i8i8",sequence,ms,args[1],args[2],#bytes)..bytes
     exchange(send,packet)
-    job={s=s,key=key,dependencies=dependencies,target=inputs.version(state,key),
-         program=program,external=external,image=id,
-         definition=inputs.version(state,def),managed=formula~=nil,
-         sponsor=sponsor,grant=hz*ms//1000,ticket=sequence}
-    return {ticket=sequence,space=name,output=key,sponsor=sponsor,program=program,image=id,arch=arch}
+    j.grant,j.ticket=hz*ms//1000,sequence
+    job=j
+    return {ticket=sequence,space=name,output=key,sponsor=sponsor,program=program,image=j.image,arch=arch}
 end
 function api.submit(name,key,sponsor,ms,text)
     assert(not arch,"use cadet.spawn with the native guest")
@@ -155,6 +159,35 @@ function api.spawn(actor,sponsor,ms)
     local b=api.bindings(actor)
     assert(b.work and b.program,"bind work and program for this actor")
     return dispatch(b.work,"total",sponsor,ms,nil,b.program,b.env)
+end
+
+local function publish(j,result,mask,out)
+    local state=j.s.state()
+    local def="_fn-"..j.key
+    local reads=j.external or {}
+    if j.managed then reads[def]=j.definition end
+    for i,deps in ipairs(j.dependencies) do
+        if mask & (1<<(i-1))~=0 then
+            for k,v in pairs(deps) do
+                reads[k]=reads[k] and reads[k]~=v and "mixed" or v
+            end
+        end
+    end
+    local current=state.rows[j.key]
+    if inputs.version(state,def)~=j.definition or not formulas.matches(state,reads) or reads[j.key] then
+        out.status="stale"
+    elseif j.operation and current and current.id==j.operation then
+        out.status,out.value="already",result
+    elseif inputs.version(state,j.key)~=j.target then
+        out.status="stale"
+    elseif state.room==0 then
+        out.status="full"
+    else
+        write(j.s,j.key,result,current,j.operation,reads)
+        out.status,out.value="stored",result
+        formulas.refresh(j.s)
+    end
+    return out
 end
 
 function api.collect()
@@ -171,26 +204,54 @@ function api.collect()
         out.status=status==1 and "exhausted" or status==3 and "invalid-elf" or "failed"
         return out
     end
-    local state=j.s.state()
-    local def="_fn-"..j.key
-    local reads=j.external or {}
-    if j.managed then reads[def]=j.definition end
-    for i,deps in ipairs(j.dependencies) do
-        if mask & (1<<(i-1))~=0 then
-            for k,v in pairs(deps) do
-                reads[k]=reads[k] and reads[k]~=v and "mixed" or v
-            end
-        end
-    end
-    if inputs.version(state,j.key)~=j.target or inputs.version(state,def)~=j.definition
-       or not formulas.matches(state,reads) or reads[j.key] then
+    return publish(j,result,mask,out)
+end
+
+-- Capture both candidate input histories. The native read mask determines
+-- which ones matter, possibly in a completely different REPL session.
+local manifest="<s4s4s4s4s4s4s4s4"
+function api.stage(actor,sponsor,ms,ref,path)
+    local b=api.bindings(actor)
+    assert(b.work and b.program,"bind work and program for this actor")
+    local j,args,bytes=prepare(b.work,"total",sponsor,ms,nil,b.program,b.env,"aarch64")
+    local metadata=string.pack(manifest,api.where(),j.program,j.image,j.target,j.definition,
+        inputs.encode(j.external),inputs.encode(j.dependencies[1]),inputs.encode(j.dependencies[2]))
+    local command=("build/storage/store stage %s %s %d %d %s %d %s"):format(
+        database(path),b.work,args[1],args[2],sponsor,ms,label(ref))
+    local pipe=assert(io.popen(command,"w"))
+    local ok,err=pipe:write(string.pack("<s4s4",metadata,bytes))
+    local closed=pipe:close()
+    assert(ok,err)
+    assert(closed,"staging failed. Use the same request ID only for identical work")
+    return {space=b.work,request=ref,program=j.program,image=j.image,sponsor=sponsor}
+end
+
+local function observations(encoded)
+    local body,reads=inputs.split("versions"..encoded)
+    assert(body=="versions" and reads,"bad version manifest")
+    return reads
+end
+function api.recover(name,ref,path)
+    local s=open(name)
+    assert(s.base,"choose the original work fork")
+    local command=("build/storage/store fetch %s %s %s"):format(database(path),name,label(ref))
+    local pipe=assert(io.popen(command,"r"))
+    local packet=pipe:read("a")
+    assert(pipe:close(),"cannot fetch native request")
+    local status,revision,rest=packet:match("^([a-z]+) (%d+)\n(.*)$")
+    assert(status,"invalid ledger response")
+    local out={status=status,space=name,request=ref,revision=tonumber(revision)}
+    if status~="published" then return out end
+    local op,total,mask,charge,data=rest:match("^(native%-%x+) (%-?%d+) ([0-3]) (%d+)\n(.*)$")
+    assert(op,"invalid receipt")
+    local root,program,id,target,def,ext,units,rate,last=string.unpack(manifest,data)
+    assert(last==#data+1 and root==api.where(),"wrong Space collection")
+    out.program,out.image,out.charge_ns=program,id,tonumber(charge)
+    if value(open(program).state().rows["elf-aarch64"])~=id then
         out.status="stale"
-    elseif state.room==0 then
-        out.status="full"
-    else
-        write(j.s,j.key,result,state.rows[j.key],nil,reads)
-        out.status,out.value="stored",result
-        formulas.refresh(j.s)
+        return out
     end
-    return out
+    local j={s=s,key="total",operation=op,target=target,definition=def,
+             external=observations(ext),dependencies={observations(units),observations(rate)}}
+    return publish(j,tonumber(total),tonumber(mask),out)
 end
