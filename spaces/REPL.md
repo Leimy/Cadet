@@ -155,7 +155,9 @@ The worker gets 7 and 8. `local` names the product for the duration of the funct
 | `(cadet.inputs :trial :total)` | Same as `reads`. Which inputs produced this value? |
 | `(cadet.history :trial :total)` | What values and deletions survive in the snapshot and subsequent journal entries? |
 | `(cadet.connect :hvf)` | Boot the [live guest](../formula/LIVE.md) once. Use `:tcg` for emulation. |
-| `(cadet.install :shop :billing 50 "build/storage/shop.sqlite")` | Copy the current units, rate and saved total formula to a new [SQLite Space revision](../storage/README.md) with a 50 ms grant per attempt. The guest can load this revision after the REPL exits. |
+| `(cadet.install :shop :billing 50 "build/storage/shop.sqlite")` | Copy the current units, rate and saved total formula to a new [SQLite Space revision](../storage/README.md) with a 50 ms cap per attempt. Fund the sponsor separately. |
+| `(cadet.deposit :billing 100 :initial "build/storage/shop.sqlite")` | Add 100 ms of guest CPU time to billing across Spaces in this database. Repeating the same deposit ID and amount for billing is safe. Pick a new ID to add more. |
+| `(cadet.balance :billing "build/storage/shop.sqlite")` | Read funded, held, spent, forfeited and available credit in nanoseconds. This account survives reboots and is independent of the hosted instruction meter in `cadet.fund`. |
 | `(cadet.submit :trial :total :billing 50 "(fn [s] (* (s.get :units) (s.get :rate)))")` | Submit a fork calculation with a 50 ms grant and return a ticket. Omit source for a saved formula. |
 | `(cadet.collect)` | Wait for the outstanding reply. Store it only if the fork still matches. Check the returned status and tick counts. |
 | `(cadet.disconnect)` | Close the guest, discarding an outstanding reply. |

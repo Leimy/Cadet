@@ -6,6 +6,7 @@ static void storage_read(void) {
     receive(row,sizeof row);
     if (row[1]) {
         s.reply[0]=row[0];
+        s.reply[1]=row[1];
         s.reply[2]=row[2];
         advance(SEND);
         return;
@@ -27,15 +28,13 @@ static void storage_finish(frame *f) {
         return;
     }
     check(f->r[8]==ACK && f->r[0]==s.reply[2]);
-    word status=RECOVERED;
+    word status=s.reply[1];
     if (s.epoch) {
-        if (s.reply[1]) status=s.reply[1]==1 ? EXHAUSTED : FAULT;
-        else {
-            word put=PUT_TOTAL;
-            send_words(&put,1);
-            send_words(s.reply,6);
-            receive(&status,sizeof status);
-        }
+        // Faults and exhausted attempts owe a receipt too.
+        word put=PUT_TOTAL;
+        send_words(&put,1);
+        send_words(s.reply,6);
+        receive(&status,sizeof status);
     }
     word finish[]={DONE,s.reply[0],status,f->r[0],s.epoch,s.reply[4]}, ack;
     send_words(finish,6);

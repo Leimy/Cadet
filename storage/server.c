@@ -85,53 +85,20 @@ static int io(int fd,void *buf,size_t size,int sending) {
 #define sendbuf(b) do { if (!io(fd,&(b),sizeof(b),1)) return; } while (0)
 #define recvbuf(b) do { if (!io(fd,&(b),sizeof(b),0)) return; } while (0)
 
-static word commit(word *r,word hz) {
-    exec("BEGIN IMMEDIATE");
-    sqlite3_stmt *q=query(
-        "SELECT p.revision,p.ms,t.total FROM programs p LEFT JOIN results t USING(space,revision) "
-        "WHERE p.space=?1 ORDER BY p.revision DESC LIMIT 1");
-    if (!row(q)) die("missing Space");
-    word revision=sqlite3_column_int64(q,0),grant=hz*sqlite3_column_int64(q,1)/1000;
-    int exists=sqlite3_column_type(q,2)!=SQLITE_NULL;
-    word old=sqlite3_column_int64(q,2);
-    sql(sqlite3_finalize(q));
-    if (revision!=r[0] || exists) {
-        exec("ROLLBACK");
-        return revision==r[0] && exists && old==r[2] ? DUPLICATE : STALE;
-    }
-    if (r[1] || r[3]>3 || r[4]>=grant || r[5]!=grant-r[4]) {
-        exec("ROLLBACK");
-        return FAULT;
-    }
-    q=query("INSERT INTO results VALUES(?1,?2,?3,?4,?5,?6,?7)");
-    number(q,2,revision);
-    for (int i=2;i<=5;i++) number(q,i+1,r[i]);
-    number(q,7,hz);
-    row(q);
-    sql(sqlite3_finalize(q));
-    if (!strcmp(failure,"before")) { puts("KILL before commit"); raise(SIGKILL); }
-    exec("COMMIT");
-    if (!strcmp(failure,"after")) { puts("KILL after commit before ACK"); raise(SIGKILL); }
-    return STORED;
-}
+#include "ledger.inc"
+
 static void session(int fd) {
-    word readmsg[2],snapshot[3],op,ack,status=RECOVERED,loads=0,spent=0;
+    word readmsg[2],snapshot[3],op,ack,status,loads=0,spent=0;
     recvbuf(readmsg);
-    if (readmsg[0]!=READ_TOTAL || !readmsg[1] || readmsg[1]>10000000000ULL) return;
+    if (readmsg[0]!=READ_TOTAL || readmsg[1]<1000 || readmsg[1]>10000000000ULL) return;
     word hz=readmsg[1];
-    sqlite3_stmt *q=query(
-        "SELECT p.revision,t.total FROM programs p LEFT JOIN results t USING(space,revision) "
-        "WHERE p.space=?1 ORDER BY p.revision DESC LIMIT 1");
-    if (!row(q)) die("install a program in this Space first");
-    snapshot[0]=sqlite3_column_int64(q,0);
-    snapshot[1]=sqlite3_column_type(q,1)!=SQLITE_NULL;
-    snapshot[2]=sqlite3_column_int64(q,1);
-    sql(sqlite3_finalize(q));
+    word attempt=begin_attempt(hz,snapshot),ms=0;
+    status=snapshot[1];
     sendbuf(snapshot);
     if (!snapshot[1]) {
         recvbuf(op);
         if (op!=LOAD_PROGRAM) return;
-        q=query("SELECT ms,units,rate,chunk,sponsor FROM programs WHERE space=?1 AND revision=?2");
+        sqlite3_stmt *q=query("SELECT ms,units,rate,chunk,sponsor FROM programs WHERE space=?1 AND revision=?2");
         number(q,2,snapshot[0]);
         if (!row(q)) die("missing revision");
         word job[]={snapshot[0],sqlite3_column_int64(q,0),sqlite3_column_int64(q,1),
@@ -142,6 +109,7 @@ static void session(int fd) {
         printf("LOAD %s rev=%" PRIu64 " bytes=%" PRIu64 " sponsor=%s ms=%" PRIu64 "\n",
                space,job[0],job[4],sqlite3_column_text(q,4),job[1]);
         sql(sqlite3_finalize(q));
+        ms=job[1];
         sendbuf(job);
         if (!io(fd,chunk,job[4],1)) return;
         loads=1;
@@ -152,7 +120,7 @@ static void session(int fd) {
         recvbuf(r);
         if (r[0]!=snapshot[0]) return;
         if (!strcmp(failure,"pause")) { puts("PAUSED before validation"); raise(SIGSTOP); }
-        status=commit(r,hz);
+        status=settle(attempt,r,hz,ms);
         snapshot[2]=r[2];
         spent=r[4];
         sendbuf(status);
@@ -161,13 +129,9 @@ static void session(int fd) {
     if (op!=DONE) return;
     word done[5];
     recvbuf(done);
-    if (!status && (done[1]==EXHAUSTED || done[1]==FAULT)) {
-        status=done[1];
-        spent=done[4];
-    }
     if (!status || done[0]!=snapshot[0] || done[1]!=status || done[2]!=snapshot[2]
         || done[3]!=loads || done[4]!=spent) return;
-    static const char *names[]={"","stored","recovered","stale","exhausted","fault","duplicate"};
+    static const char *names[]={"","stored","recovered","stale","exhausted","fault","held","unfunded"};
     printf("GUEST %s %s rev=%" PRIu64 " value=%" PRId64 " loads=%" PRIu64
            " spent=%" PRIu64 " hz=%" PRIu64 "\n",space,names[status],done[0],
            (int64_t)done[2],done[3],done[4],hz);
@@ -203,12 +167,17 @@ static void serve(const char *path) {
 int main(int argc,char **argv) {
     umask(0077);
     setvbuf(stdout,NULL,_IOLBF,0);
-    if (!((argc==8 && !strcmp(argv[1],"install")) ||
+    int installing=argc==8 && !strcmp(argv[1],"install");
+    int funding=argc==6 && !strcmp(argv[1],"fund");
+    int showing=argc==4 && !strcmp(argv[1],"balance");
+    int closing=argc==5 && !strcmp(argv[1],"forfeit");
+    if (!(installing || funding || showing || closing ||
           ((argc==5 || argc==6) && !strcmp(argv[1],"serve"))))
-        die("store install DB SPACE UNITS RATE SPONSOR MS < packet | serve DB SPACE SOCKET [before|after|pause]");
+        die("store fund DB SPONSOR MS ID | balance DB SPONSOR | forfeit DB SPONSOR ATTEMPT\n"
+            "store install DB SPACE UNITS RATE SPONSOR MS < packet | serve DB SPACE SOCKET [before|after|lost|pause]");
     space=argv[3];
     if (!*space) die("empty Space name");
-    sql(sqlite3_open_v2(argv[2],&db,SQLITE_OPEN_READWRITE|(argc==8 ? SQLITE_OPEN_CREATE : 0),NULL));
+    sql(sqlite3_open_v2(argv[2],&db,SQLITE_OPEN_READWRITE|((installing||funding) ? SQLITE_OPEN_CREATE : 0),NULL));
     sql(sqlite3_busy_timeout(db,3000));
     exec("PRAGMA journal_mode=WAL; PRAGMA synchronous=FULL; PRAGMA foreign_keys=ON;"
          "CREATE TABLE IF NOT EXISTS programs(space TEXT,revision INTEGER,source BLOB NOT NULL,"
@@ -217,11 +186,16 @@ int main(int argc,char **argv) {
          "CREATE TABLE IF NOT EXISTS results(space TEXT,revision INTEGER,total INTEGER,reads INTEGER,"
          "spent INTEGER,returned INTEGER,hz INTEGER,PRIMARY KEY(space,revision),"
          "FOREIGN KEY(space,revision) REFERENCES programs(space,revision)) WITHOUT ROWID;");
-    if (argc==8) install(argv+4);
+    ledger_schema();
+    if (installing) install(argv+4);
+    else if (funding) fund(integer(argv[4]),argv[5]);
+    else if (showing) balance();
+    else if (closing) forfeit(integer(argv[4]));
     else {
         if (argc==6) {
             failure=argv[5];
-            if (strcmp(failure,"before") && strcmp(failure,"after") && strcmp(failure,"pause"))
+            if (strcmp(failure,"before") && strcmp(failure,"after") &&
+                strcmp(failure,"lost") && strcmp(failure,"pause"))
                 die("unknown test mode");
         }
         sqlite3_stmt *q=query("SELECT 1 FROM programs WHERE space=?1 LIMIT 1");

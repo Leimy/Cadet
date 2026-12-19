@@ -29,6 +29,28 @@ local function compile(text)
     return bytes
 end
 
+local function database(path)
+    assert(type(path)=="string" and #path>0 and not path:find("%z"),"expected database path")
+    return "'"..path:gsub("'","'\\''").."'"
+end
+local function account(command,sponsor)
+    local pipe=assert(io.popen(command,"r"))
+    local report=pipe:read("a")
+    assert(pipe:close(),"SQLite account operation failed")
+    local result={sponsor=sponsor,unit="ns"}
+    for key,amount in report:gmatch("(%a+)=(%d+)") do result[key]=tonumber(amount) end
+    assert(result.available,"missing balance")
+    return result
+end
+function api.deposit(sponsor,ms,id,path)
+    assert(math.type(ms)=="integer" and ms>=1 and ms<=1000000000,"deposit 1..1000000000 milliseconds")
+    return account(("build/storage/store fund %s %s %d %s"):format(
+        database(path),label(sponsor),ms,label(id)),sponsor)
+end
+function api.balance(sponsor,path)
+    return account(("build/storage/store balance %s %s"):format(database(path),label(sponsor)),sponsor)
+end
+
 -- Export one consistent application revision while the REPL owns the Space.
 -- The SQLite process receives the source and binary chunk over stdin.
 function api.install(name,sponsor,ms,path)
@@ -38,10 +60,8 @@ function api.install(name,sponsor,ms,path)
     local units,rate=api.get(name,"units"),api.get(name,"rate")
     assert(math.type(units)=="integer" and math.type(rate)=="integer","expected integer units and rate")
     local bytes=compile(formula.source)
-    assert(type(path)=="string" and #path>0 and not path:find("%z"),"expected database path")
-    local quoted="'"..path:gsub("'","'\\''").."'"
     local command=("build/storage/store install %s %s %d %d %s %d"):format(
-        quoted,label(name),units,rate,sponsor,ms)
+        database(path),label(name),units,rate,sponsor,ms)
     local pipe=assert(io.popen(command,"w"))
     local ok,err=pipe:write(string.pack("<s4s4",formula.source,bytes))
     local closed=pipe:close()

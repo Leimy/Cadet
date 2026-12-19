@@ -9,6 +9,9 @@ Cadet is a distributed operating system experiment. Keel is its small AArch64 ke
 - **Bind services per actor.** The Plan 9 inspiration is binding another machine's `/net` into one process. A Cadet actor should be able to name a network service or compiler locally and let deployment choose the provider. Remote calls still need explicit retry and failure semantics.
 - **Treat I/O as messages.** A Space is a place to publish structured facts. Independent readers can observe the same event, filter by interest and resume from their own cursors. Keep the identity of an operation stable across retries.
 - **Give old replicas a way back.** After compaction, returning replicas download a consistent snapshot and resume at its cursor. Disconnected edits survive on a fork. The hosted experiment accepts conditional changes to unchanged records and preserves conflicts locally.
+- **Account for actual work.** Reserve credit before dispatch. Save the answer with its CPU charge so a retry can finish publication. If a crash loses the measurement, keep the uncertainty visible as a hold.
+
+The [native actor proposal](LOADER.md) describes how the same binary could run against different bindings and grants using a small linked runtime and an ELF loader.
 
 ## What runs today
 
@@ -16,7 +19,7 @@ These are separate experiments. There is no single image running all of Cadet.
 
 | Experiment | What to follow |
 |---|---|
-| [SQLite storage server](storage/README.md) | Install a Space revision from Fennel. A four-CPU guest requests the program over a serial link, computes under a sponsor grant and commits the result. Reboot both guest and server to verify a read without recomputation. |
+| [SQLite storage server](storage/README.md) | Deposit CPU credit, install a Space revision and run it on a four-CPU guest. Crash the server before or after publication. Reboot to recover the answer and verify the persistent sponsor balance. |
 | [Live guest from Fennel](formula/LIVE.md) | Submit a calculation against a named fork, keep editing while the four-CPU guest runs, then collect a version-checked result. Publication to the parent is a separate decision. |
 | [Why work in a Space?](spaces/SPACES.md) | Run `./spaces/repl.sh --fresh`. Bind a fork, merge a quote and fund a stored Fennel formula. The hosted meter charges Lua instructions to an explicit session grant for one formula in one Space. |
 | [Guest formula](formula/README.md) | Export the stored price function into a four-CPU image. The writer continues while Keel parks the Lua worker at zero credit. Refuel it, then check the rate version before publication. |

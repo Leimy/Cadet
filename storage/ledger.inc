@@ -1,0 +1,171 @@
+// The SQLite writer serializes short ledger transitions. No transaction
+// spans guest execution. Credit is in nanoseconds across differing guest clocks.
+static void ledger_schema(void) {
+    exec("CREATE TABLE IF NOT EXISTS funding("
+         " sponsor TEXT NOT NULL,ref TEXT NOT NULL,ns INTEGER NOT NULL CHECK(ns>0),"
+         " PRIMARY KEY(sponsor,ref)) WITHOUT ROWID;"
+         "CREATE TABLE IF NOT EXISTS attempts("
+         " id INTEGER PRIMARY KEY,space TEXT NOT NULL,revision INTEGER NOT NULL,"
+         " sponsor TEXT NOT NULL,grant_ns INTEGER NOT NULL,hz INTEGER NOT NULL,"
+         " state TEXT NOT NULL CHECK(state IN ('held','ready','published','stale',"
+         " 'fault','exhausted','forfeited')),charge_ns INTEGER,spent INTEGER,"
+         " returned INTEGER,total INTEGER,reads INTEGER,"
+         " CHECK(charge_ns BETWEEN 0 AND grant_ns),"
+         " CHECK((state='held')=(charge_ns IS NULL)),"
+         " FOREIGN KEY(space,revision) REFERENCES programs(space,revision));"
+         "CREATE UNIQUE INDEX IF NOT EXISTS in_flight ON attempts(space,revision)"
+         " WHERE state IN ('held','ready','published');"
+         "CREATE INDEX IF NOT EXISTS by_sponsor ON attempts(sponsor);"
+         "CREATE VIEW IF NOT EXISTS balances AS "
+         " SELECT sponsor,funded_ns,coalesce(held,0) held_ns,coalesce(charged,0) spent_ns,"
+         " coalesce(lost,0) forfeited_ns,"
+         " funded_ns-coalesce(held,0)-coalesce(charged,0)-coalesce(lost,0) available_ns FROM ("
+         " SELECT sponsor,sum(ns) AS funded_ns FROM funding GROUP BY sponsor)"
+         " LEFT JOIN (SELECT sponsor,sum(CASE WHEN state='held' THEN grant_ns ELSE 0 END) held,"
+         " sum(CASE WHEN state='forfeited' THEN grant_ns ELSE 0 END) lost,"
+         " sum(CASE WHEN state!='forfeited' THEN coalesce(charge_ns,0) ELSE 0 END) charged"
+         " FROM attempts GROUP BY sponsor) USING(sponsor);");
+}
+static void balance(void) {
+    sqlite3_stmt *q=query("SELECT funded_ns,held_ns,spent_ns,forfeited_ns,available_ns"
+                          " FROM balances WHERE sponsor=?1");
+    if (!row(q)) die("no funding for this sponsor");
+    printf("%s funded=%lld held=%lld spent=%lld forfeited=%lld available=%lld ns\n",
+           space,sqlite3_column_int64(q,0),sqlite3_column_int64(q,1),
+           sqlite3_column_int64(q,2),sqlite3_column_int64(q,3),sqlite3_column_int64(q,4));
+    sql(sqlite3_finalize(q));
+}
+// For administrative commands argv[3] names a sponsor instead of a Space.
+static void fund(word ms,const char *ref) {
+    if (!ms || ms>1000000000 || !*ref) die("expected positive milliseconds and funding ID");
+    word ns=ms*1000000;
+    exec("BEGIN IMMEDIATE");
+    sqlite3_stmt *q=query("INSERT INTO funding VALUES(?1,?2,?3)"
+                          " ON CONFLICT(sponsor,ref) DO NOTHING");
+    sql(sqlite3_bind_text(q,2,ref,-1,SQLITE_STATIC));
+    number(q,3,ns);
+    row(q);
+    sql(sqlite3_finalize(q));
+    // Computing the sum here also rolls back a deposit that would overflow.
+    q=query("SELECT ns,(SELECT sum(ns) FROM funding WHERE sponsor=?1)"
+            " FROM funding WHERE sponsor=?1 AND ref=?2");
+    sql(sqlite3_bind_text(q,2,ref,-1,SQLITE_STATIC));
+    if (!row(q) || (word)sqlite3_column_int64(q,0)!=ns) die("funding ID reused with another amount");
+    sql(sqlite3_finalize(q));
+    exec("COMMIT");
+    balance();
+}
+static void forfeit(word id) {
+    exec("BEGIN IMMEDIATE");
+    sqlite3_stmt *q=query("UPDATE attempts SET state='forfeited',charge_ns=grant_ns"
+                          " WHERE sponsor=?1 AND id=?2 AND state='held'");
+    number(q,2,id);
+    row(q);
+    if (sqlite3_changes(db)!=1) die("no such held attempt for this sponsor");
+    sql(sqlite3_finalize(q));
+    exec("COMMIT");
+    balance();
+}
+
+// The durable receipt already contains the answer and the settled charge.
+// Finish publication after a crash without dispatching or charging again.
+// Caller holds BEGIN IMMEDIATE, including during recovery.
+static void publish_ready(void) {
+    sqlite3_stmt *q=query(
+        "INSERT INTO results SELECT space,revision,total,reads,spent,returned,hz"
+        " FROM attempts WHERE space=?1 AND state='ready' AND revision="
+        "(SELECT max(revision) FROM programs WHERE space=?1)");
+    row(q);
+    int published=sqlite3_changes(db);
+    sql(sqlite3_finalize(q));
+    q=query("UPDATE attempts SET state=CASE WHEN revision="
+            "(SELECT max(revision) FROM programs WHERE space=?1)"
+            " THEN 'published' ELSE 'stale' END WHERE space=?1 AND state='ready'");
+    row(q);
+    sql(sqlite3_finalize(q));
+    if (published && !strcmp(failure,"before")) {
+        puts("KILL before commit"); raise(SIGKILL);
+    }
+}
+
+// Order competing servers, cached reads, stale receipts and reservations
+// under the same write lock. A second server cannot issue the same job.
+static word begin_attempt(word hz,word snapshot[3]) {
+    exec("BEGIN IMMEDIATE");
+    publish_ready();
+    sqlite3_stmt *q=query(
+        "SELECT p.revision,t.total,p.ms,coalesce(b.available_ns,0),"
+        " (SELECT id FROM attempts WHERE space=?1 AND revision=p.revision AND state='held')"
+        " FROM programs p LEFT JOIN results t USING(space,revision)"
+        " LEFT JOIN balances b ON p.sponsor=b.sponsor"
+        " WHERE p.space=?1 ORDER BY p.revision DESC LIMIT 1");
+    if (!row(q)) die("install a program in this Space first");
+    snapshot[0]=sqlite3_column_int64(q,0);
+    snapshot[1]=sqlite3_column_type(q,1)!=SQLITE_NULL ? RECOVERED : 0;
+    snapshot[2]=sqlite3_column_int64(q,1);
+    sqlite3_int64 required=sqlite3_column_int64(q,2)*1000000;
+    sqlite3_int64 available=sqlite3_column_int64(q,3),held=sqlite3_column_int64(q,4);
+    sql(sqlite3_finalize(q));
+    word id=0;
+    if (!snapshot[1]) {
+        if (held) {
+            snapshot[1]=HELD;
+            printf("HELD attempt=%lld\n",held);
+        } else if (available<required) snapshot[1]=UNFUNDED;
+        else {
+            q=query("INSERT INTO attempts(space,revision,sponsor,grant_ns,hz,state)"
+                    " SELECT space,revision,sponsor,ms*1000000,?3,'held'"
+                    " FROM programs WHERE space=?1 AND revision=?2");
+            number(q,2,snapshot[0]);
+            number(q,3,hz);
+            row(q);
+            sql(sqlite3_finalize(q));
+            id=sqlite3_last_insert_rowid(db);
+        }
+    }
+    exec("COMMIT");
+    return id;
+}
+
+static word settle(word id,word *r,word hz,word ms) {
+    word ticks=hz*ms/1000;
+    if (!id || r[1]>2 || r[3]>3 || r[4]>ticks || r[5]!=ticks-r[4]
+        || (!r[1] && !r[5]) || (r[1]==1 && r[5])) return FAULT;
+    // At most 250 ms and 10 GHz. Round up once per execution.
+    word charge=(r[4]*1000000000ULL+hz-1)/hz;
+    const char *state=r[1]==1 ? "exhausted" : r[1]==2 ? "fault" : "ready";
+    exec("BEGIN IMMEDIATE");
+    sqlite3_stmt *q=query(
+        "UPDATE attempts SET state=?3,charge_ns=?4,spent=?5,returned=?6,"
+        " total=?7,reads=?8 WHERE space=?1 AND id=?2 AND state='held' AND revision=?9");
+    number(q,2,id);
+    sql(sqlite3_bind_text(q,3,state,-1,SQLITE_STATIC));
+    number(q,4,charge);
+    number(q,5,r[4]);
+    number(q,6,r[5]);
+    if (!r[1]) {
+        number(q,7,r[2]);
+        number(q,8,r[3]);
+    }
+    number(q,9,r[0]);
+    row(q);
+    sql(sqlite3_finalize(q));
+    if (!sqlite3_changes(db)) { exec("ROLLBACK"); return STALE; }
+    if (!strcmp(failure,"lost")) { puts("KILL before receipt"); raise(SIGKILL); }
+    exec("COMMIT");
+    printf("SETTLED attempt=%" PRIu64 " charge=%" PRIu64 " ns\n",id,charge);
+    if (r[1]) return r[1]==1 ? EXHAUSTED : FAULT;
+
+    exec("BEGIN IMMEDIATE");
+    publish_ready();
+    q=query("SELECT state='published' FROM attempts WHERE space=?1 AND id=?2");
+    number(q,2,id);
+    if (!row(q)) die("missing receipt");
+    int accepted=sqlite3_column_int(q,0);
+    sql(sqlite3_finalize(q));
+    exec("COMMIT");
+    if (accepted && !strcmp(failure,"after")) {
+        puts("KILL after commit before ACK"); raise(SIGKILL);
+    }
+    return accepted ? STORED : STALE;
+}

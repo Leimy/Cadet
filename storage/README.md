@@ -1,6 +1,6 @@
 # Boot twice, compute once
 
-A four-CPU Keel guest asks a hosted storage server for a result. When the current revision has no result, the guest requests the application, runs it on a sponsor's timer grant and writes back the answer. A second boot reads that answer even if the storage server has also restarted.
+A four-CPU Keel guest asks a hosted storage server for a result. If the answer is missing, the server reserves CPU credit before handing out work. The guest runs the application under Keel's timer and returns a receipt containing the answer and time used. SQLite saves the receipt and charge together. If publication fails, a new guest can recover the answer without spending more of the sponsor's credit.
 
 ```text
 Fennel REPL ── cadet.install ──► SQLite on the Mac
@@ -26,7 +26,7 @@ From Keel with the [cross toolchain](../README.md#reproduce-on-apple-silicon), s
 ./storage/check.sh hvf
 ```
 
-Use `tcg` in place of `hvf` for emulation. The check creates a disposable database, prints its location and starts a fresh server for each boot. Two deliberate server kills test recovery. The messages about signal 9 are expected. No saved REPL collection is opened.
+Use `tcg` in place of `hvf` for emulation. The check creates a disposable database, prints its location and starts a fresh server for each boot. Deliberate server kills test three crash points. The messages about signal 9 are expected. No saved REPL collection is opened.
 
 ## Try your own program
 
@@ -38,12 +38,17 @@ Start `./spaces/repl.sh --fresh`. A fresh session is useful for leaving personal
 (cadet.put :shop :rate 8)
 (cadet.define :shop :total "(fn [s] (* (s.get :units) (s.get :rate)))")
 (cadet.install :shop :billing 50 "build/storage/shop.sqlite")
+(cadet.deposit :billing 100 :initial "build/storage/shop.sqlite")
+(cadet.balance :billing "build/storage/shop.sqlite")
 ```
 
-Here `billing` sponsors a 50 ms grant per execution attempt. You can exit the REPL. Alternatively, the following command performs the same installation from a source file using a new temporary Space. Use one installation method for each revision.
+The **50 ms** in `install` caps one attempt. The **100 ms** in `deposit` funds the sponsor across all Spaces in this database. Neither installation nor reboot adds credit. The same sponsor can retry deposit `:initial` with the same amount safely. A different amount with that ID is an error. Use a fresh ID for each new deposit. The database survives even a `--fresh` session.
+
+You can exit the REPL. Alternatively, install and fund from a terminal using a source file and a temporary Space. Use one installation method for each revision.
 
 ```sh
 ./storage/install.sh build/storage/shop.sqlite shop storage/price.fnl 7 8 billing 50
+build/storage/store fund build/storage/shop.sqlite billing 100 initial
 ```
 
 In one terminal, start the server. Each listener serves a single named Space. Keep the socket in a local directory.
@@ -59,11 +64,12 @@ In another terminal, boot the guest twice. Both commands start a new QEMU proces
 ./storage/boot.sh hvf build/storage/shop.sock
 ```
 
-Look in the **server terminal** for the guest reports. Example from a run with a fresh database on Apple Silicon:
+Look in the **server terminal** for the guest reports. A typical run on Apple Silicon looks like this.
 
 ```text
 LOAD shop rev=1 bytes=137 sponsor=billing ms=50
-GUEST shop stored rev=1 value=56 loads=1 spent=835 hz=24000000
+SETTLED attempt=1 charge=17292 ns
+GUEST shop stored rev=1 value=56 loads=1 spent=415 hz=24000000
 GUEST shop recovered rev=1 value=56 loads=0 spent=0 hz=24000000
 ```
 
@@ -72,6 +78,7 @@ Timing varies. The second guest's completion actor receives 56 in user mode and 
 Inspect the saved results with
 
 ```sh
+build/storage/store balance build/storage/shop.sqlite billing
 sqlite3 -header -column build/storage/shop.sqlite \
   'SELECT space,revision,sponsor,ms,units,rate,total,reads,spent,returned,hz
      FROM programs LEFT JOIN results USING(space,revision)
@@ -83,16 +90,33 @@ A blank total means that revision has no committed answer. Zero is a valid answe
 ## What the storage service promises
 
 - **Installation.** [The host](../spaces/guest.lua) reads one named Space's `total` definition and current integer inputs. The [SQLite server executable](server.c) appends one immutable revision containing the source, compiled chunk, units, rate, sponsor and grant in a single transaction. Reinstalling creates a new revision even if the values happen to match.
-- **Read.** The [guest](guest.inc) first asks for the latest revision and its optional total. On a miss it requests exactly that revision's program and inputs. A version remains readable even while a new one is installed. No SQLite transaction stays open while the guest runs.
+- **Reserve.** When the [guest](guest.inc) asks for a total, the [ledger](ledger.inc) first finishes any pending publication and checks the current revision. Cached answers are free. Otherwise it reserves the full cap in a short `BEGIN IMMEDIATE` transaction. Another server sees `held` for that revision. A Space that cannot afford its cap sees `unfunded`. Neither response loads code. No SQLite transaction stays open while the guest runs.
 - **Run.** CPU 2 admits grants from 1 to 250 ms. CPU 0 uses the existing [Keel credit accounting](../formula/fuel.adb) and virtual timer. The measured work includes loading the Lua chunk, running it and reading its inputs. Host compilation, transport and storage are outside this account.
-- **Publish.** A short `BEGIN IMMEDIATE` transaction checks the current revision and validates the reply. There is at most one successful result per Space and revision. A stale completion cannot replace a newer result. The server stores the result, read mask, spent ticks, refund and counter frequency together. With WAL and `synchronous=FULL`, it commits before sending the acknowledgement.
-- **Recover.** Missing results can be recomputed. Once committed, a lost acknowledgement does not require recomputation. The guarantee is one committed answer per revision. A crash before commit can cost another execution and a new grant. The sponsor name is a trusted installation label. There is no durable bank of sponsor funds across reboots.
+- **Settle.** The server checks that the reported spent and unused ticks add up to the grant. It records them with the clock frequency and charges once, rounding up to whole nanoseconds. Unused credit becomes available immediately. A successful receipt includes the answer and read mask. A fault or exhaustion still costs CPU and leaves no answer. A later boot can try again if it can pay for a new grant.
+- **Publish.** A separate transaction checks the latest revision. A current receipt becomes the one published answer for that revision. A superseded receipt becomes `stale`. Its work still cost CPU. SQLite uses WAL and `synchronous=FULL`. The server acknowledges publication after commit.
 
-## Failure cases checked
+## Does a retry cost another grant?
 
-The [test script](check.sh) interposes on the storage process at three points. It pauses before validation while another installer changes the rate. It also kills the server after inserting the result but before commit, and after commit but before acknowledgement. The first kill leaves no committed row. The second leaves exactly one. A looping Fennel application exhausts a 2 ms grant and publishes nothing. These are process-crash tests on one Mac, with no simulated disk failure or power loss.
+| Server dies | What the next guest sees | Sponsor impact |
+|---|---|---|
+| After reservation, before the receipt commits | `held`. The server cannot tell whether the worker ever ran. | Full cap remains reserved. No automatic retry or refund. |
+| After the receipt commits, before publication commits | `recovered` if the revision is current. A newer revision gets its own admission check. | One measured charge. No repeat of the old work. |
+| After publication, before the reply | `recovered` for the same revision. | One measured charge. |
+
+The balance is in nanoseconds so reboots with different timer frequencies can use the same account. At all times `funded = available + held + spent + forfeited`. To investigate a hold, get its attempt ID from the server log or run
+
+```sh
+sqlite3 -header -column build/storage/shop.sqlite \
+  "SELECT id,space,revision,sponsor,grant_ns FROM attempts WHERE state='held';"
+```
+
+Only after confirming the original worker has stopped, an operator can **give up the entire reserved amount**. For example, if the stuck attempt belongs to billing and has ID 17, the command is `build/storage/store forfeit build/storage/shop.sqlite billing 17`. This is irreversible. The amount appears under `forfeited` because actual elapsed time is unknown. The next boot can run the formula again using available credit. That new attempt has its own cost. Adding funds alone never clears a hold.
+
+The [test script](check.sh) kills real server processes at all three points and reboots the guest. It also checks concurrent reservations across Spaces, superseded receipts, an input change during execution, a fault and a looping program that exhausts 2 ms twice with a refill between boots. These are process-crash tests on one Mac. Disk failure and power loss are outside the test.
 
 ## Scope
+
+The database holds one account per sponsor name. The host trusts the installer to name the sponsor and the local guest to report Keel's counters. The ledger persists credit and receipts. Guest registers and a running Lua stack do not survive reboot. Earlier databases keep their cached answers. Old executions have no ledger entries, and new work needs an explicit deposit. Rebuild guest and server together for the updated protocol. The REPL's session-only `cadet.fund` instruction meter and direct `cadet.submit` live grants remain independent experiments.
 
 This prototype implements a specific application view of a Space. `cadet.install` copies the saved `total` formula and the two inputs. Later journal edits require a new installation. Results remain in SQLite, separate from the original journal. The database retains old revisions. General key scans, fork reconciliation in SQLite, live replication and arbitrary file storage remain future work.
 
