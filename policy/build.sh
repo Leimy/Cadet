@@ -5,12 +5,7 @@ cd "$(dirname "$0")/.."
 d=build/policy
 src=build/lua/lua-5.4.8/src
 mkdir -p "$d/core" "$d/proof"
-if [ ! -x "$src/luac" ]; then ./coalesce/lua.sh; fi
-if [ ! -f "$d/fennel" ]; then
-    curl -fLsS https://fennel-lang.org/downloads/fennel-1.5.3 -o "$d/fennel.part"
-    mv "$d/fennel.part" "$d/fennel"
-fi
-echo "7edd9c6b0bb055e29434e655766100609c255be021336f5bb2b572672c55cc10  $d/fennel" | shasum -a 256 -c -
+./policy/host.sh
 "$src/lua" "$d/fennel" --compile policy/choose.fnl > "$d/fennel.lua"
 "$src/luac" -s -o "$d/fennel.luac" "$d/fennel.lua"
 "$src/luac" -s -o "$d/choose.luac" policy/choose.lua

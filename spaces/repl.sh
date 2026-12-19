@@ -3,7 +3,7 @@ set -eu
 cd "$(dirname "$0")/.."
 src=build/lua/lua-5.4.8/src
 if [ ! -f "$src/liblua.a" ] || [ ! -f build/policy/fennel ]; then
-    echo "Build the Lua and Fennel tools with ./policy/build.sh first." >&2
+    echo "Build the host Lua and Fennel tools with ./policy/host.sh first." >&2
     exit 1
 fi
 mkdir -p build/spaces
@@ -25,6 +25,10 @@ case "$#" in
             "$bin" "$dir" --repl < spaces/repl-test.fnl > "$dir/transcript" 2>&1
             grep -q 'REPL result.*126' "$dir/transcript" || { cat "$dir/transcript"; exit 1; }
             echo "PASS interactive Fennel evaluation against a reopened fork"
+            reads=$(mktemp -d build/spaces/reads.XXXXXX)
+            echo "Read tracking checks in $reads"
+            "$bin" "$reads" spaces/reads.fnl
+            "$bin" "$reads" spaces/reads-reopen.fnl
             exit 0 ;;
         *.fnl) exec "$bin" .cadet "$1" ;;
     esac ;;

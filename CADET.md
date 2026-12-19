@@ -15,7 +15,7 @@ These are separate experiments. There is no single image running all of Cadet.
 
 | Experiment | What to follow |
 |---|---|
-| [Fennel REPL](spaces/REPL.md) | Run `./spaces/repl.sh --demo`. Named forks have independent journals, a fixed merge base and actor-local bindings. Try selective merge after the parent compacts. |
+| [Fennel REPL](spaces/REPL.md) | Run `./spaces/repl.sh --demo` on the Mac without a guest. Inspect storage with `(cadet.where)` and dependencies with `(cadet.reads :trial :total)`. A changed parent input blocks the computed result even after compaction. |
 | [IPC](ipc/README.md) and [capabilities](caps/README.md) | A caller lends CPU time to a server. Follow reply and cancellation through the [nested case](nested/README.md). |
 | [External supervision](relief/README.md) | Four CPUs, two sponsors racing to fund one replacement supervisor, one winner charged. |
 | [Hosted Space](spaces/README.md) | Four-CPU guests stream recovery events to a serial bridge. The hosted Lua Space uses macOS TCP and rebuilds its log index after a crash. Independent observer processes resume from saved cursors. |

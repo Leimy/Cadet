@@ -1,9 +1,15 @@
 -- Trusted hosted session. Actor bindings are private to the session. Fork
 -- data and ancestry persist independently of bindings and of parent history.
 local R=dofile("spaces/records.lua")
+local inputs=dofile("spaces/inputs.lua")
 local root,attach,create,list=space_root,attach_log,create_log,list_spaces
 attach_log,create_log,list_spaces,space_root=nil,nil,nil,nil
 local spaces,actors={},{}
+local running={}
+local function tracking(name)
+    local job=running[coroutine.running()]
+    if job and job.name==name then return job.reads end
+end
 local api={}
 local function label(s)
     assert(type(s)=="string" and #s<=40 and s:match("^[a-z][a-z0-9-]*$"),
@@ -60,6 +66,21 @@ function api.info(name)
     return {name=name,generation=state.g,cursor=state.n,parent=s.base and s.base.parent,
             forkedAt=s.base and s.base.n,baseGeneration=s.base and s.base.g}
 end
+function api.where(name)
+    if not name then return root end
+    local s=open(name)
+    local dir=root.."/"..name
+    return {directory=dir,journal=dir.."/space.log",origin=s.base and dir.."/origin"}
+end
+function api.reads(name,key)
+    local state=open(name).state()
+    local row=state.rows[keyname(key)]
+    local reads=row and row.reads or state.removedReads[key]
+    if not reads then return nil end
+    local out={}
+    for k,v in pairs(reads) do out[k]=v end
+    return out
+end
 function api.fork(parent,name)
     label(name)
     local state=open(parent).state()
@@ -72,11 +93,20 @@ function api.fork(parent,name)
     return api.info(name)
 end
 function api.show(name)
-    local out={}
-    for k,r in pairs(open(name).state().rows) do out[k]=value(r) end
+    local out,state,reads={},open(name).state(),tracking(name)
+    if reads then reads["*"]="0-0" end
+    for k,r in pairs(state.rows) do
+        if reads then inputs.observe(reads,state,k) end
+        out[k]=value(r)
+    end
     return out
 end
-function api.get(name,key) return value(open(name).state().rows[keyname(key)]) end
+function api.get(name,key)
+    local state,reads=open(name).state(),tracking(name)
+    keyname(key)
+    if reads then inputs.observe(reads,state,key) end
+    return value(state.rows[key])
+end
 function api.compact(name)
     local s=open(name)
     local state=s.state()
@@ -89,7 +119,7 @@ function api.compact(name)
     return api.info(name)
 end
 
-local function write(s,key,v,expected,id)
+local function write(s,key,v,expected,id,reads)
     keyname(key)
     local state=s.state()
     local body
@@ -104,7 +134,9 @@ local function write(s,key,v,expected,id)
                       or ("Create "..key.." "..state.g.." "..text)
     end
     id=id or ("local-"..state.g.."-"..(state.n+1))
-    local result=s.send(("publish %d v2 %s %s"):format(state.g,id,body))
+    local record="v2 "..id.." "..body..inputs.encode(reads or tracking(s.name) or {})
+    assert(#record<=448,"record and read set exceed 448 bytes")
+    local result=s.send(("publish %d %s"):format(state.g,record))
     if result=="full" then error("Space full. Use (cadet.compact :"..s.name..")") end
     assert(result:match("^stored ") or result:match("^seen "),result)
     return result
@@ -113,7 +145,8 @@ function api.put(name,key,v)
     assert(v~=nil,"use cadet.remove to delete a record")
     local s=open(name)
     write(s,key,v,s.state().rows[key])
-    return api.get(name,key)
+    -- Returning a write's value must not invent a read of that output.
+    return value(s.state().rows[key])
 end
 function api.remove(name,key)
     local s=open(name)
@@ -145,7 +178,10 @@ function api.run(actor,slot,job)
                 put=function(k,v) return api.put(name,k,v) end,
                 remove=function(k) return api.remove(name,k) end,
                 show=function() return api.show(name) end}
+    assert(not running[a.worker],"actor already running")
+    running[a.worker]={name=name,reads={}}
     local r=table.pack(coroutine.resume(a.worker,job,view))
+    running[a.worker]=nil
     assert(r[1],r[2])
     assert(r[2],r[3])
     return table.unpack(r,3,r.n)
@@ -164,24 +200,29 @@ local function plan(name)
     for key in pairs(keys) do
         local was,now,want=base.rows[key],p.rows[key],f.rows[key]
         if (not was or not want or was.version~=want.version) and key:sub(1,1)~="@" then
-            local op="from-"..name.."-"..(want and want.version or ("del-"..f.removed[key]))
-            local status
+            local op=want and inputs.operation(name,want) or ("from-"..name.."-del-"..f.removed[key])
+            local reads=want and want.reads or f.removedReads[key]
+            local status,stale,translated
             if now and want and now.id==op and now.value==want.value then status="already"
             elseif was and not now then status=want and "deleted" or "already"
             elseif was and now.version~=was.version then status="changed"
             elseif not was and now then status="occupied"
             elseif not was and (p.removed[key] or 0)>base.n then status="deleted"
-            else status="ready" end
+            elseif not reads and p.n~=base.n then status="untracked"
+            else
+                stale,translated=inputs.validate(name,key,reads or {},base,f,p)
+                status=stale and "stale" or "ready"
+            end
             changes[key]={status=status,base=value(was),parent=value(now),fork=value(want),
                           action=not want and "delete" or was and "change" or "create",
-                          id=op,expected=now}
+                          stale=stale,id=op,expected=now,translated=translated}
         end
     end
     return parent,changes
 end
 function api.diff(name)
     local _,changes=plan(name)
-    for _,r in pairs(changes) do r.id,r.expected=nil,nil end
+    for _,r in pairs(changes) do r.id,r.expected,r.translated=nil,nil,nil end
     return changes
 end
 function api.merge(name,keys)
@@ -200,21 +241,38 @@ function api.merge(name,keys)
     for _,key in ipairs(keys) do
         local r=changes[key]
         if r then
-            results[key]=r.status=="ready" and write(parent,key,r.fork,r.expected,r.id) or r.status
+            results[key]=r.status=="ready" and write(parent,key,r.fork,r.expected,r.id,r.translated) or r.status
         end
     end
     return results
 end
-function api.help()
-    print([[
-(cadet.spaces)                     (cadet.info :main)
-(cadet.show :main)                 (cadet.put :main :units 7)
-(cadet.fork :main :trial)          (cadet.bind :worker :work :trial)
-(cadet.run :worker :work (fn [s] (s.put :total (* 6 (s.get :units)))))
-(cadet.compact :main)              (cadet.diff :trial)
-(cadet.merge :trial [:total])      (cadet.show :main)
-(cadet.bindings :worker)           (cadet.remove :trial :units)
-,help for Fennel commands. Ctrl-D exits. Bindings last for this session.]])
+local commands={
+    {"spaces","","List saved Spaces."},
+    {"where"," :main","Show files for a Space. Omit the name for the storage directory."},
+    {"info"," :main","Show generation, cursor and fork ancestry."},
+    {"show"," :main","Read the current records."},
+    {"get"," :main :rate","Read one value. A missing name returns nil."},
+    {"put"," :main :rate 6","Create or replace a value immediately."},
+    {"remove"," :trial :rate","Delete a record from this Space."},
+    {"fork"," :main :trial","Create an independent Space from main's current state."},
+    {"bind"," :worker :work :trial","Make work mean trial for the worker actor in this session."},
+    {"bindings"," :worker","Show this actor's local names."},
+    {"run"," :worker :work (fn [s] (s.get :rate))","Run a function with the Space bound to work."},
+    {"reads"," :trial :total","Show the input versions recorded when total was written."},
+    {"diff"," :trial","Preview changes and stale inputs relative to the parent."},
+    {"merge"," :trial [:total]","Publish selected records if their inputs and targets still match."},
+    {"compact"," :main","Save current state and reclaim space in the event log."},
+}
+function api.help(topic)
+    if topic=="help" then topic=nil end
+    for _,item in ipairs(commands) do
+        if not topic or item[1]==topic then
+            print(("(cadet.%s%s)\n    %s"):format(item[1],item[2],item[3]))
+            if topic then return end
+        end
+    end
+    assert(not topic,"unknown command. Use (cadet.help) to list commands")
+    print("Examples only. (cadet.help :run) for one command. ,help for Fennel. Ctrl-D to exit.")
 end
 if #api.spaces()==0 then create(root,"main") end
 api.bind("user","work","main")

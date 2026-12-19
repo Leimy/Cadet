@@ -1,70 +1,154 @@
-# Working with Cadet in Fennel
+# Cadet on your Mac
 
-From `cadet/keel-spark`, run `./spaces/repl.sh --demo` for a fresh experiment or `./spaces/repl.sh` for a persistent session. The launcher uses the host C compiler, Lua 5.4.8 and Fennel 1.5.3 from the [policy build](../policy/README.md#reproduce). Run `./policy/build.sh` first if that cache is missing. The launcher works offline with the existing cache.
+The hosted edition lets you try Spaces, run Fennel functions and merge work without booting a virtual machine. You type an expression, Fennel evaluates it, prints the result and waits for the next expression. That's the read–eval–print loop, or REPL.
 
-At the prompt, `(cadet.help)` lists Space operations. Type `,help` for the Fennel REPL commands and Ctrl-D to leave. The demo writes into a new directory under `build/spaces/`. The normal session saves named Spaces in `.cadet/` and reopens them on the next launch. Only one session can write that directory at a time. You can also run `./spaces/repl.sh path/to/program.fnl` with a path relative to Keel or an absolute path.
+**Start with the demo.** From the Keel directory in Terminal, run
 
-## Try the prepared example
-
-The [demo](demo.fnl) has already run the computation. The parent removed its note and compacted while the trial still held the old version. Try these forms at the prompt.
-
-```fennel
-(cadet.diff :trial)
-(cadet.merge :trial [:total :note])
-(cadet.show :main)
-(cadet.show :trial)
-(cadet.run :worker :work (fn [s] (+ 1 (s.get :double))))
+```sh
+./spaces/repl.sh --demo
 ```
 
-The parent gets 42. Its note stays deleted. The unselected value 84 remains in the trial, so the final expression returns 85. Select the second result later with `(cadet.merge :trial [:double])`.
+The demo starts in a new directory each time. It leaves your saved Spaces alone. When you see `>>`, type Fennel expressions there. Press Ctrl-D to exit. The `..` prompt means the REPL is waiting for the rest of an expression, often a closing parenthesis.
 
-## Start from an empty main Space
+## Where is my Space?
+
+A **Space** is a named collection of records. In this example the record named `rate` holds the integer 6. A **journal** is the file that lets Cadet rebuild those records when you reopen the Space. The program reads that file into memory and appends changes as you make them. There is no separate database or server to start.
+
+Try these read-only expressions in any session, one at a time.
 
 ```fennel
-(cadet.put :main :units 7)
-(cadet.put :main :rate 6)
-(cadet.fork :main :estimate)
-(cadet.bind :worker :work :estimate)
-(cadet.bind :reader :work :main)
+(cadet.spaces)
+(cadet.where)
+(cadet.where :main)
+(cadet.info :main)
+(cadet.show :main)
+(cadet.get :main :rate)
+```
 
+- `spaces` lists the names you can open. `where` prints the absolute storage directory or the files for one Space.
+- `info` reports the **cursor**, the number of the last accepted event, and the **generation**, which advances when Cadet compacts the log. A fork also reports its parent and the cursor and generation it started from.
+- `show` returns a table of the current records. `get` returns one value, or `nil` when that name is absent.
+
+| Terminal command from Keel | Storage and lifetime |
+|---|---|
+| `./spaces/repl.sh` | Opens saved Spaces under `.cadet/`. Creates `main` on first use. |
+| `./spaces/repl.sh --demo` | Creates an isolated example under `build/spaces/demo.XXXXXX/`. |
+| `./spaces/repl.sh program.fnl` | Runs a trusted Fennel file against saved Spaces and exits. Paths are relative to Keel or absolute. |
+| `./spaces/repl.sh --check` | Runs tests in fresh directories under `build/spaces/`. |
+
+For example, the persistent Space `main` lives in `.cadet/main/space.log`. A fork named `experiment` has its own `.cadet/experiment/space.log` and an `origin` file containing the parent's name and a copy of the starting records. One writer can use the persistent directory at a time. Do not edit these files by hand. Git ignores `.cadet/` and `build/`. To back up your data, exit the REPL and copy the whole `.cadet/` directory, including fork origins.
+
+## Two meanings of namespace
+
+`cadet` is the table of commands available at the prompt. A dot selects a function. For example, `(cadet.get :main :rate)` calls `get` with two arguments. In Fennel, `:main` is shorthand for the string `"main"`. Parentheses call a function, square brackets make a sequence, and braces make a table of key–value pairs. `(cadet.help)` lists commands, `(cadet.help :run)` explains one, and `,help` is the Fennel REPL's own help.
+
+An **actor's namespace** is a table of names local to that actor. A **binding** says which Space a local name selects. An actor here is a named worker that runs one function at a time. In the demo, two actors use the same local name, `work`.
+
+```text
+user    / work  ──► main      units 7   rate 6   total 0
+worker  / work  ──► trial     units 7   rate 6   total 42   double 84
+```
+
+The slash above separates the actor from its slot. It is not a filesystem path. Try the same function in both locations.
+
+```fennel
+(cadet.bindings :user)
+(cadet.bindings :worker)
+(fn read-total [s] (s.get :total))
+(cadet.run :user :work read-total)
+(cadet.run :worker :work read-total)
+```
+
+The answers are 0 and 42. `fn` defines the function and `[s]` names its argument. Cadet passes a view of the selected Space as `s`. The function only needs the local record name. Bindings and function definitions last for this session. The written records survive exit.
+
+## What if the rate changes before merge?
+
+The [demo program](demo.fnl) forked `trial` from `main`, bound the worker to it and computed 7 × 6. The parent then deleted `note` and compacted. First inspect the calculation. Then change only the parent's rate.
+
+```fennel
+(cadet.reads :trial :total)
+(cadet.diff :trial)
+(cadet.put :main :rate 8)
+(cadet.compact :main)
+(cadet.diff :trial)
+(cadet.merge :trial [:total])
+(cadet.get :main :total)
+(cadet.get :trial :total)
+```
+
+The first expression returns `{:rate "1-2" :units "1-1"}`. These are record versions. `1-2` means the record was written in generation 1 at cursor 2. Compaction preserves unchanged versions. The first preview marks `total` ready. The second marks it stale and shows which version of `rate` the worker read and which the parent has now.
+
+In other examples, `0-0` means a missing name, and `0-5` means the name was last deleted at cursor 5. A `*` entry denotes a read of the whole Space. A `mixed` entry means the computation used two different versions of one input, possibly through an older derived result. Cadet refuses to merge that output.
+
+The merge returns `{:total "stale"}`. The parent still has 0, and the fork still has 42. You can inspect the fork without changing either result. Rerunning the calculation on `trial` would still use its own rate of 6.
+
+### Recompute using the new rate
+
+Continue in the same demo session. Make a new fork so the input is 8, then rebind just the worker.
+
+```fennel
+(cadet.fork :main :fresh)
+(cadet.bind :worker :work :fresh)
 (fn compute [s]
   (local total (* (s.get :units) (s.get :rate)))
   (s.put :total total)
   (s.put :double (* 2 total))
   total)
-
 (cadet.run :worker :work compute)
-(cadet.run :reader :work (fn [s] (s.get :total)))  ; nil
-(cadet.compact :main)
-(cadet.diff :estimate)
-(cadet.merge :estimate [:total])
-(cadet.run :reader :work (fn [s] (s.get :total)))  ; 42
+(cadet.reads :fresh :total)
+(cadet.diff :fresh)
+(cadet.merge :fresh [:total])
+(cadet.show :main)
+(cadet.show :fresh)
 ```
 
-An actor's slot resolves to the Space bound when its job begins. Rebind it with another `cadet.bind`. Inspect the namespace with `(cadet.bindings :worker)`. A job receives `s.name`, `s.get`, `s.put`, `s.remove` and `s.show`. The actor runs a Lua coroutine in the trusted host REPL. The bindings select data for a computation. Fennel still has access to the host Lua libraries and the administrative `cadet` API. Only run trusted code. This interface operates on hosted Spaces, independently of the native guest and its CPU budgets.
+The worker gets 7 and 8. `local` names the product for the duration of the function. The two `s.put` calls write 56 and 112 to the fork. The last `total` returns 56. The merge selects only `total`. The parent gets 56 and `double` stays in `fresh`. You can publish it later with `(cadet.merge :fresh [:double])`.
 
-Use `(cadet.spaces)` to list the names and `(cadet.info :estimate)` to inspect a fork's parent, base generation and original cursor. Actor bindings are session-local. After restarting, bind the saved Space again. Space names start with a lowercase letter and accept lowercase letters, digits and hyphens. Values currently support integers or single tokens containing letters, digits, underscores and hyphens. Compact after eight writes to open the next generation.
+## Command reference
 
-## Why the parent can compact
-
-The [host](desk.lua) captures an independent copy of the live rows at the fork point. It publishes the child's own journal and an immutable `origin` file together. The origin holds the parent name, original cursor, versions and values. Neither journal needs old segments from the other. Forks can themselves be compacted, forked and rebound. A merge targets only the immediate parent.
-
-`cadet.diff` compares each proposed record with the saved base and the current parent. `cadet.merge` repeats that comparison and acts only on the selected keys. The commit checks the target version. Each selected change commits separately.
-
-| Status | Meaning |
+| Expression | What it does |
 |---|---|
-| `ready` | The parent still has the exact base version, or a new name remains available. |
-| `stored N` | The parent committed this change at cursor N. |
-| `already` | This result is present, or a requested deletion already holds. |
-| `deleted` | The parent deleted the target. The fork still holds its proposal. |
-| `changed` | The parent changed or replaced the target, even if it restored the same value. |
-| `occupied` | The fork and parent independently created the same name. |
+| `(cadet.help)` | Lists the commands. Pass a command name such as `:bind` to see its example. |
+| `(cadet.spaces)` | Lists Space directories in this session's storage root. |
+| `(cadet.where :main)` | Prints the directory and journal path, plus the origin path for a fork. Omit the name for the storage root. |
+| `(cadet.info :trial)` | Reports the current cursor, generation and fork point. |
+| `(cadet.show :main)` | Returns all current records. |
+| `(cadet.get :main :rate)` | Returns one value or `nil`. |
+| `(cadet.put :main :rate 8)` | Immediately creates or replaces the value in the named Space. Explicit writes to the parent take effect without a merge. |
+| `(cadet.remove :main :note)` | Deletes an existing record and records the deletion cursor. |
+| `(cadet.fork :main :trial)` | Copies the current records into an independent named Space. The destination must be new. Forks can themselves be forked. |
+| `(cadet.bind :worker :work :trial)` | Creates the actor if needed and points its local slot `work` at `trial`. Rebinding changes the next dispatch. No records move. |
+| `(cadet.bindings :worker)` | Returns a copy of this actor's slot-to-Space table. |
+| `(cadet.run :worker :work compute)` | Resolves the slot, calls the function with the bound view, and returns its result. Writes take effect as the function runs. |
+| `(cadet.reads :trial :total)` | Returns the input versions saved with the current output. An empty table means no tracked reads. `nil` means no record of the inputs. |
+| `(cadet.diff :trial)` | Compares the original parent, current parent and fork. It previews each change and identifies stale inputs. |
+| `(cadet.merge :trial [:total :note])` | Rechecks selected names against the immediate parent and commits eligible changes separately. It leaves the fork intact. |
+| `(cadet.compact :main)` | Replaces old events with a snapshot, keeps current versions and deletion markers, and opens room for new events. It leaves existing forks on their original bases. |
+
+Inside a job, `s.name` gives the bound Space name. `(s.get :rate)`, `(s.show)`, `(s.put :total 56)` and `(s.remove :note)` apply to that Space without naming it again.
+
+## Reading the merge result
+
+| Result | Meaning |
+|---|---|
+| `ready` | The output and its tracked inputs passed the preview. |
+| `stored N` | The parent accepted the change at cursor N. |
+| `already` | The same result is present or the requested deletion already holds. |
+| `stale` | An input changed. Inspect `cadet.diff` and recompute from a fresh fork. |
+| `untracked` | The write predates read tracking and the parent has advanced. Its dependencies cannot be reconstructed. Recompute from a new fork. |
+| `deleted` | The parent deleted the target, including a name created and deleted after the fork. |
+| `changed` | The parent edited or replaced the target itself. Recreating the same value still produces a different version. |
+| `occupied` | Both sides independently created the same name. |
 | `unchanged` | The selected key has no fork change. |
 
-Named Spaces keep the last deletion cursor of each absent name through compaction. This also covers a name absent at the fork point that appeared and disappeared in the parent later. The old data payload is absent from the parent's compacted journal. A fork can still retain its independent copy. The origin remains fixed after merge. For a new round of work against a refreshed parent, fork it again under a fresh name.
+## What the check covers
 
-The comparison covers output records only. If computation inputs also matter, inspect their parent values before publishing or recompute from a fresh fork. This prototype lacks automatic dependency tracking, multi-record transactions and garbage collection of old forks and deletion markers.
+The [host](desk.lua) records the bound Space reads made during each `cadet.run`. Each write saves all reads up to that point in its own journal record. A later read cannot affect an earlier write. The [validator](inputs.lua) follows recorded inputs of derived values, records missing names and treats `s.show` as a scan. The check is conservative. Even a value read only for logging may block a merge. A fork can intentionally change an input for a what-if calculation while its parent stays at the original version.
 
-## Checks
+Tracking covers the bound view and the equivalent named reads on that Space during the invocation. It cannot infer dependencies from values captured before the job, other Spaces, files, time or arbitrary Lua operations. A direct `cadet.put` outside a job is a manual write. A multi-key merge can accept one key and reject another. A job error does not roll back earlier writes.
 
-Run `./spaces/repl.sh --check`. The [first session](forks.fnl) runs two actors against different bindings, computes outputs, changes and compacts the parent, selectively merges, then forks the child. A [new process](resume.fnl) checks the ancestry and conflicts, retries the same merge without advancing the parent cursor and publishes a previously unselected result. A final [REPL session](repl-test.fnl) evaluates a function against the saved fork.
+The hosted actors are Lua coroutines in one trusted macOS process. They share a runtime. There is no guest scheduler, kernel-enforced isolation or virtual NIC involved. Use trusted Fennel code. Values support integers and single tokens containing letters, digits, underscores or hyphens. The example journal accepts eight writes between compactions. An encoded record including its reads must fit in 448 bytes. An oversized write fails before appending.
+
+## Setup and verification
+
+The launcher uses a Mac C compiler, Lua 5.4.8 and Fennel 1.5.3. On a fresh checkout, run `./policy/host.sh` once from Keel to fetch and build missing tools locally. It requires no guest cross-compiler. The launcher works offline once the tools are present. Run `./spaces/repl.sh --check` for the [actor](forks.fnl), [restart](resume.fnl), [read tracking](reads.fnl) and [cold reopen](reads-reopen.fnl) tests.

@@ -1,0 +1,48 @@
+;; Cold start after compacting both journals. Stale outputs stay on the fork.
+(local stale (cadet.diff :trial))
+(assert (= "1-2" stale.total.stale.rate.read))
+(assert (= :stale stale.flag.status stale.offer.status stale.double.status))
+(assert (= :ready stale.early.status))
+(local mixed (cadet.merge :trial [:early :total]))
+(assert (= :stale mixed.total))
+(assert (= 8 (cadet.get :main :early)))
+(assert (= nil (cadet.get :main :double)))
+
+;; Recompute using the parent's new rate, then compact without changing inputs.
+(cadet.fork :main :fresh)
+(cadet.bind :worker :work :fresh)
+(fn compute [s] (s.put :total (* (s.get :units) (s.get :rate))))
+(assert (= 56 (cadet.run :worker :work compute)))
+(cadet.compact :main)
+(assert (= :ready (. (cadet.diff :fresh) :total :status)))
+(cadet.merge :fresh [:total])
+(assert (= 56 (cadet.get :main :total)))
+(assert (= :already (. (cadet.merge :fresh [:total]) :total)))
+
+;; A missing input and a replacement with the same value are both changes.
+(cadet.fork :main :replacement)
+(cadet.bind :worker :work :replacement)
+(cadet.run :worker :work compute)
+(cadet.remove :main :rate)
+(assert (= :stale (. (cadet.merge :replacement [:total]) :total)))
+(cadet.put :main :rate 8)
+(cadet.compact :main)
+(assert (= :stale (. (cadet.merge :replacement [:total]) :total)))
+
+;; Dependencies survive a nested merge to the immediate parent.
+(cadet.fork :main :outer)
+(cadet.fork :outer :inner)
+(cadet.bind :worker :work :inner)
+(cadet.run :worker :work compute)
+(cadet.merge :inner [:total])
+(cadet.compact :outer)
+(cadet.put :main :rate 9)
+(assert (= :stale (. (cadet.merge :outer [:total]) :total)))
+(cadet.fork :main :mixed)
+(cadet.bind :worker :work :mixed)
+(cadet.run :worker :work
+  (fn [s] (s.put :both (+ (s.get :rate) (s.get :total)))))
+(cadet.compact :mixed)
+(assert (= :mixed (. (cadet.reads :mixed :both) :rate)))
+(assert (= :stale (. (cadet.merge :mixed [:both]) :both)))
+(print "PASS cold reopen, selective merge, fresh recomputation, replacement and nested fork")

@@ -1,5 +1,6 @@
 -- Rows are immutable. The server and replicas replace references, so a
 -- frozen list can be copied one row at a time while current values change.
+local inputs=dofile("spaces/inputs.lua")
 local function decimal(s)
     local n=tonumber(s)
     if math.type(n)=="integer" and n>=0 and tostring(n)==s then return n end
@@ -36,10 +37,12 @@ local function decode(body)
 end
 
 local function row(g,n,body)
-    local id,kind,owner,key,base,value,birth=decode(body)
+    local payload,reads=inputs.split(body)
+    if not payload then return end
+    local id,kind,owner,key,base,value,birth=decode(payload)
     if not id or (birth and g~=birth) then return end
     return {g=g,n=n,body=body,id=id,kind=kind,owner=owner,key=key or "@"..id,
-            version=g.."-"..n,base=base,value=value}
+            version=g.."-"..n,base=base,value=value,reads=reads}
 end
 local function check(rows,r)
     local old=rows[r.key]

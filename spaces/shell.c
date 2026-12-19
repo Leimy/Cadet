@@ -4,6 +4,7 @@
 #include <errno.h>
 #include <fcntl.h>
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 #include <sys/file.h>
 #include <sys/stat.h>
@@ -50,7 +51,10 @@ int main(int argc,char **argv) {
     lua_register(L,"attach_log",journal_attach);
     lua_register(L,"create_log",journal_branch);
     lua_register(L,"list_spaces",names);
-    lua_pushstring(L,root);
+    char *absolute=realpath(root,NULL);
+    if (!absolute) { perror(root); return 1; }
+    lua_pushstring(L,absolute);
+    free(absolute);
     lua_setglobal(L,"space_root");
     lua_newtable(L);
     lua_pushstring(L,"build/policy/fennel"); lua_rawseti(L,-2,0);

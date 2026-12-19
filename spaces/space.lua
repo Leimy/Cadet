@@ -1,16 +1,18 @@
 -- One serialized authority. Cursors keep increasing across compactions.
 local R=dofile("spaces/records.lua")
+local inputs=dofile("spaces/inputs.lua")
 local storage=... or _G
 local generation,cut,events,ids,rows=1,0,{},{},{}
 local frozen,copying,loading={},nil,nil
 -- Named Spaces need to distinguish "never created" from "created and
 -- deleted since the fork". Keep only the most recent deletion cursor.
-local removed,markers={},{}
+local removed,removedReads,markers={},{},{}
 local function current() return "resync "..generation end
 local function head() return cut+#events end
 if storage.named then
     function storage.inspect()
-        return {g=generation,n=head(),rows=rows,removed=removed,copying=copying,room=8-#events}
+        return {g=generation,n=head(),rows=rows,removed=removed,removedReads=removedReads,
+                copying=copying,room=8-#events}
     end
 end
 local function manifest()
@@ -34,10 +36,12 @@ local function restore(line)
         rows[r.key]=r
         frozen[#frozen+1]=r
     elseif line:match("^removed ") then
-        local key,n=line:match("^removed ([%w-]+) (%d+)$")
+        local marker,reads=inputs.split(line)
+        if not marker then return false end
+        local key,n=marker:match("^removed ([%w-]+) (%d+)$")
         n=R.decimal(n)
         if not n or n==0 or n>cut or rows[key] or removed[key] then return false end
-        removed[key]=n
+        removed[key],removedReads[key]=n,reads
     else
         if line~="seal "..cut then return false end
         loading=nil
@@ -81,7 +85,7 @@ return function(request,replay)
     if verb=="publish" then
         if #body>448 then return "invalid" end -- room for framing and versions
         local r=R.row(generation,head()+1,body)
-        if not r then return "invalid" end
+        if not r or (r.reads and not storage.named) then return "invalid" end
         local old=ids[r.id]
         if old then return old.body==body and "seen "..old.n or "conflict" end
         local conflict=R.check(rows,r)
@@ -90,8 +94,8 @@ return function(request,replay)
         if not replay then storage.persist(request) end
         R.apply(rows,r)
         if storage.named then
-            if r.kind=="Delete" then removed[r.key]=r.n
-            elseif r.kind=="Create" then removed[r.key]=nil end
+            if r.kind=="Delete" then removed[r.key],removedReads[r.key]=r.n,r.reads
+            elseif r.kind=="Create" then removed[r.key],removedReads[r.key]=nil,nil end
         end
         events[#events+1],ids[r.id]=r,r
         return replay or "stored "..r.n
@@ -118,7 +122,7 @@ return function(request,replay)
         if not replay then storage.persist(request) end
         frozen=R.freeze(rows)
         for key,n in pairs(removed) do
-            markers[#markers+1]=("removed %s %d"):format(key,n)
+            markers[#markers+1]=("removed %s %d"):format(key,n)..inputs.encode(removedReads[key])
         end
         table.sort(markers)
         generation,cut,events,ids,copying=generation+1,head(),{},{},0
@@ -129,7 +133,7 @@ return function(request,replay)
         if copying then return "busy" end
         if not replay then storage.persist(request) end
         generation,cut,events,ids,rows,frozen=generation+1,0,{},{},{},{}
-        removed,markers={},{}
+        removed,removedReads,markers={},{},{}
         return replay or current()
     end
     return "invalid"
