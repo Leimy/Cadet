@@ -68,6 +68,9 @@ static frame *complete(frame *f,word now,word irq) {
     advance(SEND);
     return s.scheduler;
 }
+#ifdef STORAGE
+#include "../storage/guest.inc"
+#endif
 frame *handle(word cpu,frame *f,word now,word irq) {
     if (f==&vm_frame) {
         word esr;
@@ -78,6 +81,9 @@ frame *handle(word cpu,frame *f,word now,word irq) {
     check(!irq);
     word phase=__atomic_load_n(&s.phase,__ATOMIC_ACQUIRE);
     if (cpu==1 && phase==START) {
+#ifdef STORAGE
+        storage_read();
+#else
         word hello[]={0x434144455401,report[0]};
         send_words(hello,2);
         advance(RECEIVE);
@@ -90,15 +96,23 @@ frame *handle(word cpu,frame *f,word now,word irq) {
         check(s.job.size && s.job.size<=sizeof s.job.chunk);
         receive(s.job.chunk,s.job.size);
         advance(SPONSOR);
+#endif
     } else if (cpu==2 && phase==SPONSOR) {
+#ifdef STORAGE
+        check(f->r[8]==OFFER && s.job.milliseconds<=f->r[0]);
+#endif
         check(s.job.milliseconds && s.job.milliseconds<=250);
         s.grant=report[0]*s.job.milliseconds/1000;
         advance(RUN);
     } else if (cpu==0 && phase==RUN) {
         return launch(f);
     } else if (cpu==3 && phase==SEND) {
+#ifdef STORAGE
+        storage_finish(f);
+#else
         send_words(s.reply,6);
         advance(RECEIVE);
+#endif
     }
     return f;
 }

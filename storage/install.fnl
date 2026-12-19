@@ -1,0 +1,11 @@
+;; Use the same Space API as an interactive installation.
+(local name (os.getenv :CADET_SPACE))
+(local file (assert (io.open (os.getenv :CADET_SOURCE) :r)))
+(local source (file:read :a))
+(file:close)
+(assert (= 0 (. (cadet.info :main) :cursor)))
+(when (not= name :main) (cadet.fork :main name))
+(cadet.put name :units (tonumber (os.getenv :CADET_UNITS)))
+(cadet.put name :rate (tonumber (os.getenv :CADET_RATE)))
+(cadet.define name :total source)
+(cadet.install name (os.getenv :CADET_SPONSOR) (tonumber (os.getenv :CADET_MS)) (os.getenv :CADET_DB))

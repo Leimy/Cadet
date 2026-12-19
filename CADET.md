@@ -16,6 +16,7 @@ These are separate experiments. There is no single image running all of Cadet.
 
 | Experiment | What to follow |
 |---|---|
+| [SQLite storage server](storage/README.md) | Install a Space revision from Fennel. A four-CPU guest requests the program over a serial link, computes under a sponsor grant and commits the result. Reboot both guest and server to verify a read without recomputation. |
 | [Live guest from Fennel](formula/LIVE.md) | Submit a calculation against a named fork, keep editing while the four-CPU guest runs, then collect a version-checked result. Publication to the parent is a separate decision. |
 | [Why work in a Space?](spaces/SPACES.md) | Run `./spaces/repl.sh --fresh`. Bind a fork, merge a quote and fund a stored Fennel formula. The hosted meter charges Lua instructions to an explicit session grant for one formula in one Space. |
 | [Guest formula](formula/README.md) | Export the stored price function into a four-CPU image. The writer continues while Keel parks the Lua worker at zero credit. Refuel it, then check the rate version before publication. |

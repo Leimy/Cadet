@@ -30,11 +30,15 @@ if aarch64-elf-nm -u "$d/fuel.o" "$d/credit.o" "$d/dispatch.o" | grep -E ' (mems
     echo "Kernel code must not call the user-mode C library" >&2
     exit 1
 fi
-for name in resume stale live; do
+for name in resume stale live storage; do
     reprice=0
     worker=worker
     if [ "$name" = stale ]; then reprice=1; fi
-    if [ "$name" = live ]; then
+    if [ "$name" = storage ]; then
+        worker=live-worker
+        "$cc" "$@" -DSTORAGE -c formula/live.c -o "$d/dispatch.o"
+        "$cc" "$@" -Iformula -c storage/actors.c -o "$d/supervisor.o"
+    elif [ "$name" = live ]; then
         worker=live-worker
         "$cc" "$@" -c formula/live.c -o "$d/dispatch.o"
         "$cc" "$@" -c formula/live-actors.c -o "$d/supervisor.o"

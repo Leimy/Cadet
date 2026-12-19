@@ -91,3 +91,4 @@ All runs use one vCPU and 1 GiB of guest RAM. Host scheduling and launch variabi
 - [The hosted Space](spaces/README.md) replays recovery reports over loopback TCP and exercises cursors, lost replies, duplicate suppression and generation changes.
 - [A Space formula on four CPUs](formula/README.md) exhausts a sponsor's timer grant while the writer continues. Refueling resumes the interrupted Lua call. A newer rate invalidates the old result.
 - [Talk to a running guest](formula/LIVE.md) from Fennel. Use a fork to keep working through disconnection and [reconcile changes at merge](spaces/OFFLINE.md).
+- [Boot twice, compute once](storage/README.md). The guest loads a Fennel program from a hosted SQLite Space and stores its result under a timer grant. A new guest can retrieve it after both processes restart.

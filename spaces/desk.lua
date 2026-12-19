@@ -300,6 +300,7 @@ local commands={
     {"inputs"," :trial :total","Alias of reads. Show the inputs to one saved output."},
     {"history"," :trial :rate","Show the retained snapshot and subsequent changes to this name."},
     {"connect"," :hvf","Boot a four-CPU guest once. Use :tcg for emulation."},
+    {"install",' :shop :billing 50 "build/storage/shop.sqlite"',"Install the saved total formula, units and rate as a SQLite Space revision."},
     {"submit",' :trial :total :billing 50 "(fn [s] (* (s.get :units) (s.get :rate)))"',"Send fork inputs and a millisecond grant. Omit source for a saved formula."},
     {"collect","","Wait for the guest reply and store it if the fork still matches."},
     {"disconnect","","Stop this session's guest and abandon any uncollected result."},
