@@ -16,7 +16,7 @@ static inline word ticks(void) {
 // Same inputs for all three policies, including an idle and a contested case.
 static inline word input(word i) { return (i >> 1) & 31; }
 
-static __attribute__((noinline)) word choose_c(word deps, word other, word stuck) {
+static __attribute__((noinline,unused)) word choose_c(word deps, word other, word stuck) {
     while (stuck) __asm__ volatile("");
     word ready = deps & 7, owner = deps >> 3;
     if (ready & 6) return owner ? owner : (ready & 2 ? 2 : 3);

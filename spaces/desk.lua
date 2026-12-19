@@ -175,8 +175,11 @@ end
 function api.bind(actor,slot,name)
     label(actor); label(slot); open(name)
     if not actors[actor] then
-        local function loop(job,view)
-            while true do job,view=coroutine.yield(pcall(job,view)) end
+        local function loop(...)
+            local args=table.pack(...)
+            while true do
+                args=table.pack(coroutine.yield(pcall(table.unpack(args,1,args.n))))
+            end
         end
         actors[actor]={bindings={},worker=coroutine.create(loop)}
     end
@@ -188,7 +191,7 @@ function api.bindings(actor)
     for slot,name in pairs(assert(actors[actor],"unknown actor").bindings) do out[slot]=name end
     return out
 end
-function api.run(actor,slot,job)
+function api.run(actor,slot,job,...)
     local a=assert(actors[actor],"unknown actor")
     local name=assert(a.bindings[slot],"unbound slot")
     local view={name=name,get=function(k) return api.get(name,k) end,
@@ -197,7 +200,7 @@ function api.run(actor,slot,job)
                 show=function() return api.show(name) end}
     assert(not running[a.worker],"actor already running")
     running[a.worker]={name=name,reads={}}
-    local r=table.pack(coroutine.resume(a.worker,job,view))
+    local r=table.pack(coroutine.resume(a.worker,job,view,...))
     running[a.worker]=nil
     assert(r[1],r[2])
     assert(r[2],r[3])
@@ -276,8 +279,8 @@ local commands={
     {"fork"," :main :trial","Create an independent Space from main's current state."},
     {"bind"," :worker :work :trial","Make work mean trial for the worker actor in this session."},
     {"bindings"," :worker","Show this actor's local names."},
-    {"run"," :worker :work (fn [s] (s.get :rate))","Run a function with the Space bound to work."},
-    {"reads"," :trial :total","Show the input versions recorded when total was written."},
+    {"run"," :worker :work (fn [s k] (s.get k)) :rate","Resolve work for worker. Call the function with that Space view, then any extra arguments."},
+    {"reads"," :trial :total","Which inputs produced total? Returns saved versions, {} for no inputs or nil for unknown."},
     {"define",' :main :total "(fn [s] (* (s.get :units) (s.get :rate)))"',"Save source. Each new definition starts unfunded."},
     {"fund"," :main :total :billing 5000","Give this formula a session allowance of Lua instructions and run pending work."},
     {"formula"," :main :total","Inspect source, last result, status and grant. Omit the key to list formulas."},

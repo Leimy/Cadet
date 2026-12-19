@@ -2,7 +2,10 @@
 .global lua_start, lua_end, fnl_start, fnl_end
 lua_start: .incbin "build/policy/choose.luac"
 lua_end:
-fnl_start: .incbin "build/policy/fennel.luac"
+#ifndef FENNEL_CHUNK
+#define FENNEL_CHUNK "build/policy/fennel.luac"
+#endif
+fnl_start: .incbin FENNEL_CHUNK
 fnl_end:
 
 // Newlib's unreachable OS hooks. Any attempt is a policy fault.

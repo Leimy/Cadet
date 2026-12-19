@@ -10,6 +10,7 @@ SECTIONS {
         *receipt.o(.text* .rodata*) *dispatch.o(.text* .rodata*)
         *domain.o(.text* .rodata*) *service.o(.text* .rodata*)
         *claims.o(.text* .rodata*)
+        *credit.o(.text* .rodata*) *fuel.o(.text* .rodata*)
     }
     ASSERT(. <= _start + 12288, "kernel text overflow")
     . = _start + 12288;

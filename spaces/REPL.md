@@ -34,7 +34,7 @@ Try these read-only expressions in any session, one at a time.
 | Terminal command from Keel | Storage and lifetime |
 |---|---|
 | `./spaces/repl.sh` | Opens saved Spaces under `.cadet/`. Creates `main` on first use. |
-| `./spaces/repl.sh --fresh` | Starts with an empty `main` in a new directory under `build/spaces/`. |
+| `./spaces/repl.sh --fresh` | Starts with an empty `main` in a new directory under `build/spaces/`. Add a Fennel file name to run a script there and exit. |
 | `./spaces/repl.sh --demo` | Creates an isolated example under `build/spaces/demo.XXXXXX/`. |
 | `./spaces/repl.sh --archive` | Moves the whole saved collection into a new Git-ignored `.cadet-archive/session.…/.cadet` directory and prints the path. Requires the saved session to be closed. The next launch creates an empty `main`. |
 | `./spaces/repl.sh program.fnl` | Runs a trusted Fennel file against saved Spaces and exits. Paths are relative to Keel or absolute. |
@@ -53,7 +53,7 @@ user    / work  ──► main      units 7   rate 6   total 0
 worker  / work  ──► trial     units 7   rate 6   total 42   double 84
 ```
 
-The slash above separates the actor from its slot. It is not a filesystem path. Try the same function in both locations.
+Think of binding like mounting a filesystem. Each actor can mount a different Space at the same local name. In `(cadet.bind :worker :work :trial)`, `worker` is the actor, `work` is its local slot and `trial` is the actual Space. A worker write through `work` appears immediately in `(cadet.show :trial)`. Rebinding affects subsequent calls and leaves the records where they are. Try the same function in both locations.
 
 ```fennel
 (cadet.bindings :user)
@@ -64,6 +64,29 @@ The slash above separates the actor from its slot. It is not a filesystem path. 
 ```
 
 The answers are 0 and 42. `fn` defines the function and `[s]` names its argument. Cadet passes a view of the selected Space as `s`. The function only needs the local record name. Bindings and ordinary prompt functions last for this session. Written records and source saved with `cadet.define` survive exit.
+
+## Running a function with arguments
+
+`cadet.run` resolves the slot once and runs the function on the actor's coroutine. The first argument is the resolved view. Any additional arguments come next, in the order you supplied them. The caller waits and gets the function's return values. Try these equivalent ways to multiply a value.
+
+```fennel
+(fn scale [s key factor] (* (s.get key) factor))
+(cadet.run :worker :work scale :total 3)
+(fn scale-by [s options] (* (s.get options.key) options.factor))
+(cadet.run :worker :work scale-by {:key :total :factor 3})
+```
+
+Both return 126. The extra arguments are ordinary Fennel values. A read made through `s.get` inside the job contributes a record version. A number supplied by the caller carries no such information.
+
+## What did this write depend on?
+
+`(cadet.get :trial :total)` returns 42. `(cadet.reads :trial :total)` looks backwards from that **write** and returns the versions of the records the job used. To understand the answer, start with the key the job wrote. Asking about `rate` describes the origin of the rate itself. It won't tell you who used that rate.
+
+- `{:rate "1-2" :units "1-1"}` means the writer had read these versions of the rate and units.
+- `{}` means tracking was active and the write had no recorded inputs, as with a new direct `cadet.put`.
+- `nil` means there is no recorded input history. This can happen for a missing key or an older record saved before tracking existed. An old record can still be read and its version recorded as an input to a new calculation.
+
+For a removed key, `reads` reports the inputs of the deletion when available. For a pending formula, it describes the last saved result. Use `cadet.formula` to check freshness.
 
 ## What if the rate changes before merge?
 
@@ -123,7 +146,7 @@ The worker gets 7 and 8. `local` names the product for the duration of the funct
 | `(cadet.fork :main :trial)` | Copies the current records into an independent named Space. The destination must be new. Forks can themselves be forked. |
 | `(cadet.bind :worker :work :trial)` | Creates the actor if needed and points its local slot `work` at `trial`. Rebinding changes the next dispatch. No records move. |
 | `(cadet.bindings :worker)` | Returns a copy of this actor's slot-to-Space table. |
-| `(cadet.run :worker :work compute)` | Resolves the slot, calls the function with the bound view, and returns its result. Writes take effect as the function runs. |
+| `(cadet.run :worker :work compute)` | Calls the function with the resolved view followed by any arguments after `compute`. Writes take effect as the function runs. |
 | `(cadet.reads :trial :total)` | Returns the input versions saved with the current output. An empty table means no tracked reads. `nil` means no record of the inputs. |
 | `(cadet.define :main :total "(fn [s] (* (s.get :units) (s.get :rate)))")` | Stores Fennel source and reserves the output name. Replacing the definition retires its grant and invalidates the previous value. |
 | `(cadet.fund :main :total :billing 5000)` | Grants or adds Lua instructions for this formula in this session. Runs pending work and returns a report. The same sponsor can top up to a balance of 1,000,000. |

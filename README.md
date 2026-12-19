@@ -89,3 +89,4 @@ All runs use one vCPU and 1 GiB of guest RAM. Host scheduling and launch variabi
 - [Supervising the supervisor](policy/GUARD.md) uses a small Sextant library in Fennel to bind a separately funded recovery actor. A four-CPU guest forces failures in both actors.
 - [External supervision](relief/README.md) races two recovery capabilities and installs one replacement with its sponsor's credit.
 - [The hosted Space](spaces/README.md) replays recovery reports over loopback TCP and exercises cursors, lost replies, duplicate suppression and generation changes.
+- [A Space formula on four CPUs](formula/README.md) exhausts a sponsor's timer grant while the writer continues. Refueling resumes the interrupted Lua call. A newer rate invalidates the old result.

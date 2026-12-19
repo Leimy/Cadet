@@ -1,3 +1,5 @@
 (cadet.bind :worker :work :trial)
 (local factor 3)
-(print "REPL result" (cadet.run :worker :work (fn [s] (* factor (s.get :total)))))
+(fn inspect [s k _ opts] (values s.name (* opts.factor (s.get k))))
+(local (name result) (cadet.run :worker :work inspect :total nil {:factor factor}))
+(when (= :trial name) (print "REPL result" result))

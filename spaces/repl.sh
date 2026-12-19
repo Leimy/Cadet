@@ -46,6 +46,9 @@ case "$#" in
             exit 0 ;;
         *.fnl) exec "$bin" .cadet "$1" ;;
     esac ;;
+    2) if [ "$1" = --fresh ]; then
+           case "$2" in *.fnl) exec "$bin" "$(mktemp -d build/spaces/fresh.XXXXXX)" "$2" ;; esac
+       fi ;;
 esac
-echo "Usage: ./spaces/repl.sh [--fresh|--demo|--archive|--check|file.fnl]" >&2
+echo "Usage: ./spaces/repl.sh [--fresh [file.fnl]|--demo|--archive|--check|file.fnl]" >&2
 exit 2

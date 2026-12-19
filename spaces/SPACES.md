@@ -35,16 +35,18 @@ This session runs in one Mac process. Your practice files are under `build/space
 
 ## Give the clerk a private workbench
 
+A **fork** creates a new Space with its own journal. We'll fork `main` to make `quote`. They start with the same records. After that, each can change independently. The fork keeps its starting point in a file called `origin`. You can even fork a fork.
+
+An **actor** is a worker. Its **namespace** is a list of names local to that worker. Think of a **binding** like mounting a filesystem at a path. Two actors can both use a name like `work` and reach different places. Rebinding changes where the next call goes. It moves no records.
+
+At startup Cadet binds `user`'s `work` to `main`. Read the second line below as “when the clerk asks for work, give the clerk my quote Space.” You can still inspect that very same Space by its name, `quote`. This is private working data in the sense that edits stay off the shop's books until you merge them. Anyone in this trusted REPL can name either Space.
+
 ```fennel
 (cadet.fork :main :quote)
 (cadet.bind :clerk :work :quote)
 (cadet.bindings :clerk)
 (cadet.bindings :user)
 ```
-
-A **fork** creates a new Space with its own journal, starting with the records in its parent. Both can change from here on. The fork keeps a copy of its starting point in a file called `origin`. You can even fork a fork.
-
-An **actor** is a worker. Its **namespace** is its own list of local names and what they mean. A **binding** adds or changes one entry on that list. Cadet gives the actor `user` a binding when you start the REPL. You just gave `clerk` a different one.
 
 ```text
 user  calls it work ───► main    units 7   rate 6
@@ -53,7 +55,9 @@ user  calls it work ───► main    units 7   rate 6
 clerk calls it work ───► quote   units 7   rate 6
 ```
 
-The clerk can now use a function that knows nothing about the shop's choice of Space. The argument `s` is the view Cadet passes in when it resolves `work`.
+## What does run actually call?
+
+In `(cadet.run :clerk :work prepare)`, Cadet looks up the slot `work` in the clerk's namespace. It finds the binding to `quote`, makes a view of that Space and calls `prepare` on the clerk's coroutine. The function receives the view as its first argument `s`. A call to `s.put` writes directly into `quote`. The REPL waits for the function to return and prints its return value.
 
 ```fennel
 (fn prepare [s]
@@ -62,10 +66,37 @@ The clerk can now use a function that knows nothing about the shop's choice of S
 (cadet.run :clerk :work prepare)
 (cadet.show :quote)
 (cadet.show :main)
+```
+
+Only `quote` has 42 and the reminder. The function's last expression wrote `call-customer`, so that's what `run` returned. Try a function that takes two more arguments. Cadet passes them along in order after the view.
+
+```fennel
+(fn price [s key hours] (* (s.get key) hours))
+(cadet.run :clerk :work price :rate 7)
+(cadet.run :user :work price :rate 7)
+```
+
+Both return 42 because the two rates are still equal. You can also pass a record such as `{:hours 7 :key :rate}` if named fields suit the job. Only reads through the Space are versioned. Passing a number as an argument doesn't tell Cadet where you got it.
+
+## Which inputs produced this value?
+
+`get` asks “what is here?” **`reads` asks “when this output was written, what had the job read?”** Start with the output and look backwards. Calling `reads` on `rate` won't list the jobs that used the rate.
+
+```fennel
+(cadet.get :quote :rate)
+(cadet.reads :quote :rate)
 (cadet.reads :quote :total)
 ```
 
-Only the clerk's copy has a total of 42 and a reminder to call the customer. Cadet also recorded the versions of `units` and `rate` read before writing `total`. The clerk didn't have to declare the dependencies.
+| Answer | How to read it |
+|---|---|
+| `6` | The value of the rate. |
+| `{}` | This fresh session recorded a direct write of the rate with no tracked inputs. |
+| `{:rate "1-2" :units "1-1"}` | The job that wrote 42 read rate at generation 1, cursor 2, and units at generation 1, cursor 1. |
+
+If you see **`nil`** instead of `{}`, Cadet has no saved read information. For instance, a rate written before tracking was introduced still has a value and a version. A fork inherits that old record. A new calculation can read it and save its version with the new total. That's how a rate can have unknown history while a quote based on it has a precise history.
+
+Cadet saves the reads accumulated up to each write in a job. Even the reminder in this example carries the earlier price inputs. A separate job starts with a fresh list.
 
 ## Publish just the answer
 
@@ -155,6 +186,6 @@ The first result is `managed`. The second installs 10 and wakes the shop's own c
 
 Reopening a Space can serve a still-current result immediately. A changed input without a matching result leaves work pending, even after compaction or a restart. Inspect the source with `cadet.formula` and grant fresh credit to run it again.
 
-This is a hosted experiment. The Mac runs the computation synchronously. The meter counts Lua instructions in the function and its read operations. The host still pays for compilation, scheduling and disk writes. Sponsor names are labels supplied by a trusted REPL user. The [Keel kernel](../CADET.md) has separate CPU accounting in timer ticks. Connecting these grants to that scheduler remains future work.
+This is a hosted experiment. The Mac runs the computation synchronously. The meter counts Lua instructions in the function and its read operations. The host still pays for compilation, scheduling and disk writes. Sponsor names are labels supplied by a trusted REPL user. The [four-CPU Keel experiment](../formula/README.md) takes this formula into a guest where a real timer can interrupt it and the writer can continue independently.
 
 See the [command reference](REPL.md#command-reference) for limits and the [formula tests](formulas.fnl) for a computation that deliberately loops until its grant expires.
