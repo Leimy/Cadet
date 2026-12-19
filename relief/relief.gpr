@@ -1,0 +1,11 @@
+project Relief is
+   for Target use "aarch64-elf";
+   for Runtime ("Ada") use Relief'Project_Dir & "../build/rts";
+   for Source_Dirs use (".",  "../mmu", "../policy");
+   for Source_Files use ("pages.ads", "pages.adb", "service.ads", "service.adb", "claims.ads", "claims.adb");
+   for Object_Dir use "../build/relief/proof";
+   package Builder is
+      for Global_Compilation_Switches ("Ada") use
+        ("-gnateT=" & Relief'Project_Dir & "../build/relief/target.atp", "-gnat2022");
+   end Builder;
+end Relief;

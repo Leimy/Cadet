@@ -1,0 +1,11 @@
+project Policy is
+   for Target use "aarch64-elf";
+   for Runtime ("Ada") use Policy'Project_Dir & "../build/rts";
+   for Source_Dirs use (".", "../mmu");
+   for Source_Files use ("pages.ads", "pages.adb", "service.ads", "service.adb");
+   for Object_Dir use "../build/policy/proof";
+   package Builder is
+      for Global_Compilation_Switches ("Ada") use
+        ("-gnateT=" & Policy'Project_Dir & "../build/policy/target.atp", "-gnat2022");
+   end Builder;
+end Policy;

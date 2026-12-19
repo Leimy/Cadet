@@ -1,0 +1,10 @@
+project MMU is
+   for Target use "aarch64-elf";
+   for Runtime ("Ada") use MMU'Project_Dir & "../build/rts";
+   for Source_Dirs use (".");
+   for Object_Dir use "../build/mmu/proof";
+   package Builder is
+      for Global_Compilation_Switches ("Ada") use
+        ("-gnateT=" & MMU'Project_Dir & "../build/mmu/target.atp", "-gnat2022");
+   end Builder;
+end MMU;

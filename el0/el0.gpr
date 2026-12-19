@@ -1,0 +1,10 @@
+project El0 is
+   for Target use "aarch64-elf";
+   for Runtime ("Ada") use El0'Project_Dir & "../build/rts";
+   for Source_Dirs use (".");
+   for Object_Dir use "../build/el0/proof";
+   package Builder is
+      for Global_Compilation_Switches ("Ada") use
+        ("-gnateT=" & El0'Project_Dir & "../build/el0/target.atp", "-gnat2022");
+   end Builder;
+end El0;

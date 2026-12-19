@@ -1,0 +1,12 @@
+project Caps is
+   Out_Dir := external ("CAPS_DIR", "../build/caps");
+   for Target use "aarch64-elf";
+   for Runtime ("Ada") use Caps'Project_Dir & "../build/rts";
+   for Source_Dirs use (".", Out_Dir & "/src", "../src", "../inout");
+   for Excluded_Source_Files use ("exercise.adb");
+   for Object_Dir use Out_Dir & "/proof";
+   package Builder is
+      for Global_Compilation_Switches ("Ada") use
+        ("-gnateT=" & Caps'Project_Dir & "../build/ipc/target.atp", "-gnat2022");
+   end Builder;
+end Caps;

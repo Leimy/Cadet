@@ -1,0 +1,13 @@
+project Quorum is
+   for Target use "aarch64-elf";
+   for Runtime ("Ada") use Quorum'Project_Dir & "../build/rts";
+   for Source_Dirs use (".", "../src", "../mmu", "../mux", "../budget");
+   for Source_Files use ("keel.ads", "keel.adb", "pages.ads", "pages.adb",
+                         "mapping.ads", "mapping.adb", "credit.ads", "credit.adb",
+                         "leases.ads", "leases.adb", "quorum.ads", "quorum.adb");
+   for Object_Dir use "../build/quorum/proof";
+   package Builder is
+      for Global_Compilation_Switches ("Ada") use
+        ("-gnateT=" & Quorum'Project_Dir & "../build/quorum/target.atp", "-gnat2022");
+   end Builder;
+end Quorum;

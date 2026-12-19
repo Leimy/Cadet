@@ -1,0 +1,10 @@
+project Inout is
+   for Target use "aarch64-elf";
+   for Runtime ("Ada") use Inout'Project_Dir & "build/rts";
+   for Source_Dirs use ("inout", "build/inout");
+   for Object_Dir use "build/inout/proof";
+   package Builder is
+      for Global_Compilation_Switches ("Ada") use
+        ("-gnateT=" & Inout'Project_Dir & "build/target.atp", "-gnat2022");
+   end Builder;
+end Inout;

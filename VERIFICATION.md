@@ -1,0 +1,37 @@
+# Keel model verification · 18 December 2026
+
+Run [check-models.sh](check-models.sh) from keel-spark to check the Lean sources and run the TLA+ suites under each experiment's model directory. The script uses the cached JRE, TLC and Lean under build/caps/tools. Set JAVA, TLA_JAR and LEAN to absolute paths to use external tools.
+
+All **21 TLA+ models** completed their configured runs. The suites also observed **74 expected counterexamples** in intentionally broken variants. Both Lean files checked. The six named results queried with `#print axioms` reported no axiom dependencies. See the [run summary](build/verification/summary.log). The models have different scopes and assumptions. A passing earlier model remains a statement about that particular design.
+
+## What multicore changes
+
+| Race | Observation from an injected defect | Required property |
+|---|---|---|
+| [Revocation against remote execution](build/verification/quorum.log) | An immediate refund makes remote credit available while the worker can still spend it. | Reserve running time until a trusted stop report. A queued caller can be refunded once it loses the right to start. |
+| [Cancellation against reply](build/verification/duplex.log) | Overwriting the decision admits two winners. Reusing an old report can settle the next call. | One winning outcome and one collection for the matching generation. |
+| [Two callers claim a passive actor](build/verification/passive.log) | Both CPUs can activate the actor, or execute one request against another grant. | Serialize ownership and keep charges attached to the active request. |
+| [Priority withdrawal and delayed delivery](build/verification/inversion.log) | An old interrupt can disrupt another slice. Dropping every boost also harms a remaining urgent caller. | Check the execution epoch and recompute policy from current dependencies. |
+| [Two writers and a scheduler](build/verification/coalesce.log) | A stale store resurrects a canceled caller. Checking before committing leaves a gap for another cancellation. | Publish withdrawals atomically and validate the observed version in the dispatch commit. |
+| [Helping a stalled sender](coalesce/HELPING.md) | An exclusive sender can stall after its check. A second physical write can arrive during a later slice. | Permit help and consume each pending notification once. Preserve the timer on an empty interrupt. |
+
+The [SplitCommit trace](build/coalesce/model/SplitCommit.log) illustrates the difference between a snapshot and a reservation. CPU 0 reads the outstanding calls and checks its version. CPU 3 withdraws after that check. The broken commit still succeeds. The guest's [conditional store](coalesce/entry.S#L62) compares the entire proposed starting state, and the [SPARK transition](coalesce/domain.adb) rejects the old version on recomputation.
+
+The [LoseWake trace](build/coalesce/model/LoseWake.log) shows why combining notifications has a boundary. If the scheduler has consumed the first notice and resumed the build, the second withdrawal must be able to signal again. The [open HVF runs](build/coalesce/hvf.log) exercised both one- and two-interrupt executions.
+
+## Policy service
+
+The [scheduler experiment](policy/README.md) adds a sixth address space and an independent time reserve. [GNATprove](build/policy/proof.log) discharged 69 checks in the service project including the shared Pages package. The [contracts](policy/service.ads) check the debit ceiling and user permissions over the image. The [guest tests](policy/check.lua) exercise timer preemption, stale snapshots, fallback and conservation of client budgets. The [guarded supervisor](policy/GUARD.md) adds a separately funded successor in a seventh address space. The [Guard model](policy/model/Guard.tla) covers bounded handoff, debit during polling, blocked time, late dispatch and preserving a held loan. [Four failing variants](build/verification/policy.log) exercise the assumptions. The model abstracts the timer and does not prove assembly correctness. The Lean results have separate scopes.
+
+## External recovery
+
+[External supervision](relief/README.md) joins a replacement template and its grant in a single conditional store. The [Relief model](relief/model/Relief.tla) checks 72 states and finds [four expected counterexamples](build/verification/relief.log). [GNATprove](build/relief/proof.log) discharged 93 checks including shared service and page code. The [hosted TCP test](spaces/README.md) exercises event delivery separately. It uses a single log authority and makes no distributed election claim.
+
+## What Lean adds
+
+- [Delegation.lean](caps/model/Delegation.lean) checks lineage and attenuation at arbitrary depth, invalidation of descendants after a group epoch changes, and preservation of denied revoke authority.
+- [Burst.lean](coalesce/model/Burst.lean) reasons over arbitrary finite lists of successfully published withdrawals during one execution without a drain. Removing callers makes the prior version stale, cannot restore a removed caller, and gives exactly one send obligation starting from an empty notification field.
+
+Lean assumes serial publication and unbounded natural revisions in the second model. It does not establish the machine implementation of those assumptions. The guest rejects exhausted counters. The new guest's [136 SPARK checks](build/coalesce/proof.log) cover the executable transition and supporting code. SPARK, TLC and Lean do not prove that the handwritten assembly implements the models, that every ARM memory ordering is correct, or that an interrupt arrives within a deadline.
+
+The [Helping model](coalesce/model/Helping.tla) checks notification progress even when CPU 2 stops after publishing. It assumes weak fairness for CPU 3's help and CPU 0's interrupt delivery. The [exclusive claim trace](build/coalesce/model/Exclusive.log) shows how CPU 2 can block progress by reserving the send. The guest forces a pause and a later resumption. Finding a helper in a deployed system and recovering the stalled caller's budget remain open.

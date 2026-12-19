@@ -1,0 +1,13 @@
+project Pipeline is
+   for Target use "aarch64-elf";
+   for Runtime ("Ada") use Pipeline'Project_Dir & "../build/rts";
+   for Source_Dirs use (".", "../src", "../mmu", "../mux", "../budget");
+   for Source_Files use ("keel.ads", "keel.adb", "pages.ads", "pages.adb",
+                         "mapping.ads", "mapping.adb", "credit.ads", "credit.adb",
+                         "donation.ads", "donation.adb", "pipeline.ads", "pipeline.adb");
+   for Object_Dir use "../build/pipeline/proof";
+   package Builder is
+      for Global_Compilation_Switches ("Ada") use
+        ("-gnateT=" & Pipeline'Project_Dir & "../build/pipeline/target.atp", "-gnat2022");
+   end Builder;
+end Pipeline;

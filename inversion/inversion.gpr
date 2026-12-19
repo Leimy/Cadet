@@ -1,0 +1,13 @@
+project Inversion is
+   for Target use "aarch64-elf";
+   for Runtime ("Ada") use Inversion'Project_Dir & "../build/rts";
+   for Source_Dirs use (".", "../src", "../mmu", "../mux", "../duplex");
+   for Source_Files use ("keel.ads", "keel.adb", "pages.ads", "pages.adb",
+                         "mapping.ads", "mapping.adb",
+                         "receipt.ads", "receipt.adb", "dispatch.ads", "dispatch.adb");
+   for Object_Dir use "../build/inversion/proof";
+   package Builder is
+      for Global_Compilation_Switches ("Ada") use
+        ("-gnateT=" & Inversion'Project_Dir & "../build/inversion/target.atp", "-gnat2022");
+   end Builder;
+end Inversion;

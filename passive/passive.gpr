@@ -1,0 +1,13 @@
+project Passive is
+   for Target use "aarch64-elf";
+   for Runtime ("Ada") use Passive'Project_Dir & "../build/rts";
+   for Source_Dirs use (".", "../src", "../mmu", "../mux", "../duplex");
+   for Source_Files use ("keel.ads", "keel.adb", "pages.ads", "pages.adb",
+                         "mapping.ads", "mapping.adb",
+                         "receipt.ads", "receipt.adb", "passive.ads", "passive.adb");
+   for Object_Dir use "../build/passive/proof";
+   package Builder is
+      for Global_Compilation_Switches ("Ada") use
+        ("-gnateT=" & Passive'Project_Dir & "../build/passive/target.atp", "-gnat2022");
+   end Builder;
+end Passive;

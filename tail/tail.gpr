@@ -1,0 +1,13 @@
+project Tail is
+   for Target use "aarch64-elf";
+   for Runtime ("Ada") use Tail'Project_Dir & "../build/rts";
+   for Source_Dirs use (".", "../src", "../mmu", "../mux");
+   for Source_Files use ("keel.ads", "keel.adb", "pages.ads", "pages.adb",
+                         "mapping.ads", "mapping.adb", "accounts.ads", "accounts.adb",
+                         "replies.ads", "replies.adb", "tail.ads", "tail.adb");
+   for Object_Dir use "../build/tail/proof";
+   package Builder is
+      for Global_Compilation_Switches ("Ada") use
+        ("-gnateT=" & Tail'Project_Dir & "../build/tail/target.atp", "-gnat2022");
+   end Builder;
+end Tail;

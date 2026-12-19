@@ -1,0 +1,13 @@
+project Duplex is
+   for Target use "aarch64-elf";
+   for Runtime ("Ada") use Duplex'Project_Dir & "../build/rts";
+   for Source_Dirs use (".", "../src", "../mmu", "../mux", "../budget");
+   for Source_Files use ("keel.ads", "keel.adb", "pages.ads", "pages.adb",
+                         "mapping.ads", "mapping.adb", 
+                         "receipt.ads", "receipt.adb", "duplex.ads", "duplex.adb");
+   for Object_Dir use "../build/duplex/proof";
+   package Builder is
+      for Global_Compilation_Switches ("Ada") use
+        ("-gnateT=" & Duplex'Project_Dir & "../build/duplex/target.atp", "-gnat2022");
+   end Builder;
+end Duplex;

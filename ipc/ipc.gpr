@@ -1,0 +1,11 @@
+project IPC is
+   for Target use "aarch64-elf";
+   for Runtime ("Ada") use IPC'Project_Dir & "../build/rts";
+   for Source_Dirs use (".", "../src", "../inout");
+   for Excluded_Source_Files use ("exercise.adb");
+   for Object_Dir use "../build/ipc/proof";
+   package Builder is
+      for Global_Compilation_Switches ("Ada") use
+        ("-gnateT=" & IPC'Project_Dir & "../build/ipc/target.atp", "-gnat2022");
+   end Builder;
+end IPC;
