@@ -2,6 +2,12 @@
 
 18 December 2026 · Cadet research
 
+Keel is a collection of separately bootable experiments for Cadet. Each image tests a small part of the proposed kernel. The original experiment is described below.
+
+**Start here** · [Ping Cadet](net/README.md) with a VirtIO PCI driver in EL0 and a deliberately invalid DMA request. Follow [capabilities](caps/README.md) through [multicore revocation](quorum/README.md) and [external supervision](relief/README.md). The [hosted Space](spaces/README.md) is a separate TCP prototype. The [verification report](VERIFICATION.md) tracks the TLA+, Lean and SPARK evidence.
+
+Generated logs, disassembly, tools and images stay out of Git. Links under `build/` refer to local output from the corresponding experiment.
+
 **Decision** · [Use SPARK for Keel](LANGUAGE.md). The note covers the proof boundary, the next IPC experiment and when to revisit Pre-Scheme and Cmm.
 
 A freestanding [SPARK function](src/keel.adb) transfers one CPU budget between a client and a passive server. The same direct-boot image ran on an Apple silicon Mac with the existing 9vz launcher, QEMU HVF and QEMU TCG. The original experiment runs entirely in EL1. The [EL0 follow-up](el0/README.md) makes a real system call. The [IPC experiment](ipc/README.md) switches between a caller and a passive server.

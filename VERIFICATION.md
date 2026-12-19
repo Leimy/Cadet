@@ -2,7 +2,7 @@
 
 Run [check-models.sh](check-models.sh) from keel-spark to check the Lean sources and run the TLA+ suites under each experiment's model directory. The script uses the cached JRE, TLC and Lean under build/caps/tools. Set JAVA, TLA_JAR and LEAN to absolute paths to use external tools.
 
-All **21 TLA+ models** completed their configured runs. The suites also observed **74 expected counterexamples** in intentionally broken variants. Both Lean files checked. The six named results queried with `#print axioms` reported no axiom dependencies. See the [run summary](build/verification/summary.log). The models have different scopes and assumptions. A passing earlier model remains a statement about that particular design.
+All **22 TLA+ models** completed their configured runs. The suites also observed **79 expected counterexamples** in intentionally broken variants. All three Lean files checked. The eight named results queried with `#print axioms` reported no axiom dependencies. See the [run summary](build/verification/summary.log). The models have different scopes and assumptions. A passing earlier model remains a statement about that particular design.
 
 ## What multicore changes
 
@@ -27,11 +27,18 @@ The [scheduler experiment](policy/README.md) adds a sixth address space and an i
 
 [External supervision](relief/README.md) joins a replacement template and its grant in a single conditional store. The [Relief model](relief/model/Relief.tla) checks 72 states and finds [four expected counterexamples](build/verification/relief.log). [GNATprove](build/relief/proof.log) discharged 93 checks including shared service and page code. The [hosted TCP test](spaces/README.md) exercises event delivery separately. It uses a single log authority and makes no distributed election claim.
 
+## Device authority and delayed writes
+
+The [EL0 VirtIO experiment](net/README.md) separates the right to issue work from the lifetime of memory already exposed to a device. The [DMA model](net/model/Dma.tla) explored eight states and detected five injected faults. In the early reuse trace, a write is accepted before revocation and lands after the page has been reassigned. The prototype keeps the eight pages pinned until shutdown. The model assumes the SMMU enforces the intended range. The QEMU fault test separately checks a receive write against a protected EL1 page.
+
+GNATprove discharged 61 checks in the [network project](net/lease.ads), including shared Pages code. The [suite output](build/verification/net.log) records each negative trace. The guest tests do not establish a safe drain, reset or reassignment protocol for real hardware.
+
 ## What Lean adds
 
+- [Dma.lean](net/model/Dma.lean) proves that abstract page translation stays within the granted range and that outstanding writes remain confined across retirement for any finite number of pending requests.
 - [Delegation.lean](caps/model/Delegation.lean) checks lineage and attenuation at arbitrary depth, invalidation of descendants after a group epoch changes, and preservation of denied revoke authority.
 - [Burst.lean](coalesce/model/Burst.lean) reasons over arbitrary finite lists of successfully published withdrawals during one execution without a drain. Removing callers makes the prior version stale, cannot restore a removed caller, and gives exactly one send obligation starting from an empty notification field.
 
-Lean assumes serial publication and unbounded natural revisions in the second model. It does not establish the machine implementation of those assumptions. The guest rejects exhausted counters. The new guest's [136 SPARK checks](build/coalesce/proof.log) cover the executable transition and supporting code. SPARK, TLC and Lean do not prove that the handwritten assembly implements the models, that every ARM memory ordering is correct, or that an interrupt arrives within a deadline.
+Lean assumes serial publication and unbounded natural revisions in the Burst model. It does not establish the machine implementation of those assumptions. The guest rejects exhausted counters. The new guest's [136 SPARK checks](build/coalesce/proof.log) cover the executable transition and supporting code. SPARK, TLC and Lean do not prove that the handwritten assembly implements the models, that every ARM memory ordering is correct, or that an interrupt arrives within a deadline.
 
 The [Helping model](coalesce/model/Helping.tla) checks notification progress even when CPU 2 stops after publishing. It assumes weak fairness for CPU 3's help and CPU 0's interrupt delivery. The [exclusive claim trace](build/coalesce/model/Exclusive.log) shows how CPU 2 can block progress by reserving the send. The guest forces a pause and a later resumption. Finding a helper in a deployed system and recovering the stalled caller's budget remain open.
