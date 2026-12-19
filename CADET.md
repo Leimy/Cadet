@@ -1,0 +1,51 @@
+# Cadet handoff · 18 December 2026
+
+Cadet is a distributed operating system experiment. Keel is its small AArch64 kernel. The guiding question is whether an actor can use the same operations to work with a local or remote service while still knowing when a request might have failed or a reply might have been lost.
+
+## Design choices to carry forward
+
+- **Keep Keel small.** Give it IPC, address spaces, capability checks and CPU budget accounting. Leave policy, supervision, protocols and storage to actors. [SPARK](LANGUAGE.md) expresses kernel decisions. The experiments also use C and assembly, with [Lua and Fennel](policy/README.md) for user-space policy.
+- **Bind services per actor.** The Plan 9 inspiration is binding another machine's `/net` into one process. A Cadet actor should be able to name a network service or compiler locally and let deployment choose the provider. Remote calls still need explicit retry and failure semantics.
+- **Treat I/O as messages.** A Space is a place to publish structured facts. Independent readers can observe the same event, filter by interest and resume from their own cursors. Keep the identity of an operation stable across retries.
+- **Give old replicas a way back.** After compaction, returning replicas download a consistent snapshot and resume at its cursor. Disconnected edits survive on a fork. The hosted experiment accepts conditional changes to unchanged records and preserves conflicts locally.
+
+## What runs today
+
+These are separate experiments. There is no single image running all of Cadet.
+
+| Experiment | What to follow |
+|---|---|
+| [Fennel REPL](spaces/REPL.md) | Run `./spaces/repl.sh --demo`. Named forks have independent journals, a fixed merge base and actor-local bindings. Try selective merge after the parent compacts. |
+| [IPC](ipc/README.md) and [capabilities](caps/README.md) | A caller lends CPU time to a server. Follow reply and cancellation through the [nested case](nested/README.md). |
+| [External supervision](relief/README.md) | Four CPUs, two sponsors racing to fund one replacement supervisor, one winner charged. |
+| [Hosted Space](spaces/README.md) | Four-CPU guests stream recovery events to a serial bridge. The hosted Lua Space uses macOS TCP and rebuilds its log index after a crash. Independent observer processes resume from saved cursors. |
+| [Native networking](net/README.md) | One QEMU CPU. Separate EL0 VirtIO and IP actors exchange a packet page. ARP and IPv4 ICMP work on a private virtual link. Guest TCP and UDP are still future work. |
+
+## Where the last session stopped
+
+The local branch is `codex/keel`. Commit `621016b` collected the earlier experiments and `fd20ed2` added the single-actor network guest. The two-actor split was already in the working tree when this session resumed. Keep the work local for review.
+
+The central distinction is that **running the driver and returning its packet are separate decisions**. A voluntary pause lets the driver poll the rings. Only `DONE` hands the packet back. The new `yield` test checks that distinction against `echo` with the same traffic. Each extra round trip costs two actor switches and leaves the number of mapping changes unchanged.
+
+From this directory, use the tool cache described in [the build notes](README.md#reproduce-on-apple-silicon). This Mac used `KEEL_TOOLS=/private/tmp/keel.OHX1ni`, a temporary cache. Export it if it still exists or use `./tools.sh` to populate the default cache.
+
+```sh
+./net/build.sh
+./net/check.sh tcg 12 traffic
+./net/check.sh hvf 12 traffic
+./net/prove.sh
+./relief/build.sh
+./spaces/check.sh tcg
+./spaces/check.sh hvf
+./spaces/check.sh compact tcg
+./spaces/check.sh compact hvf
+./spaces/repl.sh --check
+```
+
+The Space check needs the prior [recovery fixtures](relief/README.md#reproduce) and Lua build. On this machine all 48 traffic boots passed, as did the hosted Space check and 64 SPARK checks. The [verification report](VERIFICATION.md) explains the limits of the proofs. The separate HVF timing issue from the previous session remains open. The traffic runs do not settle it.
+
+## Live Space checkpoint
+
+The [live test](spaces/live.lua) passed six runs on each accelerator, including a separate cold reopen of each [journal](spaces/journal.c). In each run, two guest boots produced six facts. The supervisor killed the Space worker after syncing event 3 and before replying. Its replacement reconstructed the ID index and returned `seen 3` on retry. A resumed from 2. B returned from 1 for events 2 through 5 and followed 6 alongside A. Every live report agreed with the guest's final accounting.
+
+The [compaction experiment](spaces/COMPACTION.md) passed six runs on each accelerator. A published during incremental copying. B resumed from snapshot 8, applied 9 through 13 and merged one of five offline edits. A stale edit could neither recreate a deleted record nor overwrite a new incarnation. After another compaction, two replicas and a cold reopen agreed at 17. The journal retains immutable facts and current state, with an eight-event tail. Historical changes before the snapshot require separate retention if readers need every transition.

@@ -23,5 +23,14 @@ ACCESS(64,"","x")
 #define IOVA 0x200000UL
 extern u8 pool[];
 static inline void barrier(void) { __asm__ volatile("dsb sy" ::: "memory"); }
-enum { BIND=1, NOTIFY, REVOKE, LOG, FINISH, FAULT };
-int answer(const u8 *rx, unsigned n, u8 *tx);
+enum { BIND=1, NOTIFY, REVOKE, LOG, FINISH, FAULT, OFFER, DONE, PAUSE_TEST, RESUME_TEST };
+#define HEADER 12u
+#define SLOT 0x40100000UL
+#define PAUSED 0xffffUL
+#define DATA_PAGES 4u
+#define STRIDE 4096u
+static inline u64 call(u64 op,u64 a,u64 b,u64 c,u64 d) {
+    register u64 x0 asm("x0")=a,x1 asm("x1")=b,x2 asm("x2")=c,x3 asm("x3")=d,x8 asm("x8")=op;
+    asm volatile("svc #0":"+r"(x0):"r"(x1),"r"(x2),"r"(x3),"r"(x8):"memory");
+    return x0;
+}

@@ -1,14 +1,19 @@
 #!/bin/sh
-# Each round starts three fresh VMs. Only the host peer sees the wire.
+# One fresh VM per mode per round. Only the host peer sees the wire.
 set -eu
 cd "$(dirname "$0")/.."
 accel=$1
 runs=$2
 case "$accel" in hvf|tcg) ;; *) exit 2 ;; esac
 [ "$runs" -gt 0 ]
+case "${3:-all}" in
+    traffic) set -- echo yield ;;
+    all) set -- echo yield tamper fence unbound ;;
+    *) exit 2 ;;
+esac
 out=build/net/$accel
 mkdir -p "$out"
-for mode in echo fence unbound; do
+for mode do
     i=1
     while [ "$i" -le "$runs" ]; do
         log="$out/$mode-$i.log"

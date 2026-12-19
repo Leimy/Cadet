@@ -1,18 +1,27 @@
-# Ping Cadet through an EL0 VirtIO driver
+# Ping Cadet through two EL0 actors
 
 Cadet answers ARP and IPv4 ICMP Echo at **192.0.2.2**. A [host peer](peer.c) at 192.0.2.1 sends Ethernet frames to QEMU over a private socket pair. It checks the replies independently of the guest's serial output. No host interface, routing change, LAN access or root privilege is needed. The address exists only on that link, so the Mac's usual `ping` command has no route to this guest.
 
 ```
 host peer ── Ethernet ── QEMU virtio-net-pci
                                   │ DMA through SMMUv3
-                         8 shared 4 KiB pages
-                                  │
-                      EL0 rings + ARP + ICMP
-                                  │ SVC / IRQ
-                      EL1 grant + MMU + GIC
+                        EL0 VirtIO driver
+                         │              ▲
+                    OFFER│              │DONE
+                         ▼              │
+                        EL0 IP actor (ARP, IPv4, ICMP)
 ```
 
 This is a dedicated single-CPU guest. The [hosted Space](../spaces/README.md) still uses host TCP. This image has no TCP, UDP, DHCP, IP forwarding or distributed Space service.
+
+## Follow one packet
+
+1. The [driver](driver.c) owns two rings and posts four receive buffers, one per 4 KiB page. After a completion it calls `OFFER` with a page index, frame length and loan number.
+2. [Keel](port.c) withdraws the page from the driver and device mappings, waits for translation synchronization and maps it at the IP actor's fixed slot. Keel changes address spaces and passes the length and loan number in a register.
+3. The [IP actor](packet.c) checks the frame and writes the reply headers in place. The ICMP payload stays where the NIC put it. In the `yield` image the actor also gives the driver one turn after checking each valid ICMP request. The driver polls the rings and resumes the IP actor. The page stays with the IP actor during that turn.
+4. `DONE` returns the page with a reply length, or zero for a drop. Keel restores the original mappings. For a reply the driver clears the VirtIO header, transmits from that page and waits for completion before recycling it.
+
+There is one outstanding loan. Zero-copy here describes the payload crossing the two guest actors. It says nothing about copies inside QEMU or the host. The switch is cooperative and the driver still polls.
 
 ## Run on Apple silicon
 
@@ -21,16 +30,24 @@ From the Keel project directory, use the existing `KEEL_TOOLS` cache or run [too
 ```sh
 ./net/build.sh
 build/net/peer hvf echo
-build/net/peer hvf fence
-build/net/peer hvf unbound
-./net/check.sh hvf 32
-./net/check.sh tcg 6
+build/net/peer hvf yield
+./net/check.sh hvf 12 traffic
+./net/check.sh tcg 12 traffic
 ./net/prove.sh
 ```
 
-Use `tcg` in place of `hvf` for software emulation. Each call to the peer launches a fresh VM and waits for it to exit. The build leaves the two images, ELF files, linker maps and disassembly under `build/net/`. Each repeat run saves UART and peer output in `build/net/<accelerator>/<mode>-<round>.log`.
+Use `tcg` in place of `hvf` for software emulation. Each call to the peer launches a fresh VM and waits for it to exit. The build leaves images, ELF files, linker maps and disassembly under `build/net/`. Each repeat run saves UART and peer output in `build/net/<accelerator>/<mode>-<round>.log`. The `traffic` selection runs only `echo` and `yield`. Omitting the selection also runs the three device test cases.
 
-## Observed on 18 December 2026
+## Two-actor results · 18 December 2026
+
+| Image | HVF boots | TCG boots | Loans per boot (L) | Actor switches (C) | Translation syncs (T) |
+|---|---:|---:|---:|---:|---:|
+| `echo` | 12 | 12 | 16 | 32 | 32 |
+| `yield` | 12 | 12 | 16 | 56 | 32 |
+
+The host checked all 576 echo replies in these 48 boots. Each boot also answered one ARP and dropped three bad frames. Twelve pauses added 24 actor switches without an extra page transfer. UART prints the counts in hexadecimal. These runs cover ordinary queue completions and voluntary pauses. The earlier HVF timing discrepancy in the separate device test remains unresolved.
+
+## Historical single-actor results · fd20ed2
 
 | Test | HVF boots | TCG boots | What the peer required on every boot |
 |---|---:|---:|---|
@@ -56,17 +73,17 @@ UART G0000000000000001
 
 ## Who has which authority?
 
-The [boot code](entry.S) enters EL0 with one fixed actor. It starts with three local selectors at epoch 1. Their numbers are indices in this actor's predefined namespace. Knowing an integer should confer no authority in another namespace. This experiment has no second actor, general delegation table or independent supervisor.
+The [boot code](entry.S) enters EL0 in the driver. It starts with three local selectors at epoch 1. The IP actor has its own page tables, stack and saved registers. It first runs on `OFFER`. This experiment has no general delegation table or independent supervisor.
 
 | Selector | Live authority | Authority retained by EL1 |
 |---|---|---|
 | 1 · device | Access four BAR4 pages for common configuration, ISR, device configuration and queue notification | PCI configuration, bus mastering, SMMU configuration and stream table |
-| 2 · pool | Read and write the 32 KiB queue and packet pool | Select and pin the physical pages and choose their device addresses |
+| 2 · pool | Read and write the 32 KiB pool except the page on loan | Pin the physical pages and transfer one packet page at a time |
 | 3 · interrupt | Read the notification counter and request rearming after acknowledging the ISR | Route and mask interrupt 36, acknowledge the GIC and verify the live grant |
 
 [SPARK](lease.ads) checks the selector tuple and epoch for `BIND`, the live interrupt grant for `NOTIFY` and the live device grant for `REVOKE`. [EL1](port.c) installs the CPU mappings and enables bus mastering after a successful bind. The driver can then run the queues directly. Keel does not inspect every descriptor. Five expected read faults exercise access to the BAR and pool before binding and after retirement, and to the guard while live. Eight rejected calls exercise wrong selectors, stale epochs and use after retirement. `LOG`, `FAULT`, `FINISH` and the expected-fault handler are test instrumentation.
 
-[The EL0 driver](driver.c) negotiates modern VirtIO, configures two split virtqueues, posts RX buffers and kicks the device. EL1 masks the level-triggered INTx interrupt and increments a counter. EL0 polls that counter by SVC, reads the ISR and requests rearming. It polls TX completions. [Packet handling](packet.c) runs in the same address space. There is no blocking receive, scheduler integration or separate stack actor yet.
+[The EL0 driver](driver.c) negotiates modern VirtIO, configures two split virtqueues, posts RX buffers and kicks the device. EL1 masks the level-triggered INTx interrupt and increments a counter. EL0 polls that counter by SVC, reads the ISR and requests rearming. It polls TX completions. There is no blocking receive or integration with the multicore scheduler yet.
 
 ## Why a CPU mapping is insufficient
 
@@ -90,7 +107,7 @@ A reusable grant needs a trusted way to stop or reset the device, drain pending 
 
 ## What we checked
 
-- GNATprove discharged 61 checks across [Lease](lease.ads) and the shared [Pages](../mmu/pages.ads) units. The proof covers the grant predicates and the table contents. It assumes the intended descriptor encoding, linker placement and correct calls from C.
+- GNATprove discharged 64 checks across [Lease](lease.ads) and the shared [Pages](../mmu/pages.ads) units. The proof covers the grant and loan predicates and initial table contents. It assumes the intended descriptor encoding, linker placement and correct calls from C.
 - [Dma.tla](model/Dma.tla) explores one outstanding request and a one-shot grant. TLC visited eight distinct states. Five mutations expose missing platform checks, unrestricted DMA, premature page reuse, retained BAR access and stale interrupt rearming. The premature reuse trace is `Bind → Issue → Revoke → Complete`.
 - [Dma.lean](model/Dma.lean) proves the page range of successful abstract translations and confinement of arbitrary finite lists of pending writes across retirement, assuming the modeled pinning rule. Both named results are axiom-free. See the [verification report](../VERIFICATION.md) to run the full suite.
 

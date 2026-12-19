@@ -17,13 +17,26 @@ package Lease with SPARK_Mode, Pure is
           Post => Release'Result =
             (if State = 1 and Device = 1 and Seen = 1 then 1 else 0);
 
+   -- Loan 1 = offer, 2 = return. Page is relative to the packet subset,
+   -- never a caller-supplied address. Reserve the top epoch for exhaustion.
+   Limit : constant Word := 2 ** 48 - 1;
+   function Loan (Op, Actor, Busy, Epoch, Seen, Page_Id, Bytes : Word) return Word
+     with Global => null, Export, Convention => C, External_Name => "allow_loan",
+          Post => Loan'Result =
+            (if Page_Id < 4 and Bytes <= 1514 and Seen = Epoch
+                 and Epoch in 1 .. Limit - 1
+                 and ((Op = 1 and Actor = 0 and Busy = 0)
+                      or (Op = 2 and Actor = 1 and Busy = 1))
+             then 1 else 0);
+
    Pool_Base : constant Word := 16#4009_A000#;
    Pool_Pages : constant Word := 8;
    -- Stage 2, 4 KiB leaf, normal WB, inner shareable, AF, read/write.
    Attr : constant Word := 16#7FF#;
    function Leaf_At (Index : Word) return Word is
      (if Index < Pool_Pages then Pool_Base + Index * Page_Size + Attr else 0)
-     with Post =>
+     with Export, Convention => C, External_Name => "dma_leaf",
+       Post =>
        (if Index < Pool_Pages then
           Leaf_At'Result / Page_Size = Pool_Base / Page_Size + Index
           and Leaf_At'Result mod Page_Size = Attr

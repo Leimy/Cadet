@@ -31,7 +31,7 @@ The [scheduler experiment](policy/README.md) adds a sixth address space and an i
 
 The [EL0 VirtIO experiment](net/README.md) separates the right to issue work from the lifetime of memory already exposed to a device. The [DMA model](net/model/Dma.tla) explored eight states and detected five injected faults. In the early reuse trace, a write is accepted before revocation and lands after the page has been reassigned. The prototype keeps the eight pages pinned until shutdown. The model assumes the SMMU enforces the intended range. The QEMU fault test separately checks a receive write against a protected EL1 page.
 
-GNATprove discharged 61 checks in the [network project](net/lease.ads), including shared Pages code. The [suite output](build/verification/net.log) records each negative trace. The guest tests do not establish a safe drain, reset or reassignment protocol for real hardware.
+GNATprove discharged 64 checks in the [network project](net/lease.ads), including the loan predicate and shared Pages code. The [two-actor tests](net/README.md#follow-one-packet) exercise the C and assembly handoff separately. The existing DMA models cover the original grant and retirement experiment. The [suite output](build/verification/net.log) records each negative trace. The guest tests do not establish a safe drain, reset or reassignment protocol for real hardware.
 
 ## What Lean adds
 

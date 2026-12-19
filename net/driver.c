@@ -1,6 +1,5 @@
 #include "net.h"
 #define N 8
-#define HEADER 12u
 #define BUFFER 2048u
 struct desc { u64 addr; u32 len; u16 flags, next; };
 struct used { u32 id, len; };
@@ -15,11 +14,6 @@ struct queue {
 _Static_assert(__builtin_offsetof(struct queue,device_flags)%4==0,"used ring alignment");
 _Static_assert(sizeof(struct queue)<4096,"one page per ring");
 
-static u64 call(u64 op,u64 a,u64 b,u64 c,u64 d) {
-    register u64 x0 asm("x0")=a,x1 asm("x1")=b,x2 asm("x2")=c,x3 asm("x3")=d,x8 asm("x8")=op;
-    asm volatile("svc #0":"+r"(x0):"r"(x1),"r"(x2),"r"(x3),"r"(x8):"memory");
-    return x0;
-}
 static void trace(u64 value) { call(LOG,value,0,0,0); }
 static void require(int good,u64 code) { if (!good) call(0,code,0,0,0); }
 static void probe(u64 address) {
@@ -29,7 +23,7 @@ static u64 dma(const volatile void *p) { return IOVA+((u64)p-(u64)pool); }
 static volatile struct queue *queue(unsigned index) {
     return (volatile struct queue *)(pool+index*4096);
 }
-static inline u8 *buffer(unsigned id) { return pool+8192+id*BUFFER; }
+static inline u8 *buffer(unsigned id) { return pool+8192+id*STRIDE; }
 static unsigned setup(unsigned index) {
     volatile struct queue *q=queue(index);
     wr16(BAR+22,index);
@@ -106,7 +100,15 @@ void driver(void) {
     (void)tx; (void)out;
     post(in,0,PROTECTED,BUFFER,1);
 #else
-    for (u16 i=0;i<N;i++) post(in,i,dma(buffer(i)),BUFFER,1);
+#ifdef tamper
+    post(in,0,dma(buffer(0)),BUFFER,1);
+#else
+    for (u16 i=0;i<DATA_PAGES;i++) post(in,i,dma(buffer(i)),BUFFER,1);
+    // Neither a ring page, an oversized frame nor an old epoch is a loan.
+    require(call(OFFER,DATA_PAGES,60,1,0)==~0UL,25);
+    require(call(OFFER,0,1515,1,0)==~0UL,26);
+    require(call(OFFER,0,60,0,0)==~0UL,27);
+#endif
 #endif
     wr8(BAR+20,15);
     kick(rx,0);
@@ -117,7 +119,12 @@ void driver(void) {
 #else
     u16 received=0, sent=0;
     u64 irq=0;
-    while (sent<13) {
+#ifdef tamper
+    const unsigned goal=2;
+#else
+    const unsigned goal=13;
+#endif
+    while (sent<goal) {
         // Wait for a new GIC notification, then drain the used ring.
         u64 seen=call(NOTIFY,3,1,0,0);
         if (seen==irq) continue;
@@ -126,23 +133,57 @@ void driver(void) {
         while (received!=in->used) {
             barrier();
             struct used done=in->done[received%N];
-            require(done.id<N && done.len>=HEADER && done.len<=BUFFER,13);
-            u8 *frame=buffer(done.id),*reply=buffer(N);
-            int size=answer(frame+HEADER,done.len-HEADER,reply+HEADER);
-            received++;
+            require(done.id<DATA_PAGES && done.len>=HEADER && done.len<=BUFFER,13);
+            u8 *frame=buffer(done.id);
+            u64 epoch=++received;
+            u64 size=call(OFFER,done.id,done.len-HEADER,epoch,0);
+#ifdef yield
+            if (size==PAUSED) {
+                // Poll the rings without taking the packet back. The driver
+                // waits for each TX completion before starting another loan.
+                require(out->used==sent && (u16)(in->used-received)<DATA_PAGES,35);
+                size=call(RESUME_TEST,epoch,0,0,0);
+            }
+#elif defined(tamper)
+            if (size==PAUSED) {
+                // The stack has checked ICMP and retained its lease. Try a
+                // stale CPU pointer and a fresh device write to the same page.
+                asm volatile("strb wzr,[%0]"::"r"(frame+HEADER+42):"memory");
+                require(call(RESUME_TEST,epoch-1,0,0,0)==~0UL,28);
+                require(call(REVOKE,1,1,0,0)==~0UL,29);
+                post(in,0,dma(frame),BUFFER,1);
+                kick(rx,0);
+                trace(0xbad);
+                while (!call(FAULT,0,0,0,0)) {}
+                // The event can precede QEMU's final descriptor completion.
+                // Keep the page withdrawn through the entire test receive.
+                while (in->used==received) {}
+                barrier();
+                require(in->used==received+1 && in->done[received%N].id==0,34);
+                size=call(RESUME_TEST,epoch,0,0,0);
+            }
+#endif
+            require(size<=1514,14);
+            if (size) {
+                // Same page as RX. Only the VirtIO metadata needs clearing.
+                for (unsigned i=0;i<HEADER;i++) frame[i]=0;
+                post(out,0,dma(frame),HEADER+size,0);
+                kick(tx,1);
+                while (out->used==sent) {}
+                barrier();
+                require(out->done[sent%N].id==0,15);
+                sent++;
+            }
+            if (sent==goal) break;
             post(in,done.id,dma(frame),BUFFER,1);
             kick(rx,0);
-            if (size<=0) continue;
-            require((unsigned)size<=BUFFER-HEADER,14);
-            post(out,0,dma(reply),HEADER+size,0);
-            kick(tx,1);
-            while (out->used==sent) {}
-            barrier();
-            require(out->done[sent%N].id==0,15);
-            sent++;
         }
     }
     trace(((u64)received<<32)|sent);
+#ifdef tamper
+    retire(2);
+#else
     retire(0);
+#endif
 #endif
 }

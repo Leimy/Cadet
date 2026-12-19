@@ -62,7 +62,7 @@ static const byte src[]={192,0,2,1}, dst[]={192,0,2,2};
 static void check_link(const byte *p) {
     check(!memcmp(p,host,6) && !memcmp(p+6,guest,6),"MAC addresses");
 }
-static void ping_test(int negative) {
+static void ping_test(int negative,int tamper,int serial) {
     byte p[1514]={0},r[1514];
     memset(p,255,6); memcpy(p+6,host,6);
     set16(p+12,0x806); set16(p+14,1); set16(p+16,0x800); set16(p+18,0x604);
@@ -74,7 +74,7 @@ static void ping_test(int negative) {
     check(get16(r+12)==0x806 && get16(r+20)==2 && !memcmp(r+22,guest,6)
         && !memcmp(r+28,dst,4) && !memcmp(r+32,host,6) && !memcmp(r+38,src,4),"ARP");
     puts("ARP 192.0.2.2 is at 52:54:00:ca:de:01");
-    for (unsigned seq=1;seq<=12;seq++) {
+    for (unsigned seq=1;seq<=(tamper ? 1u : 12u);seq++) {
         unsigned payload=seq==12?1472:37+seq, len=28+payload;
         memset(p,0,sizeof p);
         memcpy(p,guest,6); memcpy(p+6,host,6); set16(p+12,0x800);
@@ -84,10 +84,20 @@ static void ping_test(int negative) {
         p[34]=8; set16(p+38,0xcade); set16(p+40,seq);
         for (unsigned i=0;i<payload;i++) p[42+i]=(i*37+seq)&255;
         set16(p+36,checksum(p+34,payload+8));
-        if (seq==1) { p[36]^=1; send_frame(p,len+14); p[36]^=1; }
+        if (!tamper && seq==1) { p[36]^=1; send_frame(p,len+14); p[36]^=1; }
         if (seq==2) { p[24]^=1; send_frame(p,len+14); p[24]^=1; }
         if (seq==3) send_frame(p,36);
         send_frame(p,len+14);
+        if (tamper) {
+            char signal[19]={0};
+            transfer(serial,signal,18,0);
+            printf("UART %s",signal);
+            check(!strcmp(signal,"U0000000000000bad\n"),"after validation");
+            // A different frame arrives while the IP actor is paused.
+            p[42]^=0xff;
+            send_frame(p,len+14);
+            p[42]^=0xff;
+        }
         unsigned got=receive(r);
         check_link(r);
         check(got==len+14 && get16(r+12)==0x800 && r[14]==0x45 && get16(r+16)==len
@@ -99,8 +109,11 @@ static void ping_test(int negative) {
 }
 int main(int argc,char **argv) {
     check(argc==3 && (!strcmp(argv[1],"hvf") || !strcmp(argv[1],"tcg")) &&
-          (!strcmp(argv[2],"fence") || !strcmp(argv[2],"echo") || !strcmp(argv[2],"unbound")),"arguments");
+          (!strcmp(argv[2],"fence") || !strcmp(argv[2],"echo") || !strcmp(argv[2],"yield") ||
+           !strcmp(argv[2],"unbound") || !strcmp(argv[2],"tamper")),"arguments");
     int negative=!strcmp(argv[2],"fence"), unbound=!strcmp(argv[2],"unbound");
+    int tamper=!strcmp(argv[2],"tamper");
+    int yielding=!strcmp(argv[2],"yield");
     int link[2], uart[2];
     check(socketpair(AF_UNIX,SOCK_STREAM,0,link)==0 && pipe(uart)==0,"socketpair or pipe");
     signal(SIGPIPE,SIG_IGN);
@@ -112,7 +125,7 @@ int main(int argc,char **argv) {
         check(dup2(uart[1],1)==1,"stdout"); close(uart[1]);
         char net[80],image[80];
         snprintf(net,sizeof net,"socket,id=link,fd=%d",link[1]);
-        snprintf(image,sizeof image,"build/net/%s.img",negative?"fence":"echo");
+        snprintf(image,sizeof image,"build/net/%s.img",unbound?"echo":argv[2]);
         execlp("qemu-system-aarch64","qemu-system-aarch64",
             "-machine","virt,gic-version=3,highmem=off,iommu=smmuv3",
             "-smp","1","-cpu",
@@ -137,7 +150,7 @@ int main(int argc,char **argv) {
         if (unbound && tag=='E' && n==8) { report[tag]=n; break; }
         check(line[17]=='\n' && tag!='E',"guest");
         report[tag]=n;
-        if (tag=='U' && n==0xcade) { ready++; ping_test(negative); }
+        if (tag=='U' && n==0xcade) { ready++; ping_test(negative,tamper,uart[0]); }
         if (tag=='Z') break;
     }
     int status;
@@ -152,7 +165,20 @@ int main(int argc,char **argv) {
     check(ready==1,"driver startup");
     check(report['D']==8 && report['P']==5 && report['G']==1,"capabilities");
     if (negative) check(report['S']==0x800000010ULL && report['A']==0x4008f000,"SMMU fault");
-    else check(report['I']>0 && !report['S'] && report['U']==(16ULL<<32|13),"queues");
-    puts(negative?"PASS blocked DMA and guard intact":"PASS 12/12 echoes and 3 drops");
+    else if (tamper) {
+        check(report['I'] && report['U']==(2ULL<<32|2) &&
+              report['S']==0x800000010ULL && report['A']==0x202000 &&
+              report['L']==2 && report['C']==6 && report['T']==4 &&
+              report['B']==1 && report['R']==5,"exclusive access");
+    } else {
+        check(report['I']>0 && !report['S'] && report['U']==(16ULL<<32|13),"queues");
+        // Each voluntary yield adds two dispatches and no page transfers.
+        check(report['L']==16 && report['C']==(yielding?56:32) && report['T']==32 &&
+              !report['B'] && report['R']==20,"loans");
+    }
+    puts(negative?"PASS blocked DMA and guard intact":
+         tamper?"PASS post-validation CPU and DMA writes blocked, original echo intact":
+         yielding?"PASS 12/12 echoes and 3 drops, 16 in-place loans, 12 yields":
+         "PASS 12/12 echoes and 3 drops, 16 in-place loans");
     return 0;
 }

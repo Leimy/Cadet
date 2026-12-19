@@ -43,6 +43,8 @@ From keel-spark with the [policy toolchain](../policy/README.md#reproduce) and [
 build/lua/lua-5.4.8/src/lua relief/check.lua tcg 6
 build/lua/lua-5.4.8/src/lua relief/check.lua hvf 32
 ./spaces/check.sh
+./spaces/check.sh tcg
+./spaces/check.sh hvf
 ```
 
-The last command exercises a [hosted Space](../spaces/README.md) with the two forced-winner reports.
+The first Space check replays the saved reports. The last two run [live Space observers](../spaces/README.md) with the separate `live-a` and `live-b` images. These add serial events and a final acknowledgement before the report. The four original trials retain their UART format and run without the bridge.

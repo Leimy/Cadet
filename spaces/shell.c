@@ -1,0 +1,71 @@
+// Local Fennel host. Each named Space has an independent dispatch closure,
+// journal descriptor, compaction state and replay, all in one trusted VM.
+#include <dirent.h>
+#include <errno.h>
+#include <fcntl.h>
+#include <stdio.h>
+#include <string.h>
+#include <sys/file.h>
+#include <sys/stat.h>
+#include <unistd.h>
+#include <lua.h>
+#include <lauxlib.h>
+#include <lualib.h>
+
+extern int journal_attach(lua_State *);
+extern int journal_branch(lua_State *);
+static const char *root;
+
+static int names(lua_State *L) {
+    DIR *dir=opendir(root);
+    if (!dir) return luaL_error(L,"cannot list Spaces");
+    lua_newtable(L);
+    int n=0;
+    struct dirent *entry;
+    while ((entry=readdir(dir))) {
+        if (entry->d_name[0]=='.') continue;
+        char path[1200];
+        snprintf(path,sizeof path,"%s/%s/space.log",root,entry->d_name);
+        if (access(path,F_OK)) continue;
+        lua_pushstring(L,entry->d_name);
+        lua_rawseti(L,-2,++n);
+    }
+    closedir(dir);
+    return 1;
+}
+
+int main(int argc,char **argv) {
+    if (argc<2 || argc>3) return 2;
+    root=argv[1];
+    if (mkdir(root,0700) && errno!=EEXIST) { perror(root); return 1; }
+    char lock[1024];
+    if (snprintf(lock,sizeof lock,"%s/.session",root)>=(int)sizeof lock) return 2;
+    int fd=open(lock,O_CREAT|O_RDWR|O_CLOEXEC,0600);
+    if (fd<0 || flock(fd,LOCK_EX|LOCK_NB)) {
+        fprintf(stderr,"Cannot open %s. Another Cadet session may be using it.\n",root);
+        return 1;
+    }
+    lua_State *L=luaL_newstate();
+    luaL_openlibs(L);
+    lua_register(L,"attach_log",journal_attach);
+    lua_register(L,"create_log",journal_branch);
+    lua_register(L,"list_spaces",names);
+    lua_pushstring(L,root);
+    lua_setglobal(L,"space_root");
+    lua_newtable(L);
+    lua_pushstring(L,"build/policy/fennel"); lua_rawseti(L,-2,0);
+    lua_pushstring(L,"--no-fennelrc"); lua_rawseti(L,-2,1);
+    if (argc==3 && !strcmp(argv[2],"--demo")) {
+        lua_pushstring(L,"--load"); lua_rawseti(L,-2,2);
+        lua_pushstring(L,"spaces/demo.fnl"); lua_rawseti(L,-2,3);
+        lua_pushstring(L,"--repl"); lua_rawseti(L,-2,4);
+    } else {
+        lua_pushstring(L,argc==3?argv[2]:"--repl"); lua_rawseti(L,-2,2);
+    }
+    lua_setglobal(L,"arg");
+    int rc=luaL_dofile(L,"spaces/desk.lua") || luaL_dofile(L,"build/policy/fennel");
+    if (rc) fprintf(stderr,"%s\n",lua_tostring(L,-1));
+    lua_close(L);
+    close(fd);
+    return rc;
+}

@@ -154,11 +154,24 @@ publish_failure:
     movk x11, #2, lsl #32
     str x11, [x9, #ORIGINAL]
     stlr x11, [x9]
+#ifdef SPACE_STREAM
+    mov x0, #'H'
+    ldr x1, [x23]
+    bl stream_word
+    mov x0, #'F'
+    lsr x1, x11, #32
+    bl stream_word
+#endif
 1:  ldar x10, [x9]
     cmp x10, x11
     b.eq 1b
     mrs x12, cntvct_el0
     str x12, [x9, #ACCEPTED_AT]
+#ifdef SPACE_STREAM
+    mov x0, #'I'
+    and x1, x10, #0xff
+    bl stream_word
+#endif
     ubfx x11, x10, #24, #8
     ldr x12, [x23]
     mul x11, x11, x12
@@ -214,6 +227,11 @@ settle_replacement:
     str xzr, [x9, #CREDIT]
     add x10, x9, #FINISHED
     stlr x24, [x10]
+#ifdef SPACE_STREAM
+    mov x0, #'R'
+    ldr x1, [x9, #CONSUMED]
+    bl stream_word
+#endif
     // Join only for serial diagnostics, after the domain has recovered.
     add x10, x9, #(RECEIPTS+48)
 1:  ldar x11, [x10]
@@ -221,4 +239,39 @@ settle_replacement:
     add x10, x10, #64
 1:  ldar x11, [x10]
     cbz x11, 1b
+#ifdef SPACE_STREAM
+    // Fixture only. Recovery and accounting are complete. The bridge
+    // acknowledges publication before we send the normal 184-word report.
+    mov x10, #0x09000000
+1:  ldr w11, [x10, #24]
+    tbnz w11, #4, 1b
+    ldr w11, [x10]
+    cmp w11, #'!'
+    b.ne failed
+#endif
     b terminal
+
+#ifdef SPACE_STREAM
+// CPU 0 only, outside the metered intervals. One tag and 16 hex digits.
+// Keep x9..x13 intact for the recovery code. putc uses x10, x14, x15.
+stream_word:
+    mov x16, x30
+    mov x17, x10
+    mov x10, #0x09000000
+    mov x14, x0
+    bl putc
+    mov x2, #16
+1:  ror x1, x1, #60
+    and x14, x1, #15
+    cmp x14, #10
+    b.lo 2f
+    add x14, x14, #39
+2:  add x14, x14, #48
+    bl putc
+    subs x2, x2, #1
+    b.ne 1b
+    mov x14, #10
+    bl putc
+    mov x10, x17
+    ret x16
+#endif

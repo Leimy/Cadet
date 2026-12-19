@@ -12,10 +12,11 @@ cc=aarch64-elf-gcc
 "$cc" -c net/entry.S -o "$d/entry.o"
 set -- -std=gnu17 -O2 -Wall -Wextra -Werror -fno-pie -ffreestanding -mgeneral-regs-only \
     -fno-tree-loop-distribute-patterns -fno-stack-protector -fno-asynchronous-unwind-tables -fstack-usage
-for unit in port packet; do
+for unit in port; do
     "$cc" "$@" -c "net/$unit.c" -o "$d/$unit.o"
 done
-for mode in echo fence; do
+for mode in echo yield fence tamper; do
+    "$cc" "$@" -D"$mode" -c net/packet.c -o "$d/packet.o"
     "$cc" "$@" -D"$mode" -c net/driver.c -o "$d/driver.o"
     aarch64-elf-ld -z max-page-size=4096 -T net/map.ld --gc-sections -Map="$d/$mode.map" \
         "$d/entry.o" "$d/port.o" "$d/lease.o" "$d/driver.o" "$d/packet.o" -o "$d/$mode.elf"

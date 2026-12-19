@@ -1,10 +1,12 @@
 # Keel · AArch64 SPARK feasibility experiment
 
+**Interact with Cadet** · Run `./spaces/repl.sh --demo` for a [Fennel REPL with named Spaces](spaces/REPL.md). Omit `--demo` to keep your work across sessions.
+
 18 December 2026 · Cadet research
 
 Keel is a collection of separately bootable experiments for Cadet. Each image tests a small part of the proposed kernel. The original experiment is described below.
 
-**Start here** · [Ping Cadet](net/README.md) with a VirtIO PCI driver in EL0 and a deliberately invalid DMA request. Follow [capabilities](caps/README.md) through [multicore revocation](quorum/README.md) and [external supervision](relief/README.md). The [hosted Space](spaces/README.md) is a separate TCP prototype. The [verification report](VERIFICATION.md) tracks the TLA+, Lean and SPARK evidence.
+**Start here** · Read the [Cadet handoff](CADET.md) or [ping Cadet](net/README.md) with separate EL0 driver and IP actors. Follow [capabilities](caps/README.md) through [multicore revocation](quorum/README.md) and [external supervision](relief/README.md). The [hosted Space](spaces/README.md) streams four-CPU recovery events to independent readers over host TCP. The [verification report](VERIFICATION.md) tracks the TLA+, Lean and SPARK evidence.
 
 Generated logs, disassembly, tools and images stay out of Git. Links under `build/` refer to local output from the corresponding experiment.
 
