@@ -1,5 +1,5 @@
 // Additional fixed mappings for the native image only, built before MMU enable.
-// CPU 0 switches among the loader (5), supervisor (4) and clerk (6).
+// CPU 0 switches among the loader (5), conditional actor (4) and ordinary actor (6).
 #include "layout.h"
 typedef unsigned long word;
 extern word tables[],report[];
@@ -25,8 +25,15 @@ void map_policy(word *actor,word base) {
         int slot=L3+(base/PAGE)%PAGES+i;
         if (i!=3 && (i<9 || i>13)) actor[slot]=tables[slot];
     }
-    // CPU 1 receives bytes at EL1. The loader can only read that buffer.
+#ifdef STORAGE
     map(tables,FILE_BASE,FILE_LIMIT,(USER & ~(1UL<<6))|XN);
+#else
+    // Two trusted user endpoints share one device page. Device memory
+    // uses MAIR[1]. The loader and both executable roots have no such leaf.
+    word serial=L3+(SERIAL_PAGE/PAGE)%PAGES;
+    tables[serial]=tables[6*PAGES+serial]=0x09000000UL|USER|XN|(1UL<<2);
+    map(tables,FILE_BASE,FILE_LIMIT,USER|XN);
+#endif
     map(loader,FILE_BASE,FILE_LIMIT,USER|XN|RO);
     map(loader,CODE_BASE,WINDOW,USER|XN);
     map(loader,DATA_BASE,WINDOW,USER|XN);
@@ -37,17 +44,17 @@ void map_policy(word *actor,word base) {
 
     // Domain 4 is unused by the three client CPUs. Keep its privileged
     // mappings and remove the client text and private stack.
-    word *router=tables+3*3*PAGES;
-    router[L3+(base/PAGE)%PAGES+3]=0;
-    router[L3+(base/PAGE)%PAGES+12]=0;
-    static const word ranges[][3]={{CODE_BASE,ROUTER_CODE,WINDOW},
-                            {DATA_BASE,ROUTER_DATA,WINDOW},
-                            {STACK_BASE,ROUTER_STACK,STACK_SIZE}};
+    word *alternate=tables+3*3*PAGES;
+    alternate[L3+(base/PAGE)%PAGES+3]=0;
+    alternate[L3+(base/PAGE)%PAGES+12]=0;
+    static const word ranges[][3]={{CODE_BASE,ALT_CODE,WINDOW},
+                            {DATA_BASE,ALT_DATA,WINDOW},
+                            {STACK_BASE,ALT_STACK,STACK_SIZE}};
     for (word i=0;i<3;i++) {
         word va=ranges[i][0],pa=ranges[i][1],size=ranges[i][2];
         map(loader,pa,size,USER|XN);
         for (word off=0;off<size;off+=PAGE)
-            router[L3+((va+off)/PAGE)%PAGES]=(pa+off)|USER|(i ? XN : RO);
+            alternate[L3+((va+off)/PAGE)%PAGES]=(pa+off)|USER|(i ? XN : RO);
     }
     // Check the actual EL0 leaves in both roots, including their backing
     // addresses. Neither actor can reach the other actor's pages.
@@ -56,7 +63,7 @@ void map_policy(word *actor,word base) {
         for (word k=0;k<3;k++)
             if (va>=ranges[k][0] && va-ranges[k][0]<ranges[k][2])
                 pa=ranges[k][1]+va-ranges[k][0];
-        word a=router[L3+i],b=actor[L3+i];
+        word a=alternate[L3+i],b=actor[L3+i];
         if (((a&0x43)==0x43)!=(pa!=0) || ((b&0x43)==0x43)!=(pa!=0)) return;
         if (pa && (pa==va || ((a>>12)&0xffffff)!=pa/PAGE ||
                    ((b>>12)&0xffffff)!=va/PAGE)) return;

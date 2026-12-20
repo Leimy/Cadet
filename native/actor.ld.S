@@ -1,4 +1,4 @@
-#include "layout.h"
+#include "../kernel/layout.h"
 ENTRY(_start)
 PHDRS {
     code PT_LOAD FLAGS(5);

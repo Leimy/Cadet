@@ -12,7 +12,7 @@
 #include <lua.h>
 #include <lauxlib.h>
 #include <lualib.h>
-#include "../native/layout.h"
+#include "../kernel/layout.h"
 
 extern int journal_attach(lua_State *);
 extern int journal_lock(int,int);

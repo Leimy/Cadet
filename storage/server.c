@@ -13,7 +13,7 @@
 #include <unistd.h>
 #include <sqlite3.h>
 #include "protocol.h"
-#include "../native/layout.h"
+#include "../kernel/layout.h"
 
 typedef uint64_t word;
 static sqlite3 *db;

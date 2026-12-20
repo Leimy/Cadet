@@ -1,11 +1,11 @@
-# Cadet handoff · 19 December 2026
+# Cadet design principles and experiments
 
 Cadet is a distributed operating system experiment. Keel is its small AArch64 kernel. The guiding question is whether an actor can use the same operations to work with a local or remote service while still knowing when a request might have failed or a reply might have been lost.
 
 ## Design choices to carry forward
 
 - **Keep working through disconnection.** An actor with a local copy should be able to do useful work without holding a distributed lock or asking a remote owner for each edit. A local commit belongs to that fork. On reconnection, validate proposed changes against the parent, preserve unresolved work and explain any refusal. [The cost of working offline](spaces/OFFLINE.md) describes the trade-off and its limits.
-- **Keep Keel small.** Give it IPC, address spaces, capability checks and CPU budget accounting. Leave policy, supervision, protocols and storage to actors. [SPARK](LANGUAGE.md) expresses kernel decisions. The experiments also use C and assembly, with [Lua and Fennel](policy/README.md) for user-space policy.
+- **Keep application policy in user space.** Require a reason for every privileged operation. Keel enforces memory isolation, IPC, authority and CPU limits. Actors interpret messages, choose policies and implement services. A new merge rule, program format or billing policy should require no kernel changes. The [kernel source map](kernel/README.md) shows where the current guest draws that line and which decisions are still fixed at build time.
 - **Bind services per actor.** The Plan 9 inspiration is binding another machine's `/net` into one process. A Cadet actor should be able to name a network service or compiler locally and let deployment choose the provider. Remote calls still need explicit retry and failure semantics.
 - **Treat I/O as messages.** A Space is a place to publish structured facts. Independent readers can observe the same event, filter by interest and resume from their own cursors. Keep the identity of an operation stable across retries.
 - **Give old replicas a way back.** After compaction, returning replicas download a consistent snapshot and resume at its cursor. Disconnected edits survive on a fork. The hosted experiment accepts conditional changes to unchanged records and preserves conflicts locally.
@@ -31,13 +31,11 @@ These are separate experiments. There is no single image running all of Cadet.
 | [Hosted Space](spaces/README.md) | Four-CPU guests stream recovery events to a serial bridge. The hosted Lua Space uses macOS TCP and rebuilds its log index after a crash. Independent observer processes resume from saved cursors. |
 | [Native networking](net/README.md) | One QEMU CPU. Separate EL0 VirtIO and IP actors exchange a packet page. ARP and IPv4 ICMP work on a private virtual link. Guest TCP and UDP are still future work. |
 
-## Where the last session stopped
-
-The local branch is `codex/keel`. Commit `621016b` collected the earlier experiments and `fd20ed2` added the single-actor network guest. The two-actor split was already in the working tree when this session resumed. Keep the work local for review.
+## Earlier network and recovery checks
 
 The central distinction is that **running the driver and returning its packet are separate decisions**. A voluntary pause lets the driver poll the rings. Only `DONE` hands the packet back. The new `yield` test checks that distinction against `echo` with the same traffic. Each extra round trip costs two actor switches and leaves the number of mapping changes unchanged.
 
-From this directory, use the tool cache described in [the build notes](README.md#reproduce-on-apple-silicon). This Mac used `KEEL_TOOLS=/private/tmp/keel.OHX1ni`, a temporary cache. Export it if it still exists or use `./tools.sh` to populate the default cache.
+From this directory, use the tool cache described in [the build notes](README.md#reproduce-on-apple-silicon).
 
 ```sh
 ./net/build.sh
@@ -54,7 +52,7 @@ From this directory, use the tool cache described in [the build notes](README.md
 
 The Space check needs the prior [recovery fixtures](relief/README.md#reproduce) and Lua build. On this machine all 48 traffic boots passed, as did the hosted Space check and 64 SPARK checks. The [verification report](VERIFICATION.md) explains the limits of the proofs. The separate HVF timing issue from the previous session remains open. The traffic runs do not settle it.
 
-## Live Space checkpoint
+## Live Space recovery and compaction
 
 The [live test](spaces/live.lua) passed six runs on each accelerator, including a separate cold reopen of each [journal](spaces/journal.c). In each run, two guest boots produced six facts. The supervisor killed the Space worker after syncing event 3 and before replying. Its replacement reconstructed the ID index and returned `seen 3` on retry. A resumed from 2. B returned from 1 for events 2 through 5 and followed 6 alongside A. Every live report agreed with the guest's final accounting.
 

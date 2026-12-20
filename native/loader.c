@@ -1,6 +1,6 @@
 // The scheduler doubles as the EL0 loader. It never executes the bytes it copies.
 #include <elf.h>
-#include "layout.h"
+#include "../kernel/layout.h"
 #include "port.h"
 
 static const unsigned char *const file=(const unsigned char *)FILE_BASE;
@@ -20,8 +20,8 @@ static void fill(const Elf64_Phdr *p,word destaddr) {
 }
 
 static word load(word size) {
-    word router=size&ROUTER_LOAD;
-    size&=~ROUTER_LOAD;
+    word alternate=size&ALT_LOAD;
+    size&=~ALT_LOAD;
     const Elf64_Ehdr *h=(const Elf64_Ehdr *)file;
     const unsigned char *id=h->e_ident;
     if (size<sizeof *h || size>FILE_LIMIT ||
@@ -39,9 +39,9 @@ static word load(word size) {
     if (!rx || !rw || !rx->p_offset || rx->p_offset+rx->p_filesz>rw->p_offset ||
         h->e_entry%4 || h->e_entry<CODE_BASE || h->e_entry>CODE_BASE+rx->p_filesz-4)
         return 0;
-    fill(rx,router ? ROUTER_CODE : CODE_BASE);
-    fill(rw,router ? ROUTER_DATA : DATA_BASE);
-    unsigned char *stack=(unsigned char *)(router ? ROUTER_STACK : STACK_BASE);
+    fill(rx,alternate ? ALT_CODE : CODE_BASE);
+    fill(rw,alternate ? ALT_DATA : DATA_BASE);
+    unsigned char *stack=(unsigned char *)(alternate ? ALT_STACK : STACK_BASE);
     for (word i=0;i<STACK_SIZE;i++) stack[i]=0;
     return h->e_entry;
 }
@@ -54,9 +54,4 @@ void scheduler(void) {
 }
 #ifdef STORAGE
 #include "../storage/client.inc"
-#else
-void client(word cpu) {
-    word op=cpu==1 ? POST : cpu==2 ? OFFER : OBSERVE;
-    for (;;) invoke(op,0,0);
-}
 #endif

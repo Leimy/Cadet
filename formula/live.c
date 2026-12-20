@@ -1,13 +1,10 @@
-// A persistent, single-flight guest. Each phase has one owning CPU.
+// Standalone formula and storage test images. The interactive native
+// image uses kernel/dispatch.c and an EL0 serial transport instead.
 // The release/acquire handoff also protects the request and reply buffers.
 #include "live.h"
 #ifdef NATIVE
-#include "layout.h"
+#include "../kernel/layout.h"
 #include "actor.h"
-#ifndef STORAGE
-#define LIVE_ROUTER
-#include "route.h"
-#endif
 #endif
 typedef struct { word r[31],sp,pc,status; } frame;
 extern frame vm_frame;
@@ -22,7 +19,7 @@ static struct {
     frame *scheduler;
     word reply[6];
 #ifdef NATIVE
-    word reads,router;
+    word reads;
 #endif
 } s __attribute__((section(".data.port")));
 static void advance(word phase) {
@@ -45,16 +42,14 @@ static void receive(void *data,word count) {
     }
 }
 #ifdef NATIVE
-#include "../native/launch.inc"
-#endif
-#ifdef LIVE_ROUTER
-#include "../native/route.inc"
+#include "../kernel/launch.inc"
 #endif
 static frame *launch(frame *scheduler) {
     s.scheduler=scheduler;
     check(deposit(s.grant,++s.epoch)==s.grant);
 #ifdef NATIVE
-    prepare(scheduler->r[0],s.router);
+    prepare(scheduler->r[0],0,s.job.ticket,s.grant);
+    s.reads=0;
 #else
     // The VM's private data becomes accessible only under its own root.
     word table=(word)vm_tables|(6UL<<48);
@@ -84,9 +79,6 @@ static frame *complete(frame *f,word now,word irq) {
     s.reply[1]=irq || !left ? 1 : f->r[8]!=RESULT || f->r[1]>3 ? 2 : 0;
     s.reply[2]=s.reply[1] ? 0 : f->r[0];
     s.reply[3]=s.reply[1] ? 0 : f->r[1];
-#ifdef LIVE_ROUTER
-    if (s.router) decide(f,left,irq);
-#endif
     s.reply[4]=s.grant-left;
     s.reply[5]=left;
     advance(SEND);
@@ -97,21 +89,10 @@ static frame *complete(frame *f,word now,word irq) {
 #endif
 frame *handle(word cpu,frame *f,word now,word irq) {
     if (f==&vm_frame) {
-#ifdef LIVE_ROUTER
-        word root;
-        asm volatile("mrs %0,ttbr0_el1":"=r"(root));
-        check(cpu==0 && root==native_root && (root>>48)==(s.router ? 4 : 6));
-#endif
         word esr;
         asm volatile("mrs %0,esr_el1":"=r"(esr));
         if (!irq && esr!=0x56000000) f->r[8]=0;
 #ifdef NATIVE
-#ifdef LIVE_ROUTER
-        if (s.router) {
-            if (!irq && propose(f)) return f;
-            return complete(f,now,irq);
-        }
-#endif
         if (!irq && f->r[8]==READ_WORK && f->r[0]==s.job.ticket &&
             (f->r[1]==UNITS || f->r[1]==RATE)) {
             s.reads|=f->r[1];
@@ -128,12 +109,7 @@ frame *handle(word cpu,frame *f,word now,word irq) {
 #ifdef STORAGE
         storage_read();
 #else
-#ifdef NATIVE
-        check(report[1]==1);
-        word hello[]={NATIVE_HELLO,report[0],183}; // EM_AARCH64
-#else
         word hello[]={0x434144455401,report[0]};
-#endif
         send_words(hello,sizeof hello/sizeof *hello);
         advance(RECEIVE);
     } else if (cpu==1 && phase==RECEIVE) {
@@ -142,28 +118,9 @@ frame *handle(word cpu,frame *f,word now,word irq) {
             register word poweroff asm("x0")=0x84000008;
             asm volatile("hvc #0"::"r"(poweroff):"memory");
         }
-#ifdef NATIVE
-        s.router=s.job.ticket==ROUTE_TICKET;
-        if (s.router) {
-            s.job.ticket=s.job.units;
-            check(s.job.ticket);
-            receive(s.job.chunk,sizeof(RouteNames));
-            route.proposed=0;
-            __atomic_store_n(&route.closed,0,__ATOMIC_RELEASE);
-        }
-        check(s.job.size && s.job.size<=FILE_LIMIT);
-        receive((void *)FILE_BASE,s.job.size);
-#else
         check(s.job.size && s.job.size<=sizeof s.job.chunk);
         receive(s.job.chunk,s.job.size);
-#endif
-#ifdef LIVE_ROUTER
-        word supervisor=s.router;
-#endif
         advance(SPONSOR);
-#ifdef LIVE_ROUTER
-        if (supervisor) route_control();
-#endif
 #endif
     } else if (cpu==2 && phase==SPONSOR) {
 #ifdef STORAGE
@@ -175,20 +132,13 @@ frame *handle(word cpu,frame *f,word now,word irq) {
     } else if (cpu==0 && phase==RUN) {
 #ifdef NATIVE
         if (f->r[8]==STEP) {
-            f->r[0]=s.job.size|(s.router ? ROUTER_LOAD : 0);
+            f->r[0]=s.job.size;
             return f;
         }
         check(f->r[8]==READY);
-#ifndef STORAGE
-        if (!s.router) send_words(&s.job.ticket,1);
-        else if (!f->r[0]) send_words(&f->r[0],1);
-#endif
         if (!f->r[0]) {
             s.reply[0]=s.job.ticket;
             s.reply[1]=3; // loader rejection, no actor grant issued
-#ifdef LIVE_ROUTER
-            if (s.router) s.reply[1]=ROUTE_INVALID;
-#endif
             s.reply[2]=s.reply[3]=s.reply[4]=0;
             s.reply[5]=s.grant;
             advance(SEND);

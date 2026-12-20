@@ -58,7 +58,7 @@
 (assert (= nil (cadet.get :estimate :total)))
 (print "PASS" mode boot.pid "Keel withdrew in flight, identical regrant preserved quote 42")
 
-;; Exact names, including prefix and suffix mismatches, are checked by Keel.
+;; EL0 matches exact names. Keel rejects the zero slot for any mismatch.
 (each [_ name (ipairs [:main :estimat :estimates :quot :quote-a])]
   (finish (start name) :denied :denied)
   (assert (= :quote (work))))

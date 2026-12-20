@@ -8,8 +8,9 @@
 #define STACK_SIZE 0x4000
 
 // The two actor roots use the same virtual ABI. The loader writes the
-// supervisor's distinct physical pages via these temporary aliases.
-#define ROUTER_CODE  0x400b1000UL
-#define ROUTER_DATA  0x400b9000UL
-#define ROUTER_STACK 0x400c1000UL
-#define ROUTER_LOAD  0x80000000UL
+// conditional actor's distinct physical pages via these temporary aliases.
+#define ALT_CODE  0x400b1000UL
+#define ALT_DATA  0x400b9000UL
+#define ALT_STACK 0x400c1000UL
+#define SERIAL_PAGE 0x400d0000
+#define ALT_LOAD  0x80000000UL

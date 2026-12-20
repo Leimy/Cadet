@@ -32,7 +32,7 @@ The [dispatcher](dispatch.c) compares the input version before publishing. In th
 
 ## Who pays?
 
-The [billing adapter](fuel.adb) uses Keel's existing [Credit book](../budget/credit.adb). Only CPU 0 updates the book. CPU 2 supplies two fixed deposits authorized by this experiment. Each deposit opens a grant with a distinct epoch. The first grant exhausts the entire initial balance. Keel closes it, keeping the VM frame intact. The second deposit arrives only after the pause. The worker resumes without reloading the function or repeating its first read.
+The [billing adapter](../kernel/fuel.adb) uses Keel's existing [Credit book](../budget/credit.adb). Only CPU 0 updates the book. CPU 2 supplies two fixed deposits authorized by this experiment. Each deposit opens a grant with a distinct epoch. The first grant exhausts the entire initial balance. Keel closes it, keeping the VM frame intact. The second deposit arrives only after the pause. The worker resumes without reloading the function or repeating its first read.
 
 Keel arms the AArch64 virtual timer before dispatch. The interval ends at trap entry. The ledger charges at most the grant, and the report separates late interrupt delivery from the debit. Time parked between grants is outside both intervals. The final refund returns unused credit. VM setup, the initial 42, controller work and the writer's own operations are outside this formula account.
 

@@ -11,17 +11,17 @@ mkdir -p "$d"
 "$src/lua" "$p/fennel" --compile "$d/total.fnl" > "$d/total.lua"
 "$src/luac" -s -o "$d/total.luac" "$d/total.lua"
 cc=aarch64-elf-gcc
-for unit in budget/credit formula/fuel; do
+for unit in budget/credit kernel/fuel; do
     obj=${unit##*/}
     "$cc" --RTS=build/rts -gnat2022 -mgeneral-regs-only -O2 -fno-pie \
         -ffunction-sections -fdata-sections -fno-tree-loop-distribute-patterns \
-        -Isrc -Ibudget -Iformula -c "$unit.adb" -o "$d/$obj.o"
+        -Isrc -Ibudget -Ikernel -c "$unit.adb" -o "$d/$obj.o"
 done
-"$cc" -DPOLICY_VM -DTIMER_TEST -c formula/entry.S -o "$d/entry.o"
+"$cc" -DPOLICY_VM -DTIMER_TEST -c kernel/entry.S -o "$d/entry.o"
 "$cc" '-DFENNEL_CHUNK="build/formula/total.luac"' -c policy/chunks.S -o "$d/chunks.o"
 set -- -O2 -ffreestanding -fno-stack-protector -fno-pie -fno-unwind-tables \
     -fno-asynchronous-unwind-tables -ffunction-sections -fdata-sections \
-    -Wall -Wextra -Werror -I"$src" -Icoalesce -Ipolicy -I"$d"
+    -Wall -Wextra -Werror -I"$src" -Icoalesce -Iformula -Ipolicy -I"$d"
 "$cc" "$@" -c formula/worker.c -o "$d/worker.o"
 "$cc" "$@" -c formula/live-worker.c -o "$d/live-worker.o"
 set -- "$@" -mgeneral-regs-only -fno-jump-tables

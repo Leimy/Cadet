@@ -1,36 +1,20 @@
-# Keel · AArch64 SPARK feasibility experiment
+# Keel · Cadet’s AArch64 microkernel prototype
 
-**[Why work in a Space?](spaces/SPACES.md)** Try `./spaces/repl.sh --fresh` to prepare a quote on a fork, publish selected work and fund a saved Fennel calculation that follows the price. The [REPL guide and command reference](spaces/REPL.md) also has a preloaded `--demo`. Omit the flags to keep your work across sessions. A fresh checkout only needs `./policy/host.sh` to prepare the REPL tools. No VM is required.
+**[Kernel source and privilege boundary](kernel/README.md)** · Start at [entry.S](kernel/entry.S) for boot and traps or [handle in dispatch.c](kernel/dispatch.c) for system calls and interrupts. These are the entry points for the live four-CPU native guest.
 
-18 December 2026 · Cadet research
+Keel protects address spaces, passes messages, enforces CPU grants and decides whether a permit is still valid. Keep application policy in user space. Changing how a quote is calculated, how a Space merges or how a sponsor pays should require no change to Keel.
 
-Keel is a collection of separately bootable experiments for Cadet. Each image tests a small part of the proposed kernel. The original experiment is described below.
+| Where it runs | Where to look |
+|---|---|
+| Guest kernel (EL1) | [Kernel source map](kernel/README.md) including shared AArch64 and SPARK code |
+| Guest user mode (EL0) | [Serial I/O](native/transport.c), [ELF loader](native/loader.c), [supervisor](native/router.c), [clerk](native/clerk.c) and [linkable runtime](native/runtime.c) |
+| Mac | [Fennel REPL](spaces/REPL.md), [Spaces](spaces/SPACES.md) and [SQLite storage and sponsor ledger](storage/README.md) |
 
-**Start here** · Read the [Cadet handoff](CADET.md) or [ping Cadet](net/README.md) with separate EL0 driver and IP actors. Follow [capabilities](caps/README.md) through [multicore revocation](quorum/README.md) and [external supervision](relief/README.md). The [hosted Space](spaces/README.md) streams four-CPU recovery events to independent readers over host TCP. The [verification report](VERIFICATION.md) tracks the TLA+, Lean and SPARK evidence.
+The repository contains many independently bootable experiments. [The original SPARK probe](PROBE.md) in [src/keel.adb](src/keel.adb) demonstrates budget transfer on one CPU. See [Cadet design principles](CADET.md), [language choices](LANGUAGE.md) and [verification scope](VERIFICATION.md) for how that work fits together.
 
-Generated logs, disassembly, tools and images stay out of Git. Links under `build/` refer to local output from the corresponding experiment.
+## Try Cadet
 
-**Decision** · [Use SPARK for Keel](LANGUAGE.md). The note covers the proof boundary, the next IPC experiment and when to revisit Pre-Scheme and Cmm.
-
-A freestanding [SPARK function](src/keel.adb) transfers one CPU budget between a client and a passive server. The same direct-boot image ran on an Apple silicon Mac with the existing 9vz launcher, QEMU HVF and QEMU TCG. The original experiment runs entirely in EL1. The [EL0 follow-up](el0/README.md) makes a real system call. The [IPC experiment](ipc/README.md) switches between a caller and a passive server.
-
-## What ran
-
-[The entry point](start.S) uses the [arm64 Image header](https://docs.kernel.org/arch/arm64/booting.html), sets up a 16 KiB stack at EL1 and configures FP/SIMD accesses to trap. It calls the [exercise](src/exercise.adb) with the binary64 quiet NaN bit pattern `0x7ff800000000cafe` in an integer register. The exercise runs nine transitions.
-
-1. Donate 500 ticks to the server, spend 125 and cancel call 1.
-2. Start call 2. Try a delayed reply for call 1, then a reply for call 2 on the wrong CPU. Both must leave the server holding 375 ticks and the exact message.
-3. Accept the correct reply, charge more than the remaining budget and attempt a third call. The balance must stop at zero and the new call must fail.
-
-Success returns the original 64 bits. Only the success path requests guest shutdown via PSCI. The failure path waits and the host harness times out. No disk, network, console driver, heap, Ada tasking or linked runtime library is involved. GNU ld reports 929 bytes of code and read-only data including the test, of which 176 bytes are Keel.Step. No cycle count is implied.
-
-## Proof boundary
-
-[The contract](src/keel.ads) covers all well-typed inputs. The context has one owner by construction. Step preserves its home CPU, never increases the budget, rejects operations on the wrong CPU, prevents ticket wrap and accepts a reply or cancellation only for the pending ticket. The test function's postcondition covers every 64-bit payload. On 18 December GNATprove discharged 14 checks across both units, including the contract cases, overflow checks and termination.
-
-A negative control removed the ticket comparison in a disposable copy. GNATprove rejected the reply/cancel case. Both QEMU engines then waited in the failure path instead of completing.
-
-The proof assumes serialized transitions, a trusted CPU ID and decoded operation, and a single context lifetime. Tickets distinguish requests within that lifetime. A real kernel must authenticate the endpoint, protect against slot reuse, serialize access, account for elapsed time and enforce preemption. There is no proof here of the assembly, linker, compiler, multicore behavior, deadline satisfaction or actual IPC. Proof and execution share the Ada sources. The cross-compiler emits target properties with `-gnatet`, and the project supplies them to GNATprove with `-gnateT`.
+For a hosted session on the Mac, run `./policy/host.sh` once, then `./spaces/repl.sh --demo`. Follow [Why work in a Space?](spaces/SPACES.md) to fork a quote and publish selected changes. Omit `--demo` to use your saved collection.
 
 ## Reproduce on Apple silicon
 
@@ -38,38 +22,33 @@ The [Alire GNAT FSF releases](https://github.com/alire-project/GNAT-FSF-builds/r
 
 Run in this directory with Python 3, QEMU and optionally the signed 9vz launcher. The tool script checks SHA-256 digests and extracts to `.tools/` by default. Set `KEEL_TOOLS` to an absolute directory to use an external cache. The tests on this Mac used a temporary cache. No system toolchain installation is needed.
 
+For the [native guest](LOADER.md), install the system SQLite development headers and run
+
 ```sh
 ./tools.sh
-./prove.sh
-python3 run.py hvf
-python3 run.py tcg
-NINE_VZ="$HOME/srcs/9vz/9vz" python3 run.py vz
+./native/build.sh
+CADET_ACCEL=hvf ./spaces/repl.sh --fresh native/routes.fnl
 ```
 
-Use `./build.sh` for just the build. Inspect `build/probe.dis`, `build/probe.map` and `build/proof/gnatprove/gnatprove.out`. The bare image is `build/probe.img`. For a direct run use `9vz -kernel build/probe.img -cpus 1 -mem 1 -nonet`. Use the Python wrapper for a timeout and state check.
+The test creates a disposable collection, loads a sponsored supervisor, revokes its permit during execution and runs a clerk against the worker's selected fork. Use `tcg` for emulation. For interactive use, start `./spaces/repl.sh` and enter `(cadet.connect :hvf :native)`. Follow [the walkthrough](LOADER.md#choose-code-data-and-settings) to create the actors and bindings.
 
-## Timing on this Mac
+The build [checks the native link map](kernel/check-layout.sh). Run `./prove.sh` separately for the original SPARK model. See [the probe notes](PROBE.md) for the one-CPU build, proof and timings.
 
-Run each engine with `--bench`. After one warm-up, five pairs of fresh launches measure wall time from launching the process to exit. Each pair runs one exercise and then a million. Only the loop count changes between the two images. The last column takes the median of the five paired differences.
+## Generated files
 
-| Engine | One exercise | One million | Additional time |
-| --- | ---: | ---: | ---: |
-| 9vz with Virtualization.framework | 80.81 ms | 105.03 ms | 23.38 ms |
-| QEMU 11.1.3 with HVF | 21.72 ms | 45.93 ms | 24.39 ms |
-| QEMU 11.1.3 with TCG | 21.14 ms | 191.59 ms | 170.45 ms |
+Run `./clean.sh` to preview disposable test directories. Stop tests before using `./clean.sh --apply`. It targets named scratch directories under `build/` and leaves saved Spaces, interactive demo and fresh collections, tools, built images and proof reports in place.
 
-All runs use one vCPU and 1 GiB of guest RAM. Host scheduling and launch variability influence the estimates. The hardware-backed results are close enough to treat as a tie on this workload. QEMU HVF has lower launch overhead. The loop measures ordinary function calls in EL1. Real IPC needs an independent benchmark with exception entry, address-space changes and return to EL0.
+## Experiment index
 
-## Design implications
+### IPC and address spaces
 
-- Begin with one active CPU. Give every scheduling context a home and serialize updates there. The first multicore design can send remote requests to that owner. Before migration, model an in-flight reply racing with cancellation and handoff. Two CPUs independently committing from copies of the same old context would violate exclusivity.
-- Keep messages as opaque bits. Before enabling user FP/SIMD, preserve or isolate each thread's vector registers and FP control/status across context switches. The probe only demonstrates payload transfer.
-- Keep paging policy in a user service. The kernel must still track physical-frame authority, mapping lifetime and TLB invalidation. Bounded pools can provide dynamic object lifetimes without a general-purpose heap.
-- [Two-context IPC](ipc/README.md) now exercises call and reply. The [MMU experiment](mmu/README.md) compares shared and separate user mappings. General scheduling and budget preemption remain open. See the [debugging design notes](DEBUGGING.md) for handling a fault during budget donation.
+- [Two-context IPC](ipc/README.md) now exercises call and reply. The [MMU experiment](mmu/README.md) compares shared and separate user mappings. The later [formula guest](formula/README.md) exercises timer preemption. See the [debugging design notes](DEBUGGING.md) for handling a fault during budget donation.
 - [Revocable endpoint handles](caps/README.md) add a protected slot lookup and epoch check. A separate demo sends a call-only grant in a reply and revokes it.
 - [Nested IPC and cancellation](nested/README.md) donate one budget through a mux to a compiler and interrupt a spinning worker for a timeout or explicit client cancellation.
 - [Two live clients and one persistent mux](mux/README.md) cancel one request, charge bounded cleanup to its caller and compare scheduling the other client before and after cleanup.
 - [Supervisor recovery in userspace](recovery/README.md) tests a finite maintenance fund under repeated cancellation, alias handles, abandoned reservations and a stuck recovery job.
+### CPU grants and call chains
+
 - [Revocable budget capabilities](budget/README.md) interrupt a child or grandchild, reclaim unused ticks once and test a separate sibling grant. A TLA+ model explores remote stop acknowledgement.
 - [Changing a parked actor’s sponsor](refuel/README.md) resumes one interrupted child on a different actor’s budget and checks the return address, registers, stack and both accounts.
 - [Changing sponsors during nested IPC](relay/README.md) preserves both reply tickets, measures blocked time separately from donated execution and tests cancellation after funding.
@@ -77,6 +56,8 @@ All runs use one vCPU and 1 GiB of guest RAM. Host scheduling and launch variabi
 - [Interprocess tail calls](tail/README.md) move one reply right to the compiler and race cancellation against direct delivery while the mux serves another client.
 - [Four servers on one donation](pipeline/README.md) follows one affine reply right and budget through three forwards and compares cancellation instruction traces at every depth.
 - [Fork/join with partial completion](forkjoin/README.md) settles finished workers immediately and compares cancellation across group sizes and completion counts.
+### Multicore execution
+
 - [Userspace quorum and two-CPU revocation](quorum/README.md) move voting to EL0 and measure how long a remote stop takes. The [grant specification](quorum/SPEC.md) separates accounting from the machine port.
 - [Two CPUs race reply and cancellation](duplex/README.md) with a per-call decision and a single accounting owner. [Actor activation](duplex/ACTORS.md) exercises one protected server template.
 - [Two callers race for a dormant actor](passive/README.md) with independent grants, a migrating receive continuation and timer expiry on either CPU.
@@ -85,9 +66,13 @@ All runs use one vCPU and 1 GiB of guest RAM. Host scheduling and launch variabi
 - [Delayed interrupts across compiler handoff](inversion/EPOCHS.md) use dispatch epochs to preserve the new caller’s timer and continuation while an old notification is acknowledged.
 - [Concurrent cancellations and versioned dispatch](coalesce/README.md) exercise a C scheduler and C++ actor on four CPUs. See the [userspace ABI](coalesce/USERSPACE.md) and [model verification report](VERIFICATION.md).
 - [Helping a stalled sender](coalesce/HELPING.md) lets a second CPU ring the same notification and tests what happens when both send.
+### Policy and supervision
+
 - [Lua and Fennel scheduling policies](policy/README.md) run in a separate EL0 address space with a hardware deadline, a domain reserve and C fallback.
 - [Supervising the supervisor](policy/GUARD.md) uses a small Sextant library in Fennel to bind a separately funded recovery actor. A four-CPU guest forces failures in both actors.
 - [External supervision](relief/README.md) races two recovery capabilities and installs one replacement with its sponsor's credit.
+### Spaces, storage and native actors
+
 - [The hosted Space](spaces/README.md) replays recovery reports over loopback TCP and exercises cursors, lost replies, duplicate suppression and generation changes.
 - [A Space formula on four CPUs](formula/README.md) exhausts a sponsor's timer grant while the writer continues. Refueling resumes the interrupted Lua call. A newer rate invalidates the old result.
 - [Talk to a running guest](formula/LIVE.md) from Fennel. Use a fork to keep working through disconnection and [reconcile changes at merge](spaces/OFFLINE.md).
