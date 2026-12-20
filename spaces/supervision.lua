@@ -1,6 +1,6 @@
 -- Trusted administration creates and revokes a routing grant. The sole
 -- operation exported to a supervisor is a choice among approved names.
-local api,open,write,label,exists,namespaceOf,grant=...
+local api,open,write,label,exists,namespaceOf,grant,withdraw=...
 
 local function allowed(targets,name)
     for _,target in ipairs(targets) do
@@ -40,7 +40,9 @@ function api.revoke(supervisor,slot)
     local s=open(ns)
     assert(grant(s.state().rows[label(slot)]),"no control grant for this slot")
     if s.state().room==0 then api.compact(ns) end
-    return api.remove(ns,slot)
+    local result=api.remove(ns,slot)
+    withdraw(supervisor,slot)
+    return result
 end
 
 -- A normal hosted callback inherits the REPL's globals and lexical

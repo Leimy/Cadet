@@ -7,12 +7,14 @@
 #include <lauxlib.h>
 #include "process.h"
 #include "../storage/protocol.h"
+#include "../native/route.h"
 
 static int serial=-1;
 static pid_t child;
 static pthread_t reader;
 static char reply[48];
 static int pending,received,idle,native;
+static unsigned long routing;
 
 static void *reap_worker(void *arg) {
     pid_t pid=(pid_t)(intptr_t)arg;
@@ -39,6 +41,7 @@ static void shutdown_guest(void) {
     serial=-1;
     child=0;
     idle=pending=0;
+    routing=0;
 }
 static int disconnect_guest(lua_State *L) {
     (void)L;
@@ -78,7 +81,7 @@ static int connect_guest(lua_State *L) {
             return luaL_error(L,"cannot monitor storage worker");
         }
         pthread_detach(thread);
-        if (!transfer(serial,hello,sizeof hello,0) || hello[0]!=0x434144455404 || !hello[1])
+        if (!transfer(serial,hello,sizeof hello,0) || hello[0]!=NATIVE_HELLO || !hello[1])
             return lost(L);
     } else {
         err=start_qemu(hvf,image,&child,&serial);
@@ -104,11 +107,11 @@ static int request_id(lua_State *L) {
 static int send_job(lua_State *L) {
     size_t size;
     const char *packet=luaL_checklstring(L,1,&size);
-    if (serial<0 || pending) return luaL_error(L,"guest unavailable");
+    if (serial<0 || pending || routing) return luaL_error(L,"guest unavailable");
     if (native) {
         char ref[41]={0};
         uint64_t disposition;
-        if (!size || size>=sizeof ref) return luaL_error(L,"invalid request ID");
+        if (!size || size>=sizeof ref || packet[0]==ROUTE_PREFIX) return luaL_error(L,"invalid request ID");
         memcpy(ref,packet,size);
         if (!transfer(serial,ref,sizeof ref,1) ||
             !transfer(serial,&disposition,sizeof disposition,0)) return lost(L);
@@ -124,6 +127,33 @@ static int send_job(lua_State *L) {
     if (pthread_create(&reader,NULL,read_reply,NULL)) return lost(L);
     pending=1;
     return 0;
+}
+static int route_guest(lua_State *L) {
+    if (serial<0 || !native || pending) return luaL_error(L,"native guest unavailable");
+    RouteReply reply;
+    if (!routing) {
+        char ref[41]={ROUTE_PREFIX};
+        size_t n;
+        const char *packet=luaL_checklstring(L,1,&n);
+        if (n!=sizeof(RouteNames)) return luaL_error(L,"invalid route request");
+        if (!transfer(serial,ref,sizeof ref,1) || !transfer(serial,(void *)packet,n,1) ||
+            !transfer(serial,&reply,sizeof reply,0) || reply.status!=ROUTE_RUNNING ||
+            !reply.epoch || reply.asid!=3) return lost(L);
+        routing=reply.epoch;
+    } else {
+        luaL_checktype(L,1,LUA_TBOOLEAN);
+        RouteFinish finish={routing,lua_toboolean(L,1)};
+        if (!transfer(serial,&finish,sizeof finish,1) || !transfer(serial,&reply,sizeof reply,0) ||
+            reply.epoch!=routing || reply.asid!=3 || reply.status<ROUTE_ALLOWED ||
+            reply.status>ROUTE_REVOKED) return lost(L);
+        routing=0;
+    }
+    const char *status[]={"","running","allowed","denied","revoked"};
+    lua_pushinteger(L,reply.epoch);
+    lua_pushstring(L,status[reply.status]);
+    lua_pushinteger(L,reply.asid);
+    lua_pushinteger(L,reply.choice);
+    return 4;
 }
 static int collect(lua_State *L) {
     if (!pending) return luaL_error(L,"no guest reply expected");
@@ -142,6 +172,7 @@ void guest_api(lua_State *L) {
     atexit(shutdown_guest);
     lua_register(L,"connect_guest",connect_guest);
     lua_register(L,"send_job",send_job);
+    lua_register(L,"route_guest",route_guest);
     lua_register(L,"collect_guest",collect);
     lua_register(L,"disconnect_guest",disconnect_guest);
     lua_register(L,"native_request_id",request_id);

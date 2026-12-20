@@ -22,5 +22,6 @@ EOF
 mv "$d/price.elf" "$d/original"
 mv "$d/fee.elf" "$d/replacement"
 build/spaces/cadet "$(cat "$d/root")" native/reopen.fnl
+build/spaces/cadet "$(mktemp -d build/spaces/routes.XXXXXX)" native/routes.fnl
 cmp "$d/boot.img" build/native/guest.img
 echo "PASS unchanged guest image on $CADET_ACCEL"

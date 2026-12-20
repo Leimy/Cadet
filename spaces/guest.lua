@@ -1,7 +1,9 @@
 -- A single outstanding request pins an immutable set of version observations.
 -- Only the hosted writer can publish a reply, after rechecking the fork.
-local api,open,write,value,keyname,label,inputs,formulas=...
+local api,open,write,value,keyname,label,inputs,formulas,slotVersion=...
 local boot,send,receive,stop=connect_guest,send_job,collect_guest,disconnect_guest
+local route=route_guest
+route_guest=nil
 connect_guest,send_job,collect_guest,disconnect_guest=nil,nil,nil,nil
 local save=save_image
 save_image=nil
@@ -31,9 +33,50 @@ function api.disconnect()
     hz,job,arch=nil,nil,nil
 end
 local function exchange(operation,...)
-    local ok,result=pcall(operation,...)
-    if not ok then api.disconnect(); error(result) end
-    return result
+    local r=table.pack(pcall(operation,...))
+    if not r[1] then api.disconnect(); error(r[2]) end
+    return table.unpack(r,2,r.n)
+end
+-- Capture the versions under the collection's single-writer lock. Keel
+-- decides which destination is permitted. The host owns durable names
+-- and checks the snapshot again before publishing a decision.
+function api.supervise(actor,slot,target)
+    assert(arch,"connect a native guest first")
+    assert(not job,"collect the pending result first")
+    label(slot)
+    label(target)
+    local ns=api.namespace(actor)
+    local policy=api.get(ns,slot)
+    assert(type(policy)=="table" and policy.slot=="work","expected a delegated work slot")
+    local worker=api.namespace(policy.worker)
+    local current=api.get(worker,"work")
+    local inside=false
+    for _,name in ipairs(policy.targets) do if name==current then inside=true end end
+    assert(inside,"worker is outside this grant")
+    local packet=string.pack("c41c241",target,table.concat(policy.targets,"_"))
+    local epoch,status,asid=exchange(route,packet)
+    job={routing=true,actor=actor,slot=slot,policy=policy,target=target,
+         epoch=epoch,asid=asid,grantVersion=slotVersion(actor,slot),
+         workVersion=slotVersion(policy.worker,"work")}
+    return {status=status,epoch=epoch,asid=asid,worker=policy.worker}
+end
+
+local function finish_route(j)
+    local revoked=slotVersion(j.actor,j.slot)~=j.grantVersion
+    local changed=slotVersion(j.policy.worker,"work")~=j.workVersion
+    local epoch,status,asid,choice=exchange(route,revoked or changed)
+    job=nil
+    assert(epoch==j.epoch and asid==j.asid,"wrong supervisor response")
+    local out={epoch=epoch,asid=asid,worker=j.policy.worker,decision=status,status=status}
+    if revoked or changed then
+        assert(status=="revoked","guest did not withdraw authority")
+        if not revoked then out.status="stale" end
+    elseif status=="allowed" then
+        assert(j.policy.targets[choice]==j.target,"wrong work destination")
+        out.work=api.bind(j.policy.worker,"work",j.target)
+        out.status="redirected"
+    end
+    return out
 end
 local keys={"units","rate"}
 local function compile(text)
@@ -302,6 +345,11 @@ function api.recover(name,ref,path)
 end
 
 function api.collect(ref,path)
+    if not ref and job and job.routing then
+        local result=job.result or finish_route(job)
+        job=nil
+        return result
+    end
     if not ref and job and not job.request then return collect_lua() end
     ref=ref or assert(job,"specify a request ID from cadet.jobs").request
     path=account_path(path)
@@ -327,4 +375,13 @@ function api.jobs(path)
     end
     assert(pipe:close(),"cannot list native jobs")
     return rows
+end
+
+-- Called after durable removal. Acknowledge only once the guest has
+-- rejected the outstanding commit. Keep the result for cadet.collect.
+return function(actor,slot)
+    if job and job.routing and not job.result and job.actor==actor and job.slot==slot then
+        local result=finish_route(job)
+        job={routing=true,result=result}
+    end
 end

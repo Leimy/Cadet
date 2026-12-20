@@ -2,6 +2,7 @@
 #include <elf.h>
 #include "layout.h"
 #include "port.h"
+#include "route.h"
 
 static const unsigned char *const file=(const unsigned char *)FILE_BASE;
 
@@ -53,7 +54,18 @@ void scheduler(void) {
 #include "../storage/client.inc"
 #else
 void client(word cpu) {
-    word op=cpu==1 ? POST : cpu==2 ? OFFER : OBSERVE;
+    if (cpu==3) {
+        // The supervisor's EL0 interface is deliberately small. The
+        // proposal is opaque and the only possible operation is work.
+        for (;;) {
+            word ticket=invoke(OBSERVE,0,0);
+            if (!ticket) continue;
+            invoke(PROPOSE_WORK,ticket,0);
+            while (!invoke(WAIT_WORK,ticket,0)) {}
+            invoke(COMMIT_WORK,ticket,0);
+        }
+    }
+    word op=cpu==1 ? POST : OFFER;
     for (;;) invoke(op,0,0);
 }
 #endif

@@ -227,7 +227,10 @@ local function dataSpace(name)
     return open(name)
 end
 formulas=assert(loadfile("spaces/formulas.lua"))(api,dataSpace,write,value,keyname,label,inputs)
-assert(loadfile("spaces/guest.lua"))(api,dataSpace,write,value,keyname,label,inputs,formulas)
+local function slotVersion(actor,slot)
+    return inputs.version(open(api.namespace(actor)).state(),slot)
+end
+local withdraw=assert(loadfile("spaces/guest.lua"))(api,dataSpace,write,value,keyname,label,inputs,formulas,slotVersion)
 -- Install the bundled example once per collection. An existing executable
 -- may be a user's custom build, so never replace it during setup.
 function api.clerk()
@@ -287,7 +290,7 @@ end
 function api.bindings(actor)
     return api.show(namespaceOf(actor))
 end
-local supervise=assert(loadfile("spaces/supervision.lua"))(api,open,write,label,exists,namespaceOf,grant)
+local supervise=assert(loadfile("spaces/supervision.lua"))(api,open,write,label,exists,namespaceOf,grant,withdraw)
 local function loop(...)
     local args=table.pack(...)
     while true do
@@ -389,6 +392,7 @@ local commands={
     {"bind"," :worker :work :trial","Save work -> trial in the worker's namespace for future calls."},
     {"bindings"," :worker","Show the actor's saved slot-to-Space bindings."},
     {"delegate"," :supervisor :desk :worker [:quote :estimate]","Allow only worker/work redirects. Try (cadet.run :supervisor :desk (fn [n] (n.put :work :estimate)))"},
+    {"supervise"," :supervisor :desk :estimate","Start a native supervisor proposal. Revoke now or collect to finish the redirect."},
     {"revoke"," :supervisor :desk","Remove a supervisor's saved grant."},
     {"fork-actor"," :worker :other","Copy ordinary bindings into ns_other. Supervisor grants stay with their owner."},
     {"run"," :worker :work (fn [s k] (s.get k)) :rate","Resolve work for worker. Call the function with that Space view, then any extra arguments."},

@@ -2,7 +2,7 @@
 // ASID 5 runs the loader. ASID 6 runs the clerk. Only CPU 0 uses either.
 #include "layout.h"
 typedef unsigned long word;
-extern word tables[];
+extern word tables[],report[];
 enum { PAGE=4096, L3=1024, PAGES=512 };
 #define XN (1UL<<54)
 #define PXN (1UL<<53)
@@ -34,4 +34,22 @@ void map_policy(word *actor,word base) {
     map(actor,CODE_BASE,WINDOW,USER|RO);
     map(actor,DATA_BASE,WINDOW,USER|XN);
     map(actor,STACK_BASE,STACK_SIZE,USER|XN);
+
+    // Check the actual identity-mapped leaves before enabling translation.
+    // The CPU 3 supervisor has only its own EL0 stack and the client text.
+    // Neither of those pages may be visible to the clerk at EL0.
+    word *supervisor=tables+2*3*PAGES;
+    word user_leaf=0x43; // valid page descriptor and EL0 access
+    for (word i=0;i<PAGES;i++) {
+        word a=supervisor[L3+i], b=actor[L3+i];
+        word addr=0x40000000UL+i*PAGE;
+        int client=addr==base+3*PAGE || addr==base+11*PAGE;
+        int clerk=(addr>=CODE_BASE && addr<CODE_BASE+WINDOW) ||
+                  (addr>=DATA_BASE && addr<DATA_BASE+WINDOW) ||
+                  (addr>=STACK_BASE && addr<STACK_BASE+STACK_SIZE);
+        if (((a&user_leaf)==user_leaf)!=client || ((b&user_leaf)==user_leaf)!=clerk ||
+            (client && ((a>>12)&0xffffff)!=addr/PAGE) ||
+            (clerk && ((b>>12)&0xffffff)!=addr/PAGE)) return;
+    }
+    report[1]=1;
 }

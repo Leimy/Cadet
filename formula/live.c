@@ -4,6 +4,10 @@
 #ifdef NATIVE
 #include "layout.h"
 #include "actor.h"
+#ifndef STORAGE
+#define LIVE_ROUTER
+#include "route.h"
+#endif
 #endif
 typedef struct { word r[31],sp,pc,status; } frame;
 extern frame vm_frame;
@@ -11,7 +15,7 @@ extern char vm_top[], worker[], vm_tables[];
 extern word deposit(word,word), debit(word), finish_grant(void), report[];
 extern _Noreturn void report_failure(word line);
 #define check(p) do { if (!(p)) report_failure(__LINE__); } while (0)
-enum { START, RECEIVE, SPONSOR, RUN, SEND };
+enum { START, RECEIVE, SPONSOR, RUN, SEND, ISSUED, PROPOSED, RESUMING, ACTIVE, RELEASED };
 static struct {
     LiveRequest job;
     word phase,epoch,grant,start;
@@ -42,6 +46,9 @@ static void receive(void *data,word count) {
 }
 #ifdef NATIVE
 #include "../native/launch.inc"
+#endif
+#ifdef LIVE_ROUTER
+#include "../native/route.inc"
 #endif
 static frame *launch(frame *scheduler) {
     s.scheduler=scheduler;
@@ -87,6 +94,9 @@ static frame *complete(frame *f,word now,word irq) {
 #endif
 frame *handle(word cpu,frame *f,word now,word irq) {
     if (f==&vm_frame) {
+#ifdef LIVE_ROUTER
+        check(cpu==0 && address_space((word)vm_tables)==6);
+#endif
         word esr;
         asm volatile("mrs %0,esr_el1":"=r"(esr));
         if (!irq && esr!=0x56000000) f->r[8]=0;
@@ -108,7 +118,8 @@ frame *handle(word cpu,frame *f,word now,word irq) {
         storage_read();
 #else
 #ifdef NATIVE
-        word hello[]={0x434144455404,report[0],183}; // EM_AARCH64
+        check(report[1]==1);
+        word hello[]={NATIVE_HELLO,report[0],183}; // EM_AARCH64
 #else
         word hello[]={0x434144455401,report[0]};
 #endif
@@ -121,6 +132,10 @@ frame *handle(word cpu,frame *f,word now,word irq) {
             asm volatile("hvc #0"::"r"(poweroff):"memory");
         }
 #ifdef NATIVE
+        if (s.job.ticket==ROUTE_TICKET) {
+            route_start();
+            return f;
+        }
         check(s.job.size && s.job.size<=FILE_LIMIT);
         receive((void *)FILE_BASE,s.job.size);
 #else
@@ -128,6 +143,17 @@ frame *handle(word cpu,frame *f,word now,word irq) {
         receive(s.job.chunk,s.job.size);
 #endif
         advance(SPONSOR);
+#endif
+#ifdef LIVE_ROUTER
+    } else if (cpu==1 && phase==PROPOSED) {
+        route_finish();
+    } else if (cpu==1 && phase==ACTIVE) {
+        if (route.withdraw) route.valid=0;
+        advance(RELEASED);
+    } else if (cpu==3 && phase>=ISSUED) {
+        routing(f,phase);
+    } else if (cpu==3 && f->r[8]==OBSERVE && phase!=SEND) {
+        f->r[0]=0;
 #endif
     } else if (cpu==2 && phase==SPONSOR) {
 #ifdef STORAGE

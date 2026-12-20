@@ -1,10 +1,38 @@
 // A native connection owns one QEMU process. FD 0 is a private duplex
 // socket to the REPL. Losing that socket only ends the loop between jobs.
 #include "../spaces/process.h"
+#include "../native/route.h"
 static pid_t guest_pid;
 static int guest_fd=-1,guest_idle;
 static void stop_live(void) {
     stop_qemu(guest_pid,guest_fd,guest_idle);
+}
+
+// A routing call has no sponsor or work snapshot. Keep the same guest
+// alive, with a live supervisor frame, between proposal and decision.
+static int live_route(void) {
+    RouteNames names;
+    RouteReply reply;
+    RouteFinish finish;
+    word job[5]={ROUTE_TICKET,0,0,0,sizeof names};
+    if (!io(0,&names,sizeof names,0)) return 0;
+    guest_idle=0;
+    kill(guest_pid,SIGCONT);
+    if (!transfer(guest_fd,job,sizeof job,1) || !transfer(guest_fd,&names,sizeof names,1) ||
+        !transfer(guest_fd,&reply,sizeof reply,0) || reply.status!=ROUTE_RUNNING ||
+        !reply.epoch || reply.asid!=3) die("missing supervisor proposal");
+    // Avoid spinning four vCPUs while the operator is at the prompt.
+    kill(guest_pid,SIGSTOP);
+    int connected=io(0,&reply,sizeof reply,1) && io(0,&finish,sizeof finish,0);
+    if (!connected) finish=(RouteFinish){reply.epoch,1};
+    kill(guest_pid,SIGCONT);
+    if (finish.epoch!=reply.epoch || !transfer(guest_fd,&finish,sizeof finish,1) ||
+        !transfer(guest_fd,&reply,sizeof reply,0) || reply.epoch!=finish.epoch ||
+        reply.asid!=3 || reply.status<ROUTE_ALLOWED || reply.status>ROUTE_REVOKED)
+        die("missing supervisor decision");
+    guest_idle=1;
+    kill(guest_pid,SIGSTOP);
+    return connected && io(0,&reply,sizeof reply,1);
 }
 
 static void live(const char *mode) {
@@ -17,7 +45,7 @@ static void live(const char *mode) {
         die("cannot start native guest");
     atexit(stop_live);
     word hello[3];
-    if (!transfer(guest_fd,hello,sizeof hello,0) || hello[0]!=0x434144455404 ||
+    if (!transfer(guest_fd,hello,sizeof hello,0) || hello[0]!=NATIVE_HELLO ||
         hello[1]<1000 || hello[1]>10000000000ULL || hello[2]!=183)
         die("expected native AArch64 guest");
     word hz=hello[1];
@@ -28,6 +56,10 @@ static void live(const char *mode) {
 
     char key[42]="@";
     while (io(0,key+1,sizeof key-1,0)) {
+        if (key[1]==ROUTE_PREFIX) {
+            if (!live_route()) break;
+            continue;
+        }
         if (!key[1] || key[sizeof key-1]) die("invalid native request");
         space=key;
         word snapshot[3];
