@@ -18,10 +18,16 @@ ACCESS(8,"b","w")
 ACCESS(16,"h","w")
 ACCESS(32,"","w")
 ACCESS(64,"","x")
+#ifndef BAR
 #define BAR 0x10000000UL
+#endif
 #define PROTECTED 0x4008f000UL
 #define IOVA 0x200000UL
+#ifdef POOL_VA
+#define pool ((u8 *)POOL_VA)
+#else
 extern u8 pool[];
+#endif
 static inline void barrier(void) { __asm__ volatile("dsb sy" ::: "memory"); }
 enum { BIND=1, NOTIFY, REVOKE, LOG, FINISH, FAULT, OFFER, DONE, PAUSE_TEST, RESUME_TEST };
 #define HEADER 12u

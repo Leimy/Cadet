@@ -17,6 +17,12 @@ This directory is the starting point for the four-CPU native image used by `(cad
 | Charge elapsed ticks and return unused credit | [SPARK credit book](../budget/credit.adb), [Ada adapter](fuel.adb) |
 | Arbitrate a single-use conditional operation against withdrawal | [delegation.inc](delegation.inc) |
 
+## Where is the network stack?
+
+The [network guest](../net/STACK.md) uses the same entry, dispatch and CPU accounting objects. Its extra privileged code is [board setup](../net/platform.c) in the optional `.board` section. Before enabling the MMU it configures PCI and the SMMU, grants one actor the device registers and DMA pool, and maps one-way message pages between neighbors. These grants are fixed until shutdown. The normal REPL image omits this setup.
+
+The [EL0 launcher](../net/launch.c) loads [VirtIO](../net/nic.c), [IPv4](../net/ipv4.c), [UDP](../net/udp.c) and [the application](../net/service.c) as four independent ELF files. They handle queues, packets and port selection in user space. No network system calls were added.
+
 ## Who picks a CPU?
 
 **[EL0 code](../native/scheduler.c) picks the CPU.** CPU 0 boots the machine and starts its peers. Each of the four CPUs enters the same loop with its own saved frame, stack and local timer. Each can run a loaded program, a loader or the serial endpoint. No CPU number confers authority over a service. Keel identifies a caller by the exception frame it owns.
@@ -32,7 +38,7 @@ The transport and dispatcher share [six user pages](../native/schedule.h) for pl
 | Checkpoint continuations | 41 through 48 | Same immutable instructions, separate writable data and stack. Only the slot's own loader can write both banks |
 | [Replaceable policy](../native/choose.c), standby and candidate | Even IDs 20 through 40 | Same private ELF layout, no shared scheduling pages |
 
-The two resident services share read-only code. The [linker](../policy/map.ld) places the dispatcher on its own EL0 text page. In the loaded roots the same virtual address maps to private image backing. No loaded program has access to that code or the device. The boot-time [mapping check](native-pages.c) inspects the actual page descriptors.
+The two resident services share read-only code. The [linker](../policy/map.ld) places the dispatcher on its own EL0 text page. In the loaded roots the same virtual address maps to private image backing. No loaded program has access to the resident code or the serial device. The boot-time [mapping check](native-pages.c) inspects the actual page descriptors.
 
 ### Follow a migrating clerk
 

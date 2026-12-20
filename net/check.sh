@@ -8,6 +8,7 @@ case "$accel" in hvf|tcg) ;; *) exit 2 ;; esac
 [ "$runs" -gt 0 ]
 case "${3:-all}" in
     traffic) set -- echo yield ;;
+    stack) set -- stack ;;
     all) set -- echo yield tamper fence unbound ;;
     *) exit 2 ;;
 esac

@@ -22,13 +22,13 @@ package body Lease with SPARK_Mode is
       return 0;
    end Loan;
 
-   procedure Build (T : out Tables) is
+   procedure Build (T : out Tables; Board : Word) is
    begin
       for I in Slot loop
-         T (I) := Entry_At (I);
+         T (I) := Entry_At (I, Board);
          pragma Loop_Invariant
            (for all J in Slot'First .. I =>
-               T (J)'Initialized and then T (J) = Entry_At (J));
+               T (J)'Initialized and then T (J) = Entry_At (J, Board));
       end loop;
    end Build;
 end Lease;

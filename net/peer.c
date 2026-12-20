@@ -62,7 +62,7 @@ static const byte src[]={192,0,2,1}, dst[]={192,0,2,2};
 static void check_link(const byte *p) {
     check(!memcmp(p,host,6) && !memcmp(p+6,guest,6),"MAC addresses");
 }
-static void ping_test(int negative,int tamper,int serial) {
+static void arp_test(int negative) {
     byte p[1514]={0},r[1514];
     memset(p,255,6); memcpy(p+6,host,6);
     set16(p+12,0x806); set16(p+14,1); set16(p+16,0x800); set16(p+18,0x604);
@@ -74,6 +74,12 @@ static void ping_test(int negative,int tamper,int serial) {
     check(get16(r+12)==0x806 && get16(r+20)==2 && !memcmp(r+22,guest,6)
         && !memcmp(r+28,dst,4) && !memcmp(r+32,host,6) && !memcmp(r+38,src,4),"ARP");
     puts("ARP 192.0.2.2 is at 52:54:00:ca:de:01");
+}
+
+static void ping_test(int negative,int tamper,int serial) {
+    arp_test(negative);
+    if (negative) return;
+    byte p[1514],r[1514];
     for (unsigned seq=1;seq<=(tamper ? 1u : 12u);seq++) {
         unsigned payload=seq==12?1472:37+seq, len=28+payload;
         memset(p,0,sizeof p);
@@ -107,28 +113,36 @@ static void ping_test(int negative,int tamper,int serial) {
         printf("%u bytes from 192.0.2.2  icmp_seq=%u  ttl=%u\n",len-20,seq,r[22]);
     }
 }
+#include "stack-peer.inc"
 int main(int argc,char **argv) {
-    check(argc==3 && (!strcmp(argv[1],"hvf") || !strcmp(argv[1],"tcg")) &&
-          (!strcmp(argv[2],"fence") || !strcmp(argv[2],"echo") || !strcmp(argv[2],"yield") ||
-           !strcmp(argv[2],"unbound") || !strcmp(argv[2],"tamper")),"arguments");
+    int request=argc==5 && !strcmp(argv[2],"udp") &&
+        (!strcmp(argv[3],"7000") || !strcmp(argv[3],"7001")) && strlen(argv[4])<=1472;
+    int suite=argc==3 && (!strcmp(argv[2],"fence") || !strcmp(argv[2],"echo") ||
+        !strcmp(argv[2],"yield") || !strcmp(argv[2],"unbound") ||
+        !strcmp(argv[2],"tamper") || !strcmp(argv[2],"stack"));
+    check((request || suite) && (!strcmp(argv[1],"hvf") || !strcmp(argv[1],"tcg")),
+          "use hvf|tcg stack or hvf|tcg udp 7000|7001 MESSAGE (max 1472 bytes)");
     int negative=!strcmp(argv[2],"fence"), unbound=!strcmp(argv[2],"unbound");
     int tamper=!strcmp(argv[2],"tamper");
     int yielding=!strcmp(argv[2],"yield");
+    int stack=request || !strcmp(argv[2],"stack");
     int link[2], uart[2];
-    check(socketpair(AF_UNIX,SOCK_STREAM,0,link)==0 && pipe(uart)==0,"socketpair or pipe");
+    check(socketpair(AF_UNIX,SOCK_STREAM,0,link)==0,"private Ethernet");
+    check((stack ? socketpair(AF_UNIX,SOCK_STREAM,0,uart) : pipe(uart))==0,"UART");
     signal(SIGPIPE,SIG_IGN);
     setvbuf(stdout,NULL,_IONBF,0);
     child=fork();
     check(child>=0,"fork");
     if (!child) {
         close(link[0]); close(uart[0]);
+        if (stack) check(dup2(uart[1],0)==0,"stdin");
         check(dup2(uart[1],1)==1,"stdout"); close(uart[1]);
         char net[80],image[80];
         snprintf(net,sizeof net,"socket,id=link,fd=%d",link[1]);
-        snprintf(image,sizeof image,"build/net/%s.img",unbound?"echo":argv[2]);
+        snprintf(image,sizeof image,"build/net/%s.img",stack?"stack":unbound?"echo":argv[2]);
         execlp("qemu-system-aarch64","qemu-system-aarch64",
             "-machine","virt,gic-version=3,highmem=off,iommu=smmuv3",
-            "-smp","1","-cpu",
+            "-smp",stack?"4":"1","-cpu",
             !strcmp(argv[1],"hvf")?"host":"cortex-a53","-accel",argv[1],
             "-m","1G","-nodefaults","-display","none","-no-reboot",
             "-netdev",net,"-device",unbound ?
@@ -139,6 +153,15 @@ int main(int argc,char **argv) {
     }
     atexit(cleanup);
     close(link[1]); close(uart[1]); wire=link[0];
+    if (stack) {
+        stack_session(uart[0],request ? argv[4] : NULL,request ? atoi(argv[3]) : 0);
+        int status;
+        check(waitpid(child,&status,0)==child,"stack waitpid");
+        child=0;
+        check(WIFEXITED(status) && !WEXITSTATUS(status),"stack exit");
+        puts(request ? "PASS native UDP exchange" : "PASS four EL0 actors, ARP, ICMP, UDP, application and per-actor grants");
+        return 0;
+    }
     uint64_t report[256]={0};
     unsigned ready=0;
     for (;;) {

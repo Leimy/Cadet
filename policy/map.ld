@@ -30,6 +30,8 @@ SECTIONS {
     ASSERT(vm_tables == _start + 30*4096, "bad table offset")
     .dispatcher : { *scheduler.o(.text.scheduler) *scheduler.o(.text* .rodata*) }
     ASSERT(SIZEOF(.dispatcher) <= 4096 && ADDR(.dispatcher) == 0x400a1000, "bad EL0 dispatcher page")
+    /* Optional board setup executes before the MMU comes on. */
+    .board ALIGN(4096) : { *platform.o(.text* .rodata*) *lease.o(.text* .rodata*) }
     .vmtext : { *(.text* .rodata* .eh_frame*) }
     ASSERT(. <= _start + 128*4096, "policy code overflow")
     . = _start + 128*4096;
@@ -52,5 +54,6 @@ SECTIONS {
        After four pages come 34 table triples, 19 loader stacks and 19 images, plus the backup roots and banks. */
     .contexts 0x40140000 (NOLOAD) : { *(.keel.contexts) }
     ASSERT(SIZEOF(.contexts) <= 16384, "context pool overflow")
-    image_size = SIZEOF(.contexts) ? 0x403e0000 - _start : replacement_top - _start;
+    image_size = DEFINED(board_end) ? board_end - _start :
+                 SIZEOF(.contexts) ? 0x403e0000 - _start : replacement_top - _start;
 }

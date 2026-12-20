@@ -16,6 +16,17 @@ The repository contains many independently bootable experiments. [The original S
 
 For a hosted session on the Mac, run `./policy/host.sh` once, then `./spaces/repl.sh --demo`. Follow [Why work in a Space?](spaces/SPACES.md) to fork a quote and publish selected changes. Omit `--demo` to use your saved collection.
 
+## Try native networking
+
+The [four-CPU network guest](net/STACK.md) runs the VirtIO driver, IPv4, UDP and application in separate user address spaces. With the toolchain below, try
+
+```sh
+./net/stack-build.sh
+build/net/peer hvf udp 7001 "Hello, Keel!"
+```
+
+The guest replies `HELLO, KEEL!` on a private Ethernet link. Use port 7000 for echo or run `build/net/peer hvf stack` to see ARP, ping, UDP and four CPU receipts. The [earlier two-actor guest](net/README.md) explores lending a packet page.
+
 ## Reproduce on Apple silicon
 
 The [Alire GNAT FSF releases](https://github.com/alire-project/GNAT-FSF-builds/releases) supply GNAT and GNATprove 16.1.0 and GPRbuild 26. The bare-metal compiler needs a System declaration. This subset needs only the [Light profile's system.ads](https://github.com/AdaCore/bb-runtimes/blob/854b50ec30e7abb1874e56e0a1c5b32b76d40137/aarch64/__init__.py#L71-L76). Using additional Ada facilities may require more runtime units. [GCC's general-registers-only flag](https://gcc.gnu.org/onlinedocs/gcc/AArch64-Options.html) applies to compiler output. Inspect hand assembly separately.

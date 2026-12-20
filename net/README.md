@@ -1,5 +1,7 @@
 # Ping Cadet through two EL0 actors
 
+For the **four-CPU guest** with a loadable VirtIO driver, IPv4, UDP and an application, start with [Native networking on four Keel CPUs](STACK.md). This page covers the earlier single-CPU packet loan experiment.
+
 Cadet answers ARP and IPv4 ICMP Echo at **192.0.2.2**. A [host peer](peer.c) at 192.0.2.1 sends Ethernet frames to QEMU over a private socket pair. It checks the replies independently of the guest's serial output. No host interface, routing change, LAN access or root privilege is needed. The address exists only on that link, so the Mac's usual `ping` command has no route to this guest.
 
 ```

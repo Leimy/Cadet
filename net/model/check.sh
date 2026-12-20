@@ -5,17 +5,18 @@ out=$PWD/build/net/model
 java=${JAVA:-$PWD/build/caps/tools/jre/Contents/Home/bin/java}
 jar=${TLA_JAR:-$PWD/build/caps/tools/tla2tools.jar}
 mkdir -p "$out"
-cp net/model/Dma.* "$out/"
+cp net/model/Dma.* net/model/Channel.* "$out/"
 cd "$out"
+model=Dma
 run_model() {
     name=$1
-    if [ "$name" != Dma ]; then
-        sed "s/$name = FALSE/$name = TRUE/" Dma.cfg > "$name.cfg"
+    if [ "$name" != "$model" ]; then
+        sed "s/$name = FALSE/$name = TRUE/" "$model.cfg" > "$name.cfg"
     fi
     status=0
     "$java" -Xmx512m -XX:+UseParallelGC -cp "$jar" tlc2.TLC -workers 1 -cleanup \
-        -config "$name.cfg" Dma.tla >"$name.log" 2>&1 || status=$?
-    if [ "$name" = Dma ]; then
+        -config "$name.cfg" "$model.tla" >"$name.log" 2>&1 || status=$?
+    if [ "$name" = "$model" ]; then
         [ "$status" = 0 ] || { tail -25 "$name.log"; exit 1; }
         grep 'distinct states found' "$name.log" | tail -1
     else
@@ -33,3 +34,10 @@ run_model EarlyReuse 'Invariant NoReuse is violated'
 run_model KeepBar 'Invariant Withdrawn is violated'
 run_model StaleIRQ 'Invariant NoStaleIRQ is violated'
 run_model SkipCheck 'Invariant Provisioned is violated'
+
+model=Channel
+run_model Channel
+run_model Oversubscribe 'Invariant Credits is violated'
+run_model IgnoreStamp 'Invariant Fresh is violated'
+run_model EarlyStamp 'Invariant Fresh is violated'
+run_model SilentDrop 'Temporal property Drained was violated'

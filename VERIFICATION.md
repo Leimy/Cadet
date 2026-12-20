@@ -2,7 +2,7 @@
 
 Run [check-models.sh](check-models.sh) from keel-spark to check the Lean sources and run the TLA+ suites under each experiment's model directory. The script uses the cached JRE, TLC and Lean under build/caps/tools. Set JAVA, TLA_JAR and LEAN to absolute paths to use external tools.
 
-All **28 TLA+ models** completed their configured runs. The suites also observed **105 expected counterexamples** in intentionally broken variants. All four Lean files checked. The eighteen named results queried with `#print axioms` reported no axiom dependencies. See the [run summary](build/verification/summary.log). The models have different scopes and assumptions. A passing earlier model remains a statement about that particular design.
+All **29 TLA+ models** completed their configured runs. The suites also observed **109 expected counterexamples** in intentionally broken variants. All five Lean files checked. The nineteen named results queried with `#print axioms` reported no axiom dependencies. See the [run summary](build/verification/summary.log). The models have different scopes and assumptions. A passing earlier model remains a statement about that particular design.
 
 ## Losing a CPU during a turn
 
@@ -83,14 +83,23 @@ The [scheduler experiment](policy/README.md) adds a sixth address space and an i
 
 [External supervision](relief/README.md) joins a replacement template and its grant in a single conditional store. The [Relief model](relief/model/Relief.tla) checks 72 states and finds [four expected counterexamples](build/verification/relief.log). [GNATprove](build/relief/proof.log) discharged 93 checks including shared service and page code. The [hosted TCP test](spaces/README.md) exercises event delivery separately. It uses a single log authority and makes no distributed election claim.
 
+## Network message channels
+
+[Channel.tla](net/model/Channel.tla) models one pair of pages with two cells per direction, six requests and one discard. TLC explored **34 distinct states**. The receiver must consume the intended sequence and the sender may have at most two outstanding requests. With weak fairness of the next step all six replies arrive. [Four mutations](build/verification/net.log) expose excess sends, accepting an old sequence, publishing before the payload and omitting the acknowledgement on a drop.
+
+[Channel.reuse](net/model/Channel.lean) proves that for arbitrary natural sequence numbers, each earlier use of the same alternating cell has already been acknowledged if the next send respects the two-credit bound. This assumes in-order acknowledgements and no wraparound. The model assumes cooperative peers. It abstracts publication and does not verify the C code, ARM memory ordering or progress after actor failure.
+
+The [four-CPU peer](net/stack-peer.inc) checked 12 fresh HVF boots and 12 TCG boots. Each exchanged one ARP reply, 12 pings and 18 UDP replies. The peer checked the nine discards through layer counts, verified wire checksums, observed runs on all four virtual CPUs and reconciled per-actor grants. The [walkthrough](net/STACK.md) explains the boundary between the guest and host.
+
 ## Device authority and delayed writes
 
 The [EL0 VirtIO experiment](net/README.md) separates the right to issue work from the lifetime of memory already exposed to a device. The [DMA model](net/model/Dma.tla) explored eight states and detected five injected faults. In the early reuse trace, a write is accepted before revocation and lands after the page has been reassigned. The prototype keeps the eight pages pinned until shutdown. The model assumes the SMMU enforces the intended range. The QEMU fault test separately checks a receive write against a protected EL1 page.
 
-GNATprove discharged 64 checks in the [network project](net/lease.ads), including the loan predicate and shared Pages code. The [two-actor tests](net/README.md#follow-one-packet) exercise the C and assembly handoff separately. The existing DMA models cover the original grant and retirement experiment. The [suite output](build/verification/net.log) records each negative trace. The guest tests do not establish a safe drain, reset or reassignment protocol for real hardware.
+GNATprove discharged 64 checks in the [network project](net/lease.ads), including the loan predicate, the DMA table builder for both guest layouts and shared Pages code. The [two-actor tests](net/README.md#follow-one-packet) exercise the C and assembly handoff separately. The existing DMA models cover the original grant and retirement experiment. The [suite output](build/verification/net.log) records each negative trace. The guest tests do not establish a safe drain, reset or reassignment protocol for real hardware.
 
 ## What Lean adds
 
+- [Channel.lean](net/model/Channel.lean) checks the cell reuse rule for the native message channels.
 - [Dma.lean](net/model/Dma.lean) proves that abstract page translation stays within the granted range and that outstanding writes remain confined across retirement for any finite number of pending requests.
 - [Delegation.lean](caps/model/Delegation.lean) checks lineage and attenuation at arbitrary depth, invalidation of descendants after a group epoch changes, and preservation of denied revoke authority.
 - [Burst.lean](coalesce/model/Burst.lean) reasons over arbitrary finite lists of successfully published withdrawals during one execution without a drain. Removing callers makes the prior version stale, cannot restore a removed caller, and gives exactly one send obligation starting from an empty notification field.
