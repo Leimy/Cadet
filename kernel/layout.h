@@ -1,4 +1,4 @@
-// Fixed windows within policy/map.ld's 176-page QEMU virt image.
+// Fixed virtual windows for native AArch64 programs.
 #define CODE_BASE  0x400a1000
 #define DATA_BASE  0x40100000
 #define WINDOW     0x8000
@@ -7,9 +7,15 @@
 #define STACK_BASE 0x40120000
 #define STACK_SIZE 0x4000
 
-// The second context maps these distinct physical pages at the same ABI addresses.
-#define ALT_CODE  0x400b1000UL
-#define ALT_DATA  0x400b9000UL
-#define ALT_STACK 0x400c1000UL
 #define SERIAL_PAGE 0x400d0000
 #define SCHED_STACKS 0x400e0000
+
+// Live image only. Additional translation tables and physical backing
+// are reserved by the linker. Executable and loader IDs form pairs.
+#define POLICY_PAGE  0x400e4000UL
+#define LOADER_STACK 0x400f0000UL
+#define FIRST_ROOT   0x40144000UL
+#define FIRST_STACK  0x40168000UL
+#define FIRST_IMAGE  0x40200000UL
+#define ACTOR_ID(i) ((i)==0 ? 6UL : (i)==1 ? 4UL : 4UL+2*(i))
+#define EXTRA_ROOT(id) (FIRST_ROOT+((id)-7)*0x3000UL)

@@ -242,6 +242,7 @@ The worker gets 7 and 8. `local` names the product for the duration of the funct
 | `(cadet.clerk)` | Installs the [native example](../LOADER.md) in the current collection after `./native/build.sh`. Preserves an installed executable. |
 | `(cadet.executable :clerk :aarch64 "build/native/clerk.elf")` | Save a copy of the file and publish its object name under `:elf-aarch64` in the clerk Space. |
 | `(cadet.spawn :worker :billing 50 :invoice)` | Reserve 50 ms from billing's persistent account and dispatch the bound actor. Omit the request ID to generate one. [Two clerks can run concurrently](../LOADER.md#run-two-clerks-concurrently) with separate sponsors. An unfunded request runs nothing. |
+| `(cadet.spawn-all [[:a :red 250 :first] [:b :blue 125 :second]])` | [Time-slice up to eight clerks](../LOADER.md#eight-clerks-on-four-cpus). Each row supplies actor, sponsor, grant in ms and optional ID. Each receipt records its own slices and migrations. |
 | `(cadet.jobs)` | List native job IDs, work forks, ledger states and charges. An optional argument selects the database. |
 | `(cadet.collect :invoice)` | Wait for this request in any order, or [collect after disconnecting](../LOADER.md#disconnect-and-come-back). Optionally append a database path. The original fork must still match. |
 | `(cadet.stage :worker :billing 50 :first "build/storage/orders.sqlite")` | Save a native job for the [SQLite storage guest](../storage/NATIVE.md). The 50 ms cap draws on billing's persistent account at dispatch. Repeating an identical submission with ID `:first` is safe. |

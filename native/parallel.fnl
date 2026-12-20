@@ -68,7 +68,7 @@
 (check :blue (+ tiny.charge_ns y.charge_ns))
 (print "PASS clerk placement across all four CPUs, independent timer exhaustion")
 
-;; Reuse a slot before collecting the first two. A later edit invalidates
+;; Admit a third job before collecting the first two. A later edit invalidates
 ;; only the publication whose saved read set includes that record.
 (submit :a :red 250 :stale)
 (submit :b :blue 125 :valid)

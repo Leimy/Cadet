@@ -22,6 +22,9 @@ static void ledger_schema(void) {
          "CREATE TABLE IF NOT EXISTS native_runs("
          " attempt INTEGER PRIMARY KEY REFERENCES attempts(id),boot INTEGER NOT NULL,"
          " cpu INTEGER NOT NULL,asid INTEGER NOT NULL,started INTEGER NOT NULL,finished INTEGER NOT NULL);"
+         "CREATE TABLE IF NOT EXISTS native_slices("
+         " attempt INTEGER REFERENCES native_runs(attempt),seq INTEGER,cpu INTEGER NOT NULL,"
+         " started INTEGER NOT NULL,finished INTEGER NOT NULL,PRIMARY KEY(attempt,seq)) WITHOUT ROWID;"
          "CREATE INDEX IF NOT EXISTS by_sponsor ON attempts(sponsor);"
          "CREATE VIEW IF NOT EXISTS balances AS "
          " SELECT sponsor,funded_ns,coalesce(held,0) held_ns,coalesce(charged,0) spent_ns,"
@@ -155,7 +158,10 @@ static word begin_attempt(word hz,word snapshot[3],int native) {
     return id;
 }
 
-typedef struct { word boot,cpu,asid,started,finished; } Run;
+typedef struct {
+    word boot,cpu,asid,started,finished,count;
+    Slice slices[MAX_SLICES];
+} Run;
 static word settle(word id,word *r,word hz,word ms,const Run *run) {
     word ticks=hz*ms/1000;
     if (!id || r[1]>2 || r[3]>3 || r[4]>ticks || r[5]!=ticks-r[4]
@@ -189,6 +195,18 @@ static word settle(word id,word *r,word hz,word ms,const Run *run) {
         number(q,6,run->started);
         number(q,7,run->finished);
         row(q);
+        sql(sqlite3_finalize(q));
+        q=query("INSERT INTO native_slices SELECT id,?3,?4,?5,?6 FROM attempts"
+                " WHERE space=?1 AND id=?2");
+        number(q,2,id);
+        for (word i=0;i<run->count;i++) {
+            number(q,3,i);
+            number(q,4,run->slices[i].cpu);
+            number(q,5,run->slices[i].start);
+            number(q,6,run->slices[i].end);
+            row(q);
+            sql(sqlite3_reset(q));
+        }
         sql(sqlite3_finalize(q));
     }
     if (!strcmp(failure,"lost")) { puts("KILL before receipt"); raise(SIGKILL); }

@@ -111,10 +111,17 @@ static int send_job(lua_State *L) {
     if (native) {
         char ref[41]={0};
         uint64_t disposition;
-        if (!size || size>=sizeof ref || packet[0]==ROUTE_PREFIX || packet[0]==WAIT_PREFIX) return luaL_error(L,"invalid request ID");
-        memcpy(ref,packet,size);
+        int batch=lua_toboolean(L,2);
+        if (size>=sizeof ref || (!size && !batch) ||
+            (size && strchr("!?+=",packet[0]))) return luaL_error(L,"invalid request ID");
+        if (batch) ref[0]=size ? BATCH_PREFIX : RELEASE_PREFIX;
+        memcpy(ref+batch,packet,size);
         if (!transfer(serial,ref,sizeof ref,1) ||
             !transfer(serial,&disposition,sizeof disposition,0)) return lost(L);
+        if (!size) {
+            if (disposition!=DONE) return lost(L);
+            return 0;
+        }
         lua_pushstring(L,!disposition ? "admitted" : disposition==UNFUNDED ? "unfunded" :
                          disposition==HELD ? "held" : "finished");
         return 1;

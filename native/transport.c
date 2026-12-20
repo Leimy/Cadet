@@ -1,9 +1,7 @@
 // A single migratable EL0 endpoint owns both directions of the serial
 // stream. The host waits for load acknowledgement before reusing FILE_BASE.
 #include "port.h"
-#include "../kernel/layout.h"
-#include "route.h"
-#include "../kernel/ipc.h"
+#include "schedule.h"
 static volatile unsigned *const uart=(volatile unsigned *)SERIAL_PAGE;
 static void send_words(const word *data,word count) {
     const unsigned char *p=(const unsigned char *)data;
@@ -57,13 +55,12 @@ static void select_target(word *msg) {
     msg[3]=count;
 }
 
-extern word place(word *,const word *);
-static word post(const word *msg,word conditional,word slot,word tag) {
+static word post(const word *msg,word conditional,word slot) {
     register word x0 asm("x0")=msg[0],x1 asm("x1")=msg[1],x2 asm("x2")=msg[2];
     register word x3 asm("x3")=msg[3],x4 asm("x4")=msg[4],x5 asm("x5")=conditional;
-    register word x6 asm("x6")=slot,x7 asm("x7")=tag;
+    register word x6 asm("x6")=slot;
     register word x8 asm("x8")=K_POST;
-    asm volatile("svc #0" : "+r"(x0) : "r"(x1),"r"(x2),"r"(x3),"r"(x4),"r"(x5),"r"(x6),"r"(x7),"r"(x8) : "memory");
+    asm volatile("svc #0" : "+r"(x0) : "r"(x1),"r"(x2),"r"(x3),"r"(x4),"r"(x5),"r"(x6),"r"(x8) : "memory");
     return x0;
 }
 
@@ -83,7 +80,7 @@ void transport(void) {
     word hz=invoke(K_CLOCK,0,0);
     word hello[]={NATIVE_HELLO,hz,183};
     send_words(hello,3);
-    word occupied[CONTEXTS]={0},ack[CONTEXTS]={0},conditional[CONTEXTS]={0};
+    unsigned char occupied[CONTEXTS]={0},ack[CONTEXTS]={0},conditional[CONTEXTS]={0};
     word cursor=0,control=0;
     for (;;) {
         for (word i=0;i<CONTEXTS;i++) {
@@ -99,12 +96,20 @@ void transport(void) {
             receipt[0]=invoke(K_FETCH,i,0);
             if (!receipt[0]) continue;
             for (word k=1;k<CLERK_WORDS;k++) receipt[k]=invoke(K_FETCH,i,k);
+            Plan *p=&plans[i];
+            if (receipt[1]!=K_REJECTED &&
+                __atomic_load_n(&p->turn,__ATOMIC_ACQUIRE)!=LOG_READY) continue;
             invoke(K_RELEASE,i,0);
             if (conditional[i]) decision(receipt);
             else {
                 word tag=~receipt[0];
                 send_words(&tag,1);
                 send_words(receipt,CLERK_WORDS);
+                send_words(&p->count,1);
+                for (word k=0;k<p->count;k++) {
+                    word triple[]={p->log[k].cpu,p->log[k].start,p->log[k].end};
+                    send_words(triple,3);
+                }
             }
             occupied[i]=0;
         }
@@ -117,20 +122,27 @@ void transport(void) {
             } else {
                 word msg[5];
                 receive(msg,sizeof msg);
+                if (msg[0]==RELEASE_TICKET) {
+                    release_group();
+                    continue;
+                }
                 if (!msg[0] || !msg[4] || msg[4]>FILE_LIMIT)
                     for (;;) invoke(K_STOP,0,0);
                 word route=msg[0]==ROUTE_TICKET;
-                word i=route || occupied[0] ? 1 : 0;
+                word i=route ? 1 : 0;
+                while (i<CONTEXTS && occupied[i]) i++;
+                if (i==CONTEXTS) __builtin_trap();
                 if (route) {
                     select_target(msg);
                     control=msg[0];
                 }
                 receive_image(msg[4]);
-                msg[1]=hz*msg[1]/1000;
-                occupied[i]=place(&cursor,occupied);
+                place(i,++cursor,hz,msg[1]&DEFER);
+                msg[1]=hz*(msg[1]&~DEFER)/1000;
+                occupied[i]=1;
                 ack[i]=0;
                 conditional[i]=route;
-                if (!post(msg,route,i,occupied[i])) __builtin_trap();
+                if (!post(msg,route,i)) __builtin_trap();
             }
         }
         invoke(K_YIELD,0,0);

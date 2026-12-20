@@ -1,8 +1,24 @@
-# Keel model verification · 18 December 2026
+# Keel model verification
 
 Run [check-models.sh](check-models.sh) from keel-spark to check the Lean sources and run the TLA+ suites under each experiment's model directory. The script uses the cached JRE, TLC and Lean under build/caps/tools. Set JAVA, TLA_JAR and LEAN to absolute paths to use external tools.
 
-All **22 TLA+ models** completed their configured runs. The suites also observed **79 expected counterexamples** in intentionally broken variants. All three Lean files checked. The eight named results queried with `#print axioms` reported no axiom dependencies. See the [run summary](build/verification/summary.log). The models have different scopes and assumptions. A passing earlier model remains a statement about that particular design.
+All **23 TLA+ models** completed their configured runs. The suites also observed **84 expected counterexamples** in intentionally broken variants. All four Lean files checked. The twelve named results queried with `#print axioms` reported no axiom dependencies. See the [run summary](build/verification/summary.log). The models have different scopes and assumptions. A passing earlier model remains a statement about that particular design.
+
+## Time slicing and migration
+
+[Migration.tla](native/model/Migration.tla) explores three jobs sharing two CPUs. A CPU can observe a ready generation and then stall while its peer claims the job, charges a slice and makes it ready again. The model checks exclusive execution, fresh claims, conservation per sponsor and bounded charges, including timer overshoot. TLC explored **5,867 distinct states**. [Five mutations](build/verification/native.log) produced the intended counterexamples.
+
+| Deliberate fault | What fails |
+|---|---|
+| Double claim | Both CPUs run the same clerk |
+| Stale resume | A CPU starts from a generation that another CPU already consumed |
+| Debit another sponsor | That sponsor's debit no longer matches its remaining credit |
+| Reset the grant | A resumed job regains its spent credit |
+| Bill queue time | The sponsor pays for time outside the dispatched interval |
+
+[Migration.lean](native/model/Migration.lean) checks any finite list of reported intervals. For each immutable ticket, the accumulated debit plus the remainder equals the original grant. The debit is the smaller of that grant and the sum of the ticket's interval lengths. Other tickets contribute zero. CPU reassignment and shifts of the intervals that preserve their lengths leave the debit unchanged. All four results report no axiom dependencies.
+
+The model treats a stop, debit and new offer as one visible transition. It assumes distinct sponsors, fixed tickets, no counter wrap and no crash. It checks safety within those bounds. The arithmetic proof assumes authentic, unique reports. Neither result proves fairness, interrupt delivery, ARM memory ordering, the implementation or the full eight-job state space. [The guest check](native/eight.fnl) runs eight real ELFs on four virtual CPUs, checks disjoint CPU intervals, reconciles receipts with SQLite and exercises independent exhaustion.
 
 ## What multicore changes
 

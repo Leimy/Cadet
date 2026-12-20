@@ -27,11 +27,12 @@ For the [native guest](LOADER.md), install the system SQLite development headers
 ```sh
 ./tools.sh
 ./native/build.sh
+CADET_ACCEL=hvf ./spaces/repl.sh --fresh native/eight.fnl
 CADET_ACCEL=hvf ./spaces/repl.sh --fresh native/parallel.fnl
 CADET_ACCEL=hvf ./spaces/repl.sh --fresh native/routes.fnl
 ```
 
-Each test creates a disposable collection. The [parallel example](LOADER.md#run-two-clerks-concurrently) runs two clerks against separate forks, measures overlap and exhausts one grant. The second test loads a sponsored supervisor, revokes its permit during execution and runs a clerk against the worker's selected fork. Use `tcg` for emulation. For interactive use, start `./spaces/repl.sh` and enter `(cadet.connect :hvf :native)`. Follow [the walkthrough](LOADER.md#choose-code-data-and-settings) to create the actors and bindings.
+Each test creates a disposable collection. [Eight clerks on four CPUs](LOADER.md#eight-clerks-on-four-cpus) shows migration and per-sponsor billing. The [parallel example](LOADER.md#run-two-clerks-concurrently) runs two clerks against separate forks, measures overlap and exhausts one grant. The last test loads a sponsored supervisor, revokes its permit during execution and runs a clerk against the worker's selected fork. Use `tcg` for emulation. For interactive use, start `./spaces/repl.sh` and enter `(cadet.connect :hvf :native)`. Follow [the walkthrough](LOADER.md#choose-code-data-and-settings) to create the actors and bindings.
 
 The build [checks the native link map](kernel/check-layout.sh). Run `./prove.sh` separately for the original SPARK model. See [the probe notes](PROBE.md) for the one-CPU build, proof and timings.
 

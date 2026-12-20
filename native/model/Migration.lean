@@ -1,0 +1,101 @@
+import Init
+
+/- A trace of dispatched intervals for any finite number of CPUs and tickets.
+   The ticket identifies an immutable grant. We assume the stop reports are
+   authentic, ordered and unique. No ordering of different tickets is needed. -/
+namespace Keel.Migration
+
+structure Slice where
+  ticket : Nat
+  cpu : Nat
+  start : Nat
+  stop : Nat
+
+def ticks (j : Nat) (s : Slice) : Nat :=
+  if s.ticket = j then s.stop - s.start else 0
+
+def used (j : Nat) : List Slice → Nat
+  | [] => 0
+  | s :: rest => ticks j s + used j rest
+
+-- Each stop charges up to what remains. No fresh grant on resumption.
+def bill (j cap : Nat) : List Slice → Nat
+  | [] => 0
+  | s :: rest => min cap (ticks j s) + bill j (cap - ticks j s) rest
+
+-- Elementary arithmetic by induction keeps the checked results axiom-free.
+private theorem splitCap (a b : Nat) : min a b + (a - b) = a := by
+  induction b generalizing a with
+  | zero =>
+    cases a with
+    | zero => rfl
+    | succ a => rw [Nat.min_def, if_neg (Nat.not_succ_le_zero a), Nat.zero_add]; rfl
+  | succ b ih =>
+    cases a with
+    | zero => rw [Nat.min_def, if_pos (Nat.zero_le _), Nat.zero_sub]
+    | succ a =>
+      have step : min (a+1) (b+1) = min a b + 1 := by
+        rw [Nat.min_def, Nat.min_def]
+        by_cases h : a ≤ b
+        · rw [if_pos h, if_pos (Nat.succ_le_succ h)]
+        · rw [if_neg h, if_neg (fun e => h (Nat.le_of_succ_le_succ e))]
+      rw [step, Nat.succ_sub_succ_eq_sub, Nat.succ_add, ih]
+
+private theorem subtract (a b c : Nat) : a - b - c = a - (b+c) := by
+  induction c with
+  | zero => rfl
+  | succ c ih =>
+    exact (Nat.sub_succ (a-b) c).trans ((congrArg Nat.pred ih).trans (Nat.sub_succ a (b+c)).symm)
+
+private theorem cancel (a b c : Nat) (h : a + c = b + c) : a = b := by
+  induction c with
+  | zero => exact h
+  | succ c ih => exact ih (Nat.succ.inj h)
+
+private theorem gap (k a b : Nat) : k + a - (k + b) = a - b := by
+  induction k with
+  | zero => rw [Nat.zero_add, Nat.zero_add]
+  | succ k ih => rw [Nat.succ_add, Nat.succ_add, Nat.succ_sub_succ_eq_sub, ih]
+
+theorem conserved (j cap : Nat) (xs : List Slice) :
+    bill j cap xs + (cap - used j xs) = cap := by
+  induction xs generalizing cap with
+  | nil => exact Nat.zero_add cap
+  | cons s xs ih =>
+    change min cap (ticks j s) + bill j (cap - ticks j s) xs +
+      (cap - (ticks j s + used j xs)) = cap
+    rw [Nat.add_assoc, ← subtract, ih]
+    exact splitCap _ _
+
+theorem oneCap (j cap : Nat) (xs : List Slice) :
+    bill j cap xs = min cap (used j xs) := by
+  exact cancel _ _ _ ((conserved j cap xs).trans (splitCap cap (used j xs)).symm)
+
+theorem unrelated (j cap : Nat) (s : Slice) (xs : List Slice) (h : s.ticket ≠ j) :
+    bill j cap (s :: xs) = bill j cap xs := by
+  rw [oneCap, oneCap, used, ticks, if_neg h, Nat.zero_add]
+
+-- Move each slice independently to any CPU and shift its start and stop
+-- by the same amount. Changing time off CPU cannot affect the debit.
+def move (cpu lag : Slice → Nat) (s : Slice) : Slice :=
+  {s with cpu := cpu s, start := lag s + s.start, stop := lag s + s.stop}
+
+theorem migration (j cap : Nat) (xs : List Slice) (cpu lag : Slice → Nat) :
+    bill j cap (xs.map (move cpu lag)) = bill j cap xs := by
+  have same : used j (xs.map (move cpu lag)) = used j xs := by
+    induction xs with
+    | nil => rfl
+    | cons s xs ih =>
+      rw [List.map_cons, used, used, ih]
+      have step : ticks j (move cpu lag s) = ticks j s := by
+        change (if s.ticket = j then lag s + s.stop - (lag s + s.start) else 0) = _
+        rw [gap]
+        rfl
+      rw [step]
+  rw [oneCap, oneCap, same]
+
+#print axioms conserved
+#print axioms oneCap
+#print axioms unrelated
+#print axioms migration
+end Keel.Migration

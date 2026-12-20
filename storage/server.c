@@ -13,6 +13,7 @@
 #include <unistd.h>
 #include <sqlite3.h>
 #include "protocol.h"
+#include "../native/route.h"
 #include "../kernel/layout.h"
 
 typedef uint64_t word;
@@ -118,7 +119,7 @@ static void fetch(const char *ref) {
         "SELECT CASE WHEN p.revision!=(SELECT max(revision) FROM programs WHERE space=?1)"
         " THEN 'stale' ELSE coalesce(a.state,'pending') END,p.revision,n.operation,"
         " r.total,r.reads,a.charge_ns,p.source,p.sponsor,a.spent,a.returned,a.hz,"
-        " g.boot,g.cpu,g.asid,g.started,g.finished FROM programs p"
+        " g.boot,g.cpu,g.asid,g.started,g.finished,a.id FROM programs p"
         " JOIN native_jobs n USING(space,revision) LEFT JOIN results r USING(space,revision)"
         " LEFT JOIN attempts a USING(space,revision)"
         " LEFT JOIN native_runs g ON g.attempt=a.id WHERE p.space=?1 AND n.ref=?2"
@@ -131,10 +132,18 @@ static void fetch(const char *ref) {
         printf("%s %lld %lld %lld %lld\n",sqlite3_column_text(q,7),
                sqlite3_column_int64(q,8),sqlite3_column_int64(q,9),
                sqlite3_column_int64(q,10),sqlite3_column_int64(q,5));
-        if (sqlite3_column_type(q,11)!=SQLITE_NULL)
+        if (sqlite3_column_type(q,11)!=SQLITE_NULL) {
             printf("run %lld %lld %lld %lld %lld\n",sqlite3_column_int64(q,11),
                    sqlite3_column_int64(q,12),sqlite3_column_int64(q,13),
                    sqlite3_column_int64(q,14),sqlite3_column_int64(q,15));
+            sqlite3_stmt *pieces=query("SELECT cpu,started,finished FROM native_slices"
+                " JOIN attempts a ON a.id=attempt WHERE a.space=?1 AND attempt=?2 ORDER BY seq");
+            number(pieces,2,sqlite3_column_int64(q,16));
+            while (row(pieces))
+                printf("slice %lld %lld %lld\n",sqlite3_column_int64(pieces,0),
+                       sqlite3_column_int64(pieces,1),sqlite3_column_int64(pieces,2));
+            sql(sqlite3_finalize(pieces));
+        }
     }
     if (!strcmp(state,"published")) {
         if (sqlite3_column_type(q,3)==SQLITE_NULL) die("missing native result");

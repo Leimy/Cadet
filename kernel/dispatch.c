@@ -1,6 +1,6 @@
 // Scheduling policy lives in EL0. A dispatcher on any CPU can try to
 // enter an endpoint or consume a ready token. Keel makes each claim
-// exclusive and returns control to the caller on yield or grant expiry.
+// exclusive and returns control to the caller on yield, preemption or grant expiry.
 #include "ipc.h"
 #include "layout.h"
 typedef unsigned long word;
@@ -9,23 +9,23 @@ typedef struct { frame *regs; word root; } resume;
 typedef struct __attribute__((aligned(16))) {
     frame loader,actor;
     word phase,epoch,grant,start,ticket,size,args[2],reads;
-    word conditional,closed,begun,event,token,ready;
+    word conditional,closed,begun,event,version,ready,left;
     word reply[10];
 } context;
 enum { IDLE, POSTED, LOADING, PREPARED, ACTIVE, COMPLETE };
 #define DATA __attribute__((section(".data.port"), aligned(16)))
 word report[3] DATA;
 static frame sched[CORES] DATA, endpoint DATA;
-static context slots[CONTEXTS] DATA;
+static context slots[CONTEXTS] __attribute__((section(".keel.contexts")));
 static word busy DATA;
 extern word tables[],vm_tables[];
-extern char client_a_top[],mux_top[],worker_b_top[];
+extern char client_a_top[];
 extern void scheduler(void),transport(void),load_actor(void);
-extern word open_grant(word,word,word),close_grant(word,word);
+extern word open_grant(word,word,word),close_grant(word,word),debit_slice(word,word);
 extern _Noreturn void report_failure(word line);
 #define check(p) do { if (!(p)) report_failure(__LINE__); } while (0)
 _Static_assert(sizeof(frame)==272 && sizeof(context)%16==0,"aligned exception frames");
-_Static_assert(CONTEXTS==2 && CORES==4,"update the boot mappings for this configuration");
+_Static_assert(CONTEXTS==8 && CORES==4,"update the boot mappings for this configuration");
 
 static word read_word(word *p) { return __atomic_load_n(p,__ATOMIC_ACQUIRE); }
 static void publish(word *p,word v) { __atomic_store_n(p,v,__ATOMIC_RELEASE); }
@@ -33,7 +33,7 @@ static int claim(word *p,word old,word next) {
     return __atomic_compare_exchange_n(p,&old,next,0,__ATOMIC_ACQ_REL,__ATOMIC_ACQUIRE);
 }
 static resume enter(frame *f,word asid) {
-    word base=asid==6 ? (word)vm_tables : (word)(tables+(asid-1)*3*512);
+    word base=asid>=7 ? EXTRA_ROOT(asid) : asid==6 ? (word)vm_tables : (word)(tables+(asid-1)*3*512);
     return (resume){f,base|(asid<<48)};
 }
 static void init(frame *f,word pc,word top,word arg) {
@@ -53,27 +53,38 @@ resume start_cpu(word cpu) { return enter(&sched[cpu],2); }
 #include "launch.inc"
 #include "delegation.inc"
 
+// Every handoff gets a fresh identity, even when a slot is reused.
+static void offer(context *s) {
+    check(++s->version);
+    publish(&s->phase,PREPARED);
+    publish(&s->ready,s->version);
+}
+
 static resume dispatch(word cpu,frame *f) {
-    word op=f->r[8],i=f->r[0],token=f->r[1];
+    word op=f->r[8],i=f->r[0],token=f->r[1],quantum=f->r[2];
     f->r[0]=0;
     if (op==K_PUMP && claim(&busy,0,1)) return enter(&endpoint,1);
     if (i>=CONTEXTS) return start_cpu(cpu);
     context *s=&slots[i];
     if (op==K_PEEK) f->r[0]=read_word(&s->ready);
     if (op==K_LOAD && claim(&s->phase,POSTED,LOADING)) {
-        init(&s->loader,(word)load_actor,(word)(i ? mux_top : worker_b_top),s->size);
-        return enter(&s->loader,i ? 3 : 5);
+        init(&s->loader,(word)load_actor,LOADER_STACK+4096,s->size);
+        return enter(&s->loader,ACTOR_ID(i)-1);
     }
-    if (op!=K_RUN || !token || !claim(&s->ready,token,0)) return start_cpu(cpu);
+    if (op!=K_RUN || !quantum || !token || !claim(&s->ready,token,0)) return start_cpu(cpu);
 
     check(claim(&s->phase,PREPARED,ACTIVE));
-    check(open_grant(i,s->grant,++s->epoch)==s->grant);
+    if (!s->left) {
+        s->left=open_grant(i,s->grant,++s->epoch);
+        check(s->left==s->grant);
+    }
+    if (quantum>s->left) quantum=s->left;
     s->reply[6]=cpu;
-    s->reply[7]=i ? 4 : 6;
-    if (!s->conditional) publish(&s->event,s->ticket);
+    s->reply[7]=ACTOR_ID(i);
     asm volatile("isb; mrs %0,cntvct_el0":"=r"(s->start));
     asm volatile("msr cntv_cval_el0,%0; msr cntv_ctl_el0,%1; isb"
-                 :: "r"(s->start+s->grant),"r"(1UL):"memory");
+                 :: "r"(s->start+quantum),"r"(1UL):"memory");
+    if (s->left==s->grant) s->reply[8]=s->start;
     return enter(&s->actor,s->reply[7]);
 }
 
@@ -83,8 +94,8 @@ static resume loaded(word cpu,word i,word entry) {
     if (entry) {
         prepare(&s->actor,entry,s->ticket,s->grant);
         s->actor.status=0x340;
-        publish(&s->phase,PREPARED);
-        publish(&s->ready,s->token);
+        if (!s->conditional) publish(&s->event,s->ticket);
+        offer(s);
     } else {
         s->reply[0]=s->ticket;
         s->reply[1]=K_REJECTED;
@@ -100,7 +111,7 @@ static resume actor_call(word cpu,word i,word now,word irq,word svc) {
     frame *f=&s->actor;
     check(read_word(&s->phase)==ACTIVE && cpu==s->reply[6]);
     if (!irq && !svc) f->r[8]=0;
-    if (!irq && f->r[0]==s->ticket && now-s->start<s->grant) {
+    if (!irq && f->r[0]==s->ticket && now-s->start<s->left) {
         if (s->conditional && f->r[8]==K_BEGIN && !s->begun) {
             s->begun=1;
             publish(&s->event,s->ticket);
@@ -115,13 +126,29 @@ static resume actor_call(word cpu,word i,word now,word irq,word svc) {
     }
     word id=0;
     if (irq) asm volatile("mrs %0,icc_iar1_el1":"=r"(id));
+    if (irq && id==1023) return enter(f,s->reply[7]);
     asm volatile("msr cntv_ctl_el0,xzr; isb" ::: "memory");
     if (irq) {
         check(id==27);
         asm volatile("msr icc_eoir1_el1,%0; isb"::"r"(id));
     }
-    word left=close_grant(i,now-s->start);
-    check(left<=s->grant);
+    word elapsed=now-s->start;
+    frame *caller=&sched[cpu];
+    caller->r[1]=s->start;
+    caller->r[2]=now;
+    if (irq && elapsed<s->left) {
+        // The exception frame already contains the exact interrupted PC.
+        // Debit this interval before allowing another CPU to claim it.
+        word left=debit_slice(i,elapsed);
+        check(left==s->left-elapsed);
+        s->left=left;
+        caller->r[0]=K_PAUSED;
+        offer(s);
+        return start_cpu(cpu);
+    }
+    caller->r[0]=K_FINISHED;
+    word left=close_grant(i,elapsed);
+    check(left==(elapsed<s->left ? s->left-elapsed : 0));
     s->reply[0]=s->ticket;
     if (s->conditional) {
         commit(s,f,irq || !left);
@@ -133,7 +160,6 @@ static resume actor_call(word cpu,word i,word now,word irq,word svc) {
     }
     s->reply[4]=s->grant-left;
     s->reply[5]=left;
-    s->reply[8]=s->start;
     s->reply[9]=now;
     publish(&s->phase,COMPLETE);
     return start_cpu(cpu);
@@ -157,14 +183,14 @@ static resume message(word cpu,frame *f,word now) {
     word phase=read_word(&s->phase);
     if (op==K_POST && phase==IDLE) {
         check(arg && arg!=~0UL && f->r[1] && f->r[1]<=0x7fffffff &&
-              f->r[4] && f->r[4]<=FILE_LIMIT && f->r[5]<=1 && f->r[7]);
+              f->r[4] && f->r[4]<=FILE_LIMIT && f->r[5]<=1);
         s->ticket=arg;
         s->grant=f->r[1];
         s->args[0]=f->r[2];
         s->args[1]=f->r[3];
         s->size=f->r[4];
         s->conditional=f->r[5];
-        s->token=f->r[7];
+        s->left=0;
         s->reads=s->begun=0;
         for (word k=0;k<10;k++) s->reply[k]=0;
         publish(&s->closed,0);

@@ -39,5 +39,10 @@ done
 build/spaces/cadet "$d/pair" native/reopen-pair.fnl
 test "$(sqlite3 "$db" 'SELECT count(*) FROM attempts')" = 13
 test "$(sqlite3 "$db" 'SELECT count(*) FROM native_runs')" = 13
+mkdir "$d/eight"
+build/spaces/cadet "$d/eight" native/eight.fnl
+sqlite3 "$d/eight/sponsors.sqlite" 'PRAGMA foreign_key_check' >"$d/fk"
+test ! -s "$d/fk"
+test "$(sqlite3 "$d/eight/sponsors.sqlite" 'SELECT count(*) FROM native_runs')" = 15
 cmp "$d/boot.img" build/native/guest.img
 echo "PASS unchanged guest image on $CADET_ACCEL"

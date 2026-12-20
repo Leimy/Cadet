@@ -17,7 +17,7 @@ SECTIONS {
     .user : { *(.text.user .sponsor.user) *supervisor.o(.text* .rodata*) *loader.o(.text* .rodata*) *transport.o(.text* .rodata*) *scheduler.o(.text* .rodata*) }
     ASSERT(SIZEOF(.user) <= 4096, "EL0 text overflow")
     . = _start + 16384;
-    .port : { *(.data.port) }
+    .port : { *(.data.port .data.grants) }
     ASSERT(. <= _start + 20480, "kernel data overflow")
     . = _start + 20480;
     .stack (NOLOAD) : { . += 16384; stack_top = .; }
@@ -46,5 +46,9 @@ SECTIONS {
         . += DEFINED(external_image) ? 4*4096 : 0;
         replacement_top = .;
     }
-    image_size = replacement_top - _start;
+    /* The native guest maps the context pool into every privileged root.
+       After four pages come 12 table triples, 8 loader stacks and 8 images. */
+    .contexts 0x40140000 (NOLOAD) : { *(.keel.contexts) }
+    ASSERT(SIZEOF(.contexts) <= 16384, "context pool overflow")
+    image_size = SIZEOF(.contexts) ? 0x402a0000 - _start : replacement_top - _start;
 }

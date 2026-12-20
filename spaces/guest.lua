@@ -309,17 +309,39 @@ function api.stage(actor,sponsor,ms,ref,path)
     return stage(actor,sponsor,ms,ref,path,false)
 end
 
-function api.spawn(actor,sponsor,ms,ref)
-    assert(arch,"connect a native guest first")
-    assert(not job,"collect the pending result first")
-    ref=ref or new_id()
-    local ticket=stage(actor,sponsor,ms,ref,ledger,true)
+local function admit(ticket,batch)
+    local ref=ticket.request
     ticket.ticket,ticket.arch,ticket.output,ticket.ledger=ref,arch,"total",ledger
-    ticket.status=exchange(send,ref)
+    ticket.status=exchange(send,ref,batch)
     if ticket.status=="admitted" or ticket.status=="finished" then
         clerks[ref]={waiting=ticket.status=="admitted"}
     end
     return ticket
+end
+
+function api.spawn(actor,sponsor,ms,ref)
+    assert(arch,"connect a native guest first")
+    assert(not job,"collect the pending result first")
+    return admit(stage(actor,sponsor,ms,ref or new_id(),ledger,true),false)
+end
+
+-- Stage all version manifests before reserving any grant. A batch is a
+-- scheduling barrier only. Every member retains its independent outcome.
+api["spawn-all"]=function(requests)
+    assert(arch,"connect a native guest first")
+    assert(not job,"collect the pending result first")
+    assert(type(requests)=="table" and #requests>=1 and #requests<=8,"expected 1..8 requests")
+    local seen,tickets={},{}
+    for i,r in ipairs(requests) do
+        assert(type(r)=="table" and (#r==3 or #r==4),"expected [actor sponsor ms request?]")
+        local ref=r[4] or new_id()
+        assert(not seen[ref],"duplicate request ID in group")
+        seen[ref]=true
+        tickets[i]=stage(r[1],r[2],r[3],ref,ledger,true)
+    end
+    for _,t in ipairs(tickets) do admit(t,true) end
+    exchange(send,"",true)
+    return tickets
 end
 
 local function observations(encoded)
@@ -348,6 +370,24 @@ local function recover(name,ref,path)
         if bootId then
             out.boot,out.cpu,out.asid=tonumber(bootId),tonumber(cpu),tonumber(asid)
             out.started,out.finished=tonumber(started),tonumber(finished)
+            local slices,left={},out.spent
+            while body:sub(1,6)=="slice " do
+                local core,a,b,tail=body:match("^slice (%d+) (%d+) (%d+)\n(.*)$")
+                assert(core,"invalid slice receipt")
+                a,b=tonumber(a),tonumber(b)
+                local ticks=math.min(b-a,left)
+                slices[#slices+1]={cpu=tonumber(core),started=a,finished=b,spent=ticks}
+                left=left-ticks
+                body=tail
+            end
+            if #slices>0 then
+                assert(left==0,"incomplete slice receipt")
+                out.slices=slices
+                out.migrations=0
+                for i=2,#slices do
+                    if slices[i].cpu~=slices[i-1].cpu then out.migrations=out.migrations+1 end
+                end
+            end
         end
         rest=body or tail
     end

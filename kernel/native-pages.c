@@ -1,6 +1,6 @@
-// Additional fixed mappings for the native image only, built before MMU enable.
-// Live ASIDs: device 1, schedulers 2, loaders 5/3, executable roots 6/4.
+// QEMU virt, built once before the MMU is enabled.
 #include "layout.h"
+#include "ipc.h"
 typedef unsigned long word;
 extern word tables[],report[];
 enum { PAGE=4096, L3=1024, PAGES=512 };
@@ -8,75 +8,86 @@ enum { PAGE=4096, L3=1024, PAGES=512 };
 #define PXN (1UL<<53)
 #define RO (1UL<<7)
 #define USER (0x703UL | 1UL<<6 | 1UL<<11 | PXN)
+#define PRIV (0x703UL | PXN | XN)
 
-static void map(word *root,word start,word length,word flags) {
-    for (word a=start;a<start+length;a+=PAGE)
-        root[L3+(a/PAGE)%PAGES]=a|flags;
+static void map(word *root,word va,word pa,word length,word flags) {
+    for (word off=0;off<length;off+=PAGE)
+        root[L3+((va+off)/PAGE)%PAGES]=(pa+off)|flags;
 }
 
+// Keep common kernel mappings, with no inherited user stack or code.
+static void init_root(word *root,word base) {
+    for (word i=0;i<3*PAGES;i++) root[i]=0;
+    root[0]=tables[0];
+    root[1]=(word)(root+PAGES)|3;
+    root[PAGES]=(word)(root+2*PAGES)|3;
+    for (word i=0;i<=29;i++) {
+        word slot=L3+(base/PAGE)%PAGES+i;
+        if (i!=3 && (i<9 || i>13)) root[slot]=tables[slot];
+    }
+}
+#ifdef STORAGE
+// The standalone recovery fixture still uses a single executable.
 void map_policy(word *actor,word base) {
     word *loader=tables+4*3*PAGES;
-    // Copy only common privileged mappings. No scheduler text or client stack.
-    for (int i=0;i<3*PAGES;i++) actor[i]=0;
-    actor[0]=tables[0];
-    actor[1]=(word)(actor+PAGES)|3;
-    actor[PAGES]=(word)(actor+2*PAGES)|3;
-    for (int i=0;i<=29;i++) {
-        int slot=L3+(base/PAGE)%PAGES+i;
-        if (i!=3 && (i<9 || i>13)) actor[slot]=tables[slot];
-    }
-#ifdef STORAGE
-    map(tables,FILE_BASE,FILE_LIMIT,(USER & ~(1UL<<6))|XN);
+    init_root(actor,base);
+    map(tables,FILE_BASE,FILE_BASE,FILE_LIMIT,(USER & ~(1UL<<6))|XN);
+    map(loader,FILE_BASE,FILE_BASE,FILE_LIMIT,USER|XN|RO);
+    map(loader,CODE_BASE,CODE_BASE,WINDOW,USER|XN);
+    map(loader,DATA_BASE,DATA_BASE,WINDOW,USER|XN);
+    map(loader,STACK_BASE,STACK_BASE,STACK_SIZE,USER|XN);
+    map(actor,CODE_BASE,CODE_BASE,WINDOW,USER|RO);
+    map(actor,DATA_BASE,DATA_BASE,WINDOW,USER|XN);
+    map(actor,STACK_BASE,STACK_BASE,STACK_SIZE,USER|XN);
+    report[1]=1;
+}
 #else
-    // Only the transport has a user mapping of the PL011 page.
-    tables[L3+(SERIAL_PAGE/PAGE)%PAGES]=0x09000000UL|USER|XN|(1UL<<2);
+static void pool(word *root) {
+    map(root,0x40140000,0x40140000,4*PAGE,PRIV);
+}
+void map_policy(word *first,word base) {
     word *policy=tables+3*PAGES;
-    map(policy,SCHED_STACKS,4*PAGE,USER|XN);
-    // Each loader sees the staging buffer and only its own destination.
-    word *second=tables+6*PAGES;
-    map(second,FILE_BASE,FILE_LIMIT,USER|XN|RO);
-    map(tables,FILE_BASE,FILE_LIMIT,USER|XN);
-#endif
-    map(loader,FILE_BASE,FILE_LIMIT,USER|XN|RO);
-    map(loader,CODE_BASE,WINDOW,USER|XN);
-    map(loader,DATA_BASE,WINDOW,USER|XN);
-    map(loader,STACK_BASE,STACK_SIZE,USER|XN);
-    map(actor,CODE_BASE,WINDOW,USER|RO);
-    map(actor,DATA_BASE,WINDOW,USER|XN);
-    map(actor,STACK_BASE,STACK_SIZE,USER|XN);
+    pool(tables);
+    pool(policy);
+    map(tables,SERIAL_PAGE,0x09000000,PAGE,USER|XN|(1UL<<2));
+    map(tables,FILE_BASE,FILE_BASE,FILE_LIMIT,USER|XN);
+    map(policy,SCHED_STACKS,SCHED_STACKS,CORES*PAGE,USER|XN);
+    map(policy,POLICY_PAGE,POLICY_PAGE,2*PAGE,USER|XN);
+    map(tables,POLICY_PAGE,POLICY_PAGE,2*PAGE,USER|XN);
+    const word code=L3+(base/PAGE)%PAGES+3;
+    for (word i=0;i<CONTEXTS;i++) {
+        word id=ACTOR_ID(i);
+        word *actor=id==6 ? first : id==4 ? tables+9*PAGES : (word *)EXTRA_ROOT(id);
+        word *loader=id<=6 ? tables+(id-2)*3*PAGES : (word *)EXTRA_ROOT(id-1);
+        init_root(actor,base);
+        init_root(loader,base);
+        pool(actor);
+        pool(loader);
+        loader[code]=tables[code];
+        map(loader,LOADER_STACK,FIRST_STACK+i*PAGE,PAGE,USER|XN);
+        map(loader,FILE_BASE,FILE_BASE,FILE_LIMIT,USER|XN|RO);
+        word pa=FIRST_IMAGE+i*(WINDOW*2+STACK_SIZE);
+        map(loader,CODE_BASE,pa,WINDOW,USER|XN);
+        map(loader,DATA_BASE,pa+WINDOW,WINDOW,USER|XN);
+        map(loader,STACK_BASE,pa+2*WINDOW,STACK_SIZE,USER|XN);
+        map(actor,CODE_BASE,pa,WINDOW,USER|RO);
+        map(actor,DATA_BASE,pa+WINDOW,WINDOW,USER|XN);
+        map(actor,STACK_BASE,pa+2*WINDOW,STACK_SIZE,USER|XN);
 
-    // Domain 4 holds the second executable. Drop the built-in user pages.
-    word *alternate=tables+3*3*PAGES;
-    alternate[L3+(base/PAGE)%PAGES+3]=0;
-    alternate[L3+(base/PAGE)%PAGES+12]=0;
-    static const word ranges[][3]={{CODE_BASE,ALT_CODE,WINDOW},
-                            {DATA_BASE,ALT_DATA,WINDOW},
-                            {STACK_BASE,ALT_STACK,STACK_SIZE}};
-    for (word i=0;i<3;i++) {
-        word va=ranges[i][0],pa=ranges[i][1],size=ranges[i][2];
-        for (word off=0;off<size;off+=PAGE) {
-            word slot=L3+((va+off)/PAGE)%PAGES;
-            alternate[slot]=(pa+off)|USER|(i ? XN : RO);
-#ifndef STORAGE
-            second[slot]=(pa+off)|USER|XN;
-#endif
+        // Inspect every user leaf in each executable root. Each page must
+        // belong to this context and have exactly one matching loader alias.
+        for (word j=0;j<PAGES;j++) {
+            word va=0x40000000UL+j*PAGE;
+            word leaf=actor[L3+j],expected=0;
+            if (va>=CODE_BASE && va<CODE_BASE+WINDOW) expected=pa+va-CODE_BASE;
+            if (va>=DATA_BASE && va<DATA_BASE+WINDOW) expected=pa+WINDOW+va-DATA_BASE;
+            if (va>=STACK_BASE && va<STACK_BASE+STACK_SIZE) expected=pa+2*WINDOW+va-STACK_BASE;
+            if (expected) {
+                if (leaf!=(expected|USER|(va<DATA_BASE ? RO : XN)) ||
+                    loader[L3+j]!=(expected|USER|XN)) return;
+            } else if ((leaf&0x43)==0x43) return;
         }
-    }
-    // Check the actual EL0 leaves in both roots, including their backing
-    // addresses. Neither actor can reach the other actor's pages.
-    for (word i=0;i<PAGES;i++) {
-        word va=0x40000000UL+i*PAGE,pa=0;
-        for (word k=0;k<3;k++)
-            if (va>=ranges[k][0] && va-ranges[k][0]<ranges[k][2])
-                pa=ranges[k][1]+va-ranges[k][0];
-#ifndef STORAGE
-        if (pa && (second[L3+i]!=(pa|USER|XN) || loader[L3+i]!=(va|USER|XN)))
-            return;
-#endif
-        word a=alternate[L3+i],b=actor[L3+i];
-        if (((a&0x43)==0x43)!=(pa!=0) || ((b&0x43)==0x43)!=(pa!=0)) return;
-        if (pa && (pa==va || ((a>>12)&0xffffff)!=pa/PAGE ||
-                   ((b>>12)&0xffffff)!=va/PAGE)) return;
     }
     report[1]=1;
 }
+#endif

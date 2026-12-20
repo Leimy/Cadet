@@ -5,9 +5,17 @@
 #define NATIVE_HELLO 0x434144455407UL
 #define ROUTE_TICKET (~0UL)
 // Clerk ACK = positive attempt ID. Completion = ~ID, then 10 words
-// including CPU, ASID and the two guest counter samples.
+// including CPU, ASID and the two guest counter samples, followed by
+// a count and that many [cpu, start, finish] triples.
 #define CLERK_WORDS 10
-#define LIVE_SLOTS 2
+#define LIVE_SLOTS 8
+// The EL0 policy uses 10 ms turns and admits at most 250 ms.
+#define MAX_SLICES 32
+#define BATCH_PREFIX '+'
+#define RELEASE_PREFIX '='
+#define RELEASE_TICKET (~1UL)
+#define DEFER (1UL<<63)
+typedef struct { unsigned long cpu,start,end; } Slice;
 #define WAIT_PREFIX '?'
 #define ROUTE_PREFIX '!'
 typedef struct {

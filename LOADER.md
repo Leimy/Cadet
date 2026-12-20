@@ -107,7 +107,7 @@ Submit the two requests **as one form** so the first clerk can still be running 
 (cadet.balance :blue)
 ```
 
-Expect 56 in `:estimate` and 42 in `:quote`. The parent stays unchanged. With multiple outstanding IDs, plain `(cadet.collect)` asks you to specify one. A third submission waits for a free execution context. Completed jobs can stay uncollected in SQLite while both contexts accept more work.
+Expect 56 in `:estimate` and 42 in `:quote`. The parent stays unchanged. With multiple outstanding IDs, plain `(cadet.collect)` asks you to specify one. Up to eight contexts are available. A ninth admission waits for a free context. Completed jobs can stay uncollected in SQLite.
 
 ### How to tell whether they ran together
 
@@ -124,6 +124,62 @@ Each receipt reports `spent` and `returned` ticks. Their sum equals that job's g
 ```
 
 The short clerk reports `exhausted` and leaves its previous answer alone. The long clerk keeps its own deadline. The [EL0 scheduler](native/scheduler.c) assigns CPUs, and [Keel](kernel/README.md#who-picks-a-cpu) enforces isolation and charging. Supervising a redirect still needs the connection to itself. Collect outstanding clerks before starting that exchange.
+
+## Eight clerks on four CPUs
+
+Use `spawn-all` to make a group ready together. Ordinary `spawn` admits one program immediately and requests one turn up to its grant. With an explicit group the guest finishes loading the images first. That gives even the last clerk a chance to run before the earlier ones finish.
+
+The [eight-clerk experiment](native/eight.fnl) starts from an empty collection. Each worker gets its own fork, sponsor and request ID. They share the same program Space. Each clerk reads the units, spends about 190 ms by the guest clock in a timing loop, reads the rate through the same handle and multiplies. The private rates are 11 through 18, so the answers are 77 through 126.
+
+```sh
+./native/build.sh
+CADET_ACCEL=hvf ./spaces/repl.sh --fresh native/eight.fnl
+```
+
+For an interactive run open `./spaces/repl.sh --fresh`. Install the example program and set two inputs before creating the workers. Each worker's `work` binding selects a different copy of those inputs. The program binding selects the same code for all eight.
+
+```fennel
+(cadet.new :metered)
+(cadet.executable :metered :aarch64 "build/native/long.elf")
+(cadet.put :main :units 7)
+(cadet.put :main :rate 1)
+(cadet.connect :hvf :native)
+(do
+  (local group [])
+  (for [i 1 8]
+    (local worker (.. :worker i))
+    (local fork (.. :quote i))
+    (local sponsor (.. :account i))
+    (cadet.fork :main fork)
+    (cadet.put fork :rate (+ 10 i))
+    (cadet.bind worker :work fork)
+    (cadet.bind worker :program :metered)
+    (cadet.deposit sponsor 500 :initial)
+    (table.insert group [worker sponsor 250 (.. :job i)]))
+  (cadet.spawn-all group))
+(cadet.collect :job8)
+(cadet.balance :account8)
+(cadet.jobs)
+```
+
+Each row contains the actor, sponsor, cap in milliseconds and optional request ID. Supply one to eight rows. The call returns one ticket per row in submission order. Existing live work drains before the group loads. Funding, retries and publication remain independent. An unfunded member stays pending while its peers proceed. If a REPL drops during submission, the worker releases the members it has admitted. A failure of the storage worker itself can still leave an unresolved hold.
+
+### Reading the bill
+
+A **grant** is the maximum this job may spend across all CPUs. A **slice** is one uninterrupted turn. The [user-space scheduler](native/scheduler.c) asks for 10 ms turns. Keel arms a local timer for the lesser of the request and the job's remaining credit. After a timer stop the scheduler rotates to the next CPU, which resumes the same register frame. The credit stays with the ticket.
+
+- `slices` lists the CPU, start, finish and charged ticks of each turn. `cpu` on the receipt is the final CPU. `migrations` counts changes between consecutive turns.
+- `spent` is the sum of charged ticks. `returned` is whatever remains. The ledger rounds the aggregate debit up to nanoseconds once. Timer overshoot can lengthen a turn, but the grant remains a hard cap on the total bill.
+- `finished - started` includes gaps between turns. A clerk can take 190 ms by the guest clock and use only about 100 ms of its sponsor's credit. Guest counter measurements can include delays imposed by the host while the clerk owns a virtual CPU.
+- Compare individual slice intervals when checking concurrency. Two complete job lifetimes can overlap even on one CPU. The test checks for conflicting intervals on every CPU, as well as for a common period with all eight jobs live.
+
+The example prints its ledger path. To view a timeline, replace the input path below with that path. Open the resulting HTML locally and select a sponsor to highlight its CPU changes.
+
+```sh
+python3 native/timeline.py PATH/sponsors.sqlite > build/native/eight.html
+```
+
+Slice histories and charges survive a REPL restart. A running register frame lives only in the guest. The [verification notes](VERIFICATION.md#time-slicing-and-migration) distinguish the model checks, proofs and guest measurements.
 
 ## Disconnect and come back
 
@@ -240,7 +296,7 @@ Return the worker to its original destination with `(cadet.bind :worker :work :q
 2. An EL0 loader prepares the image. Keel arms the chosen CPU’s timer. The transport can receive withdrawal on another CPU. A withdrawal and the supervisor's final call compete for one [kernel permit](kernel/delegation.inc). QEMU continues running throughout the decision. The worker settles the debit even when the REPL has yet to call `collect`.
 3. The [REPL](spaces/guest.lua) checks the grant, program, environment and worker binding versions under its single-writer lock. Only a current approval can update the namespace. A supervisor receipt records a decision and a charge. It cannot be replayed as a clerk total.
 
-The [boot check](kernel/native-pages.c) verifies the supervisor and clerk have distinct physical code, data and stack pages. They share the virtual ELF layout. The supervisor uses ASID 4. Clerks can occupy ASID 6 or 4 in a separate exchange. A supervisor gets an opaque redirect handle. Keel refuses clerk data reads in that role. The Mac remains the trusted administrator of program selection, namespaces and grants. The [hosted Fennel callback](spaces/REPL.md#mount-a-namespace-or-delegate-one-change) still runs on the Mac via `cadet.run`.
+The [boot check](kernel/native-pages.c) verifies the supervisor and clerk have distinct physical code, data and stack pages. They share the virtual ELF layout. The supervisor uses ASID 4. Clerks use even ASIDs from 4 through 18 in a separate exchange. A supervisor gets an opaque redirect handle. Keel refuses clerk data reads in that role. The Mac remains the trusted administrator of program selection, namespaces and grants. The [hosted Fennel callback](spaces/REPL.md#mount-a-namespace-or-delegate-one-change) still runs on the Mac via `cadet.run`.
 
 Run [the test](native/routes.fnl) from a clean collection with `CADET_ACCEL=hvf ./spaces/repl.sh --fresh native/routes.fnl` or substitute `tcg`.
 
@@ -287,10 +343,10 @@ Resolution tries the bound environment's `arch`, the program's `arch`, then the 
 ## What runs where
 
 - **Mac.** The REPL saves bindings in namespace Spaces and stages a snapshot of each launch in SQLite. A [storage worker](storage/live.inc) sends the executable over a private serial connection. The collection keeps immutable files named `.elf-XXXXXX` beside the Space directories. Forks and selective merges share them by reference. Keep these files with the collection when copying it. Old objects are retained.
-- **Guest user mode (EL0).** Each CPU runs the same [scheduling loop](native/scheduler.c). The [serial endpoint](native/transport.c) receives requests, translates a destination name into a numbered choice and sends replies. The two [ELF loaders](native/loader.c) each have write access to one destination.
-- **[Keel (EL1)](kernel/README.md).** Keel claims ready work atomically, switches address spaces, records reads of numbered input slots, enforces the timer and checks a conditional choice against the permitted range. Two contexts can execute at once.
+- **Guest user mode (EL0).** Each CPU runs the same [scheduling loop](native/scheduler.c). The [serial endpoint](native/transport.c) receives requests, translates a destination name into a numbered choice and sends replies. The eight [ELF loaders](native/loader.c) each have write access to one destination.
+- **[Keel (EL1)](kernel/README.md).** Keel claims ready work atomically, switches address spaces, records reads of numbered input slots, enforces the timer and checks a conditional choice against the permitted range. Up to four of the eight loaded contexts can execute at once.
 - **Runtime.** [The startup stub](native/crt0.c) receives a versioned [startup record](native/actor.h) in `x0` and calls `actor`. [libcadet.a](native/runtime.c) provides `cadet_get` and `cadet_reply`. Keel tracks actual input reads on calls through the launch's `work` handle. Returning a signed integer replies to the caller. The current interface supports integer `units` and `rate` and a single `total` result.
-- **Time.** Keel meters the clerk and its reads under one deadline. Loading and transport are outside this grant. An invalid image returns `invalid-elf` with zero clerk ticks. Exhaustion or a fault publishes nothing. Both live native dispatch and [staged jobs](storage/NATIVE.md) use the persistent ledger. A machine failure before a receipt is durable can leave a hold. Guest CPU state is never checkpointed.
+- **Time.** Keel meters each clerk and its reads against one grant across all slices. Loading and transport are outside this grant. An invalid image returns `invalid-elf` with zero clerk ticks. Exhaustion or a fault publishes nothing. Both live native dispatch and [staged jobs](storage/NATIVE.md) use the persistent ledger. A machine failure before a receipt is durable can leave a hold. Guest CPU state is never checkpointed.
 - **Format.** The [link script](native/actor.ld.S) emits a static little-endian AArch64 ELF64 `ET_EXEC` with exactly two [loadable segments](https://gabi.xinuos.com/elf/07-pheader.html). The loader checks bounds, permissions and the entry point, copies initialized bytes and clears the rest of both windows and the stack. [Fixed mappings](kernel/native-pages.c) give the clerk 32 KiB of executable read-only code, 32 KiB of writable data and a 16 KiB stack. Images can be up to 64 KiB. Use trusted, integer-only actors linked with this runtime. Dynamic libraries, general OS binaries and persistent process state are outside this prototype.
 
 ## Repeat the checks

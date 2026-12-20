@@ -1,7 +1,6 @@
 package body Fuel is
    use Credit;
-   function Open_Grant (Index : Slot; Amount, Epoch : Word) return Word is
-      Money : Book renames Books (Index);
+   function Fund (Money : in out Book; Amount, Epoch : Word) return Word is
       OK : Boolean;
    begin
       if not Valid (Money) or else Money.Open or else Money.Epoch /= Epoch
@@ -15,12 +14,16 @@ package body Fuel is
       Money.Left (Root) := Amount;
       Issue (Money, Amount, OK);
       return (if OK then Money.Left (Direct) else 0);
-   end Open_Grant;
+   end Fund;
+
+   function Open_Grant (Index : Slot; Amount, Epoch : Word) return Word is
+     (Fund (Books (Index), Amount, Epoch));
 
    -- Single-context fixtures still use the original interface.
+   Money : Book := ((others => 0), 1, False, False)
+     with Linker_Section => ".data.port";
    function Deposit (Amount, Epoch : Word) return Word is
-     (Open_Grant (0, Amount, Epoch));
-   Money : Book renames Books (0);
+     (Fund (Money, Amount, Epoch));
 
    function Debit (Elapsed : Word) return Word is
    begin
@@ -46,6 +49,12 @@ package body Fuel is
       end if;
       return Left;
    end Finish;
+
+   function Debit_Slice (Index : Slot; Elapsed : Word) return Word is
+   begin
+      Charge (Books (Index), Direct, Elapsed);
+      return Books (Index).Left (Direct);
+   end Debit_Slice;
 
    function Close_Grant (Index : Slot; Elapsed : Word) return Word is
       B : Book renames Books (Index);

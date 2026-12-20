@@ -1,7 +1,6 @@
 // A native connection owns one QEMU process. FD 0 is a private duplex
 // socket to the REPL. Losing that socket only ends the loop between jobs.
 #include "../spaces/process.h"
-#include "../native/route.h"
 static pid_t guest_pid;
 static int guest_fd=-1,guest_idle;
 static void stop_live(void) {
@@ -120,13 +119,28 @@ static int progress(word hz,word awaiting) {
     space=a->key;
     word ticks=hz*a->ms/1000;
     int rejected=r[1]==3;
-    if (r[1]>3 || r[3]>3 || r[4]>ticks || r[5]!=ticks-r[4] ||
-        (r[1]==0 && !r[5]) || (r[1]==1 && r[5]) ||
-        (rejected && (r[4] || r[8] || r[9])) ||
-        (!rejected && (r[6]>=4 || (r[7]!=4 && r[7]!=6) || r[9]<r[8] ||
-                       (r[5] ? r[9]-r[8]!=r[4] : r[9]-r[8]<r[4]))))
+    Run run={.boot=boot_id,.cpu=r[6],.asid=r[7],.started=r[8],.finished=r[9]};
+    if (!transfer(guest_fd,&run.count,sizeof run.count,0) || run.count>MAX_SLICES ||
+        !transfer(guest_fd,run.slices,run.count*sizeof(Slice),0))
+        die("missing slice log, grant held");
+    // Reconcile the EL0 scheduler's samples against the kernel receipt.
+    // Only time in a dispatched interval counts. Saturate at the one grant.
+    word left=ticks,last=0;
+    for (word i=0;i<run.count;i++) {
+        Slice slice=run.slices[i];
+        if (!left || slice.cpu>=4 || slice.start<last || slice.end<slice.start)
+            die("invalid slice ordering, grant held");
+        word dt=slice.end-slice.start;
+        left=dt<left ? left-dt : 0;
+        last=slice.end;
+    }
+    if (r[1]>3 || r[3]>3 || r[4]!=ticks-left || r[5]!=left ||
+        (r[1]==0 && !left) || (r[1]==1 && left) ||
+        (rejected && (run.count || r[8] || r[9])) ||
+        (!rejected && (!run.count || run.slices[0].start!=r[8] || last!=r[9] ||
+                       run.slices[run.count-1].cpu!=r[6] ||
+                       r[7]<4 || r[7]>2+2*LIVE_SLOTS || (r[7]&1))))
         die("invalid execution receipt, grant held");
-    Run run={boot_id,r[6],r[7],r[8],r[9]};
     r[0]=a->revision;
     if (rejected) r[1]=2;
     settle(a->id,r,hz,a->ms,rejected ? NULL : &run);
@@ -136,7 +150,7 @@ static int progress(word hz,word awaiting) {
     return 0;
 }
 
-static word submit(const char *key,word hz) {
+static word submit(const char *key,word hz,int deferred) {
     // Apply backpressure only when all execution contexts are occupied.
     while (active==LIVE_SLOTS) progress(hz,0);
     space=key;
@@ -151,6 +165,7 @@ static word submit(const char *key,word hz) {
     char elf[FILE_LIMIT];
     load_request(a->revision,1,job,elf);
     a->ms=job[1];
+    if (deferred) job[1]|=DEFER;
     job[0]=id;
     if (!active) kill(guest_pid,SIGCONT);
     guest_idle=0;
@@ -159,6 +174,12 @@ static word submit(const char *key,word hz) {
         die("dispatch interrupted, grant held");
     while (!progress(hz,id)) {}
     return 0;
+}
+
+static void release_group(void) {
+    word msg[5]={RELEASE_TICKET};
+    if (active && !transfer(guest_fd,msg,sizeof msg,1))
+        die("group release interrupted, grants held");
 }
 
 static void live(const char *mode) {
@@ -182,6 +203,7 @@ static void live(const char *mode) {
 
     arc4random_buf(&boot_id,sizeof boot_id);
     boot_id &= INT64_MAX;
+    unsigned batch=0;
     for (;;) {
         if (active) {
             struct pollfd streams[]={{0,POLLIN,0},{guest_fd,POLLIN,0}};
@@ -193,7 +215,19 @@ static void live(const char *mode) {
 
         char key[43]="@";
         if (!io(0,key+1,41,0)) break;
-        if (key[1]==WAIT_PREFIX) {
+        if (key[1]==BATCH_PREFIX) {
+            if (!batch) while (active) progress(hz,0);
+            if (!key[2] || ++batch>LIVE_SLOTS) die("invalid group");
+            key[1]='@';
+            word disposition=submit(key+1,hz,1);
+            if (!io(0,&disposition,sizeof disposition,1)) break;
+        } else if (key[1]==RELEASE_PREFIX) {
+            release_group();
+            batch=0;
+            word done=DONE;
+            if (!io(0,&done,sizeof done,1)) break;
+        } else if (batch) die("missing group release");
+        else if (key[1]==WAIT_PREFIX) {
             while (find_job(key+2)) progress(hz,0);
             word done=DONE;
             if (!io(0,&done,sizeof done,1)) break;
@@ -204,10 +238,11 @@ static void live(const char *mode) {
             if (!key[2] || key[41] || !live_route(hz)) break;
         } else {
             if (!key[1] || key[41]) die("invalid native request");
-            word disposition=submit(key,hz);
+            word disposition=submit(key,hz,0);
             if (!io(0,&disposition,sizeof disposition,1)) break;
         }
     }
+    if (batch) release_group(); // admitted requests survive a dropped REPL
     while (active) progress(hz,0);
 }
 
