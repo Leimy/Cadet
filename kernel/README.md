@@ -21,15 +21,15 @@ This directory is the starting point for the four-CPU native image used by `(cad
 
 **[EL0 code](../native/scheduler.c) picks the CPU.** CPU 0 boots the machine and starts its peers. Each of the four CPUs enters the same loop with its own saved frame, stack and local timer. Each can run a loaded program, a loader or the serial endpoint. No CPU number confers authority over a service. Keel identifies a caller by the exception frame it owns.
 
-The transport and dispatcher share [three user pages](../native/schedule.h) for placement, service selection and slice histories. The transport picks the first preferred CPU. By default, each dispatcher scans local candidates in circular order. For a group it requests 10 ms turns and sends each interrupted clerk to the next CPU. A [separately loaded policy](../native/choose.c) can choose a local candidate, migration target and turn length. Keel limits the requested interval to available credit.
+The transport and dispatcher share [four user pages](../native/schedule.h) for placement, service selection and slice histories. The transport picks the first preferred CPU. By default, each dispatcher scans local candidates in circular order. For a group it requests 10 ms turns and sends each interrupted clerk to the next CPU. A [separately loaded policy](../native/choose.c) can choose a local candidate, migration target and turn length. Keel limits the requested interval to available credit.
 
 | Actor or service | Address space ID | User mappings |
 |---|---|---|
 | [Serial transport](../native/transport.c) | 1 | Device page, writable staging area, shared scheduling pages, private stack |
 | [Scheduler threads](../native/scheduler.c) | 2 | Four stacks and shared scheduling pages |
-| [ELF loaders](../native/loader.c) | Odd IDs 3 through 23 | Shared read-only staging area and separate writable, non-executable destinations |
+| [ELF loaders](../native/loader.c) | Odd IDs 3 through 39 | Shared read-only staging area and separate writable, non-executable destinations |
 | [Clerks or supervisor](../native/actor.h) | Even IDs 4 through 18 | Identical virtual layout backed by separate code, data and stack pages |
-| [Replaceable policy](../native/choose.c), standby and candidate | 20, 22 and 24 | Same private ELF layout, no shared scheduling pages |
+| [Replaceable policy](../native/choose.c), standby and candidate | Even IDs 20 through 40 | Same private ELF layout, no shared scheduling pages |
 
 The built-in services share read-only code. No loaded program has access to that code or the device. The boot-time [mapping check](native-pages.c) inspects the actual page descriptors.
 
@@ -51,11 +51,11 @@ For a [supervisor](../native/router.c), the transport translates a name into a n
 
 **Cadet supplies the scheduling protocol.** The first input is a bit mask of locally runnable slots. The second carries the CPU in the low byte and the scan cursor in the next byte. The answer packs a slot, the next CPU and a duration in milliseconds at bit offsets 0, 8 and 16. The [EL0 dispatcher](../native/scheduler.c) checks membership, CPU range and a 10–250 ms duration. The service has no clerk authority, serial page or access to the clerk's budget. An invalid answer, timeout or fault consumes the standby slot and promotes that service. The dispatcher retries the same local mask and cursor before reserving a clerk turn. If there is no standby or the retry fails, the resident policy decides. Keel knows only about the generic call limit. The [takeover rule](../LOADER.md#give-each-decision-a-deadline) lives in EL0.
 
-The transport loads a candidate into the spare address space before changing the selection. A shared EL0 lock serializes each decision through the turn reservation and also guards the switch. It is released before running the clerk. A previously committed turn keeps its issuer and migration target. The transport retires the old service and sends a separate bill to SQLite. [Run the live replacement](../LOADER.md#who-pays-for-the-scheduler) to see the boundary in the actual receipts.
+The transport loads a candidate into the spare address space before changing the selection. Each CPU's [private pair](../native/schedule.h) has its own EL0 lock. The dispatcher holds it across a call, possible local retry and the atomic reservation of a clerk turn. It releases the lock before running that clerk. Only dispatchers using the optional shared pair also acquire that pair's lock. Transport yields while waiting for a particular pair during replacement. A failure publishes the old service's receipt with release ordering. Transport can read it with acquire ordering and settle the bill without taking locks on other CPUs. A previously committed turn keeps its issuer and migration target. The transport retires the old service and sends a separate bill to SQLite. [Run the live replacement](../LOADER.md#who-pays-for-the-scheduler) to see the boundary in the actual receipts.
 
 ### Limits of the prototype
 
-Four CPUs and eleven execution contexts are provisioned at boot. Eight can host clerks. Three allow an active service, standby and replacement to coexist. The message layout and memory windows are fixed. The trusted EL0 dispatcher, transport and loaders run outside program grants. The resident policy gives an ordinary `spawn` one turn and time-slices `spawn-all`. An installed policy serves both. Supervisor control uses the resident dispatcher and needs the connection exclusively. Running frames cannot be recovered after guest failure.
+Four CPUs and nineteen execution contexts are provisioned at boot. Eight can host clerks. The remaining eleven cover [four local pairs](../LOADER.md#one-scheduler-per-cpu), the optional shared pair and a single replacement in transit. Keel returns the raw start and stop samples for a service call in registers x3 and x2. EL0 selects services and associates the samples with each turn. The message layout and memory windows are fixed. The trusted EL0 dispatcher, transport and loaders run outside program grants. The resident policy gives an ordinary `spawn` one turn and time-slices `spawn-all`. An installed policy serves both. Supervisor control uses the resident dispatcher and needs the connection exclusively. Running frames cannot be recovered after guest failure.
 
 The standalone formula and storage test images still use [their own dispatcher](../formula/live.c) with privileged test transport. The link check below applies to the interactive native image only. See [verification scope](../VERIFICATION.md) for the individual SPARK and model-checking results. The C and assembly in this image have no whole-kernel proof.
 
@@ -68,6 +68,7 @@ From the repository root after [toolchain setup](../README.md#reproduce-on-apple
 . ./env.sh
 aarch64-elf-size -A build/native/guest.elf
 sh kernel/check-layout.sh
+CADET_ACCEL=hvf ./spaces/repl.sh --fresh native/percpu.fnl
 CADET_ACCEL=hvf ./spaces/repl.sh --fresh native/deadline.fnl
 CADET_ACCEL=hvf ./spaces/repl.sh --fresh native/policy.fnl
 CADET_ACCEL=hvf ./spaces/repl.sh --fresh native/eight.fnl

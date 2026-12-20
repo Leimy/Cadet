@@ -243,11 +243,15 @@ The worker gets 7 and 8. `local` names the product for the duration of the funct
 | `(cadet.executable :clerk :aarch64 "build/native/clerk.elf")` | Save a copy of the file and publish its object name under `:elf-aarch64` in the clerk Space. |
 | `(cadet.spawn :worker :billing 50 :invoice)` | Reserve 50 ms from billing's persistent account and dispatch the bound actor. Omit the request ID to generate one. [Two clerks can run concurrently](../LOADER.md#run-two-clerks-concurrently) with separate sponsors. An unfunded request runs nothing. |
 | `(cadet.spawn-all [[:a :red 250 :first] [:b :blue 125 :second]])` | [Time-slice up to eight clerks](../LOADER.md#eight-clerks-on-four-cpus). Each row supplies actor, sponsor, grant in ms and optional ID. Each receipt records its own slices and migrations. |
-| `(cadet.scheduler :forward :ops 100 3)` | [Install or replace a policy](../LOADER.md#who-pays-for-the-scheduler). Reserve 100 ms from ops for the whole installation. Give each decision 3 ms. Omitting the fourth argument gives 5 ms. |
-| `(cadet.backup :reverse :reserve 100 5)` | [Arm a standby](../LOADER.md#give-each-decision-a-deadline) from the reverse program Space. Reserve 100 ms from reserve and allow 5 ms per decision. A promoted standby stays active. |
+| `(cadet.scheduler-on 2 :forward :ops2 100 3)` | [Install a private scheduler on CPU 2](../LOADER.md#one-scheduler-per-cpu). Give it 100 ms in total and 3 ms per decision. CPUs are numbered 0 through 3. |
+| `(cadet.backup-on 2 :reverse :reserve2 100 5)` | Install a standby that takes over only on CPU 2. |
+| `(cadet.backup-on 2)` | Disarm CPU 2's waiting standby. A promoted scheduler keeps running. |
+| `(cadet.scheduler-on 2)` | Retire CPU 2's local pair. Resume shared scheduling if installed, otherwise resident dispatch. |
+| `(cadet.scheduler :forward :ops 100 3)` | [Install or replace a shared policy](../LOADER.md#who-pays-for-the-scheduler). Reserve 100 ms from ops for the whole installation. Give each decision 3 ms. Omitting the fourth argument gives 5 ms. |
+| `(cadet.backup :reverse :reserve 100 5)` | [Arm a shared standby](../LOADER.md#give-each-decision-a-deadline) from the reverse program Space. Reserve 100 ms from reserve and allow 5 ms per decision. A promoted standby stays active. |
 | `(cadet.backup)` | Disarm the waiting standby and release its unused grant. A promoted scheduler keeps running. |
-| `(cadet.scheduler)` | Retire both policies, return unused credit and resume resident scheduling. |
-| `(cadet.schedulers)` | List scheduler grants and receipts, newest first. Match each clerk slice's `policy` to an `epoch` here. Zero means resident scheduling. An optional argument selects the database. |
+| `(cadet.scheduler)` | Retire the shared pair. Leave all local overrides intact. |
+| `(cadet.schedulers)` | List scheduler grants and receipts, newest first. Local receipts include a `cpu` field. Match each clerk slice's `policy` to an `epoch` here. Zero means resident scheduling. An optional argument selects the database. |
 | `(cadet.jobs)` | List native job IDs, work forks, ledger states and charges. An optional argument selects the database. |
 | `(cadet.collect :invoice)` | Wait for this request in any order, or [collect after disconnecting](../LOADER.md#disconnect-and-come-back). Optionally append a database path. The original fork must still match. |
 | `(cadet.stage :worker :billing 50 :first "build/storage/orders.sqlite")` | Save a native job for the [SQLite storage guest](../storage/NATIVE.md). The 50 ms cap draws on billing's persistent account at dispatch. Repeating an identical submission with ID `:first` is safe. |

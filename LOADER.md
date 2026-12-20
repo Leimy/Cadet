@@ -181,9 +181,73 @@ python3 native/timeline.py PATH/sponsors.sqlite > build/native/eight.html
 
 Slice histories and charges survive a REPL restart. A running register frame lives only in the guest. The [verification notes](VERIFICATION.md#time-slicing-and-migration) distinguish the model checks, proofs and guest measurements.
 
+## One scheduler per CPU
+
+A clerk and the program deciding its next turn do different jobs. Even with a single shared scheduler, clerks could run together on different CPUs. The bottleneck was deciding **what runs next**. A slow decision held the shared policy's lock. The other CPUs could finish their current turns but had to wait to ask for another one.
+
+Each CPU now has its own resident dispatcher. Install local policies to give each CPU a private scheduler, sponsor, decision deadline and standby. Four instances may use the same program Space. Each has separate memory, saved registers and CPU credit. If CPU 2's scheduler hangs, CPU 2 retries the pending choice with its own backup. CPUs 0, 1 and 3 can keep scheduling.
+
+### See it happen
+
+```sh
+./native/build.sh
+CADET_ACCEL=hvf ./spaces/repl.sh --fresh native/percpu.fnl
+```
+
+[The example](native/percpu.fnl) starts eight clerks. A test policy deliberately spends about 4 ms making each successful choice to make the overlap easy to see. CPU 2 gets a program that loops forever. Its timer fires after a 60 ms allowance. Only its backup should be billed. All three peers must **start a decision, finish it and start its clerk** during the stalled call. A clerk that was already running at the beginning of the stall does not count. Try `CADET_STUCK_CPU=0` in front of the command to change which scheduler hangs.
+
+Use the ledger path printed at the end to draw the timeline.
+
+```sh
+python3 native/timeline.py PATH/sponsors.sqlite > build/native/percpu.html
+```
+
+Open the HTML locally. Stripes mark scheduler calls, including the red stalled call. The dashed line on one CPU marks its takeover. Colored blocks are clerk turns. Select a clerk sponsor to follow its migrations, or select **Color by scheduler** to see which policy issued each turn. Times come from the guest counter. The guest can measure overlapping execution intervals, but the Mac controls when each virtual CPU gets physical CPU time.
+
+### Set up the four policies yourself
+
+In `./spaces/repl.sh --fresh`, save the programs first. The next loop creates two accounts for each CPU and installs both programs. The arguments after the CPU number are the program Space, sponsor, total grant in milliseconds and decision deadline in milliseconds.
+
+```fennel
+(cadet.connect :hvf :native)
+(each [_ name (ipairs [:visible :stall :forward])]
+  (cadet.new name)
+  (cadet.executable name :aarch64 (.. "build/native/" name ".elf")))
+(for [cpu 0 3]
+  (local ops (.. :ops cpu))
+  (local spare (.. :reserve cpu))
+  (cadet.deposit ops 200 :initial)
+  (cadet.deposit spare 100 :initial)
+  (cadet.scheduler-on cpu (if (= cpu 2) :stall :visible) ops 200 60)
+  (cadet.backup-on cpu :forward spare 100 20))
+```
+
+Run the worker setup and group from [Eight clerks on four CPUs](#eight-clerks-on-four-cpus), omitting its `cadet.connect`. Collect all jobs and inspect the local receipts.
+
+```fennel
+(for [i 1 8] (print (. (cadet.collect (.. :job i)) :value)))
+(cadet.schedulers)
+(cadet.balance :ops2)
+(cadet.balance :reserve2)
+(for [cpu 0 3] (cadet.scheduler-on cpu))
+(cadet.schedulers)
+```
+
+After promotion, `:ops2` should have 140 ms available. The standby's reservation stays held while it is active. The final loop retires the four pairs and settles the remaining holds. Each scheduler receipt identifies its `cpu`. Match its `epoch` to each clerk slice's `policy`. The interval `decision_start` to `decision_end` belongs to the scheduler. The interval `started` to `finished` belongs to the clerk. For a failed decision, use `last_start` and `last_ticks` on the scheduler receipt.
+
+| Command | Effect |
+|---|---|
+| `(cadet.scheduler-on 2 :visible :ops2 100 5)` | Replace just CPU 2's primary at a decision boundary. Preserve its standby. |
+| `(cadet.backup-on 2)` | Disarm CPU 2's waiting standby. An already promoted policy keeps running. |
+| `(cadet.scheduler-on 2)` | Retire CPU 2's pair and clear the local override. |
+| `(cadet.scheduler :forward :ops 100 5)` | Share a single instance and grant among CPUs without local overrides. These decisions serialize. |
+| `(cadet.scheduler)` | Retire only the shared pair. Local overrides remain in place. |
+
+A CPU with no override uses the shared policy if installed, otherwise its resident dispatcher. If both local policies fail, that CPU stays on resident dispatch until explicitly reconfigured. The other CPUs retain their policies. A clerk already queued for the affected CPU can still wait for its recovery. This prototype has no work stealing. Disconnecting drains admitted jobs and retires every pair.
+
 ## Who pays for the scheduler?
 
-**The sponsor named in `cadet.scheduler` pays for the decisions made by that program.** The clerk's sponsor pays for the clerk's own turns. The machine owner still supplies the resident EL0 dispatcher, loading, validation, logging and emergency scheduling. Those costs have no ledger entry. This prototype accounts for guest execution intervals, including any host delay during a turn.
+**Each scheduler's sponsor pays for the decisions made by that instance.** The following examples deliberately install one shared policy. The clerk's sponsor pays for the clerk's own turns. The machine owner still supplies the resident EL0 dispatcher, loading, validation, logging and emergency scheduling. Those costs have no ledger entry. This prototype accounts for guest execution intervals, including any host delay during a turn.
 
 A scheduler is a program Space just like the clerk's. Installing it pins one copy of its AArch64 executable and reserves one grant for **all** its decisions on this connection. You can fork the Space to try a different policy. Updating a Space alone has no effect on running code. Call `cadet.scheduler` again to select the new image. The new policy gets fresh local state and a new grant. The clerks keep their registers, remaining credit, inputs and place in the queue.
 
@@ -236,7 +300,7 @@ The pause is on the Mac. The guest keeps running. The reply's `epoch` is the new
 (cadet.balance :backup)
 ```
 
-Calling `cadet.scheduler` without arguments selects the resident policy and settles both the active and standby grants. `cadet.schedulers` lists installations newest first, including recovered history after a REPL restart. While an installation is held, the worker has no final call count or debit yet. On retirement it records calls, spent and returned ticks, frequency and the charge in nanoseconds. It rounds up once for the whole grant. Time waiting for work is free. The sponsor's remaining funds stay available for a later explicit installation.
+Calling `cadet.scheduler` without arguments retires the shared pair and settles its active and standby grants. `cadet.schedulers` lists installations newest first, including recovered history after a REPL restart. While an installation is held, the worker has no final call count or debit yet. On retirement it records calls, spent and returned ticks, frequency and the charge in nanoseconds. It rounds up once for the whole grant. Time waiting for work is free. The sponsor's remaining funds stay available for a later explicit installation.
 
 ### Give each decision a deadline
 
@@ -302,7 +366,7 @@ Promotion consumes the standby slot. The promoted scheduler keeps its own grant 
 | REPL disconnects | The worker drains admitted jobs, settles both service grants and shuts down the guest. A new guest starts with resident scheduling. |
 | Storage worker or guest dies before a durable receipt | The attempt can remain held. The surviving ledger cannot reconstruct an unreported interval. |
 
-Decisions are serialized. Two stuck policies can delay new turns by both call limits plus timer and dispatch overhead. Already executing clerks retain their own deadlines. There is no automatic withdrawal from another account, automatic restart or guarantee of fairness from arbitrary scheduling code. To resume a paid policy, use another explicit installation, depositing funds first if necessary.
+Decisions using the same policy instance are serialized. Two stuck policies can delay new turns on their CPUs by both call limits plus timer and dispatch overhead. Already executing clerks retain their own deadlines. There is no automatic withdrawal from another account, automatic restart or guarantee of fairness from arbitrary scheduling code. To resume a paid policy, use another explicit installation, depositing funds first if necessary.
 
 ## Disconnect and come back
 
@@ -466,8 +530,8 @@ Resolution tries the bound environment's `arch`, the program's `arch`, then the 
 ## What runs where
 
 - **Mac.** The REPL saves bindings in namespace Spaces and stages a snapshot of each launch in SQLite. A [storage worker](storage/live.inc) sends the executable over a private serial connection. The collection keeps immutable files named `.elf-XXXXXX` beside the Space directories. Forks and selective merges share them by reference. Keep these files with the collection when copying it. Old objects are retained.
-- **Guest user mode (EL0).** Each CPU runs the same [scheduling loop](native/scheduler.c). The [serial endpoint](native/transport.c) receives requests, translates a destination name into a numbered choice and sends replies. The eleven [ELF loaders](native/loader.c) each have write access to one destination.
-- **[Keel (EL1)](kernel/README.md).** Keel claims ready work atomically, switches address spaces, records reads of numbered input slots, enforces the timer and checks a conditional choice against the permitted range. Up to four of the eleven loaded contexts can execute at once.
+- **Guest user mode (EL0).** Each CPU runs the same [scheduling loop](native/scheduler.c). The [serial endpoint](native/transport.c) receives requests, translates a destination name into a numbered choice and sends replies. The nineteen [ELF loaders](native/loader.c) each have write access to one destination.
+- **[Keel (EL1)](kernel/README.md).** Keel claims ready work atomically, switches address spaces, records reads of numbered input slots, enforces the timer and checks a conditional choice against the permitted range. Up to four of the nineteen loaded contexts can execute at once.
 - **Runtime.** [The startup stub](native/crt0.c) receives a versioned [startup record](native/actor.h) in `x0` and calls `actor`. [libcadet.a](native/runtime.c) provides `cadet_get`, `cadet_reply` and `cadet_yield` for resumable services. Keel tracks actual input reads on calls through the launch's `work` handle. Returning a signed integer replies to the caller. The current interface supports integer `units` and `rate` and a single `total` result.
 - **Time.** Keel meters each clerk and its reads against one grant across all slices. Loading and transport are outside this grant. An invalid image returns `invalid-elf` with zero clerk ticks. Exhaustion or a fault publishes nothing. Both live native dispatch and [staged jobs](storage/NATIVE.md) use the persistent ledger. A machine failure before a receipt is durable can leave a hold. Guest CPU state is never checkpointed.
 - **Format.** The [link script](native/actor.ld.S) emits a static little-endian AArch64 ELF64 `ET_EXEC` with exactly two [loadable segments](https://gabi.xinuos.com/elf/07-pheader.html). The loader checks bounds, permissions and the entry point, copies initialized bytes and clears the rest of both windows and the stack. [Fixed mappings](kernel/native-pages.c) give the clerk 32 KiB of executable read-only code, 32 KiB of writable data and a 16 KiB stack. Images can be up to 64 KiB. Use trusted, integer-only actors linked with this runtime. Dynamic libraries, general OS binaries and persistent process state are outside this prototype.

@@ -139,7 +139,10 @@ static int policy_guest(lua_State *L) {
     char ref[41]={lua_toboolean(L,2) ? BACKUP_PREFIX : POLICY_PREFIX};
     size_t n;
     const char *id=luaL_checklstring(L,1,&n);
-    if (n>=sizeof ref-1) return luaL_error(L,"invalid scheduler request");
+    lua_Integer scope=luaL_checkinteger(L,3);
+    if (scope<0 || scope>=POLICY_SCOPES || n>=sizeof ref-2)
+        return luaL_error(L,"invalid scheduler request");
+    ref[40]=(char)scope;
     memcpy(ref+1,id,n);
     Switch reply;
     if (!transfer(serial,ref,sizeof ref,1) || !transfer(serial,&reply,sizeof reply,0) ||

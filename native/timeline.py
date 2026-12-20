@@ -1,4 +1,4 @@
-"""Render the first eight requests from the native eight, policy or deadline examples. No live guest needed."""
+"""Render the first eight requests from the native eight, policy, deadline or percpu examples. No live guest needed."""
 import json
 from pathlib import Path
 import sqlite3
@@ -20,15 +20,15 @@ if len(runs) != 8 or len({(r[1], r[2]) for r in runs}) != 1:
 # Pre-scheduler ledgers have no policy tables. Their traces are still valid.
 policies = {}
 if db.execute("SELECT 1 FROM sqlite_master WHERE name='slice_policies'").fetchone():
-    for epoch, at, live, payer, calls, charge, source in db.execute("""
-        SELECT r.attempt,r.activated,r.live,a.sponsor,r.calls,a.charge_ns,p.source
+    for epoch, at, live, payer, calls, charge, source, scope in db.execute("""
+        SELECT r.attempt,r.activated,r.live,a.sponsor,r.calls,a.charge_ns,p.source,p.rate/2
         FROM policy_runs r JOIN attempts a ON a.id=r.attempt JOIN programs p USING(space,revision)
         WHERE r.boot=? ORDER BY r.activated
     """, (runs[0][1],)):
         offset = 4 + int.from_bytes(source[:4], "little")
         name = source[offset:].decode().split()[0]
         policies[epoch] = dict(epoch=epoch, at=at, live=live, sponsor=payer, name=name,
-                               calls=calls, charge=charge)
+                               calls=calls, charge=charge, cpu=scope-1 if scope else None)
 # Installation can precede activation by many turns. A promoted standby
 # takes over at the failure observation, including after the REPL exits.
 if db.execute("SELECT 1 FROM sqlite_master WHERE name='policy_stops'").fetchone():
@@ -41,6 +41,13 @@ if db.execute("SELECT 1 FROM sqlite_master WHERE name='policy_stops'").fetchone(
         policies[epoch].update(stop=status, elapsed=elapsed, limit=limit)
         if successor in policies:
             policies[successor].update(at=at, promoted=True)
+samples = db.execute("SELECT 1 FROM sqlite_master WHERE name='policy_decisions'").fetchone()
+if samples:
+    for epoch, started in db.execute("""
+        SELECT s.attempt,s.started FROM policy_stop_samples s
+        JOIN policy_runs r USING(attempt) WHERE r.boot=?
+    """, (runs[0][1],)):
+        policies[epoch]["failedStart"] = started
 jobs = []
 for attempt, boot, hz, cap, charge, total, asid, sponsor in runs:
     slices = db.execute("""
@@ -54,10 +61,17 @@ for attempt, boot, hz, cap, charge, total, asid, sponsor in runs:
     if policies:
         for seq, epoch in db.execute("SELECT seq,policy FROM slice_policies WHERE attempt=?", (attempt,)):
             issued[seq] = epoch
-    jobs.append(dict(issued=issued, sponsor=sponsor, asid=asid, answer=total, slices=slices,
+    intervals = [None] * len(slices)
+    if samples:
+        for seq, a, b in db.execute("SELECT seq,started,finished FROM policy_decisions WHERE attempt=?", (attempt,)):
+            intervals[seq] = [a, b]
+    jobs.append(dict(issued=issued, decisions=intervals, sponsor=sponsor, asid=asid, answer=total, slices=slices,
                      cap=cap / 10**6, bill=charge / 10**6, wait=wait))
 db.close()
 used = {p for job in jobs for p in job["issued"]}
+# A first-call failure may have no successful slices of its own.
+used.update(e for e, p in policies.items() if p.get("failedStart") and p["cpu"] is not None
+            and p["failedStart"] <= max(j["slices"][-1][2] for j in jobs))
 policies = sorted((p for epoch, p in policies.items() if epoch in used), key=lambda p: p["at"])
 for p in policies:
     if p.get("promoted"):
@@ -85,6 +99,10 @@ color:white;font-weight:650;overflow:hidden;cursor:pointer;border-radius:4px}
 #policies{display:flex;gap:16px;flex-wrap:wrap;align-items:center}
 #policies span{padding-left:10px;border-left:5px solid}
 #policies strong{display:block}
+.decision{position:absolute;inset-block:0;background:repeating-linear-gradient(135deg,#bccfd5 0 3px,#e0eaee 3px 6px)}
+.decision.miss{background:repeating-linear-gradient(135deg,#90243c 0 6px,#ab344c 6px 12px);
+color:white;display:grid;place-items:center;font-weight:bold;border-radius:4px;white-space:nowrap;overflow:hidden}
+#summary{font-weight:600;color:#17364a}
 .marker{pointer-events:none;position:absolute;inset-block:-3px;z-index:1;border-left:2px dashed #142635;
 box-shadow:1px 0 white,-1px 0 white}
 #info{min-height:3em;color:#294961}
@@ -101,18 +119,20 @@ tr.active{background:#eef5f7}
 <main><small>Cadet &nbsp; / &nbsp; Keel &nbsp; / &nbsp; guest execution</small>
 <h1>Eight clerks on four CPUs</h1>
 <p>Each block is one measured turn. Pick a sponsor to follow its clerk across CPUs.</p>
-<section><div id="policies"></div><div id="chart"></div>
+<section><div id="summary"></div><div id="policies"></div><div id="chart"></div>
 <p id="info" aria-live="polite"></p>
 <table><thead><tr><th>Sponsor</th><th>ASID</th><th>Turns</th><th>Cap</th><th>Billed</th>
 <th>Off CPU</th><th>Total</th></tr></thead><tbody></tbody></table></section>
-<p>Times are in milliseconds from the first dispatch. Off CPU counts gaps between turns.
+<p>Times are in milliseconds from the first displayed interval. Off CPU counts gaps between turns.
 The guest clock can keep ticking during host delays. Totals come from the eight private forks.</p>
 </main><script>""")
 print("const policies =", json.dumps(policies).replace("<", "\\u003c"), ";")
 print("const hz =", hz, ", jobs =", json.dumps(jobs).replace("<", "\\u003c"), ";")
 print("""
 const colors=['#036980','#97411c','#6044a5','#086344','#a7326d','#2758b5','#825800','#475569'];
-const start=Math.min(...jobs.map(j=>j.slices[0][1]));
+const local=policies.filter(p=>p.cpu!=null);
+const misses=local.filter(p=>p.failedStart);
+const start=Math.min(...jobs.map(j=>j.decisions[0]?.[0]??j.slices[0][1]),...misses.map(p=>p.failedStart));
 const duration=Math.max(...jobs.map(j=>j.slices.at(-1)[2]))-start;
 const ms=t=>((t-start)*1000/hz).toFixed(2);
 const chart=document.querySelector('#chart'), info=document.querySelector('#info');
@@ -130,6 +150,28 @@ for(let t=0;t<duration*1000/hz-5;t+=20){
 }
 const byId=new Map(policies.map((p,i)=>[p.epoch,{...p,color:colors[(i*3+2)%8]}]));
 const panel=document.querySelector('#policies');
+function decision(cpu,a,b,label,miss=false){
+ const block=document.createElement('div');
+ block.className=miss?'decision miss':'decision';
+ block.style.left=100*(a-start)/duration+'%';
+ block.style.width=100*(b-a)/duration+'%';
+ block.title=label+' · '+ms(a)+'–'+ms(b)+' ms';
+ if(miss) block.textContent=label;
+ lanes[cpu].append(block);
+}
+for(const p of misses){
+ const a=p.failedStart,b=a+p.elapsed;
+ decision(p.cpu,a,b,p.name+' · '+p.limit+' ms',true);
+ const progress=[0,0,0,0];
+ for(const j of jobs) j.slices.forEach(([cpu,begin],i)=>{
+  if(j.decisions[i]?.[0]>a&&begin<b) progress[cpu]++;
+ });
+ const summary=document.createElement('p');
+ const counts=progress.map((n,cpu)=>'CPU '+cpu+' ('+n+')').filter((_,cpu)=>cpu!==p.cpu);
+ summary.textContent='While CPU '+p.cpu+' was stuck, these CPUs made new decisions and started clerk turns — '+
+   counts.join(', ')+'. Stripes show scheduler time. The dashed line marks local takeover.';
+ document.querySelector('#summary').append(summary);
+}
 if(byId.size){
  panel.style.marginBottom='22px';
  const toggle=document.createElement('button');
@@ -147,7 +189,8 @@ if(byId.size){
   card.style.borderColor=p.color;
   const during=p.at>start&&p.at<start+duration;
   const action=p.promoted?'backup took over at ':'';
-  head.textContent=p.name+' · '+(during?action+ms(p.at)+' ms · '+p.live+' live':'at first dispatch');
+  head.textContent=p.cpu==null?p.name+' · '+(during?action+ms(p.at)+' ms · '+p.live+' live':'at first dispatch'):
+    'CPU '+p.cpu+' · '+p.name+(p.promoted?' took over at '+ms(p.at)+' ms':'');
   card.append(head,p.sponsor+' · '+(p.charge==null?'grant held':p.calls+' calls · '+p.charge.toLocaleString()+' ns'));
   if(p.stop==='deadline'){
    const detail=document.createElement('div');
@@ -155,7 +198,7 @@ if(byId.size){
    card.append(detail);
   }
   panel.append(card);
-  if(during) for(const lane of lanes){
+  if(during) for(const lane of (p.cpu==null?lanes:[lanes[p.cpu]])){
    const marker=document.createElement('div');marker.className='marker';
    marker.style.left=100*(p.at-start)/duration+'%';lane.append(marker);
   }
@@ -176,6 +219,7 @@ jobs.forEach((j,i)=>{
   const bar=document.createElement('div');bar.className='bar';bar.textContent=i+1;
   Object.assign(bar.style,{left:100*(a-start)/duration+'%',width:100*(b-a)/duration+'%',background:colors[i]});
   const policy=byId.get(j.issued[k]);
+  if(local.length&&j.decisions[k]) decision(cpu,...j.decisions[k],policy.name+' decision');
   bar.title=(policy?.name||'resident')+' · '+j.sponsor+' · turn '+(k+1)+' · CPU '+cpu+' · '+ms(a)+'–'+ms(b)+' ms';
   bar.onclick=()=>select(i);lanes[cpu].append(bar);bars.push([bar,i,policy]);
  });

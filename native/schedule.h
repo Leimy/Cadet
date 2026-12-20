@@ -7,20 +7,28 @@ typedef struct {
     word turn,first,quantum,count,conditional;
     Slice log[MAX_SLICES];
 } Plan;
+// A dispatcher and the transport synchronize only over the selected pair.
+typedef struct __attribute__((aligned(64))) {
+    word lock,enabled,current,backup;
+} Pair;
+typedef struct __attribute__((aligned(64))) {
+    word id,calls,limit,failed_at,successor,last_start;
+} Service;
 typedef struct {
     Plan jobs[LIVE_SLOTS];
-    word lock,current,backup,hz;
-    struct { word id,calls,limit,failed_at,successor; } service[SERVICE_SLOTS];
+    word hz;
+    Pair pair[POLICY_SCOPES];
+    Service service[SERVICE_SLOTS];
 } Control;
-_Static_assert(sizeof(Control)<=12288,"schedule exceeds three pages");
+_Static_assert(sizeof(Control)<=16384,"schedule exceeds four pages");
 static Control *const state=(Control *)POLICY_PAGE;
 static Plan *const plans=(Plan *)POLICY_PAGE;
 enum { HELD_BACK=CORES, RUNNING, LOG_READY };
-static inline int acquire(void) {
-    return !__atomic_exchange_n(&state->lock,1,__ATOMIC_ACQUIRE);
+static inline int acquire(Pair *pair) {
+    return !__atomic_exchange_n(&pair->lock,1,__ATOMIC_ACQUIRE);
 }
-static inline void unlock(void) {
-    __atomic_store_n(&state->lock,0,__ATOMIC_RELEASE);
+static inline void unlock(Pair *pair) {
+    __atomic_store_n(&pair->lock,0,__ATOMIC_RELEASE);
 }
 void place(word slot,word cursor,word hz,word deferred,word conditional);
 void release_group(void);

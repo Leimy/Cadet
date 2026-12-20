@@ -10,7 +10,7 @@ package Fuel is
    function Finish return Word
      with Export, Convention => C, External_Name => "finish_grant";
    -- The live guest gives each independent execution context its own book.
-   subtype Slot is Word range 0 .. 10;
+   subtype Slot is Word range 0 .. 18;
    function Open_Grant (Index : Slot; Amount, Epoch : Word) return Word
      with Export, Convention => C, External_Name => "open_grant";
    function Debit_Slice (Index : Slot; Elapsed : Word) return Word

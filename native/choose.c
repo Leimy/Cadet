@@ -22,6 +22,14 @@ long actor(const Startup *start) {
         // Exercise actual preemption, including a hang after valid turns.
         if (calls++==STALL_AFTER) for (;;) __asm__ volatile("nop");
 #endif
+#ifdef THINK_MS
+        // Test fixture only. Make the independent decision intervals visible.
+        unsigned long begin,now;
+        asm volatile("isb; mrs %0,cntvct_el0":"=r"(begin));
+        do {
+            asm volatile("isb; mrs %0,cntvct_el0":"=r"(now));
+        } while (now-begin < start->frequency*THINK_MS/1000);
+#endif
         unsigned next=(cpu+STEP)%4;
         cadet_yield(slot | next<<8 | TURN_MS<<16);
     }

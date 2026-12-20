@@ -137,6 +137,23 @@ theorem shorterGrant (credit deadline elapsed : Nat)
   · rw [Nat.min_def, if_pos small]
   · rw [Nat.min_def, if_pos expired]
 
+-- Two CPUs may report overlapping intervals in either order. The ticket
+-- still pays the same capped total for any interleaving of their logs.
+inductive Interleave : List Slice → List Slice → List Slice → Prop
+  | empty : Interleave [] [] []
+  | left {xs ys zs} (s : Slice) : Interleave xs ys zs → Interleave (s :: xs) ys (s :: zs)
+  | right {xs ys zs} (s : Slice) : Interleave xs ys zs → Interleave xs (s :: ys) (s :: zs)
+
+theorem concurrentBill (j cap : Nat) (xs ys zs : List Slice) (merge : Interleave xs ys zs) :
+    bill j cap zs = min cap (used j xs + used j ys) := by
+  rw [oneCap]
+  apply congrArg (min cap)
+  induction merge with
+  | empty => rfl
+  | left s _ ih => rw [used, used, ih, Nat.add_assoc]
+  | right s _ ih => rw [used, used, ih, Nat.add_left_comm]
+
+#print axioms concurrentBill
 #print axioms missedCall
 #print axioms shorterGrant
 #print axioms separatePolicies

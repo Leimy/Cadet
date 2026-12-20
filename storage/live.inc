@@ -93,7 +93,7 @@ static int live_route(word hz) {
 // Never rely on reply order or on the revision (often 1 in both Spaces).
 typedef struct {
     char key[42];
-    word id,revision,ms,limit;
+    word id,revision,ms,limit,scope;
 } Admission;
 static Admission running[LIVE_SLOTS];
 static word boot_id;
@@ -105,9 +105,9 @@ static Admission *find_job(const char *ref) {
     return NULL;
 }
 
-// The active service, its standby, and one replacement in transit.
+// One pair per CPU, the optional shared pair, and a replacement in transit.
 static Admission services[SERVICE_SLOTS];
-static word installed,standby;
+static struct { word installed,standby; } pairs[POLICY_SCOPES];
 static Switch transition;
 static int policy_message(word hz) {
     word marker;
@@ -129,6 +129,8 @@ static int policy_message(word hz) {
     if (bill.spent>ticks || bill.left!=ticks-bill.spent || bill.calls<minimum_calls ||
         (bill.status!=BAD_IMAGE && (bill.status<RETIRED || bill.status>DEADLINE)) ||
         (bill.status>=DEPLETED)!=!!bill.failed_at ||
+        (bill.failed_at && (!bill.last_start || bill.last_start>bill.failed_at ||
+                            bill.last_ticks>bill.failed_at-bill.last_start)) ||
         (bill.successor && (!bill.failed_at || bill.successor==bill.id)) ||
         (bill.status==DEADLINE && (bill.last_ticks<p->limit || bill.spent<p->limit)) ||
         (bill.status==DEPLETED)!=(!bill.left) ||
@@ -169,14 +171,20 @@ static int policy_message(word hz) {
         number(q,5,bill.last_ticks);
         row(q);
         sql(sqlite3_finalize(q));
+        q=query("INSERT INTO policy_stop_samples SELECT id,?3 FROM attempts WHERE space=?1 AND id=?2");
+        number(q,2,bill.id);
+        number(q,3,bill.last_start);
+        row(q);
+        sql(sqlite3_finalize(q));
     }
     exec("COMMIT");
     // Both can fail on the same decision. The guest drains bills in slot
     // order, so never install a successor whose own bill already arrived.
-    if (standby==p->id) standby=0;
-    if (installed==p->id) {
-        installed=bill.successor==standby ? standby : 0;
-        if (installed) standby=0;
+    word scope=p->scope;
+    if (pairs[scope].standby==p->id) pairs[scope].standby=0;
+    if (pairs[scope].installed==p->id) {
+        pairs[scope].installed=bill.successor==pairs[scope].standby ? bill.successor : 0;
+        if (pairs[scope].installed) pairs[scope].standby=0;
     }
     p->id=0;
     return 0;
@@ -208,6 +216,10 @@ static int progress(word hz,word awaiting) {
         Slice slice=run.slices[i];
         if (!left || slice.cpu>=4 || slice.start<last || slice.end<slice.start)
             die("invalid slice ordering, grant held");
+        if (slice.policy ? (!slice.call_start || slice.call_start<last ||
+                            slice.call_end<slice.call_start || slice.call_end>slice.start)
+                         : (slice.call_start || slice.call_end))
+            die("invalid decision interval, grant held");
         word dt=slice.end-slice.start;
         left=dt<left ? left-dt : 0;
         last=slice.end;
@@ -228,15 +240,15 @@ static int progress(word hz,word awaiting) {
     return 0;
 }
 
-static Switch activate(const char *key,word hz,int backup) {
-    word msg[5]={backup ? BACKUP_TICKET : POLICY_TICKET};
+static Switch activate(const char *key,word hz,int backup,word scope) {
+    word msg[5]={backup ? BACKUP_TICKET : POLICY_TICKET,0,0,scope<<8,0};
     char elf[FILE_LIMIT];
     if (key[1]) {
         space=key;
         word snapshot[3],id=begin_attempt(hz,snapshot,1);
         if (!id) {
             if (snapshot[1]!=UNFUNDED) die("expected a fresh scheduler request");
-            return (Switch){.status=NO_CREDIT,.previous=backup ? standby : installed};
+            return (Switch){.status=NO_CREDIT,.previous=backup ? pairs[scope].standby : pairs[scope].installed};
         }
         Admission *p=services;
         while (p<services+SERVICE_SLOTS && p->id) p++;
@@ -246,12 +258,13 @@ static Switch activate(const char *key,word hz,int backup) {
         p->revision=snapshot[0];
         load_request(p->revision,1,msg,elf);
         p->ms=msg[1];
+        p->scope=scope;
         // Native service manifests pin deadline and standby role in the
         // two argument fields. Decisions get their own inputs at K_CALL.
-        if (!msg[2] || msg[2]>250 || msg[3]!=(word)backup) die("invalid service manifest");
+        if (!msg[2] || msg[2]>250 || msg[3]!=2*scope+backup) die("invalid service manifest");
         p->limit=hz*msg[2]/1000;
         msg[0]=backup ? BACKUP_TICKET : POLICY_TICKET;
-        msg[3]=msg[2];
+        msg[3]=(scope<<8)|msg[2];
         msg[2]=id;
     }
     if (!active) kill(guest_pid,SIGCONT);
@@ -277,8 +290,8 @@ static Switch activate(const char *key,word hz,int backup) {
         if (sqlite3_changes(db)!=1) die("unknown scheduler activation");
     }
     if (transition.status!=BAD_IMAGE) {
-        if (backup) standby=msg[2];
-        else installed=msg[2];
+        if (backup) pairs[scope].standby=msg[2];
+        else pairs[scope].installed=msg[2];
     }
     guest_idle=!active;
     return transition;
@@ -362,10 +375,12 @@ static void live(const char *mode) {
             if (!io(0,&done,sizeof done,1)) break;
         } else if (batch) die("missing group release");
         else if (key[1]==POLICY_PREFIX || key[1]==BACKUP_PREFIX) {
-            if (key[41]) die("invalid scheduler request");
+            word scope=(unsigned char)key[41];
+            key[41]=0;
+            if (scope>=POLICY_SCOPES || key[40]) die("invalid scheduler request");
             int backup=key[1]==BACKUP_PREFIX;
             key[1]=POLICY_PREFIX;
-            Switch ack=activate(key+1,hz,backup);
+            Switch ack=activate(key+1,hz,backup,scope);
             if (!io(0,&ack,sizeof ack,1)) break;
         } else if (key[1]==WAIT_PREFIX) {
             while (find_job(key+2)) progress(hz,0);
@@ -384,7 +399,8 @@ static void live(const char *mode) {
     }
     if (batch) release_group(); // admitted requests survive a dropped REPL
     while (active) progress(hz,0);
-    if (installed || standby) activate("%",hz,0);
+    for (word scope=0;scope<POLICY_SCOPES;scope++)
+        if (pairs[scope].installed || pairs[scope].standby) activate("%",hz,0,scope);
 }
 
 // The first two length-prefixed manifest fields are collection and work.
@@ -415,11 +431,12 @@ static void schedulers(void) {
     sqlite3_stmt *q=query(
         "SELECT a.id,p.sponsor,coalesce(r.status,a.state),coalesce(r.calls,0),"
         " coalesce(a.spent,0),coalesce(a.returned,0),a.hz,coalesce(a.charge_ns,0),p.source,"
-        " r.activated,r.live,r.previous,r.boot,p.units,p.rate,f.failed_at,f.successor,f.last_ticks,"
-        " t.attempt,t.failed_at"
+        " r.activated,r.live,r.previous,r.boot,p.units,p.rate%2,f.failed_at,f.successor,f.last_ticks,"
+        " t.attempt,t.failed_at,p.rate/2,u.started"
         " FROM attempts a JOIN programs p USING(space,revision)"
         " LEFT JOIN policy_runs r ON r.attempt=a.id"
         " LEFT JOIN policy_stops f ON f.attempt=a.id LEFT JOIN policy_stops t ON t.successor=a.id"
+        " LEFT JOIN policy_stop_samples u ON u.attempt=a.id"
         " WHERE substr(a.space,1,1)='%' AND substr(p.source,5,length(cast(?1 AS blob)))=cast(?1 AS blob)"
         " ORDER BY a.id DESC");
     while (row(q)) {

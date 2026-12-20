@@ -51,9 +51,12 @@ build/spaces/cadet "$d/eight" native/eight.fnl
 read_ledger "$d/eight/sponsors.sqlite" 'PRAGMA foreign_key_check' >"$d/fk"
 test ! -s "$d/fk"
 test "$(read_ledger "$d/eight/sponsors.sqlite" 'SELECT count(*) FROM native_runs')" = 15
-for example in policy deadline; do
+for example in policy deadline percpu; do
     mkdir "$d/$example"
     build/spaces/cadet "$d/$example" "native/$example.fnl"
+    if test "$example" = percpu; then
+        CADET_PHASE=launch build/spaces/cadet "$d/$example" native/reopen-percpu.fnl
+    fi
     db="$d/$example/sponsors.sqlite"
     wait_for_receipts
     build/spaces/cadet "$d/$example" "native/reopen-$example.fnl"

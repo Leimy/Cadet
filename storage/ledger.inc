@@ -34,6 +34,11 @@ static void ledger_schema(void) {
          "CREATE TABLE IF NOT EXISTS slice_policies("
          " attempt INTEGER,seq INTEGER,policy INTEGER NOT NULL REFERENCES attempts(id),"
          " PRIMARY KEY(attempt,seq),FOREIGN KEY(attempt,seq) REFERENCES native_slices(attempt,seq)) WITHOUT ROWID;"
+         "CREATE TABLE IF NOT EXISTS policy_decisions("
+         " attempt INTEGER,seq INTEGER,started INTEGER NOT NULL,finished INTEGER NOT NULL,"
+         " PRIMARY KEY(attempt,seq),FOREIGN KEY(attempt,seq) REFERENCES slice_policies(attempt,seq)) WITHOUT ROWID;"
+         "CREATE TABLE IF NOT EXISTS policy_stop_samples("
+         " attempt INTEGER PRIMARY KEY REFERENCES policy_stops(attempt),started INTEGER NOT NULL);"
          "CREATE INDEX IF NOT EXISTS by_sponsor ON attempts(sponsor);"
          "CREATE VIEW IF NOT EXISTS balances AS "
          " SELECT sponsor,funded_ns,coalesce(held,0) held_ns,coalesce(charged,0) spent_ns,"
@@ -226,6 +231,26 @@ static word settle(word id,word *r,word hz,word ms,const Run *run) {
             number(q,3,i);
             number(q,4,run->slices[i].policy);
             row(q);
+            sql(sqlite3_reset(q));
+        }
+        sql(sqlite3_finalize(q));
+        // Match a service decision to its clerk turn and boot. A CPU-local
+        // policy cannot issue a receipt for another CPU, even after retirement.
+        q=query("INSERT INTO policy_decisions SELECT s.attempt,s.seq,?4,?5 FROM slice_policies s"
+                " JOIN native_slices n USING(attempt,seq) JOIN native_runs g USING(attempt)"
+                " JOIN policy_runs r ON r.attempt=s.policy AND r.boot=g.boot"
+                " JOIN attempts a ON a.id=s.policy JOIN programs p USING(space,revision)"
+                " WHERE s.attempt=?2 AND s.seq=?3 AND (p.rate/2 IN (0,n.cpu+1))"
+                " AND (SELECT space FROM attempts WHERE id=?2)=?1");
+        number(q,2,id);
+        for (word i=0;i<run->count;i++) {
+            const Slice *s=&run->slices[i];
+            if (!s->policy) continue;
+            number(q,3,i);
+            number(q,4,s->call_start);
+            number(q,5,s->call_end);
+            row(q);
+            if (sqlite3_changes(db)!=1) die("wrong policy for CPU or boot, grant held");
             sql(sqlite3_reset(q));
         }
         sql(sqlite3_finalize(q));

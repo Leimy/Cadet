@@ -2,7 +2,15 @@
 
 Run [check-models.sh](check-models.sh) from keel-spark to check the Lean sources and run the TLA+ suites under each experiment's model directory. The script uses the cached JRE, TLC and Lean under build/caps/tools. Set JAVA, TLA_JAR and LEAN to absolute paths to use external tools.
 
-All **25 TLA+ models** completed their configured runs. The suites also observed **92 expected counterexamples** in intentionally broken variants. All four Lean files checked. The fifteen named results queried with `#print axioms` reported no axiom dependencies. See the [run summary](build/verification/summary.log). The models have different scopes and assumptions. A passing earlier model remains a statement about that particular design.
+All **26 TLA+ models** completed their configured runs. The suites also observed **95 expected counterexamples** in intentionally broken variants. All four Lean files checked. The sixteen named results queried with `#print axioms` reported no axiom dependencies. See the [run summary](build/verification/summary.log). The models have different scopes and assumptions. A passing earlier model remains a statement about that particular design.
+
+## Independent scheduling on four CPUs
+
+[PerCPU.tla](native/model/PerCPU.tla) has four CPUs, each with a pending turn, a primary decision and a possible retry on a private standby. A CPU may remain inside a decision while its peers enter or leave theirs. TLC explored **4,096 distinct states**. It checked that a ready CPU can enter, only a failed CPU promotes its standby, each call bills the right account and all turns finish under weak fairness of the next step. [Three mutations](build/verification/native.log) expose a shared lock, a system-wide promotion and a debit to a peer. The model assumes a standby can reply. The separate deadline model below covers two failures.
+
+[The Lean theorem `concurrentBill`](native/model/Migration.lean) proves that any interleaving preserving the order of two interval lists bills a ticket the smaller of its cap and its total measured use across both lists. The theorem assumes authentic, unique intervals and immutable ticket identities.
+
+[The guest test](native/percpu.fnl) compares raw call intervals to clerk dispatch times, checks that each of three peers starts new work during a fourth CPU's stalled call, and reconciles successful decision ticks and unused reservations. [The restart test](native/reopen-percpu.fnl) also fills the shared pair and uses the last slot to replace a local scheduler. It checks the detached worker's bills after reopening. Virtual counter overlap is evidence about guest execution. It does not prove physical core affinity, interrupt latency, fair load balancing or the memory ordering of the implementation.
 
 ## Decision deadlines and backup promotion
 

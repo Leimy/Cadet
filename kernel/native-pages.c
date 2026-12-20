@@ -52,8 +52,8 @@ void map_policy(word *first,word base) {
     map(tables,SERIAL_PAGE,0x09000000,PAGE,USER|XN|(1UL<<2));
     map(tables,FILE_BASE,FILE_BASE,FILE_LIMIT,USER|XN);
     map(policy,SCHED_STACKS,SCHED_STACKS,CORES*PAGE,USER|XN);
-    map(policy,POLICY_PAGE,POLICY_PAGE,3*PAGE,USER|XN);
-    map(tables,POLICY_PAGE,POLICY_PAGE,3*PAGE,USER|XN);
+    map(policy,POLICY_PAGE,POLICY_PAGE,4*PAGE,USER|XN);
+    map(tables,POLICY_PAGE,POLICY_PAGE,4*PAGE,USER|XN);
     const word code=L3+(base/PAGE)%PAGES+3;
     for (word i=0;i<CONTEXTS;i++) {
         word id=ACTOR_ID(i);

@@ -25,7 +25,7 @@ extern word open_grant(word,word,word),close_grant(word,word),debit_slice(word,w
 extern _Noreturn void report_failure(word line);
 #define check(p) do { if (!(p)) report_failure(__LINE__); } while (0)
 _Static_assert(sizeof(frame)==272 && sizeof(context)%16==0,"aligned exception frames");
-_Static_assert(CONTEXTS==11 && CORES==4,"update the boot mappings for this configuration");
+_Static_assert(CONTEXTS==19 && CORES==4,"update the boot mappings for this configuration");
 
 static word read_word(word *p) { return __atomic_load_n(p,__ATOMIC_ACQUIRE); }
 static void publish(word *p,word v) { __atomic_store_n(p,v,__ATOMIC_RELEASE); }
@@ -155,6 +155,8 @@ static resume actor_call(word cpu,word i,word now,word irq,word svc) {
     frame *caller=&sched[cpu];
     caller->r[1]=s->start;
     caller->r[2]=now;
+    // Yield returns its value in x1, so expose the dispatch sample in x3.
+    if (s->service) caller->r[3]=s->start;
     int yielded=s->service && !expired && !irq && svc && f->r[8]==K_YIELD;
     if ((yielded || (!s->service && irq)) && elapsed<s->left) {
         // The exception frame already contains the exact interrupted PC.

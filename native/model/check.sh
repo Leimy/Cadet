@@ -5,7 +5,7 @@ out=$PWD/build/native/model
 java=${JAVA:-$PWD/build/caps/tools/jre/Contents/Home/bin/java}
 jar=${TLA_JAR:-$PWD/build/caps/tools/tla2tools.jar}
 mkdir -p "$out"
-cp native/model/Deadline.* native/model/Scheduler.* native/model/Migration.* "$out/"
+cp native/model/PerCPU.* native/model/Deadline.* native/model/Scheduler.* native/model/Migration.* "$out/"
 cd "$out"
 model=Migration
 run_model() {
@@ -48,3 +48,9 @@ run_model Overcharge 'Invariant Capped is violated'
 run_model LateAnswer 'Invariant FreshChoice is violated'
 run_model SkipStandby 'Invariant Order is violated'
 run_model ChargeWait 'Invariant Separate is violated'
+
+model=PerCPU
+run_model PerCPU
+run_model SharedGate 'Invariant Independent is violated'
+run_model Spill 'Invariant Local is violated'
+run_model PeerDebit 'Invariant Charged is violated'

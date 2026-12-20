@@ -121,7 +121,7 @@ end
 
 -- Each installation gets its own image snapshot and sponsor reservation.
 -- Pin the per-call deadline and role alongside the executable.
-local function configure(backup,program,sponsor,ms,deadline)
+local function configure(scope,backup,program,sponsor,ms,deadline)
     assert(arch,"connect a native guest first")
     assert(not job,"collect the supervisor first")
     local id,imageId="",nil
@@ -137,19 +137,26 @@ local function configure(backup,program,sponsor,ms,deadline)
         id=new_id()
         local source=string.pack("<s4",api.where())..program.." "..image
         local command=("build/storage/store stage %s '%%%s' %d %d %s %d %s >/dev/null"):format(
-            database(ledger),id,deadline,backup and 1 or 0,sponsor,ms,id)
+            database(ledger),id,deadline,2*scope+(backup and 1 or 0),sponsor,ms,id)
         local pipe=assert(io.popen(command,"w"))
         assert(pipe:write(string.pack("<s4s4",source,bytes)))
         assert(pipe:close(),"staging scheduler failed")
     else
         assert(sponsor==nil and ms==nil and deadline==nil,"omit all arguments to retire the scheduler")
     end
-    local epoch,status,previous,at,live=exchange(policyControl,id,backup)
+    local epoch,status,previous,at,live=exchange(policyControl,id,backup,scope)
     return {epoch=epoch,status=status,previous=previous,at=at,live=live,
-            program=program,image=imageId,sponsor=sponsor,deadline_ms=deadline,backup=backup}
+            program=program,image=imageId,sponsor=sponsor,deadline_ms=deadline,backup=backup,
+            cpu=scope>0 and scope-1 or nil}
 end
-function api.scheduler(...) return configure(false,...) end
-function api.backup(...) return configure(true,...) end
+function api.scheduler(...) return configure(0,false,...) end
+function api.backup(...) return configure(0,true,...) end
+local function cpuScope(cpu)
+    assert(math.type(cpu)=="integer" and cpu>=0 and cpu<4,"choose CPU 0..3")
+    return cpu+1
+end
+api["scheduler-on"]=function(cpu,...) return configure(cpuScope(cpu),false,...) end
+api["backup-on"]=function(cpu,...) return configure(cpuScope(cpu),true,...) end
 
 function api.schedulers(path)
     path=account_path(path)
@@ -160,7 +167,7 @@ function api.schedulers(path)
         database(path),database(api.where())),"r"))
     local fields={"epoch","sponsor","status","calls","spent","returned","frequency","charge_ns",
                   "at","live","previous","boot","deadline_ms","backup","failed_at","successor",
-                  "last_ticks","took_over_from","promoted_at","program","image"}
+                  "last_ticks","took_over_from","promoted_at","scope","last_start","program","image"}
     local rows={}
     for line in pipe:lines() do
         local row={}
@@ -172,6 +179,8 @@ function api.schedulers(path)
         end
         assert(not nextField(),"invalid scheduler listing")
         row.backup=row.backup==1
+        row.cpu=row.scope>0 and row.scope-1 or nil
+        row.scope=nil
         rows[#rows+1]=row
     end
     assert(pipe:close(),"cannot list schedulers")
@@ -431,11 +440,12 @@ local function recover(name,ref,path)
             out.started,out.finished=tonumber(started),tonumber(finished)
             local slices,left={},out.spent
             while body:sub(1,6)=="slice " do
-                local core,a,b,policy,tail=body:match("^slice (%d+) (%d+) (%d+) (%d+)\n(.*)$")
+                local core,a,b,policy,x,y,tail=body:match("^slice (%d+) (%d+) (%d+) (%d+) (%d+) (%d+)\n(.*)$")
                 assert(core,"invalid slice receipt")
                 a,b=tonumber(a),tonumber(b)
                 local ticks=math.min(b-a,left)
-                slices[#slices+1]={cpu=tonumber(core),policy=tonumber(policy),started=a,finished=b,spent=ticks}
+                slices[#slices+1]={cpu=tonumber(core),policy=tonumber(policy),started=a,finished=b,
+                                   decision_start=tonumber(x),decision_end=tonumber(y),spent=ticks}
                 left=left-ticks
                 body=tail
             end
