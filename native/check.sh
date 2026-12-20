@@ -23,5 +23,21 @@ mv "$d/price.elf" "$d/original"
 mv "$d/fee.elf" "$d/replacement"
 build/spaces/cadet "$(cat "$d/root")" native/reopen.fnl
 build/spaces/cadet "$(mktemp -d build/spaces/routes.XXXXXX)" native/routes.fnl
+mkdir "$d/pair"
+CADET_REOPEN_PAIR=yes build/spaces/cadet "$d/pair" native/parallel.fnl
+db="$d/pair/sponsors.sqlite"
+held() {
+    sqlite3 -cmd '.timeout 2000' "$db" "SELECT count(*) FROM attempts WHERE state='held'"
+}
+test "$(held)" = 2
+i=0
+while test "$(held)" != 0; do
+    i=$((i+1))
+    test "$i" -lt 250 || exit 1
+    sleep 0.02
+done
+build/spaces/cadet "$d/pair" native/reopen-pair.fnl
+test "$(sqlite3 "$db" 'SELECT count(*) FROM attempts')" = 13
+test "$(sqlite3 "$db" 'SELECT count(*) FROM native_runs')" = 13
 cmp "$d/boot.img" build/native/guest.img
 echo "PASS unchanged guest image on $CADET_ACCEL"

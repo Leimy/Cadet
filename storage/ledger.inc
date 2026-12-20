@@ -19,6 +19,9 @@ static void ledger_schema(void) {
          " FOREIGN KEY(space,revision) REFERENCES programs(space,revision));"
          "CREATE UNIQUE INDEX IF NOT EXISTS in_flight ON attempts(space,revision)"
          " WHERE state IN ('held','ready','published');"
+         "CREATE TABLE IF NOT EXISTS native_runs("
+         " attempt INTEGER PRIMARY KEY REFERENCES attempts(id),boot INTEGER NOT NULL,"
+         " cpu INTEGER NOT NULL,asid INTEGER NOT NULL,started INTEGER NOT NULL,finished INTEGER NOT NULL);"
          "CREATE INDEX IF NOT EXISTS by_sponsor ON attempts(sponsor);"
          "CREATE VIEW IF NOT EXISTS balances AS "
          " SELECT sponsor,funded_ns,coalesce(held,0) held_ns,coalesce(charged,0) spent_ns,"
@@ -152,7 +155,8 @@ static word begin_attempt(word hz,word snapshot[3],int native) {
     return id;
 }
 
-static word settle(word id,word *r,word hz,word ms) {
+typedef struct { word boot,cpu,asid,started,finished; } Run;
+static word settle(word id,word *r,word hz,word ms,const Run *run) {
     word ticks=hz*ms/1000;
     if (!id || r[1]>2 || r[3]>3 || r[4]>ticks || r[5]!=ticks-r[4]
         || (!r[1] && !r[5]) || (r[1]==1 && r[5])) return FAULT;
@@ -176,6 +180,17 @@ static word settle(word id,word *r,word hz,word ms) {
     row(q);
     sql(sqlite3_finalize(q));
     if (!sqlite3_changes(db)) { exec("ROLLBACK"); return STALE; }
+    if (run) {
+        q=query("INSERT INTO native_runs SELECT id,?3,?4,?5,?6,?7 FROM attempts WHERE space=?1 AND id=?2");
+        number(q,2,id);
+        number(q,3,run->boot);
+        number(q,4,run->cpu);
+        number(q,5,run->asid);
+        number(q,6,run->started);
+        number(q,7,run->finished);
+        row(q);
+        sql(sqlite3_finalize(q));
+    }
     if (!strcmp(failure,"lost")) { puts("KILL before receipt"); raise(SIGKILL); }
     exec("COMMIT");
     printf("SETTLED attempt=%" PRIu64 " charge=%" PRIu64 " ns\n",id,charge);

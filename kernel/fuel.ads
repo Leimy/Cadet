@@ -9,7 +9,14 @@ package Fuel is
      with Export, Convention => C, External_Name => "refund";
    function Finish return Word
      with Export, Convention => C, External_Name => "finish_grant";
+   -- The live guest gives each independent execution context its own book.
+   subtype Slot is Word range 0 .. 1;
+   function Open_Grant (Index : Slot; Amount, Epoch : Word) return Word
+     with Export, Convention => C, External_Name => "open_grant";
+   function Close_Grant (Index : Slot; Elapsed : Word) return Word
+     with Export, Convention => C, External_Name => "close_grant";
 private
-   Money : Credit.Book := ((others => 0), 1, False, False)
+   Books : array (Slot) of Credit.Book :=
+     (others => ((others => 0), 1, False, False))
      with Linker_Section => ".data.port";
 end Fuel;

@@ -7,10 +7,9 @@
 #define STACK_BASE 0x40120000
 #define STACK_SIZE 0x4000
 
-// The two actor roots use the same virtual ABI. The loader writes the
-// conditional actor's distinct physical pages via these temporary aliases.
+// The second context maps these distinct physical pages at the same ABI addresses.
 #define ALT_CODE  0x400b1000UL
 #define ALT_DATA  0x400b9000UL
 #define ALT_STACK 0x400c1000UL
 #define SERIAL_PAGE 0x400d0000
-#define ALT_LOAD  0x80000000UL
+#define SCHED_STACKS 0x400e0000

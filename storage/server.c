@@ -117,9 +117,11 @@ static void fetch(const char *ref) {
     sqlite3_stmt *q=query(
         "SELECT CASE WHEN p.revision!=(SELECT max(revision) FROM programs WHERE space=?1)"
         " THEN 'stale' ELSE coalesce(a.state,'pending') END,p.revision,n.operation,"
-        " r.total,r.reads,a.charge_ns,p.source,p.sponsor,a.spent,a.returned,a.hz FROM programs p"
+        " r.total,r.reads,a.charge_ns,p.source,p.sponsor,a.spent,a.returned,a.hz,"
+        " g.boot,g.cpu,g.asid,g.started,g.finished FROM programs p"
         " JOIN native_jobs n USING(space,revision) LEFT JOIN results r USING(space,revision)"
-        " LEFT JOIN attempts a USING(space,revision) WHERE p.space=?1 AND n.ref=?2"
+        " LEFT JOIN attempts a USING(space,revision)"
+        " LEFT JOIN native_runs g ON g.attempt=a.id WHERE p.space=?1 AND n.ref=?2"
         " ORDER BY a.id DESC LIMIT 1");
     sql(sqlite3_bind_text(q,2,ref,-1,SQLITE_STATIC));
     if (!row(q)) die("unknown native request");
@@ -129,6 +131,10 @@ static void fetch(const char *ref) {
         printf("%s %lld %lld %lld %lld\n",sqlite3_column_text(q,7),
                sqlite3_column_int64(q,8),sqlite3_column_int64(q,9),
                sqlite3_column_int64(q,10),sqlite3_column_int64(q,5));
+        if (sqlite3_column_type(q,11)!=SQLITE_NULL)
+            printf("run %lld %lld %lld %lld %lld\n",sqlite3_column_int64(q,11),
+                   sqlite3_column_int64(q,12),sqlite3_column_int64(q,13),
+                   sqlite3_column_int64(q,14),sqlite3_column_int64(q,15));
     }
     if (!strcmp(state,"published")) {
         if (sqlite3_column_type(q,3)==SQLITE_NULL) die("missing native result");
@@ -196,7 +202,7 @@ static void session(int fd) {
         recvbuf(r);
         if (r[0]!=snapshot[0]) return;
         if (!strcmp(failure,"pause")) { puts("PAUSED before validation"); raise(SIGSTOP); }
-        status=settle(attempt,r,hz,ms);
+        status=settle(attempt,r,hz,ms,NULL);
         snapshot[2]=r[2];
         spent=r[4];
         sendbuf(status);

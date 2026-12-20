@@ -46,7 +46,7 @@ Now fork the data and give the worker its two required bindings. The worker call
 
 Boot once with `:hvf` on Apple Silicon or `:tcg` for emulation. The connection reports the ledger path. Give the sponsor 100 ms of credit under deposit ID `:initial`. Repeating the same deposit ID and amount is safe. The 50 ms in `spawn` is a ceiling for this job. Cadet reserves the full amount before dispatch and returns unused credit on settlement.
 
-`spawn` pins the selected ELF and input versions and returns a ticket. Without an explicit request name the ticket contains a generated ID. `collect` waits for this session's outstanding reply, checks the versions and writes a successful answer to the selected fork. Rebinding affects the next dispatch.
+`spawn` pins the selected ELF and input versions and returns a ticket. Without an explicit request name the ticket contains a generated ID. `collect` without an ID waits for the session's sole outstanding reply, checks the versions and writes a successful answer to the selected fork. Rebinding affects the next dispatch.
 
 ```fennel
 (cadet.connect :hvf :native)
@@ -66,9 +66,68 @@ The quote now has `total=42`. Main still has just the inputs. A typical read set
 
 The first two versions are the records the native actor actually requested. The other two identify records used to select the program in a different Space. Replacing the program or changing a used input while the job runs makes collection stale. Changing them later can block a merge. The version `"0-0"` means a key was absent and had no known deletion. Adding a previously missing selection key can also change the decision.
 
+## Run two clerks concurrently
+
+The [complete example](native/parallel.fnl) sets up two forks, runs two clerks, exhausts one sponsor's grant and checks for stale writes. From the Keel directory after the build, run
+
+```sh
+CADET_ACCEL=hvf ./spaces/repl.sh --fresh native/parallel.fnl
+```
+
+For an interactive run start a separate `./spaces/repl.sh --fresh`. Actor `:a` will call its program `:long` and work on `:quote`. Actor `:b` will call `:short` and work on `:estimate`. Both programs multiply the units by the rate. The examples deliberately spend about 190 ms and 40 ms between reading the two inputs so you can see overlap.
+
+```fennel
+(cadet.put :main :units 7)
+(cadet.put :main :rate 6)
+(cadet.fork :main :quote)
+(cadet.fork :main :estimate)
+(cadet.put :estimate :rate 8)
+(cadet.new :long)
+(cadet.new :short)
+(cadet.executable :long :aarch64 "build/native/long.elf")
+(cadet.executable :short :aarch64 "build/native/short.elf")
+(cadet.bind :a :program :long)
+(cadet.bind :a :work :quote)
+(cadet.bind :b :program :short)
+(cadet.bind :b :work :estimate)
+(cadet.connect :hvf :native)
+(cadet.deposit :red 500 :initial)
+(cadet.deposit :blue 500 :initial)
+```
+
+Submit the two requests **as one form** so the first clerk can still be running when the second arrives. The last argument names the request. Each `spawn` waits for admission to the guest. The storage worker continues to receive completions as you type.
+
+```fennel
+(do
+  (cadet.spawn :a :red 250 :first)
+  (cadet.spawn :b :blue 125 :second))
+(cadet.collect :second)
+(cadet.collect :first)
+(cadet.balance :red)
+(cadet.balance :blue)
+```
+
+Expect 56 in `:estimate` and 42 in `:quote`. The parent stays unchanged. With multiple outstanding IDs, plain `(cadet.collect)` asks you to specify one. A third submission waits for a free execution context. Completed jobs can stay uncollected in SQLite while both contexts accept more work.
+
+### How to tell whether they ran together
+
+Look for the same `boot` and different `cpu` and `asid` values. The larger of the two `started` timestamps must be less than the smaller `finished` timestamp. The difference divided by `frequency` is the overlap in seconds. The script checks this directly. These are guest counter intervals. They include time when the host deschedules a virtual CPU. Short jobs can finish before the next image arrives.
+
+Each receipt reports `spent` and `returned` ticks. Their sum equals that job's grant. The ledger rounds the charge up to whole nanoseconds and caps it at the grant even if the timer interrupt arrives late. To test this, submit the pair again with new IDs, giving the short clerk only 5 ms.
+
+```fennel
+(do
+  (cadet.spawn :a :red 250 :again)
+  (cadet.spawn :b :blue 5 :tiny))
+(cadet.collect :tiny)
+(cadet.collect :again)
+```
+
+The short clerk reports `exhausted` and leaves its previous answer alone. The long clerk keeps its own deadline. The [EL0 scheduler](native/scheduler.c) assigns CPUs, and [Keel](kernel/README.md#who-picks-a-cpu) enforces isolation and charging. Supervising a redirect still needs the connection to itself. Collect outstanding clerks before starting that exchange.
+
 ## Disconnect and come back
 
-For this variation, use your regular collection (`./spaces/repl.sh`) in both sessions. Each `--fresh` creates a different collection. In the example above, stop just after `spawn` returns `:admitted`. Enter `(cadet.disconnect)` or exit the REPL with Ctrl-D. The storage worker owns QEMU. It finishes an admitted job, commits the receipt and measured charge to SQLite, then shuts the guest down. Only a REPL holding the collection's journal lock can import the result.
+For this variation, use your regular collection (`./spaces/repl.sh`) in both sessions. Each `--fresh` creates a different collection. In the example above, stop just after `spawn` returns `:admitted`. Enter `(cadet.disconnect)` or exit the REPL with Ctrl-D. The storage worker owns QEMU. It finishes every admitted job, commits each receipt and measured charge to SQLite, then shuts the guest down. Only a REPL holding the collection's journal lock can import the result.
 
 Open the same collection again. You can collect without booting QEMU or reconstructing the worker's bindings.
 
@@ -171,17 +230,17 @@ Return the worker to its original destination with `(cadet.bind :worker :work :q
 | The sponsor cannot reserve the ceiling | `supervise` returns `unfunded` immediately. No execution starts. |
 | A 5 ms grant expires during the 120 ms example | Keel interrupts the supervisor, charges 5 ms and refuses the redirect. |
 | The supervisor requests an unlisted destination | Keel returns `denied`. The original binding stands. |
-| The supervisor finishes before revocation reaches CPU 1 | A guest decision of `allowed` can still have publication status `revoked` if the grant disappeared before import. |
+| The supervisor finishes before revocation reaches the guest | A guest decision of `allowed` can still have publication status `revoked` if the grant disappeared before import. |
 | Someone edits the selected program or changes or deletes the work binding | The unpublished redirect is stale. Restoring the same name cannot revive the old version. |
 | Disconnect before collection | The bridge settles the measured cost. No redirect is published. Start a fresh request after reconnecting. |
 
 ### Where the decision happens
 
 1. The [host](spaces/guest.lua) resolves the supervisor's program and architecture like a clerk launch. It stages the ELF and destinations under a fresh request ID. The [SQLite worker](storage/live.inc) reserves the supervisor's grant and dispatches the image. The grant covers guest execution, including the example's delay. It excludes ELF transport and loading.
-2. CPU 0 loads the image and starts the virtual timer. CPU 1 receives withdrawal independently. A withdrawal and the supervisor's final call compete for one [kernel permit](kernel/delegation.inc). QEMU continues running throughout the decision. The worker settles the debit even when the REPL has yet to call `collect`.
+2. An EL0 loader prepares the image. Keel arms the chosen CPU’s timer. The transport can receive withdrawal on another CPU. A withdrawal and the supervisor's final call compete for one [kernel permit](kernel/delegation.inc). QEMU continues running throughout the decision. The worker settles the debit even when the REPL has yet to call `collect`.
 3. The [REPL](spaces/guest.lua) checks the grant, program, environment and worker binding versions under its single-writer lock. Only a current approval can update the namespace. A supervisor receipt records a decision and a charge. It cannot be replayed as a clerk total.
 
-The [boot check](kernel/native-pages.c) verifies the supervisor and clerk have distinct physical code, data and stack pages. They share the virtual ELF layout. CPU 0 runs them one at a time under ASID 4 and 6 respectively. A supervisor gets an opaque redirect handle. Keel refuses clerk data reads in that role. The Mac remains the trusted administrator of program selection, namespaces and grants. The [hosted Fennel callback](spaces/REPL.md#mount-a-namespace-or-delegate-one-change) still runs on the Mac via `cadet.run`.
+The [boot check](kernel/native-pages.c) verifies the supervisor and clerk have distinct physical code, data and stack pages. They share the virtual ELF layout. The supervisor uses ASID 4. Clerks can occupy ASID 6 or 4 in a separate exchange. A supervisor gets an opaque redirect handle. Keel refuses clerk data reads in that role. The Mac remains the trusted administrator of program selection, namespaces and grants. The [hosted Fennel callback](spaces/REPL.md#mount-a-namespace-or-delegate-one-change) still runs on the Mac via `cadet.run`.
 
 Run [the test](native/routes.fnl) from a clean collection with `CADET_ACCEL=hvf ./spaces/repl.sh --fresh native/routes.fnl` or substitute `tcg`.
 
@@ -228,8 +287,8 @@ Resolution tries the bound environment's `arch`, the program's `arch`, then the 
 ## What runs where
 
 - **Mac.** The REPL saves bindings in namespace Spaces and stages a snapshot of each launch in SQLite. A [storage worker](storage/live.inc) sends the executable over a private serial connection. The collection keeps immutable files named `.elf-XXXXXX` beside the Space directories. Forks and selective merges share them by reference. Keep these files with the collection when copying it. Old objects are retained.
-- **Guest user mode (EL0).** [Serial actors](native/transport.c) receive requests on CPU 1 and return replies on CPU 3. The input actor translates a destination name into a numbered choice. CPU 0 runs the [ELF loader](native/loader.c), then the clerk or supervisor in its own address space.
-- **[Keel (EL1)](kernel/README.md).** CPU 2 converts a 1–250 ms grant to ticks. Keel switches address spaces, records reads of numbered input slots, enforces the timer and checks a conditional choice against the permitted range. The live guest allows one outstanding request.
+- **Guest user mode (EL0).** Each CPU runs the same [scheduling loop](native/scheduler.c). The [serial endpoint](native/transport.c) receives requests, translates a destination name into a numbered choice and sends replies. The two [ELF loaders](native/loader.c) each have write access to one destination.
+- **[Keel (EL1)](kernel/README.md).** Keel claims ready work atomically, switches address spaces, records reads of numbered input slots, enforces the timer and checks a conditional choice against the permitted range. Two contexts can execute at once.
 - **Runtime.** [The startup stub](native/crt0.c) receives a versioned [startup record](native/actor.h) in `x0` and calls `actor`. [libcadet.a](native/runtime.c) provides `cadet_get` and `cadet_reply`. Keel tracks actual input reads on calls through the launch's `work` handle. Returning a signed integer replies to the caller. The current interface supports integer `units` and `rate` and a single `total` result.
 - **Time.** Keel meters the clerk and its reads under one deadline. Loading and transport are outside this grant. An invalid image returns `invalid-elf` with zero clerk ticks. Exhaustion or a fault publishes nothing. Both live native dispatch and [staged jobs](storage/NATIVE.md) use the persistent ledger. A machine failure before a receipt is durable can leave a hold. Guest CPU state is never checkpointed.
 - **Format.** The [link script](native/actor.ld.S) emits a static little-endian AArch64 ELF64 `ET_EXEC` with exactly two [loadable segments](https://gabi.xinuos.com/elf/07-pheader.html). The loader checks bounds, permissions and the entry point, copies initialized bytes and clears the rest of both windows and the stack. [Fixed mappings](kernel/native-pages.c) give the clerk 32 KiB of executable read-only code, 32 KiB of writable data and a 16 KiB stack. Images can be up to 64 KiB. Use trusted, integer-only actors linked with this runtime. Dynamic libraries, general OS binaries and persistent process state are outside this prototype.
@@ -238,7 +297,7 @@ Resolution tries the bound environment's `arch`, the program's `arch`, then the 
 
 Run `./native/detach.sh hvf` or `./native/detach.sh tcg` to watch a 150 ms clerk finish while its REPL is gone. This test also kills a disposable REPL on purpose. It checks a single charge, rejects a stale answer and verifies that the guest exits.
 
-Run `./native/check.sh hvf` and `./native/check.sh tcg` after the build. [The test](native/check.fnl) links a new actor during one boot, changes bindings and inputs, rejects incompatible images, exhausts a 2 ms grant and reuses the guest. It checks that the boot image is byte-for-byte unchanged. [A fresh session](native/reopen.fnl) reopens the compacted Spaces after moving the original ELF files, then runs both saved workers with separate quotes before merging the program and launching it again.
+Run `./native/check.sh hvf` and `./native/check.sh tcg` after the build. [The test](native/check.fnl) links a new actor during one boot, changes bindings and inputs, rejects incompatible images, exhausts a 2 ms grant and reuses the guest. It checks that the boot image is byte-for-byte unchanged. The [parallel check](native/parallel.fnl) also exits with two outstanding grants and [recovers both receipts](native/reopen-pair.fnl) after reboot. [A fresh session](native/reopen.fnl) reopens the compacted Spaces after moving the original ELF files, then runs both saved workers with separate quotes before merging the program and launching it again.
 
 ## Why ELF?
 

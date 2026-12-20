@@ -17,7 +17,7 @@ awk '
     obj=$NF
     sub(/^.*\//,"",obj)
     if (section==".kernel" && obj !~ /^(entry|enable|pages|mapping|dispatch|service|credit|fuel)[.]o$/ ||
-        section==".user" && obj !~ /^(loader|transport)[.]o$/) {
+        section==".user" && obj !~ /^(loader|transport|scheduler)[.]o$/) {
         print "Unexpected",obj,"in",section > "/dev/stderr"
         bad=1
     }
@@ -25,6 +25,6 @@ awk '
 }
 END {
     if (bad || found["dispatch.o"]!=".kernel" || found["transport.o"]!=".user" ||
-        found["loader.o"]!=".user") exit 1
+        found["loader.o"]!=".user" || found["scheduler.o"]!=".user") exit 1
     print "PASS native guest link map and privileged C dependencies"
 }' "$d/guest.map"

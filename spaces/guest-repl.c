@@ -111,12 +111,11 @@ static int send_job(lua_State *L) {
     if (native) {
         char ref[41]={0};
         uint64_t disposition;
-        if (!size || size>=sizeof ref || packet[0]==ROUTE_PREFIX) return luaL_error(L,"invalid request ID");
+        if (!size || size>=sizeof ref || packet[0]==ROUTE_PREFIX || packet[0]==WAIT_PREFIX) return luaL_error(L,"invalid request ID");
         memcpy(ref,packet,size);
         if (!transfer(serial,ref,sizeof ref,1) ||
             !transfer(serial,&disposition,sizeof disposition,0)) return lost(L);
-        pending=disposition==0;
-        lua_pushstring(L,pending ? "admitted" : disposition==UNFUNDED ? "unfunded" :
+        lua_pushstring(L,!disposition ? "admitted" : disposition==UNFUNDED ? "unfunded" :
                          disposition==HELD ? "held" : "finished");
         return 1;
     }
@@ -161,13 +160,18 @@ static int route_guest(lua_State *L) {
     return 8;
 }
 static int collect(lua_State *L) {
-    if (!pending) return luaL_error(L,"no guest reply expected");
     if (native) {
+        size_t size;
+        const char *ref=luaL_checklstring(L,1,&size);
+        char cmd[41]={WAIT_PREFIX};
+        if (serial<0 || routing || !size || size>40) return luaL_error(L,"invalid wait");
+        memcpy(cmd+1,ref,size);
         uint64_t done;
-        if (!transfer(serial,&done,sizeof done,0) || done!=DONE) return lost(L);
-        pending=0;
+        if (!transfer(serial,cmd,sizeof cmd,1) ||
+            !transfer(serial,&done,sizeof done,0) || done!=DONE) return lost(L);
         return 0;
     }
+    if (!pending) return luaL_error(L,"no guest reply expected");
     join_reader();
     if (!received) return lost(L);
     lua_pushlstring(L,reply,sizeof reply);

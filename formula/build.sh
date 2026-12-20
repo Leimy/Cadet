@@ -17,7 +17,7 @@ for unit in budget/credit kernel/fuel; do
         -ffunction-sections -fdata-sections -fno-tree-loop-distribute-patterns \
         -Isrc -Ibudget -Ikernel -c "$unit.adb" -o "$d/$obj.o"
 done
-"$cc" -DPOLICY_VM -DTIMER_TEST -c kernel/entry.S -o "$d/entry.o"
+"$cc" -DPOLICY_VM -DTIMER_TEST -c formula/entry.S -o "$d/entry.o"
 "$cc" '-DFENNEL_CHUNK="build/formula/total.luac"' -c policy/chunks.S -o "$d/chunks.o"
 set -- -O2 -ffreestanding -fno-stack-protector -fno-pie -fno-unwind-tables \
     -fno-asynchronous-unwind-tables -ffunction-sections -fdata-sections \

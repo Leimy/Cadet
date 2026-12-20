@@ -8,10 +8,24 @@ static void stop_live(void) {
     stop_qemu(guest_pid,guest_fd,guest_idle);
 }
 
-// A supervisor has its own immutable SQLite attempt. The controller and
-// guest share one terminal byte per attempt. CPU 1 can consume withdrawal
-// while CPU 0 is still running the ELF. Receipt settlement never waits for
-// the user to collect, even if the REPL disappears.
+// Zero runs in an aligned ELF can dominate a PL011 transfer. Send a
+// nonzero count after every zero. The loader still sees the exact bytes.
+static int send_image(const char *elf,word size) {
+    unsigned char wire[2*FILE_LIMIT];
+    word n=0;
+    for (word i=0;i<size;) {
+        wire[n++]=elf[i++];
+        if (!wire[n-1]) {
+            unsigned char count=1;
+            while (count<255 && i<size && !elf[i]) { i++; count++; }
+            wire[n++]=count;
+        }
+    }
+    return transfer(guest_fd,wire,n,1);
+}
+
+// The controller and guest share one terminal byte per supervisor attempt.
+// Transport can consume withdrawal while another CPU is running the ELF.
 static int live_route(word hz) {
     word snapshot[3],attempt=begin_attempt(hz,snapshot,1);
     RouteReply reply={.epoch=attempt,.asid=4};
@@ -34,7 +48,7 @@ static int live_route(word hz) {
     guest_idle=0;
     kill(guest_pid,SIGCONT);
     if (!transfer(guest_fd,job,sizeof job,1) || !transfer(guest_fd,&names,sizeof names,1) ||
-        !transfer(guest_fd,elf,job[4],1) || !transfer(guest_fd,&ack,sizeof ack,0) ||
+        !send_image(elf,job[4]) || !transfer(guest_fd,&ack,sizeof ack,0) ||
         (ack && ack!=attempt)) die("supervisor dispatch interrupted, grant held");
 
     reply.status=ROUTE_RUNNING;
@@ -69,11 +83,82 @@ static int live_route(word hz) {
     r[2]=reply.status;
     r[3]=0;
     r[1]=reply.status==ROUTE_EXHAUSTED ? 1 : reply.status>=ROUTE_FAULT ? 2 : 0;
-    word state=settle(attempt,r,hz,job[1]);
+    word state=settle(attempt,r,hz,job[1],NULL);
     if (state!=(r[1]==1 ? EXHAUSTED : r[1]==2 ? FAULT : STORED))
         die("supervisor receipt did not settle");
     if (ack && !answered && connected) connected=io(0,&withdraw,1,0);
     return connected && io(0,&reply,sizeof reply,1);
+}
+
+// The worker owns these admissions through completion, even after EOF.
+// Never rely on reply order or on the revision (often 1 in both Spaces).
+typedef struct {
+    char key[42];
+    word id,revision,ms;
+} Admission;
+static Admission running[LIVE_SLOTS];
+static word boot_id;
+static unsigned active;
+
+static Admission *find_job(const char *ref) {
+    for (unsigned i=0;i<LIVE_SLOTS;i++)
+        if (running[i].id && !strcmp(running[i].key+1,ref)) return &running[i];
+    return NULL;
+}
+
+// Read one complete frame. A new load can be acknowledged before or
+// after the other clerk completes. Never stop QEMU with a live grant.
+static int progress(word hz,word awaiting) {
+    word tag,r[CLERK_WORDS];
+    if (!transfer(guest_fd,&tag,sizeof tag,0)) die("lost native guest, grants held");
+    if (awaiting && tag==awaiting) return 1;
+    Admission *a=NULL;
+    for (unsigned i=0;i<LIVE_SLOTS;i++)
+        if (running[i].id && running[i].id==~tag) a=&running[i];
+    if (!a || a->id==awaiting || !transfer(guest_fd,r,sizeof r,0) || r[0]!=a->id)
+        die("unexpected guest receipt, grants held");
+    space=a->key;
+    word ticks=hz*a->ms/1000;
+    int rejected=r[1]==3;
+    if (r[1]>3 || r[3]>3 || r[4]>ticks || r[5]!=ticks-r[4] ||
+        (r[1]==0 && !r[5]) || (r[1]==1 && r[5]) ||
+        (rejected && (r[4] || r[8] || r[9])) ||
+        (!rejected && (r[6]>=4 || (r[7]!=4 && r[7]!=6) || r[9]<r[8] ||
+                       (r[5] ? r[9]-r[8]!=r[4] : r[9]-r[8]<r[4]))))
+        die("invalid execution receipt, grant held");
+    Run run={boot_id,r[6],r[7],r[8],r[9]};
+    r[0]=a->revision;
+    if (rejected) r[1]=2;
+    settle(a->id,r,hz,a->ms,rejected ? NULL : &run);
+    a->id=0;
+    active--;
+    guest_idle=!active;
+    return 0;
+}
+
+static word submit(const char *key,word hz) {
+    // Apply backpressure only when all execution contexts are occupied.
+    while (active==LIVE_SLOTS) progress(hz,0);
+    space=key;
+    word snapshot[3],id=begin_attempt(hz,snapshot,1);
+    if (!id) return snapshot[1];
+    Admission *a=running;
+    while (a->id) a++;
+    strcpy(a->key,key);
+    a->id=id;
+    a->revision=snapshot[0];
+    word job[5];
+    char elf[FILE_LIMIT];
+    load_request(a->revision,1,job,elf);
+    a->ms=job[1];
+    job[0]=id;
+    if (!active) kill(guest_pid,SIGCONT);
+    guest_idle=0;
+    active++;
+    if (!transfer(guest_fd,job,sizeof job,1) || !send_image(elf,job[4]))
+        die("dispatch interrupted, grant held");
+    while (!progress(hz,id)) {}
+    return 0;
 }
 
 static void live(const char *mode) {
@@ -95,48 +180,35 @@ static void live(const char *mode) {
     kill(guest_pid,SIGSTOP);
     if (!io(0,hello,sizeof hello,1)) return;
 
-    char key[42]="@";
-    while (io(0,key+1,sizeof key-1,0)) {
-        if (key[1]==ROUTE_PREFIX) {
+    arc4random_buf(&boot_id,sizeof boot_id);
+    boot_id &= INT64_MAX;
+    for (;;) {
+        if (active) {
+            struct pollfd streams[]={{0,POLLIN,0},{guest_fd,POLLIN,0}};
+            int ready;
+            do { ready=poll(streams,2,5000); } while (ready<0 && errno==EINTR);
+            if (ready<=0) die("native guest timed out, grants held");
+            if (streams[1].revents) { progress(hz,0); continue; }
+        } else kill(guest_pid,SIGSTOP);
+
+        char key[43]="@";
+        if (!io(0,key+1,41,0)) break;
+        if (key[1]==WAIT_PREFIX) {
+            while (find_job(key+2)) progress(hz,0);
+            word done=DONE;
+            if (!io(0,&done,sizeof done,1)) break;
+        } else if (key[1]==ROUTE_PREFIX) {
+            // The supervisor's withdrawal byte has a dedicated exchange.
+            while (active) progress(hz,0);
             space=key+1;
-            if (!key[2] || key[sizeof key-1] || !live_route(hz)) break;
-            continue;
+            if (!key[2] || key[41] || !live_route(hz)) break;
+        } else {
+            if (!key[1] || key[41]) die("invalid native request");
+            word disposition=submit(key,hz);
+            if (!io(0,&disposition,sizeof disposition,1)) break;
         }
-        if (!key[1] || key[sizeof key-1]) die("invalid native request");
-        space=key;
-        word snapshot[3];
-        word attempt=begin_attempt(hz,snapshot,1);
-        if (!attempt) {
-            if (!io(0,&snapshot[1],sizeof(word),1)) break;
-            continue;
-        }
-
-        word job[5],receipt[6];
-        char elf[FILE_LIMIT];
-        load_request(snapshot[0],1,job,elf);
-        // The attempt ID is unique across launches, even for two jobs
-        // whose private SQLite revisions both start at one.
-        job[0]=attempt;
-        guest_idle=0;
-        kill(guest_pid,SIGCONT);
-        word loaded;
-        if (!transfer(guest_fd,job,sizeof job,1) || !transfer(guest_fd,elf,job[4],1) ||
-            !transfer(guest_fd,&loaded,sizeof loaded,0) || loaded!=attempt)
-            die("dispatch interrupted, grant held");
-
-        // The client may vanish on either side of this acknowledgement.
-        // Always finish recording the guest's receipt before checking EOF.
-        int connected=io(0,&snapshot[1],sizeof(word),1);
-        if (!transfer(guest_fd,receipt,sizeof receipt,0) || receipt[0]!=attempt)
-            die("missing guest receipt, grant held");
-        guest_idle=1;
-        kill(guest_pid,SIGSTOP);
-        receipt[0]=snapshot[0];
-        if (receipt[1]==3 && !receipt[4]) receipt[1]=2; // rejected ELF
-        settle(attempt,receipt,hz,job[1]);
-        word done=DONE;
-        if (!connected || !io(0,&done,sizeof done,1)) break;
     }
+    while (active) progress(hz,0);
 }
 
 // The first two length-prefixed manifest fields are collection and work.

@@ -1,4 +1,4 @@
--- A single outstanding request pins an immutable set of version observations.
+-- Each native request pins its own immutable set of version observations.
 -- Only the hosted writer can publish a reply, after rechecking the fork.
 local api,open,write,value,keyname,label,inputs,formulas,slotVersion=...
 local boot,send,receive,stop=connect_guest,send_job,collect_guest,disconnect_guest
@@ -10,6 +10,7 @@ save_image=nil
 local new_id=native_request_id
 native_request_id=nil
 local hz,job,arch,ledger
+local clerks={}
 local function account_path(path)
     path=path or ledger or (api.where().."/sponsors.sqlite")
     assert(type(path)=="string" and #path>0 and not path:find("%z"),"expected ledger path")
@@ -31,6 +32,7 @@ end
 function api.disconnect()
     stop()
     hz,job,arch=nil,nil,nil
+    clerks={}
 end
 local function exchange(operation,...)
     local r=table.pack(pcall(operation,...))
@@ -126,7 +128,7 @@ local function routing_receipt(j,epoch,status,asid,_,spent,left,at,charge)
 end
 function api.supervise(actor,slot,target,sponsor,ms)
     assert(arch,"connect a native guest first")
-    assert(not job,"collect the pending result first")
+    assert(not job and not next(clerks),"collect pending results before supervising")
     label(slot)
     label(target)
     label(sponsor)
@@ -315,7 +317,7 @@ function api.spawn(actor,sponsor,ms,ref)
     ticket.ticket,ticket.arch,ticket.output,ticket.ledger=ref,arch,"total",ledger
     ticket.status=exchange(send,ref)
     if ticket.status=="admitted" or ticket.status=="finished" then
-        job={request=ref,waiting=ticket.status=="admitted"}
+        clerks[ref]={waiting=ticket.status=="admitted"}
     end
     return ticket
 end
@@ -341,7 +343,13 @@ local function recover(name,ref,path)
         out.sponsor,out.ticket,out.arch,out.output=sponsor,ref,"aarch64","total"
         out.spent,out.returned,out.frequency,out.charge_ns=tonumber(spent),tonumber(left),tonumber(freq),tonumber(ns)
         if status=="fault" then out.status=out.spent==0 and "invalid-elf" or "failed" end
-        rest=tail
+        local bootId,cpu,asid,started,finished,body=tail:match(
+            "^run (%d+) (%d+) (%d+) (%d+) (%d+)\n(.*)$")
+        if bootId then
+            out.boot,out.cpu,out.asid=tonumber(bootId),tonumber(cpu),tonumber(asid)
+            out.started,out.finished=tonumber(started),tonumber(finished)
+        end
+        rest=body or tail
     end
     if status~="published" then return out end
     local op,total,mask,charge,data=rest:match("^(native%-%x+) (%-?%d+) ([0-3]) (%d+)\n(.*)$")
@@ -376,12 +384,15 @@ function api.collect(ref,path)
         job=nil
         return result
     end
-    if not ref and job and not job.request then return collect_lua() end
-    ref=ref or assert(job,"specify a request ID from cadet.jobs").request
+    if not ref and job then return collect_lua() end
+    if not ref then
+        ref=assert(next(clerks),"specify a request ID from cadet.jobs")
+        assert(not next(clerks,ref),"multiple requests, pass a request ID to cadet.collect")
+    end
     path=account_path(path)
-    if job and job.request==ref and ledger==path then
-        if job.waiting then exchange(receive) end
-        job=nil
+    if clerks[ref] and ledger==path then
+        if clerks[ref].waiting then exchange(receive,ref) end
+        clerks[ref]=nil
     end
     return recover(nil,ref,path)
 end

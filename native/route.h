@@ -2,8 +2,13 @@
 // Private, little-endian AArch64 guest / 64-bit host control protocol.
 // The request holds a SQLite attempt, a program image and a sealed
 // choice. No quote records are exported to a supervisor.
-#define NATIVE_HELLO 0x434144455406UL
+#define NATIVE_HELLO 0x434144455407UL
 #define ROUTE_TICKET (~0UL)
+// Clerk ACK = positive attempt ID. Completion = ~ID, then 10 words
+// including CPU, ASID and the two guest counter samples.
+#define CLERK_WORDS 10
+#define LIVE_SLOTS 2
+#define WAIT_PREFIX '?'
 #define ROUTE_PREFIX '!'
 typedef struct {
     char target[41], allowed[241]; // labels joined by '_' (outside label syntax)

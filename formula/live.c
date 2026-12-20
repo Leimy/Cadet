@@ -48,7 +48,7 @@ static frame *launch(frame *scheduler) {
     s.scheduler=scheduler;
     check(deposit(s.grant,++s.epoch)==s.grant);
 #ifdef NATIVE
-    prepare(scheduler->r[0],0,s.job.ticket,s.grant);
+    prepare(&vm_frame,scheduler->r[0],s.job.ticket,s.grant);
     s.reads=0;
 #else
     // The VM's private data becomes accessible only under its own root.

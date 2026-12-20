@@ -1,36 +1,51 @@
 # Keel kernel source
 
-**Start with [handle in dispatch.c](dispatch.c).** It receives an exception frame, CPU number, timestamp and interrupt flag. It returns the next frame to resume. [entry.S](entry.S) is the AArch64 side of that interface.
+**Start with [handle in dispatch.c](dispatch.c).** It receives an exception frame, CPU number, timestamp and interrupt flag. It returns the next frame and translation root to resume. [entry.S](entry.S) is the AArch64 side of that interface.
 
 This directory is the starting point for the four-CPU native image used by `(cadet.connect :hvf :native)`. The [original SPARK model](../src/keel.adb) and the other bootable experiments have their own entry points. The native build links only the units listed in [native/build.sh](../native/build.sh).
 
 ## What belongs in Keel?
 
-**Keep application policy in user space.** Keel protects memory, transfers bounded messages, enforces CPU grants and arbitrates withdrawal. A change in Space naming, storage, pricing or supervisor policy should require no kernel change. In review, ask what authority the hardware or kernel must enforce. Put the rest in an actor.
+**Keep application policy in user space.** Keel protects memory, transfers bounded messages, enforces CPU grants and arbitrates withdrawal. A change in CPU placement, Space naming, storage, pricing or supervisor policy should require no kernel change. In review, ask what authority the hardware or kernel must enforce. Put the rest in an actor.
 
 | Privileged mechanism | Source |
 |---|---|
-| Bring up four CPUs and save exception state | [entry.S](entry.S), [boot and traps](../inversion/four-boot.inc), [vectors](../vectors.inc), [GIC](../nested/gic.inc), [return to EL0](../inversion/four-return.inc) |
+| Bring up four CPUs and save exception state | [entry.S](entry.S), [register saves](../pairs.inc), [vectors](../vectors.inc), [GIC](../nested/gic.inc) |
 | Construct translation tables and switch address spaces | [page descriptors](../mmu/pages.adb), [per-domain mappings](../mux/mapping.adb), [MMU enable](../mux/enable.S), [native page layout](native-pages.c) |
 | Check endpoint operations, deliver register messages and arm the timer | [dispatch.c](dispatch.c), [IPC selectors](ipc.h) |
 | Set up a fresh user frame and instruction cache | [launch.inc](launch.inc) |
 | Charge elapsed ticks and return unused credit | [SPARK credit book](../budget/credit.adb), [Ada adapter](fuel.adb) |
 | Arbitrate a single-use conditional operation against withdrawal | [delegation.inc](delegation.inc) |
 
-### Follow a redirect across the boundary
+## Who picks a CPU?
 
-1. **Mac.** [The REPL](../spaces/guest.lua) resolves names, pins versions and stages the program. [The storage worker](../storage/live.inc) reserves a sponsor's credit in SQLite.
-2. **Guest user mode.** The [input endpoint](../native/transport.c) reads the serial frame. It maps the requested label to a position in the allowed list. An unknown name maps to zero. Only the position and range enter the kernel. For a normal call the corresponding registers carry two opaque input words.
-3. **Keel.** CPU 1 posts the message. CPU 2 converts the admitted grant into timer ticks. CPU 0 transfers to [the EL0 loader](../native/loader.c), then starts the loaded actor on its own pages. The loader alone interprets the ELF format.
-4. **Guest user mode.** The [supervisor](../native/router.c) proposes a conditional operation. CPU 3 forwards the acknowledgement. The guest continues executing. CPU 1 can withdraw the permit while CPU 0 runs.
-5. **Keel.** A timer interrupt ends the grant. Otherwise the final system call consumes the permit atomically. A valid caller needs a matching ticket, a live permit and an in-range choice. The [clerk](../native/clerk.c) has a different interface, with two numbered input slots and one reply.
-6. **Guest user mode and Mac.** CPU 3 translates the kernel result into the wire protocol. SQLite settles the bill. The REPL validates the versions before publishing a binding or a total.
+**[The EL0 scheduler](../native/scheduler.c) picks the CPU.** CPU 0 boots the machine and starts its peers. Each of the four CPUs enters the same loop with its own saved frame, stack and local timer. Each can run a loaded program, a loader or the serial endpoint. No CPU number confers authority over a service. Keel identifies a caller by the exception frame it owns.
 
-The supervisor uses address space ID 4 and the clerk uses ID 6. Their virtual addresses match, their physical pages differ. The loader runs under ID 5. Only the trusted input and output actors have user mappings for the serial device. The kernel still has a privileged emergency console on the failure path.
+The placement routine runs on admission in the trusted transport actor. It rotates through CPUs and skips those already assigned. It encodes that decision in a nonzero token. Each scheduler thread prefers ready work placed on its CPU, then a chance to load an image, then a turn at the serial port. Keel passes the token through unchanged. It checks that the selected context is ready and that only one CPU can consume that token.
+
+| Actor or service | Address space ID | User mappings |
+|---|---|---|
+| [Serial transport](../native/transport.c) | 1 | Device page, writable image staging area, private stack |
+| [Scheduler threads](../native/scheduler.c) | 2 | Four stacks in one scheduler address space |
+| [ELF loaders](../native/loader.c) | 5 and 3 | Shared read-only staging area and separate writable, non-executable destinations |
+| [Loaded programs](../native/actor.h) | 6 and 4 | Identical virtual layout backed by separate code, data and stack pages |
+
+The built-in services share read-only code. Neither loaded program has access to that code or the device. The boot-time [mapping check](native-pages.c) inspects the actual page descriptors.
+
+### Follow two calls through the guest
+
+1. [The REPL](../spaces/guest.lua) pins each launch's bindings and versions. [The SQLite worker](../storage/live.inc) reserves each sponsor's grant and sends a unique attempt ID. It can settle either receipt first.
+2. The transport decodes the serial frame, converts the grant to ticks and posts a message with a scheduling token. The host waits for an acknowledgement that the loader has finished before refilling the shared staging area. There is only one copy of the transport frame. It can yield on one CPU and resume on another.
+3. An EL0 scheduler requests a loader via `K_LOAD`. Keel claims that context atomically. The loader interprets ELF and supplies an entry point via `K_READY`. Keel initializes the actor frame and makes the instructions visible across cores. A rejected image costs zero actor ticks.
+4. `K_PEEK` exposes a ready token. `K_RUN` atomically consumes it, opens the context's credit book, arms this CPU's timer and enters the actor. An obsolete token cannot launch the next occupant. The same sequence can proceed independently for a second context.
+5. The actor reads numbered slots via `K_READ`. Its reply, fault or timer interrupt closes only that context's grant. The receipt carries its ticket, read mask, charge, unused credit, CPU, address space ID and counter samples. Keel returns to the scheduler that entered the actor.
+6. The transport copies a completed receipt and releases its context. The host associates it with the exact attempt, commits the measurement and settles the bill. [Collection](../LOADER.md#run-two-clerks-concurrently) separately checks the original fork and program versions before publishing.
+
+For a [supervisor](../native/router.c), the transport translates a name into a numbered choice. The final conditional operation competes atomically with withdrawal of its permit. Keel enforces the permitted range. The REPL checks namespace versions before changing a binding.
 
 ### Limits of the prototype
 
-This is a fixed deployment. CPU roles, message sizes, two actor roots, the image layout and one outstanding request are built in. The trusted host and input actor choose which handles to issue. Keel enforces the resulting authority. A general capability allocator, dynamic scheduler and independently restartable device services remain future work.
+Four CPUs and two execution contexts are provisioned at boot. The message layout and memory windows are fixed. The scheduler, transport and loaders are trusted, built-in EL0 services that cooperate by yielding. Their polling and loading time is outside the program grants. A loaded program runs on its chosen CPU until reply, fault or exhaustion. Live migration, time slicing between runnable clerks and fault recovery for the services remain future work. The supervisor control exchange still uses the connection exclusively.
 
 The standalone formula and storage test images still use [their own dispatcher](../formula/live.c) with privileged test transport. The link check below applies to the interactive native image only. See [verification scope](../VERIFICATION.md) for the individual SPARK and model-checking results. The C and assembly in this image have no whole-kernel proof.
 
@@ -43,7 +58,12 @@ From the repository root after [toolchain setup](../README.md#reproduce-on-apple
 . ./env.sh
 aarch64-elf-size -A build/native/guest.elf
 sh kernel/check-layout.sh
+CADET_ACCEL=hvf ./spaces/repl.sh --fresh native/parallel.fnl
 CADET_ACCEL=hvf ./spaces/repl.sh --fresh native/routes.fnl
 ```
 
 The [linker script](../policy/map.ld) assigns privileged code to `.kernel` and the built-in user code to `.user`. [The build check](check-layout.sh) verifies input object placement and checks the live kernel's C dependencies. Inspect `build/native/guest.map` for individual symbols. Section sizes include padding and read-only data. Writable state, stacks, translation tables and separately loaded actors have separate footprints.
+
+In a disposable build, reversing the cursor direction in [place](../native/scheduler.c) changed the first four placements from 1, 2, 3, 0 to 3, 2, 1, 0 on HVF. Comparing the sections extracted with `aarch64-elf-objcopy -O binary -j .kernel` showed identical privileged bytes. The `.user` bytes changed. The scheduler is linked into the boot image, so changing it still requires a guest rebuild and reboot.
+
+[The native check](../native/check.sh) also runs a 190 ms clerk with a 3 ms grant on each CPU. It checks the elapsed guest interval as well as the charge. A late voluntary reply with the charge capped at 3 ms would fail the elapsed-time check.

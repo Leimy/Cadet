@@ -241,17 +241,17 @@ The worker gets 7 and 8. `local` names the product for the duration of the funct
 | `(cadet.connect :hvf :native)` | Boot the four-CPU [native loader guest](../LOADER.md). The storage worker opens `sponsors.sqlite` in this collection. Append a path to use another database. |
 | `(cadet.clerk)` | Installs the [native example](../LOADER.md) in the current collection after `./native/build.sh`. Preserves an installed executable. |
 | `(cadet.executable :clerk :aarch64 "build/native/clerk.elf")` | Save a copy of the file and publish its object name under `:elf-aarch64` in the clerk Space. |
-| `(cadet.spawn :worker :billing 50 :invoice)` | Reserve 50 ms from billing's persistent account and dispatch the bound actor. Omit the request ID to generate one. An unfunded request runs nothing. |
+| `(cadet.spawn :worker :billing 50 :invoice)` | Reserve 50 ms from billing's persistent account and dispatch the bound actor. Omit the request ID to generate one. [Two clerks can run concurrently](../LOADER.md#run-two-clerks-concurrently) with separate sponsors. An unfunded request runs nothing. |
 | `(cadet.jobs)` | List native job IDs, work forks, ledger states and charges. An optional argument selects the database. |
-| `(cadet.collect :invoice)` | [Collect after disconnecting](../LOADER.md#disconnect-and-come-back). Optionally append a database path. The original fork must still match. |
+| `(cadet.collect :invoice)` | Wait for this request in any order, or [collect after disconnecting](../LOADER.md#disconnect-and-come-back). Optionally append a database path. The original fork must still match. |
 | `(cadet.stage :worker :billing 50 :first "build/storage/orders.sqlite")` | Save a native job for the [SQLite storage guest](../storage/NATIVE.md). The 50 ms cap draws on billing's persistent account at dispatch. Repeating an identical submission with ID `:first` is safe. |
 | `(cadet.recover :quote :first "build/storage/orders.sqlite")` | Check request `:first` and import a published answer into the original work fork once. Repeat after reopening the collection without reconnecting or rebinding. |
 | `(cadet.install :shop :billing 50 "build/storage/shop.sqlite")` | Copy the current units, rate and saved total formula to a new [SQLite Space revision](../storage/README.md) with a 50 ms cap per attempt. Fund the sponsor separately. |
 | `(cadet.deposit :billing 100 :initial "build/storage/shop.sqlite")` | Add 100 ms of guest CPU time to billing across Spaces in this database. Repeating the same deposit ID and amount for billing is safe. Pick a new ID to add more. |
 | `(cadet.balance :billing "build/storage/shop.sqlite")` | Read funded, held, spent, forfeited and available credit in nanoseconds. This account survives reboots and is independent of the hosted instruction meter in `cadet.fund`. |
 | `(cadet.submit :trial :total :billing 50 "(fn [s] (* (s.get :units) (s.get :rate)))")` | Submit a fork calculation with a 50 ms grant and return a ticket. Omit source for a saved formula. |
-| `(cadet.collect)` | Wait for the outstanding reply. Store it only if the fork still matches. Check the returned status and tick counts. |
-| `(cadet.disconnect)` | Let an admitted native clerk finish and save its receipt. A direct Fennel `submit` still loses its outstanding reply. |
+| `(cadet.collect)` | Wait for the only outstanding reply. Specify a request ID if several are pending. Store it only if the fork still matches. Check the returned status and tick counts. |
+| `(cadet.disconnect)` | Let all admitted native clerks finish and save their receipts. A direct Fennel `submit` still loses its outstanding reply. |
 | `(cadet.define :main :total "(fn [s] (* (s.get :units) (s.get :rate)))")` | Stores Fennel source and reserves the output name. Replacing the definition retires its grant and invalidates the previous value. |
 | `(cadet.fund :main :total :billing 5000)` | Grants or adds Lua instructions for this formula in this session. Runs pending work and returns a report. The same sponsor can top up to a balance of 1,000,000. |
 | `(cadet.formula :main :total)` | Reports source, status, last value, sponsor, runs, spent, left and any failure reason. Omit the key to list formula names. |
