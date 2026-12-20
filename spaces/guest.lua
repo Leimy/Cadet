@@ -213,7 +213,8 @@ end
 local manifest="<s4s4s4s4s4s4s4"
 local function stage(actor,sponsor,ms,ref,path,live)
     local b=api.bindings(actor)
-    assert(b.work and b.program,"bind work and program for this actor")
+    assert(type(b.work)=="string" and type(b.program)=="string" and
+           (b.env==nil or type(b.env)=="string"),"bind work and program to Spaces, with an optional env Space")
     local j,args,bytes=prepare(b.work,"total",sponsor,ms,nil,b.program,b.env,"aarch64")
     local metadata=string.pack(manifest,j.program,j.image,j.target,j.definition,
         inputs.encode(j.external),inputs.encode(j.dependencies[1]),inputs.encode(j.dependencies[2]))

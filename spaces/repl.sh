@@ -33,6 +33,9 @@ case "$#" in
             echo "Namespace checks in $namespaces"
             CADET_PHASE=setup "$bin" "$namespaces" spaces/namespaces.fnl
             CADET_PHASE=reopen "$bin" "$namespaces" spaces/namespaces.fnl
+            supervision=$(mktemp -d build/spaces/supervision.XXXXXX)
+            CADET_PHASE=setup "$bin" "$supervision" spaces/supervision.fnl
+            CADET_PHASE=reopen "$bin" "$supervision" spaces/supervision.fnl
             reads=$(mktemp -d build/spaces/reads.XXXXXX)
             echo "Read tracking checks in $reads"
             "$bin" "$reads" spaces/reads.fnl

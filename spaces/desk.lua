@@ -44,6 +44,19 @@ local function value(r)
     if math.type(number)=="integer" and tostring(number)==r.value then return number end
     return r.value
 end
+-- A limited binding is a single journal row. Its tag cannot be a Space
+-- name. Ordinary data rows with similar text remain ordinary strings.
+local function grant(row)
+    if not row or not row.value then return end
+    local worker,names=row.value:match("^route_([a-z0-9-]+)_(.+)$")
+    if not worker then return end
+    local targets={}
+    for name in names:gmatch("[^_]+") do targets[#targets+1]=name end
+    return {worker=worker,slot="work",targets=targets}
+end
+local function binding(s,row)
+    return (s.actor and grant(row)) or value(row)
+end
 local function origin(dir)
     local f,err,code=io.open(dir.."/origin","r")
     if not f then assert(code==2,err); return nil end
@@ -67,7 +80,8 @@ local function open(name)
     spaceName(name)
     if spaces[name] then return spaces[name] end
     local dir=root.."/"..name
-    local f=assert(io.open(dir.."/space.log","r"),"unknown Space: "..name)
+    local hint=name=="clerk" and ". Use (cadet.clerk) to install the native example" or ""
+    local f=assert(io.open(dir.."/space.log","r"),"unknown Space: "..name..hint)
     f:close()
     local store={named=true}
     local send=assert(loadfile("spaces/space.lua"))(store)
@@ -113,13 +127,14 @@ function api.reads(name,key)
 end
 api.inputs=api.reads
 function api.history(name,key)
-    local state=open(name).state()
+    local s=open(name)
+    local state=s.state()
     keyname(key)
     local entries={}
     local function record(row,kind)
         if row.key==key then
             entries[#entries+1]={version=row.version,action=kind or row.kind,
-                value=row.kind~="Delete" and value(row) or nil}
+                value=row.kind~="Delete" and binding(s,row) or nil}
         end
     end
     for _,row in ipairs(state.frozen) do record(row,"snapshot") end
@@ -132,7 +147,11 @@ function api.fork(parent,name)
     assert((source.actor~=nil)==(actorOf(name)~=nil),
            "fork a namespace with (cadet.fork-actor :worker :other), data with cadet.fork")
     local state=source.state()
-    local rows=R.freeze(state.rows)
+    -- A supervisor's grant belongs to that actor. A fork needs its own.
+    local rows={}
+    for _,r in ipairs(R.freeze(state.rows)) do
+        if not source.actor or not grant(r) then rows[#rows+1]=r end
+    end
     -- Child cursors continue above inherited versions, in a fresh generation.
     local seed={("base %d %d %d"):format(state.g+1,state.n,#rows)}
     for _,r in ipairs(rows) do seed[#seed+1]=R.encode(r) end
@@ -147,20 +166,22 @@ api["fork-actor"]=function(parent,child)
     return api.fork(api.namespace(parent),api.namespace(child))
 end
 function api.show(name)
-    local out,state,reads={},open(name).state(),tracking(name)
+    local s=open(name)
+    local out,state,reads={},s.state(),tracking(name)
     if reads then reads["*"]="0-0" end
     for k,r in pairs(state.rows) do
         if reads then inputs.observe(reads,state,k) end
-        if k:sub(1,1)~="_" and formulas.current(state,k) then out[k]=value(r) end
+        if k:sub(1,1)~="_" and formulas.current(state,k) then out[k]=binding(s,r) end
     end
     return out
 end
 function api.get(name,key)
-    local state,reads=open(name).state(),tracking(name)
+    local s=open(name)
+    local state,reads=s.state(),tracking(name)
     keyname(key)
     assert(formulas.current(state,key),"pending formula. Inspect (cadet.formula :"..name.." :"..key..")")
     if reads then inputs.observe(reads,state,key) end
-    return value(state.rows[key])
+    return binding(s,state.rows[key])
 end
 function api.compact(name)
     local s=open(name)
@@ -175,11 +196,11 @@ function api.compact(name)
     return api.info(name)
 end
 
-local function write(s,key,v,expected,id,reads)
+local function write(s,key,v,expected,id,reads,delegating)
     -- Enforce the binding shape on every path, including put and merge.
     if s.actor then
         label(key)
-        if v~=nil then open(v) end
+        if v~=nil and not delegating then open(v) end
     end
     local state=s.state()
     local body
@@ -207,6 +228,25 @@ local function dataSpace(name)
 end
 formulas=assert(loadfile("spaces/formulas.lua"))(api,dataSpace,write,value,keyname,label,inputs)
 assert(loadfile("spaces/guest.lua"))(api,dataSpace,write,value,keyname,label,inputs,formulas)
+-- Install the bundled example once per collection. An existing executable
+-- may be a user's custom build, so never replace it during setup.
+function api.clerk()
+    if exists("clerk") then
+        local state=open("clerk").state()
+        if state.rows["elf-aarch64"] then return api.show("clerk") end
+        assert(not state.rows.arch or value(state.rows.arch)=="aarch64",
+               "clerk already selects another architecture")
+    end
+    local path="build/native/clerk.elf"
+    local file=assert(io.open(path,"rb"),"missing "..path..". Run ./native/build.sh from Keel first")
+    file:close()
+    if not exists("clerk") then
+        api.new("clerk")
+        api.put("clerk","arch","aarch64")
+    end
+    api.executable("clerk","aarch64",path)
+    return api.show("clerk")
+end
 local function editable(s,key)
     assert(not formulas.managed(s.state(),keyname(key)),"remove the formula with cadet.undefine first")
 end
@@ -247,6 +287,7 @@ end
 function api.bindings(actor)
     return api.show(namespaceOf(actor))
 end
+local supervise=assert(loadfile("spaces/supervision.lua"))(api,open,write,label,exists,namespaceOf,grant)
 local function loop(...)
     local args=table.pack(...)
     while true do
@@ -255,6 +296,8 @@ local function loop(...)
 end
 function api.run(actor,slot,job,...)
     local name=assert(api.get(namespaceOf(actor),label(slot)),"unbound slot: "..slot)
+    assert(not running[workers[actor]],"actor already running")
+    if type(name)=="table" then return supervise(name,job,...) end
     open(name)
     local view={name=name,get=function(k) return api.get(name,k) end,
                 put=function(k,v) return api.put(name,k,v) end,
@@ -262,7 +305,6 @@ function api.run(actor,slot,job,...)
                 show=function() return api.show(name) end}
     local worker=workers[actor] or coroutine.create(loop)
     workers[actor]=worker
-    assert(not running[worker],"actor already running")
     running[worker]={name=name,reads={}}
     local r=table.pack(coroutine.resume(worker,job,view,...))
     running[worker]=nil
@@ -287,7 +329,8 @@ local function plan(name)
             local op=inputs.operation(name,want,f.removed[key])
             local reads=want and want.reads or f.removedReads[key]
             local status,stale,translated
-            if formulas.managed(p,key) or formulas.managed(f,key) then status="managed"
+            if s.actor and (grant(want) or grant(now)) then status="managed"
+            elseif formulas.managed(p,key) or formulas.managed(f,key) then status="managed"
             elseif now and want and now.id==op and now.value==want.value then status="already"
             elseif was and not now then status=want and "deleted" or "already"
             elseif was and now.version~=was.version then status="changed"
@@ -298,7 +341,7 @@ local function plan(name)
                 stale,translated=inputs.validate(name,key,reads or {},base,f,p)
                 status=stale and "stale" or "ready"
             end
-            changes[key]={status=status,base=value(was),parent=value(now),fork=value(want),
+            changes[key]={status=status,base=binding(s,was),parent=binding(s,now),fork=binding(s,want),
                           action=not want and "delete" or was and "change" or "create",
                           stale=stale,id=op,expected=now,translated=translated}
         end
@@ -345,12 +388,15 @@ local commands={
     {"namespace"," :worker","Return the name of the actor's Space, ns_worker. The first bind creates it."},
     {"bind"," :worker :work :trial","Save work -> trial in the worker's namespace for future calls."},
     {"bindings"," :worker","Show the actor's saved slot-to-Space bindings."},
-    {"fork-actor"," :worker :other","Fork ns_worker into ns_other. Both actors initially reference the same Spaces."},
+    {"delegate"," :supervisor :desk :worker [:quote :estimate]","Allow only worker/work redirects. Try (cadet.run :supervisor :desk (fn [n] (n.put :work :estimate)))"},
+    {"revoke"," :supervisor :desk","Remove a supervisor's saved grant."},
+    {"fork-actor"," :worker :other","Copy ordinary bindings into ns_other. Supervisor grants stay with their owner."},
     {"run"," :worker :work (fn [s k] (s.get k)) :rate","Resolve work for worker. Call the function with that Space view, then any extra arguments."},
     {"reads"," :trial :total","Which inputs produced total? Returns saved versions, {} for no inputs or nil for unknown."},
     {"inputs"," :trial :total","Alias of reads. Show the inputs to one saved output."},
     {"history"," :trial :rate","Show the retained snapshot and subsequent changes to this name."},
     {"connect"," :hvf","Boot a four-CPU guest. Add :native and an optional ledger path for ELF actors. Use :tcg for emulation."},
+    {"clerk","","Install the sample native program in the clerk Space. Run ./native/build.sh first."},
     {"executable",' :clerk :aarch64 "build/native/clerk.elf"',"Copy an ELF into the collection and publish its name in the program Space."},
     {"spawn"," :worker :billing 50 :invoice","Reserve 50 ms and run the bound native program. Omit the final ID to generate a ticket."},
     {"jobs","","List native requests for this collection. Optionally supply the SQLite ledger path."},
@@ -386,5 +432,6 @@ if not exists(api.namespace("user")) then api.bind("user","work","main") end
 cadet=api
 if arg[#arg]=="--repl" then
     local work=api.bindings("user").work or "(unbound)"
+    if type(work)=="table" then work="(delegated)" end
     print("Cadet  |  "..root.."  |  user/work -> "..work.."  |  (cadet.help)")
 end

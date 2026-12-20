@@ -46,7 +46,7 @@ For example, the persistent Space `main` lives in `.cadet/main/space.log`. A for
 
 `cadet` is the table of commands available at the prompt. A dot selects a function. For example, `(cadet.get :main :rate)` calls `get` with two arguments. In Fennel, `:main` is shorthand for the string `"main"`. Parentheses call a function, square brackets make a sequence, and braces make a table of key–value pairs. `(cadet.help)` lists commands, `(cadet.help :run)` explains one, and `,help` is the Fennel REPL's own help.
 
-An **actor's namespace** is a saved Space. Each record maps a local name to the name of another Space. A **binding** says which Space a local name selects. An actor here is a named worker that runs one function at a time. In the demo, two actors use the same local name, `work`.
+An **actor's namespace** is a saved Space. An ordinary binding maps a local name to another Space. A delegated slot can instead grant one specific operation. A **binding** says which Space a local name selects. An actor here is a named worker that runs one function at a time. In the demo, two actors use the same local name, `work`.
 
 ```text
 user    / work  ──► main      units 7   rate 6   total 0
@@ -84,9 +84,54 @@ Imagine testing a second price with the same clerk. Fork the data to give the se
 
 The two reads give 6 and 8. The namespace diff shows one change from `trial` to `estimate`. The rate belongs to the data fork and appears in `(cadet.diff :estimate)`. If both actors still pointed at `trial`, they would see each other's writes there.
 
-`fork-actor` above is shorthand for `(cadet.fork :ns_worker :ns_alternate)`. The reserved `ns_` prefix keeps the namespace separate even if a data Space is called `worker`. The namespace holds only bindings to existing Spaces. Use `(cadet.history :ns_alternate :work)` to inspect retained versions. Use `(cadet.remove :ns_alternate :work)` to unbind a slot. Merging `(cadet.merge :ns_alternate [:work])` would redirect the original worker's future calls too. A conflicting edit to the parent's slot will block that merge. Leave the two workers separate for this walkthrough.
+`fork-actor` above is shorthand for `(cadet.fork :ns_worker :ns_alternate)`. The reserved `ns_` prefix keeps the namespace separate even if a data Space is called `worker`. A full binding points to an existing Space. Use `(cadet.history :ns_alternate :work)` to inspect retained versions. Use `(cadet.remove :ns_alternate :work)` to unbind a slot. Merging `(cadet.merge :ns_alternate [:work])` would redirect the original worker's future calls too. A conflicting edit to the parent's slot will block that merge. Leave the two workers separate for this walkthrough.
 
 For a [restart with two native clerks](../LOADER.md#restart-with-two-workers), open the same collection twice with `./spaces/repl.sh`. Each `--demo` or `--fresh` starts a different collection. On the first launch of this version, repeat any bindings you made in an older REPL once. Those sessions never wrote their bindings to disk.
+
+### Mount a namespace or delegate one change
+
+Suppose you want to inspect a worker's setup. Bind the worker's namespace into your own under a local name like `staff`. Reading `work` through that mount returns a Space name. Reading `rate` from the worker's work Space is a separate operation.
+
+Continue the demo after forking `estimate` above.
+
+```fennel
+(cadet.bind :user :staff (cadet.namespace :worker))
+(cadet.run :user :staff (fn [n] (n.show)))
+(cadet.run :user :staff (fn [n] (n.get :work)))
+```
+
+The second read returns `"trial"`. This is a full, live mount. You can edit the worker's bindings through it, including its choice of program. The ordinary hosted callback has access to the trusted REPL.
+
+A dispatcher might only need to choose between two approved work destinations. Replacing a program could let a dispatcher choose code that reads private records. Give this supervisor a separate, limited slot called `desk`. Include the current destination in the list.
+
+```fennel
+(cadet.delegate :supervisor :desk :worker [:trial :estimate])
+(cadet.bindings :supervisor)
+(cadet.run :supervisor :desk (fn [n] (n.put :work :estimate)))
+(cadet.run :user :staff (fn [n] (n.get :work)))
+(cadet.run :worker :work (fn [s] (s.get :rate)))
+```
+
+The supervisor receives only `put`. Its call returns `true`. You see `"estimate"` through the mount, and the worker sees 8. An already dispatched job keeps its original target. The supervisor has no operation for reading a record, changing code or settings, deleting a binding, choosing an arbitrary Space, or spending a sponsor's credit.
+
+Try three refusals. `pcall` catches an error and reports `false` with its reason.
+
+```fennel
+(pcall cadet.run :supervisor :desk (fn [n] (n.get :work)))
+(pcall cadet.run :supervisor :desk (fn [n] (n.put :program :main)))
+(pcall cadet.run :supervisor :desk (fn [n] (n.put :work :main)))
+```
+
+Return the worker to its original destination and withdraw the grant.
+
+```fennel
+(cadet.run :supervisor :desk (fn [n dest] (n.put :work dest)) :trial)
+(cadet.revoke :supervisor :desk)
+```
+
+The grant survives restart and compaction. It stays with this supervisor when you fork its namespace. A merge involving a grant reports `managed`. Removing the worker's `work` binding or redirecting it outside the list blocks the supervisor from changing it back. Revoking a grant leaves the worker's last destination in place.
+
+**Where the restriction applies.** On this slot, [the host](supervision.lua) runs a fresh copy of the function with empty globals, no captured locals, and only string, integer or boolean arguments. Cadet commits one proposed change after a successful return. A failed call or the 10,000-instruction limit leaves the journal untouched. This limit is a hosted guard independent of guest CPU billing. The REPL, the Fennel compiler and callbacks on ordinary slots remain trusted. Anyone at the prompt can still read Spaces directly. Keep untrusted code out of this shared Lua process.
 
 ### Can a binding act like an environment variable?
 
@@ -96,7 +141,7 @@ The [native clerk walkthrough](../LOADER.md) uses three bindings. `program` sele
 
 ## Running a function with arguments
 
-`cadet.run` resolves the slot once and runs the function on the actor's coroutine. The first argument is the resolved view. Any additional arguments come next, in the order you supplied them. The caller waits and gets the function's return values. Try these equivalent ways to multiply a value.
+For an ordinary binding, `cadet.run` resolves the slot once and runs the function on the actor's coroutine. The first argument is the resolved view. Any additional arguments come next, in the order you supplied them. The caller waits and gets the function's return values. Try these equivalent ways to multiply a value.
 
 ```fennel
 (fn scale [s key factor] (* (s.get key) factor))
@@ -180,14 +225,17 @@ The worker gets 7 and 8. `local` names the product for the duration of the funct
 | `(cadet.fork :main :trial)` | Copies the current records into an independent named Space. The destination must be new. Forks can themselves be forked. |
 | `(cadet.namespace :worker)` | Returns the name `ns_worker`, even before the Space exists. |
 | `(cadet.bind :worker :work :trial)` | Creates the namespace if needed and saves the binding. Rebinding changes the next dispatch. Repeating a binding is a no-op. A full namespace journal compacts automatically on bind. |
-| `(cadet.fork-actor :worker :alternate)` | Forks the namespace. Both sets of bindings initially point to the same Spaces. |
-| `(cadet.bindings :worker)` | Returns a copy of this actor's slot-to-Space table. |
+| `(cadet.fork-actor :worker :alternate)` | Forks ordinary bindings. Supervisor grants stay with their owner. |
+| `(cadet.bindings :worker)` | Shows this actor's saved bindings and grants. |
+| `(cadet.delegate :supervisor :desk :worker [:trial :estimate])` | Allows one supervisor slot to redirect the worker's `work` among approved Spaces. |
+| `(cadet.revoke :supervisor :desk)` | Withdraws the grant. |
 | `(cadet.run :worker :work compute)` | Calls the function with the resolved view followed by any arguments after `compute`. Writes take effect as the function runs. |
 | `(cadet.reads :trial :total)` | Returns the input versions saved with the current output. An empty table means no tracked reads. `nil` means no record of the inputs. |
 | `(cadet.inputs :trial :total)` | Same as `reads`. Which inputs produced this value? |
 | `(cadet.history :trial :total)` | What values and deletions survive in the snapshot and subsequent journal entries? |
 | `(cadet.connect :hvf)` | Boot the [live guest](../formula/LIVE.md) once. Use `:tcg` for emulation. |
 | `(cadet.connect :hvf :native)` | Boot the four-CPU [native loader guest](../LOADER.md). The storage worker opens `sponsors.sqlite` in this collection. Append a path to use another database. |
+| `(cadet.clerk)` | Installs the [native example](../LOADER.md) in the current collection after `./native/build.sh`. Preserves an installed executable. |
 | `(cadet.executable :clerk :aarch64 "build/native/clerk.elf")` | Save a copy of the file and publish its object name under `:elf-aarch64` in the clerk Space. |
 | `(cadet.spawn :worker :billing 50 :invoice)` | Reserve 50 ms from billing's persistent account and dispatch the bound actor. Omit the request ID to generate one. An unfunded request runs nothing. |
 | `(cadet.jobs)` | List native job IDs, work forks, ledger states and charges. An optional argument selects the database. |
@@ -249,4 +297,4 @@ The hosted actors are Lua coroutines in one trusted macOS process. They share a 
 
 ## Setup and verification
 
-The launcher uses a Mac C compiler, Lua 5.4.8 and Fennel 1.5.3. On a fresh checkout, run `./policy/host.sh` once from Keel to fetch and build missing tools locally. It requires no guest cross-compiler. The launcher works offline once the tools are present. Run `./spaces/repl.sh --check` for the [actor](forks.fnl), [restart](resume.fnl), [namespace](namespaces.fnl), [read tracking](reads.fnl), [cold reopen](reads-reopen.fnl), [formula](formulas.fnl) and [formula restart](formulas-reopen.fnl) tests.
+The launcher uses a Mac C compiler, Lua 5.4.8 and Fennel 1.5.3. On a fresh checkout, run `./policy/host.sh` once from Keel to fetch and build missing tools locally. It requires no guest cross-compiler. The launcher works offline once the tools are present. Run `./spaces/repl.sh --check` for the [actor](forks.fnl), [restart](resume.fnl), [namespace](namespaces.fnl), [supervision](supervision.fnl), [read tracking](reads.fnl), [cold reopen](reads-reopen.fnl), [formula](formulas.fnl) and [formula restart](formulas-reopen.fnl) tests.

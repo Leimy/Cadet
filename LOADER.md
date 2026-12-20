@@ -4,11 +4,10 @@ A clerk multiplies `units` by `rate`. You can change **which clerk** runs and **
 
 ## Build once
 
-From the Keel directory, use the [cross toolchain](README.md#reproduce-on-apple-silicon), QEMU and the system SQLite development headers. The first command builds the guest, runtime and storage worker. The second links a standalone program against that runtime. You can repeat the second command while the guest is running.
+From the Keel directory, use the [cross toolchain](README.md#reproduce-on-apple-silicon), QEMU and the system SQLite development headers. The build creates the guest, runtime and storage worker. It also links the sample clerk as a separate file, `build/native/clerk.elf`.
 
 ```sh
 ./native/build.sh
-./native/link.sh build/native/clerk.elf native/clerk.c
 ./spaces/repl.sh --fresh
 ```
 
@@ -25,14 +24,14 @@ worker/env     ──► laptop   arch=aarch64   (optional)
 user/work      ──► main     units=7        rate=6
 ```
 
-First create an empty program Space. `executable` copies the bytes into the collection and writes an object name into `elf-aarch64`. The original build path can go away. `show` displays the manifest. The Space can hold other architecture entries too.
+**Start here in every new collection.** In Fennel, `:clerk` means the string `"clerk"`. A new collection has no program under that name. `cadet.clerk` creates the program Space, chooses AArch64 and copies the sample executable into the collection. Calling it again preserves the installed executable.
 
 ```fennel
-(cadet.new :clerk)
-(cadet.put :clerk :arch :aarch64)
-(cadet.executable :clerk :aarch64 "build/native/clerk.elf")
+(cadet.clerk)
 (cadet.show :clerk)
 ```
+
+The manifest contains `arch` and `elf-aarch64`. The latter is an object name. The original build path can go away. To do the installation manually in another empty collection, the equivalent steps are `(cadet.new :clerk)`, `(cadet.put :clerk :arch :aarch64)` and `(cadet.executable :clerk :aarch64 "build/native/clerk.elf")`. Use `executable` explicitly to publish a new version.
 
 Now fork the data and give the worker its two required bindings. The worker calls its input `work`. You decide which fork that means.
 
@@ -127,6 +126,23 @@ Press Ctrl-D and run `./spaces/repl.sh` again. First inspect the saved bindings.
 ```
 
 The totals should be 42 and 56. The two namespaces survive the restart. Each launch starts a fresh execution. The sponsor is chosen by the caller on each launch. Forking a namespace creates no CPU credit.
+
+### Let a supervisor choose the next quote
+
+Once `quote` and `estimate` exist, grant a supervisor permission to direct the next job to either destination. A full namespace mount is useful for administration. The [limited supervisor slot](spaces/REPL.md#mount-a-namespace-or-delegate-one-change) only accepts a choice of work destination.
+
+```fennel
+(cadet.bind :user :staff (cadet.namespace :worker))
+(cadet.delegate :supervisor :desk :worker [:quote :estimate])
+(cadet.run :supervisor :desk (fn [n] (n.put :work :estimate)))
+(cadet.run :user :staff (fn [n] (n.get :work)))
+(cadet.spawn :worker :billing 50)
+(cadet.collect)
+(cadet.run :supervisor :desk (fn [n] (n.put :work :quote)))
+(cadet.revoke :supervisor :desk)
+```
+
+The mounted namespace reports `"estimate"`, and the worker stores 56 there. The REPL operator still chooses when to launch and who pays. The final two commands restore the original destination and withdraw the grant.
 
 ## Replace the program while QEMU stays up
 

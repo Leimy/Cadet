@@ -35,4 +35,5 @@ done
 "$cc" "$@" -c native/runtime.c -o "$d/runtime.o"
 aarch64-elf-ar rcs "$d/libcadet.a" "$d/runtime.o"
 "$cc" -E -P native/actor.ld.S -o "$d/actor.ld"
-echo "Built $d/guest.img, storage.img, crt0.o and libcadet.a"
+./native/link.sh "$d/clerk.elf" native/clerk.c
+echo "Built $d/guest.img, storage.img, crt0.o, libcadet.a and clerk.elf"
