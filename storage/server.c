@@ -20,7 +20,7 @@ static sqlite3 *db;
 static const char *space, *failure="";
 static volatile sig_atomic_t stopping;
 static void stop(int sig) { (void)sig; stopping=1; }
-static void die(const char *why) { fprintf(stderr,"%s\n",why); exit(1); }
+static _Noreturn void die(const char *why) { fprintf(stderr,"%s\n",why); exit(1); }
 static void sql(int rc) { if (rc!=SQLITE_OK) die(sqlite3_errmsg(db)); }
 static void exec(const char *s) { sql(sqlite3_exec(db,s,NULL,NULL,NULL)); }
 static sqlite3_stmt *query(const char *s) {

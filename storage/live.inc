@@ -8,30 +8,71 @@ static void stop_live(void) {
     stop_qemu(guest_pid,guest_fd,guest_idle);
 }
 
-// A routing call has no sponsor or work snapshot. Keep the same guest
-// alive, with a live supervisor frame, between proposal and decision.
-static int live_route(void) {
+// A supervisor has its own immutable SQLite attempt. The controller and
+// guest share one terminal byte per attempt. CPU 1 can consume withdrawal
+// while CPU 0 is still running the ELF. Receipt settlement never waits for
+// the user to collect, even if the REPL disappears.
+static int live_route(word hz) {
+    word snapshot[3],attempt=begin_attempt(hz,snapshot,1);
+    RouteReply reply={.epoch=attempt,.asid=4};
+    if (!attempt) {
+        if (snapshot[1]!=UNFUNDED) die("expected a fresh supervisor request");
+        reply.status=ROUTE_UNFUNDED;
+        return io(0,&reply,sizeof reply,1);
+    }
     RouteNames names;
-    RouteReply reply;
-    RouteFinish finish;
-    word job[5]={ROUTE_TICKET,0,0,0,sizeof names};
-    if (!io(0,&names,sizeof names,0)) return 0;
+    sqlite3_stmt *q=query("SELECT source FROM programs WHERE space=?1 AND revision=?2");
+    number(q,2,snapshot[0]);
+    if (!row(q) || sqlite3_column_bytes(q,0)!=(int)sizeof names) die("invalid routing manifest");
+    memcpy(&names,sqlite3_column_blob(q,0),sizeof names);
+    sql(sqlite3_finalize(q));
+    char elf[FILE_LIMIT];
+    word job[5],r[6],ack;
+    load_request(snapshot[0],1,job,elf);
+    job[0]=ROUTE_TICKET;
+    job[2]=attempt;
     guest_idle=0;
     kill(guest_pid,SIGCONT);
     if (!transfer(guest_fd,job,sizeof job,1) || !transfer(guest_fd,&names,sizeof names,1) ||
-        !transfer(guest_fd,&reply,sizeof reply,0) || reply.status!=ROUTE_RUNNING ||
-        !reply.epoch || reply.asid!=3) die("missing supervisor proposal");
-    // Avoid spinning four vCPUs while the operator is at the prompt.
-    kill(guest_pid,SIGSTOP);
-    int connected=io(0,&reply,sizeof reply,1) && io(0,&finish,sizeof finish,0);
-    if (!connected) finish=(RouteFinish){reply.epoch,1};
-    kill(guest_pid,SIGCONT);
-    if (finish.epoch!=reply.epoch || !transfer(guest_fd,&finish,sizeof finish,1) ||
-        !transfer(guest_fd,&reply,sizeof reply,0) || reply.epoch!=finish.epoch ||
-        reply.asid!=3 || reply.status<ROUTE_ALLOWED || reply.status>ROUTE_REVOKED)
-        die("missing supervisor decision");
+        !transfer(guest_fd,elf,job[4],1) || !transfer(guest_fd,&ack,sizeof ack,0) ||
+        (ack && ack!=attempt)) die("supervisor dispatch interrupted, grant held");
+
+    reply.status=ROUTE_RUNNING;
+    int connected=!ack || io(0,&reply,sizeof reply,1);
+    unsigned char withdraw=0;
+    int answered=0;
+    if (ack && connected) {
+        struct pollfd streams[]={{0,POLLIN,0},{guest_fd,POLLIN,0}};
+        int ready;
+        do { ready=poll(streams,2,5000); } while (ready<0 && errno==EINTR);
+        if (ready<=0) die("supervisor timed out, grant held");
+        if (streams[0].revents) {
+            connected=io(0,&withdraw,1,0);
+            answered=1;
+        }
+    }
+    if (!connected) withdraw=1;
+    // With a pending collect (zero) the guest can simply run to its timer.
+    if (!transfer(guest_fd,&withdraw,1,1) || !transfer(guest_fd,r,sizeof r,0) ||
+        r[0]!=attempt || r[1]<ROUTE_ALLOWED || r[1]>ROUTE_INVALID)
+        die("missing supervisor receipt, grant held");
     guest_idle=1;
-    kill(guest_pid,SIGSTOP);
+    reply.status=r[1];
+    reply.choice=r[2];
+    reply.revoked_at=r[3];
+    reply.spent=r[4];
+    reply.returned=r[5];
+    reply.charge_ns=(r[4]*1000000000ULL+hz-1)/hz;
+    // Store a decision code as the result of this private request. Only
+    // the REPL can publish the destination into the worker's namespace.
+    r[0]=snapshot[0];
+    r[2]=reply.status;
+    r[3]=0;
+    r[1]=reply.status==ROUTE_EXHAUSTED ? 1 : reply.status>=ROUTE_FAULT ? 2 : 0;
+    word state=settle(attempt,r,hz,job[1]);
+    if (state!=(r[1]==1 ? EXHAUSTED : r[1]==2 ? FAULT : STORED))
+        die("supervisor receipt did not settle");
+    if (ack && !answered && connected) connected=io(0,&withdraw,1,0);
     return connected && io(0,&reply,sizeof reply,1);
 }
 
@@ -57,7 +98,8 @@ static void live(const char *mode) {
     char key[42]="@";
     while (io(0,key+1,sizeof key-1,0)) {
         if (key[1]==ROUTE_PREFIX) {
-            if (!live_route()) break;
+            space=key+1;
+            if (!key[2] || key[sizeof key-1] || !live_route(hz)) break;
             continue;
         }
         if (!key[1] || key[sizeof key-1]) die("invalid native request");

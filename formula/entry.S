@@ -22,9 +22,12 @@ run_vm:
     // use of this CPU's FP/SIMD state, including while parked.
     mov x9, #0x300000
     msr cpacr_el1, x9
-#endif
     adr x9, vm_tables
     orr x9, x9, #(6 << 48)
+#else
+    adr x9, native_root
+    ldr x9, [x9]
+#endif
     msr ttbr0_el1, x9
     isb
     mov x25, x0

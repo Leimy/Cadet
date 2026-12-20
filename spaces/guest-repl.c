@@ -134,26 +134,31 @@ static int route_guest(lua_State *L) {
     if (!routing) {
         char ref[41]={ROUTE_PREFIX};
         size_t n;
-        const char *packet=luaL_checklstring(L,1,&n);
-        if (n!=sizeof(RouteNames)) return luaL_error(L,"invalid route request");
-        if (!transfer(serial,ref,sizeof ref,1) || !transfer(serial,(void *)packet,n,1) ||
-            !transfer(serial,&reply,sizeof reply,0) || reply.status!=ROUTE_RUNNING ||
-            !reply.epoch || reply.asid!=3) return lost(L);
-        routing=reply.epoch;
+        const char *id=luaL_checklstring(L,1,&n);
+        if (!n || n>=sizeof ref-1) return luaL_error(L,"invalid supervisor request");
+        memcpy(ref+1,id,n);
+        if (!transfer(serial,ref,sizeof ref,1) || !transfer(serial,&reply,sizeof reply,0))
+            return lost(L);
     } else {
         luaL_checktype(L,1,LUA_TBOOLEAN);
-        RouteFinish finish={routing,lua_toboolean(L,1)};
-        if (!transfer(serial,&finish,sizeof finish,1) || !transfer(serial,&reply,sizeof reply,0) ||
-            reply.epoch!=routing || reply.asid!=3 || reply.status<ROUTE_ALLOWED ||
-            reply.status>ROUTE_REVOKED) return lost(L);
-        routing=0;
+        unsigned char revoke=lua_toboolean(L,1);
+        if (!transfer(serial,&revoke,1,1) || !transfer(serial,&reply,sizeof reply,0) ||
+            reply.epoch!=routing || reply.status==ROUTE_RUNNING) return lost(L);
     }
-    const char *status[]={"","running","allowed","denied","revoked"};
+    if (reply.asid!=4 || reply.status<ROUTE_RUNNING || reply.status>ROUTE_UNFUNDED ||
+        (!reply.epoch && reply.status!=ROUTE_UNFUNDED)) return lost(L);
+    routing=reply.status==ROUTE_RUNNING ? reply.epoch : 0;
+    const char *status[]={"","running","allowed","denied","revoked","exhausted",
+                          "fault","invalid-elf","unfunded"};
     lua_pushinteger(L,reply.epoch);
     lua_pushstring(L,status[reply.status]);
     lua_pushinteger(L,reply.asid);
     lua_pushinteger(L,reply.choice);
-    return 4;
+    lua_pushinteger(L,reply.spent);
+    lua_pushinteger(L,reply.returned);
+    lua_pushinteger(L,reply.revoked_at);
+    lua_pushinteger(L,reply.charge_ns);
+    return 8;
 }
 static int collect(lua_State *L) {
     if (!pending) return luaL_error(L,"no guest reply expected");

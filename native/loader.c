@@ -2,7 +2,6 @@
 #include <elf.h>
 #include "layout.h"
 #include "port.h"
-#include "route.h"
 
 static const unsigned char *const file=(const unsigned char *)FILE_BASE;
 
@@ -14,13 +13,15 @@ static const Elf64_Phdr *segment(const Elf64_Phdr *p,word base,word size,unsigne
     return p;
 }
 
-static void fill(const Elf64_Phdr *p) {
-    unsigned char *dest=(unsigned char *)p->p_vaddr;
+static void fill(const Elf64_Phdr *p,word destaddr) {
+    unsigned char *dest=(unsigned char *)destaddr;
     for (word i=0;i<WINDOW;i++)
         dest[i]=i<p->p_filesz ? file[p->p_offset+i] : 0;
 }
 
 static word load(word size) {
+    word router=size&ROUTER_LOAD;
+    size&=~ROUTER_LOAD;
     const Elf64_Ehdr *h=(const Elf64_Ehdr *)file;
     const unsigned char *id=h->e_ident;
     if (size<sizeof *h || size>FILE_LIMIT ||
@@ -38,9 +39,10 @@ static word load(word size) {
     if (!rx || !rw || !rx->p_offset || rx->p_offset+rx->p_filesz>rw->p_offset ||
         h->e_entry%4 || h->e_entry<CODE_BASE || h->e_entry>CODE_BASE+rx->p_filesz-4)
         return 0;
-    fill(rx);
-    fill(rw);
-    for (word i=0;i<STACK_SIZE;i++) ((unsigned char *)STACK_BASE)[i]=0;
+    fill(rx,router ? ROUTER_CODE : CODE_BASE);
+    fill(rw,router ? ROUTER_DATA : DATA_BASE);
+    unsigned char *stack=(unsigned char *)(router ? ROUTER_STACK : STACK_BASE);
+    for (word i=0;i<STACK_SIZE;i++) stack[i]=0;
     return h->e_entry;
 }
 
@@ -54,18 +56,7 @@ void scheduler(void) {
 #include "../storage/client.inc"
 #else
 void client(word cpu) {
-    if (cpu==3) {
-        // The supervisor's EL0 interface is deliberately small. The
-        // proposal is opaque and the only possible operation is work.
-        for (;;) {
-            word ticket=invoke(OBSERVE,0,0);
-            if (!ticket) continue;
-            invoke(PROPOSE_WORK,ticket,0);
-            while (!invoke(WAIT_WORK,ticket,0)) {}
-            invoke(COMMIT_WORK,ticket,0);
-        }
-    }
-    word op=cpu==1 ? POST : OFFER;
+    word op=cpu==1 ? POST : cpu==2 ? OFFER : OBSERVE;
     for (;;) invoke(op,0,0);
 }
 #endif

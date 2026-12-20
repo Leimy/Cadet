@@ -7,5 +7,7 @@ typedef struct {
 } Startup;
 enum { UNITS=1, RATE=2 };
 long cadet_get(Handle work, unsigned key);
+void cadet_propose(Handle delegation);
+_Noreturn void cadet_redirect(Handle delegation);
 _Noreturn void cadet_reply(long value);
 long actor(const Startup *start);

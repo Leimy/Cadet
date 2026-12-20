@@ -80,7 +80,8 @@ local function open(name)
     spaceName(name)
     if spaces[name] then return spaces[name] end
     local dir=root.."/"..name
-    local hint=name=="clerk" and ". Use (cadet.clerk) to install the native example" or ""
+    local hint=(name=="clerk" or name=="router") and
+        (". Use (cadet."..name..") to install the native example") or ""
     local f=assert(io.open(dir.."/space.log","r"),"unknown Space: "..name..hint)
     f:close()
     local store={named=true}
@@ -233,23 +234,25 @@ end
 local withdraw=assert(loadfile("spaces/guest.lua"))(api,dataSpace,write,value,keyname,label,inputs,formulas,slotVersion)
 -- Install the bundled example once per collection. An existing executable
 -- may be a user's custom build, so never replace it during setup.
-function api.clerk()
-    if exists("clerk") then
-        local state=open("clerk").state()
-        if state.rows["elf-aarch64"] then return api.show("clerk") end
+local function sample(name)
+    if exists(name) then
+        local state=open(name).state()
+        if state.rows["elf-aarch64"] then return api.show(name) end
         assert(not state.rows.arch or value(state.rows.arch)=="aarch64",
-               "clerk already selects another architecture")
+               name.." already selects another architecture")
     end
-    local path="build/native/clerk.elf"
+    local path="build/native/"..name..".elf"
     local file=assert(io.open(path,"rb"),"missing "..path..". Run ./native/build.sh from Keel first")
     file:close()
-    if not exists("clerk") then
-        api.new("clerk")
-        api.put("clerk","arch","aarch64")
+    if not exists(name) then
+        api.new(name)
+        api.put(name,"arch","aarch64")
     end
-    api.executable("clerk","aarch64",path)
-    return api.show("clerk")
+    api.executable(name,"aarch64",path)
+    return api.show(name)
 end
+function api.clerk() return sample("clerk") end
+function api.router() return sample("router") end
 local function editable(s,key)
     assert(not formulas.managed(s.state(),keyname(key)),"remove the formula with cadet.undefine first")
 end
@@ -392,7 +395,8 @@ local commands={
     {"bind"," :worker :work :trial","Save work -> trial in the worker's namespace for future calls."},
     {"bindings"," :worker","Show the actor's saved slot-to-Space bindings."},
     {"delegate"," :supervisor :desk :worker [:quote :estimate]","Allow only worker/work redirects. Try (cadet.run :supervisor :desk (fn [n] (n.put :work :estimate)))"},
-    {"supervise"," :supervisor :desk :estimate","Start a native supervisor proposal. Revoke now or collect to finish the redirect."},
+    {"router","","Install the sample supervisor ELF in the router program Space."},
+    {"supervise"," :supervisor :desk :estimate :ops 250","Run the bound supervisor on ops credit. Revoke during execution or collect the decision."},
     {"revoke"," :supervisor :desk","Remove a supervisor's saved grant."},
     {"fork-actor"," :worker :other","Copy ordinary bindings into ns_other. Supervisor grants stay with their owner."},
     {"run"," :worker :work (fn [s k] (s.get k)) :rate","Resolve work for worker. Call the function with that Space view, then any extra arguments."},

@@ -1,5 +1,5 @@
 // Additional fixed mappings for the native image only, built before MMU enable.
-// ASID 5 runs the loader. ASID 6 runs the clerk. Only CPU 0 uses either.
+// CPU 0 switches among the loader (5), supervisor (4) and clerk (6).
 #include "layout.h"
 typedef unsigned long word;
 extern word tables[],report[];
@@ -35,21 +35,31 @@ void map_policy(word *actor,word base) {
     map(actor,DATA_BASE,WINDOW,USER|XN);
     map(actor,STACK_BASE,STACK_SIZE,USER|XN);
 
-    // Check the actual identity-mapped leaves before enabling translation.
-    // The CPU 3 supervisor has only its own EL0 stack and the client text.
-    // Neither of those pages may be visible to the clerk at EL0.
-    word *supervisor=tables+2*3*PAGES;
-    word user_leaf=0x43; // valid page descriptor and EL0 access
+    // Domain 4 is unused by the three client CPUs. Keep its privileged
+    // mappings and remove the client text and private stack.
+    word *router=tables+3*3*PAGES;
+    router[L3+(base/PAGE)%PAGES+3]=0;
+    router[L3+(base/PAGE)%PAGES+12]=0;
+    static const word ranges[][3]={{CODE_BASE,ROUTER_CODE,WINDOW},
+                            {DATA_BASE,ROUTER_DATA,WINDOW},
+                            {STACK_BASE,ROUTER_STACK,STACK_SIZE}};
+    for (word i=0;i<3;i++) {
+        word va=ranges[i][0],pa=ranges[i][1],size=ranges[i][2];
+        map(loader,pa,size,USER|XN);
+        for (word off=0;off<size;off+=PAGE)
+            router[L3+((va+off)/PAGE)%PAGES]=(pa+off)|USER|(i ? XN : RO);
+    }
+    // Check the actual EL0 leaves in both roots, including their backing
+    // addresses. Neither actor can reach the other actor's pages.
     for (word i=0;i<PAGES;i++) {
-        word a=supervisor[L3+i], b=actor[L3+i];
-        word addr=0x40000000UL+i*PAGE;
-        int client=addr==base+3*PAGE || addr==base+11*PAGE;
-        int clerk=(addr>=CODE_BASE && addr<CODE_BASE+WINDOW) ||
-                  (addr>=DATA_BASE && addr<DATA_BASE+WINDOW) ||
-                  (addr>=STACK_BASE && addr<STACK_BASE+STACK_SIZE);
-        if (((a&user_leaf)==user_leaf)!=client || ((b&user_leaf)==user_leaf)!=clerk ||
-            (client && ((a>>12)&0xffffff)!=addr/PAGE) ||
-            (clerk && ((b>>12)&0xffffff)!=addr/PAGE)) return;
+        word va=0x40000000UL+i*PAGE,pa=0;
+        for (word k=0;k<3;k++)
+            if (va>=ranges[k][0] && va-ranges[k][0]<ranges[k][2])
+                pa=ranges[k][1]+va-ranges[k][0];
+        word a=router[L3+i],b=actor[L3+i];
+        if (((a&0x43)==0x43)!=(pa!=0) || ((b&0x43)==0x43)!=(pa!=0)) return;
+        if (pa && (pa==va || ((a>>12)&0xffffff)!=pa/PAGE ||
+                   ((b>>12)&0xffffff)!=va/PAGE)) return;
     }
     report[1]=1;
 }

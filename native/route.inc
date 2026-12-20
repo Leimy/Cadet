@@ -1,16 +1,9 @@
-// Live native guest only. CPU 1 owns issue and withdrawal. CPU 3 holds
-// just an epoch in EL0. Only Keel can see the names or commit a choice.
-// The phase transitions serialize withdrawal before the final SVC.
+// One kernel-owned permit per attempt. CPU 1 can withdraw it while
+// the supervisor continues on CPU 0. Zero = live, ~0 = finished, any
+// other value records the clock tick of withdrawal.
 static struct {
-    word epoch, valid, withdraw;
+    word closed, proposed;
 } route __attribute__((section(".data.port")));
-
-extern word tables[];
-static word address_space(word expected) {
-    word root;
-    asm volatile("mrs %0,ttbr0_el1":"=r"(root));
-    return (root&0xffffffffffffUL)==expected ? root>>48 : 0;
-}
 
 static word approved_choice(void) {
     const RouteNames *names=(const RouteNames *)s.job.chunk;
@@ -33,48 +26,37 @@ static word approved_choice(void) {
     return 0;
 }
 
-static void route_start(void) {
-    check(s.job.size==sizeof(RouteNames) && route.epoch!=~0UL);
-    receive(s.job.chunk,sizeof(RouteNames));
-    route.valid=++route.epoch;
-    advance(ISSUED);
+// CPU 1 consumes exactly one terminal byte, even if the timer or a fault
+// won. The bridge sends it on withdrawal or upon receiving the receipt.
+static void route_control(void) {
+    unsigned char withdraw;
+    receive(&withdraw,1);
+    if (withdraw) {
+        word now,live=0;
+        asm volatile("isb; mrs %0,cntvct_el0":"=r"(now));
+        __atomic_compare_exchange_n(&route.closed,&live,now,0,__ATOMIC_ACQ_REL,__ATOMIC_ACQUIRE);
+    }
 }
 
-static void route_finish(void) {
-    RouteFinish command;
-    receive(&command,sizeof command);
-    // No approval for a late, mismatched or unknown command.
-    route.withdraw=command.revoke || command.epoch!=route.epoch;
-    // Require a new EL0 call from CPU 3 after the serial command arrives.
-    // CPU 1 withdraws authority while that supervisor invocation is live.
-    advance(RESUMING);
+// Called only from the loaded supervisor's frame, under its own root.
+static int propose(frame *f) {
+    if (f->r[8]!=PROPOSE_WORK || f->r[0]!=s.job.ticket || route.proposed) return 0;
+    route.proposed=1;
+    send_words(&s.job.ticket,1);
+    return 1;
 }
 
-static void routing(frame *f,word phase) {
-    word op=f->r[8], ticket=f->r[0], asid=address_space((word)(tables+2*3*512));
-    f->r[0]=0;
-    if (asid!=3) return;
-    if (phase==ISSUED && op==OBSERVE) {
-        f->r[0]=route.epoch;
-    } else if (phase==ISSUED && op==PROPOSE_WORK && ticket==route.valid) {
-        // The actor has entered EL0 and proposed a work redirect. Acknowledge
-        // before waiting for the operator, never after the final check.
-        word reply[]={ticket,ROUTE_RUNNING,asid,0};
-        send_words(reply,4);
-        advance(PROPOSED);
-    } else if (phase==RESUMING && op==WAIT_WORK && ticket==route.epoch) {
-        advance(ACTIVE);
-    } else if (phase==RELEASED && op==WAIT_WORK) {
-        f->r[0]=1;
-    } else if (phase==RELEASED && op==COMMIT_WORK) {
-        word choice=0,status=ROUTE_REVOKED;
-        if (ticket && ticket==route.valid) {
-            choice=approved_choice();
-            status=choice ? ROUTE_ALLOWED : ROUTE_DENIED;
-        }
-        route.valid=0; // consume exactly once
-        word reply[]={route.epoch,status,asid,choice};
-        send_words(reply,4);
-        advance(RECEIVE);
+static void decide(frame *f,word left,word irq) {
+    word closed=__atomic_exchange_n(&route.closed,~0UL,__ATOMIC_ACQ_REL);
+    s.reply[2]=0;
+    s.reply[3]=closed && closed>=s.start ? closed-s.start : 0;
+    if (!route.proposed) send_words(&s.reply[2],1); // no running acknowledgement
+    if (irq || !left) s.reply[1]=ROUTE_EXHAUSTED;
+    else if (!route.proposed || f->r[8]!=COMMIT_WORK || f->r[0]!=s.job.ticket)
+        s.reply[1]=ROUTE_FAULT;
+    else if (closed) s.reply[1]=ROUTE_REVOKED;
+    else {
+        s.reply[2]=approved_choice();
+        s.reply[1]=s.reply[2] ? ROUTE_ALLOWED : ROUTE_DENIED;
     }
 }

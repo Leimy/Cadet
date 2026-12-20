@@ -14,7 +14,7 @@ SECTIONS {
     }
     ASSERT(. <= _start + 12288, "kernel text overflow")
     . = _start + 12288;
-    .user : { *(.text.user .sponsor.user) *supervisor.o(.text* .rodata*) }
+    .user : { *(.text.user .sponsor.user) *supervisor.o(.text* .rodata*) *loader.o(.text* .rodata*) }
     ASSERT(SIZEOF(.user) <= 4096, "EL0 text overflow")
     . = _start + 16384;
     .port : { *(.data.port) }

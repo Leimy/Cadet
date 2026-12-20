@@ -133,7 +133,7 @@ The grant survives restart and compaction. It stays with this supervisor when yo
 
 **Where the restriction applies.** On this slot, [the host](supervision.lua) runs a fresh copy of the function with empty globals, no captured locals, and only string, integer or boolean arguments. Cadet commits one proposed change after a successful return. A failed call or the 10,000-instruction limit leaves the journal untouched. This limit is a hosted guard independent of guest CPU billing. The REPL, the Fennel compiler and callbacks on ordinary slots remain trusted. Anyone at the prompt can still read Spaces directly. Keep untrusted code out of this shared Lua process.
 
-For guest enforcement, [revoke a running supervisor](../LOADER.md#revoke-a-running-supervisor) on the four-CPU native guest. Use `cadet.supervise` to start the proposal and `cadet.collect` to finish it. Calling `cadet.revoke` in between makes Keel reject the outstanding request.
+For guest enforcement, [revoke a running supervisor](../LOADER.md#revoke-a-running-supervisor) on the four-CPU native guest. Use `cadet.supervise` to start the proposal and `cadet.collect` to finish it. The guest keeps running after `supervise` returns. Use the linked example to revoke within the 120 ms decision interval.
 
 ### Can a binding act like an environment variable?
 
@@ -230,7 +230,8 @@ The worker gets 7 and 8. `local` names the product for the duration of the funct
 | `(cadet.fork-actor :worker :alternate)` | Forks ordinary bindings. Supervisor grants stay with their owner. |
 | `(cadet.bindings :worker)` | Shows this actor's saved bindings and grants. |
 | `(cadet.delegate :supervisor :desk :worker [:trial :estimate])` | Allows one supervisor slot to redirect the worker's `work` among approved Spaces. |
-| `(cadet.supervise :supervisor :desk :estimate)` | Start a work redirect in the connected native guest. Collect before submitting another job. |
+| `(cadet.router)` | Install the sample supervisor program. Select it with `(cadet.bind :supervisor :program :router)`. |
+| `(cadet.supervise :supervisor :desk :estimate :ops 250)` | Run the bound supervisor on a 250 ms grant from `ops`. Collect a running request before submitting another job. |
 | `(cadet.revoke :supervisor :desk)` | Withdraws the grant and cancels an outstanding native proposal on that slot. A completed redirect stands. |
 | `(cadet.run :worker :work compute)` | Calls the function with the resolved view followed by any arguments after `compute`. Writes take effect as the function runs. |
 | `(cadet.reads :trial :total)` | Returns the input versions saved with the current output. An empty table means no tracked reads. `nil` means no record of the inputs. |

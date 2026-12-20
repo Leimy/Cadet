@@ -37,47 +37,6 @@ local function exchange(operation,...)
     if not r[1] then api.disconnect(); error(r[2]) end
     return table.unpack(r,2,r.n)
 end
--- Capture the versions under the collection's single-writer lock. Keel
--- decides which destination is permitted. The host owns durable names
--- and checks the snapshot again before publishing a decision.
-function api.supervise(actor,slot,target)
-    assert(arch,"connect a native guest first")
-    assert(not job,"collect the pending result first")
-    label(slot)
-    label(target)
-    local ns=api.namespace(actor)
-    local policy=api.get(ns,slot)
-    assert(type(policy)=="table" and policy.slot=="work","expected a delegated work slot")
-    local worker=api.namespace(policy.worker)
-    local current=api.get(worker,"work")
-    local inside=false
-    for _,name in ipairs(policy.targets) do if name==current then inside=true end end
-    assert(inside,"worker is outside this grant")
-    local packet=string.pack("c41c241",target,table.concat(policy.targets,"_"))
-    local epoch,status,asid=exchange(route,packet)
-    job={routing=true,actor=actor,slot=slot,policy=policy,target=target,
-         epoch=epoch,asid=asid,grantVersion=slotVersion(actor,slot),
-         workVersion=slotVersion(policy.worker,"work")}
-    return {status=status,epoch=epoch,asid=asid,worker=policy.worker}
-end
-
-local function finish_route(j)
-    local revoked=slotVersion(j.actor,j.slot)~=j.grantVersion
-    local changed=slotVersion(j.policy.worker,"work")~=j.workVersion
-    local epoch,status,asid,choice=exchange(route,revoked or changed)
-    job=nil
-    assert(epoch==j.epoch and asid==j.asid,"wrong supervisor response")
-    local out={epoch=epoch,asid=asid,worker=j.policy.worker,decision=status,status=status}
-    if revoked or changed then
-        assert(status=="revoked","guest did not withdraw authority")
-        if not revoked then out.status="stale" end
-    elseif status=="allowed" then
-        assert(j.policy.targets[choice]==j.target,"wrong work destination")
-        out.work=api.bind(j.policy.worker,"work",j.target)
-        out.status="redirected"
-    end
-    return out
-end
 local keys={"units","rate"}
 local function compile(text)
     local lua=require("fennel")["compile-string"](text,{allowedGlobals={}})
@@ -156,6 +115,73 @@ local function resolve(name,env,machine)
     local id=field(name,key)
     assert(type(id)=="string" and id:match("^elf%-%w%w%w%w%w%w$"),"missing "..key)
     return image(api.where().."/."..id),deps,id
+end
+
+-- Pin one delegation, executable and worker destination. The reserved
+-- prefix keeps supervisor attempts separate from recoverable clerk totals.
+local function routing_receipt(j,epoch,status,asid,_,spent,left,at,charge)
+    return {epoch=epoch,asid=asid,worker=j.policy.worker,decision=status,status=status,
+            request=j.id,program=j.program,image=j.image,sponsor=j.sponsor,
+            frequency=hz,spent=spent,returned=left,revoked_at=at,charge_ns=charge}
+end
+function api.supervise(actor,slot,target,sponsor,ms)
+    assert(arch,"connect a native guest first")
+    assert(not job,"collect the pending result first")
+    label(slot)
+    label(target)
+    label(sponsor)
+    assert(math.type(ms)=="integer" and ms>=1 and ms<=250,"grant 1..250 milliseconds")
+    local b=api.bindings(actor)
+    local policy=b[slot]
+    assert(type(policy)=="table" and policy.slot=="work","expected a delegated work slot")
+    assert(type(b.program)=="string","bind the supervisor's program Space first")
+    local work=api.get(api.namespace(policy.worker),"work")
+    local inside=false
+    for _,name in ipairs(policy.targets) do if name==work then inside=true end end
+    assert(inside,"worker is outside this grant")
+    local bytes,deps,imageId=resolve(b.program,b.env,arch)
+    local id=new_id()
+    local packet=string.pack("c41c241",target,table.concat(policy.targets,"_"))
+    local command=("build/storage/store stage %s '!%s' 0 0 %s %d %s >/dev/null"):format(
+        database(ledger),id,sponsor,ms,id)
+    local pipe=assert(io.popen(command,"w"))
+    assert(pipe:write(string.pack("<s4s4",packet,bytes)))
+    assert(pipe:close(),"staging supervisor failed")
+    local j={routing=true,id=id,actor=actor,slot=slot,policy=policy,target=target,
+             program=b.program,image=imageId,deps=deps,sponsor=sponsor,
+             grantVersion=slotVersion(actor,slot),workVersion=slotVersion(policy.worker,"work"),
+             codeVersion=slotVersion(actor,"program"),envVersion=slotVersion(actor,"env")}
+    local out=routing_receipt(j,exchange(route,id))
+    if out.status=="running" then
+        j.epoch=out.epoch
+        job=j
+    end
+    return out
+end
+
+local function finish_route(j)
+    local revoked=slotVersion(j.actor,j.slot)~=j.grantVersion
+    local changed=slotVersion(j.policy.worker,"work")~=j.workVersion or
+                  slotVersion(j.actor,"program")~=j.codeVersion or
+                  slotVersion(j.actor,"env")~=j.envVersion
+    for key,version in pairs(j.deps) do
+        local name,field=key:match("^@([^:]+):(.+)$")
+        if inputs.external(name,field)~=version then changed=true end
+    end
+    local epoch,status,asid,choice,spent,left,at,charge=exchange(route,revoked or changed)
+    job=nil
+    assert(epoch==j.epoch and asid==4,"wrong supervisor response")
+    local out=routing_receipt(j,epoch,status,asid,choice,spent,left,at,charge)
+    -- A fast supervisor can have finished before the withdrawal arrived.
+    -- Preserve its actual decision, but never publish through stale authority.
+    if revoked or changed then
+        out.status=revoked and "revoked" or "stale"
+    elseif status=="allowed" then
+        assert(j.policy.targets[choice]==j.target,"wrong work destination")
+        out.work=api.bind(j.policy.worker,"work",j.target)
+        out.status="redirected"
+    end
+    return out
 end
 
 local function prepare(name,key,sponsor,ms,text,program,env,machine)

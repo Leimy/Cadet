@@ -131,57 +131,59 @@ The totals should be 42 and 56. The two namespaces survive the restart. Each lau
 
 A supervisor may need to direct the next clerk to one of two quotes. It has no reason to see the amounts, select a new executable or spend the clerk's credit. The Mac holds the namespace journals. Keel decides whether a particular redirect is within the grant.
 
-Try this in the connected native session above with `worker/work` pointing at `quote` and both `quote` and `estimate` available. The first command grants permission. The second starts a fixed native supervisor on guest CPU 3. It proposes the destination and waits for a decision. The response includes `status="running"`, an address space identifier (`asid=3`) and a new request number (`epoch`).
+The [supervisor](native/router.c) is now a separately linked AArch64 ELF. The native build produces `router.elf` beside `clerk.elf`. With the native guest connected, `worker/work` pointing at `quote`, and both data forks available, install the program, bind it, fund a separate account and delegate one operation.
+
+```fennel
+(cadet.router)
+(cadet.bind :supervisor :program :router)
+(cadet.deposit :ops 1000 :initial)
+(cadet.delegate :supervisor :desk :worker [:quote :estimate])
+```
+
+The last two arguments to `supervise` are the sponsor and the grant ceiling in milliseconds. The example deliberately spends about 120 ms deciding, so **submit this whole form at once**. The first call returns after the supervisor has entered user mode and proposed the redirect. The next call withdraws the grant while the program is running.
+
+```fennel
+(do
+  (cadet.supervise :supervisor :desk :estimate :ops 250)
+  (cadet.revoke :supervisor :desk)
+  (cadet.collect))
+(cadet.bindings :worker)
+(cadet.balance :ops)
+```
+
+Look for `decision="revoked"` and `0 < revoked_at < spent`. Both times are guest counter ticks from launch. Divide by `frequency` to get seconds. `charge_ns` is the actual debit in nanoseconds. Revocation withdraws the authority to redirect. The supervisor can still consume its remaining CPU grant. The worker keeps `quote`.
+
+Give a new grant, allow the redirect to publish, then revoke it. The worker keeps the completed change and stores 56 in `estimate` using its own billing account.
 
 ```fennel
 (cadet.delegate :supervisor :desk :worker [:quote :estimate])
-(cadet.supervise :supervisor :desk :estimate)
-```
-
-Revoke at this point. No race against a stopwatch is required.
-
-```fennel
-(cadet.revoke :supervisor :desk)
-(cadet.collect)
-(cadet.bindings :worker)
-```
-
-The decision is `revoked`. The worker still points at `quote`. Revocation saves the removal, sends the withdrawal to Keel and waits for Keel's answer. Here `collect` retrieves that answer. Giving the supervisor the same permission again cannot revive its old request.
-
-Try again with a fresh grant. This time let the supervisor finish, then withdraw the grant.
-
-```fennel
-(cadet.delegate :supervisor :desk :worker [:quote :estimate])
-(cadet.supervise :supervisor :desk :estimate)
+(cadet.supervise :supervisor :desk :estimate :ops 250)
 (cadet.collect)
 (cadet.revoke :supervisor :desk)
-(cadet.bindings :worker)
 (cadet.spawn :worker :billing 50)
 (cadet.collect)
 ```
 
-The supervisor's result reads `decision="allowed"` and `status="redirected"`. The worker stores 56 in `estimate`. Revocation stops future redirects. It leaves a completed binding change intact. To resume the rest of the walkthrough, enter `(cadet.bind :worker :work :quote)`.
+Return the worker to its original destination with `(cadet.bind :worker :work :quote)` before continuing the walkthrough.
 
-| While a proposal is pending | What happens on collection |
+| Event | Outcome |
 |---|---|
-| Request an unlisted destination such as `main` | Keel returns `denied`. The original binding stands. |
-| Remove or replace the grant | Keel rejects the old epoch as `revoked`. |
-| Change or remove `worker/work`, even if you later restore the same name | The host withdraws the stale proposal. You see `decision="revoked"` and `status="stale"`. |
-| Compact either namespace or edit an unrelated slot | The two relevant versions still match. The proposal can succeed. |
-| Disconnect before collection | The bridge withdraws the proposal and drops the reply. No journal change is published. Reconnect and start a fresh proposal. |
+| The sponsor cannot reserve the ceiling | `supervise` returns `unfunded` immediately. No execution starts. |
+| A 5 ms grant expires during the 120 ms example | Keel interrupts the supervisor, charges 5 ms and refuses the redirect. |
+| The supervisor requests an unlisted destination | Keel returns `denied`. The original binding stands. |
+| The supervisor finishes before revocation reaches CPU 1 | A guest decision of `allowed` can still have publication status `revoked` if the grant disappeared before import. |
+| Someone edits the selected program or changes or deletes the work binding | The unpublished redirect is stale. Restoring the same name cannot revive the old version. |
+| Disconnect before collection | The bridge settles the measured cost. No redirect is published. Start a fresh request after reconnecting. |
 
 ### Where the decision happens
 
-The [hosted Fennel callback](spaces/REPL.md#mount-a-namespace-or-delegate-one-change) still runs on the Mac via `cadet.run`. Use `cadet.supervise` for the guest experiment. The native supervisor is a small built-in EL0 loop. It receives an opaque handle for one proposed choice. Keel holds the candidate and the exact list of permitted names supplied by the trusted host. There is no service for changing `program` or reading a quote through this handle.
+1. The [host](spaces/guest.lua) resolves the supervisor's program and architecture like a clerk launch. It stages the ELF and destinations under a fresh request ID. The [SQLite worker](storage/live.inc) reserves the supervisor's grant and dispatches the image. The grant covers guest execution, including the example's delay. It excludes ELF transport and loading.
+2. CPU 0 loads the image and starts the virtual timer. CPU 1 receives withdrawal independently. A withdrawal and the supervisor's final call compete for one [kernel permit](native/route.inc). QEMU continues running throughout the decision. The worker settles the debit even when the REPL has yet to call `collect`.
+3. The [REPL](spaces/guest.lua) checks the grant, program, environment and worker binding versions under its single-writer lock. Only a current approval can update the namespace. A supervisor receipt records a decision and a charge. It cannot be replayed as a clerk total.
 
-1. CPU 1 issues a one-use epoch. On CPU 3 the supervisor calls `PROPOSE_WORK`. The kernel acknowledges that call. The bridge pauses QEMU while the operator is at the prompt to avoid spinning four virtual CPUs.
-2. On collection or withdrawal the bridge resumes QEMU. CPU 1 receives the command and waits for a fresh call from the same running supervisor. CPU 1 invalidates a withdrawn epoch before releasing CPU 3.
-3. On `COMMIT_WORK`, [Keel](native/route.inc) checks the caller's page table and ASID, the operation, the live epoch and the exact destination. It consumes the epoch and reports the approved position in the list, or a refusal.
-4. The [REPL](spaces/guest.lua) checks the saved grant and work versions under its single-writer lock and publishes only an approved choice to the pinned worker. The next launch resolves that binding. A lost reply cannot create a journal edit.
+The [boot check](native/service.c) verifies the supervisor and clerk have distinct physical code, data and stack pages. They share the virtual ELF layout. CPU 0 runs them one at a time under ASID 4 and 6 respectively. A supervisor gets an opaque redirect handle. Keel refuses clerk data reads in that role. The Mac remains the trusted administrator of program selection, namespaces and grants. The [hosted Fennel callback](spaces/REPL.md#mount-a-namespace-or-delegate-one-change) still runs on the Mac via `cadet.run`.
 
-The [boot check](native/service.c) verifies the EL0 mappings. The supervisor has its own stack and client code. The clerk runs under ASID 6 on CPU 0 with its own ELF, data and stack. Neither can access the other's user pages. The guest handles one request at a time. Supervisor control calls are outside SQLite billing. Only a clerk launch reserves sponsor credit. The host remains the trusted administrator of actor names, grants and durable bindings.
-
-[The regression test](native/routes.fnl) exercises both orderings, changed bindings, disconnection and native launches on the same boot. Run it with `CADET_ACCEL=hvf ./spaces/repl.sh --fresh native/routes.fnl` or substitute `tcg`.
+Run [the test](native/routes.fnl) from a clean collection with `CADET_ACCEL=hvf ./spaces/repl.sh --fresh native/routes.fnl` or substitute `tcg`.
 
 ## Replace the program while QEMU stays up
 
@@ -226,7 +228,7 @@ Resolution tries the bound environment's `arch`, the program's `arch`, then the 
 ## What runs where
 
 - **Mac.** The REPL saves bindings in namespace Spaces and stages a snapshot of each launch in SQLite. A [storage worker](storage/live.inc) sends the executable over a private serial connection. The collection keeps immutable files named `.elf-XXXXXX` beside the Space directories. Forks and selective merges share them by reference. Keep these files with the collection when copying it. Old objects are retained.
-- **Guest CPU 1** receives the request. **CPU 2** admits a 1–250 ms grant. **CPU 0** runs [the user-mode loader](native/loader.c), then the clerk in a separate address space. **CPU 3** runs the native supervisor and returns replies. One request can be outstanding at a time.
+- **Guest CPU 1** receives the request. **CPU 2** admits a 1–250 ms grant. **CPU 0** runs [the user-mode loader](native/loader.c), then the clerk in a separate address space. **CPU 3** returns replies. CPU 0 also runs the loaded supervisor on its own grant. One request can be outstanding at a time.
 - **Runtime.** [The startup stub](native/crt0.c) receives a versioned [startup record](native/actor.h) in `x0` and calls `actor`. [libcadet.a](native/runtime.c) provides `cadet_get` and `cadet_reply`. Keel tracks actual input reads on calls through the launch's `work` handle. Returning a signed integer replies to the caller. The current interface supports integer `units` and `rate` and a single `total` result.
 - **Time.** Keel meters the clerk and its reads under one deadline. Loading and transport are outside this grant. An invalid image returns `invalid-elf` with zero clerk ticks. Exhaustion or a fault publishes nothing. Both live native dispatch and [staged jobs](storage/NATIVE.md) use the persistent ledger. A machine failure before a receipt is durable can leave a hold. Guest CPU state is never checkpointed.
 - **Format.** The [link script](native/actor.ld.S) emits a static little-endian AArch64 ELF64 `ET_EXEC` with exactly two [loadable segments](https://gabi.xinuos.com/elf/07-pheader.html). The loader checks bounds, permissions and the entry point, copies initialized bytes and clears the rest of both windows and the stack. [Fixed mappings](native/service.c) give the clerk 32 KiB of executable read-only code, 32 KiB of writable data and a 16 KiB stack. Images can be up to 64 KiB. Use trusted, integer-only actors linked with this runtime. Dynamic libraries, general OS binaries and persistent process state are outside this prototype.
