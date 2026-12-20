@@ -2,8 +2,8 @@
 -- Only the hosted writer can publish a reply, after rechecking the fork.
 local api,open,write,value,keyname,label,inputs,formulas,slotVersion=...
 local boot,send,receive,stop=connect_guest,send_job,collect_guest,disconnect_guest
-local route=route_guest
-route_guest=nil
+local route,policyControl=route_guest,policy_guest
+route_guest,policy_guest=nil,nil
 connect_guest,send_job,collect_guest,disconnect_guest=nil,nil,nil,nil
 local save=save_image
 save_image=nil
@@ -117,6 +117,54 @@ local function resolve(name,env,machine)
     local id=field(name,key)
     assert(type(id)=="string" and id:match("^elf%-%w%w%w%w%w%w$"),"missing "..key)
     return image(api.where().."/."..id),deps,id
+end
+
+-- Each installation gets its own image snapshot and sponsor reservation.
+-- A zero-argument call retires it and selects the resident EL0 loop.
+function api.scheduler(program,sponsor,ms)
+    assert(arch,"connect a native guest first")
+    assert(not job,"collect the supervisor first")
+    local id,imageId="",nil
+    if program~=nil then
+        label(program)
+        label(sponsor)
+        assert(math.type(ms)=="integer" and ms>=1 and ms<=250,"grant 1..250 milliseconds")
+        local bytes,_,image=resolve(program,nil,arch)
+        imageId=image
+        id=new_id()
+        local source=string.pack("<s4",api.where())..program.." "..image
+        local command=("build/storage/store stage %s '%%%s' 0 0 %s %d %s >/dev/null"):format(
+            database(ledger),id,sponsor,ms,id)
+        local pipe=assert(io.popen(command,"w"))
+        assert(pipe:write(string.pack("<s4s4",source,bytes)))
+        assert(pipe:close(),"staging scheduler failed")
+    else
+        assert(sponsor==nil and ms==nil,"omit all arguments to retire the scheduler")
+    end
+    local epoch,status,previous,at,live=exchange(policyControl,id)
+    return {epoch=epoch,status=status,previous=previous,at=at,live=live,
+            program=program,image=imageId,sponsor=sponsor}
+end
+
+function api.schedulers(path)
+    path=account_path(path)
+    local file,err,code=io.open(path,"rb")
+    if not file and code==2 then return {} end
+    assert(file,err):close()
+    local pipe=assert(io.popen(("build/storage/store schedulers %s %s"):format(
+        database(path),database(api.where())),"r"))
+    local rows={}
+    for line in pipe:lines() do
+        local epoch,sponsor,status,calls,spent,left,hz,ns,at,live,previous,boot,program,image=line:match(
+            "^(%d+) ([%w-]+) ([%w-]+) (%d+) (%d+) (%d+) (%d+) (%d+) (%d+) (%d+) (%d+) (%d+) ([%w-]+) ([%w-]+)$")
+        assert(epoch,"invalid scheduler listing")
+        rows[#rows+1]={epoch=tonumber(epoch),sponsor=sponsor,status=status,calls=tonumber(calls),
+                       spent=tonumber(spent),returned=tonumber(left),frequency=tonumber(hz),
+                       charge_ns=tonumber(ns),program=program,image=image,boot=tonumber(boot),
+                       at=tonumber(at),live=tonumber(live),previous=tonumber(previous)}
+    end
+    assert(pipe:close(),"cannot list schedulers")
+    return rows
 end
 
 -- Pin one delegation, executable and worker destination. The reserved
@@ -372,11 +420,11 @@ local function recover(name,ref,path)
             out.started,out.finished=tonumber(started),tonumber(finished)
             local slices,left={},out.spent
             while body:sub(1,6)=="slice " do
-                local core,a,b,tail=body:match("^slice (%d+) (%d+) (%d+)\n(.*)$")
+                local core,a,b,policy,tail=body:match("^slice (%d+) (%d+) (%d+) (%d+)\n(.*)$")
                 assert(core,"invalid slice receipt")
                 a,b=tonumber(a),tonumber(b)
                 local ticks=math.min(b-a,left)
-                slices[#slices+1]={cpu=tonumber(core),started=a,finished=b,spent=ticks}
+                slices[#slices+1]={cpu=tonumber(core),policy=tonumber(policy),started=a,finished=b,spent=ticks}
                 left=left-ticks
                 body=tail
             end

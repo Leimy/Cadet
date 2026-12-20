@@ -94,6 +94,32 @@ theorem migration (j cap : Nat) (xs : List Slice) (cpu lag : Slice → Nat) :
       rw [step]
   rw [oneCap, oneCap, same]
 
+def withoutPolicies (policy : Nat → Bool) : List Slice → List Slice
+  | [] => []
+  | s :: xs =>
+    if policy s.ticket then withoutPolicies policy xs else s :: withoutPolicies policy xs
+
+-- Delete all policy intervals, even across multiple live replacements.
+-- The clerk's charge is unchanged if its ticket is never a service ticket.
+theorem separatePolicies (j cap : Nat) (xs : List Slice) (policy : Nat → Bool)
+    (clerk : policy j = false) :
+    bill j cap (withoutPolicies policy xs) = bill j cap xs := by
+  rw [oneCap, oneCap]
+  apply congrArg (min cap)
+  induction xs with
+  | nil => rfl
+  | cons s xs ih =>
+    cases h : policy s.ticket with
+    | false =>
+      rw [withoutPolicies, h, if_neg (by decide), used, used, ih]
+    | true =>
+      have other : s.ticket ≠ j := by
+        intro eq
+        rw [eq, clerk] at h
+        contradiction
+      rw [withoutPolicies, h, if_pos rfl, ih, used, ticks, if_neg other, Nat.zero_add]
+
+#print axioms separatePolicies
 #print axioms conserved
 #print axioms oneCap
 #print axioms unrelated

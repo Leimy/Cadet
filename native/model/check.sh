@@ -5,17 +5,18 @@ out=$PWD/build/native/model
 java=${JAVA:-$PWD/build/caps/tools/jre/Contents/Home/bin/java}
 jar=${TLA_JAR:-$PWD/build/caps/tools/tla2tools.jar}
 mkdir -p "$out"
-cp native/model/Migration.* "$out/"
+cp native/model/Scheduler.* native/model/Migration.* "$out/"
 cd "$out"
+model=Migration
 run_model() {
     name=$1
-    if [ "$name" != Migration ]; then
-        sed "s/$name = FALSE/$name = TRUE/" Migration.cfg > "$name.cfg"
+    if [ "$name" != "$model" ]; then
+        sed "s/$name = FALSE/$name = TRUE/" "$model.cfg" > "$name.cfg"
     fi
     status=0
     "$java" -Xmx512m -XX:+UseParallelGC -cp "$jar" tlc2.TLC -workers 1 -cleanup \
-        -config "$name.cfg" Migration.tla >"$name.log" 2>&1 || status=$?
-    if [ "$name" = Migration ]; then
+        -config "$name.cfg" "$model.tla" >"$name.log" 2>&1 || status=$?
+    if [ "$name" = "$model" ]; then
         [ "$status" = 0 ] || { tail -25 "$name.log"; exit 1; }
         grep 'distinct states found' "$name.log" | tail -1
     else
@@ -33,3 +34,10 @@ run_model StaleResume 'Invariant Fresh is violated'
 run_model WrongSponsor 'Invariant Conserved is violated'
 run_model ResetGrant 'Invariant Conserved is violated'
 run_model BillQueue 'Invariant Conserved is violated'
+
+model=Scheduler
+run_model Scheduler
+run_model SwapBusy 'Invariant Boundary is violated'
+run_model BillClerk 'Invariant Separate is violated'
+run_model KeepEmpty 'Invariant Funded is violated'
+run_model CancelTurn 'Invariant Preserved is violated'

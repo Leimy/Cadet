@@ -105,11 +105,68 @@ static Admission *find_job(const char *ref) {
     return NULL;
 }
 
+// One installed service and at most one candidate. A scheduler receipt
+// settles its own hold, without creating a clerk result or a Space write.
+static Admission services[2];
+static word installed;
+static Switch transition;
+static int policy_message(word hz) {
+    word marker;
+    if (!transfer(guest_fd,&marker,sizeof marker,0)) die("missing policy frame");
+    if (marker==POLICY_ACK) {
+        if (!transfer(guest_fd,&transition,sizeof transition,0))
+            die("missing scheduler acknowledgement");
+        return 2;
+    }
+    Bill bill;
+    if (marker!=POLICY_BILL || !transfer(guest_fd,&bill,sizeof bill,0) || !bill.id)
+        die("missing scheduler bill");
+    Admission *p=services;
+    if (p->id!=bill.id) p++;
+    if (p->id!=bill.id) die("unknown scheduler grant");
+    word ticks=hz*p->ms/1000;
+    if (bill.spent>ticks || bill.left!=ticks-bill.spent ||
+        bill.status<BAD_IMAGE || bill.status>FAILED ||
+        (bill.status==DEPLETED)!=(!bill.left) ||
+        (bill.status==BAD_IMAGE && (bill.spent || bill.calls)))
+        die("invalid scheduler bill, grant held");
+    space=p->key;
+    const char *state=bill.status==RETIRED ? "published" :
+                      bill.status==DEPLETED ? "exhausted" : "fault";
+    const char *status=bill.status==RETIRED ? "retired" :
+                       bill.status==BAD_IMAGE ? "invalid-elf" : state;
+    exec("BEGIN IMMEDIATE");
+    sqlite3_stmt *q=query("UPDATE attempts SET state=?3,charge_ns=?4,spent=?5,returned=?6"
+                          " WHERE space=?1 AND id=?2 AND state='held' AND revision=?7");
+    number(q,2,bill.id);
+    sql(sqlite3_bind_text(q,3,state,-1,SQLITE_STATIC));
+    number(q,4,(bill.spent*1000000000ULL+hz-1)/hz);
+    number(q,5,bill.spent);
+    number(q,6,bill.left);
+    number(q,7,p->revision);
+    row(q);
+    sql(sqlite3_finalize(q));
+    if (sqlite3_changes(db)!=1) die("scheduler receipt did not settle");
+    q=query("INSERT INTO policy_runs(attempt,status,calls)"
+            " SELECT id,?3,?4 FROM attempts WHERE space=?1 AND id=?2"
+            " ON CONFLICT(attempt) DO UPDATE SET status=excluded.status,calls=excluded.calls");
+    number(q,2,bill.id);
+    sql(sqlite3_bind_text(q,3,status,-1,SQLITE_STATIC));
+    number(q,4,bill.calls);
+    row(q);
+    sql(sqlite3_finalize(q));
+    exec("COMMIT");
+    if (installed==p->id) installed=0;
+    p->id=0;
+    return 0;
+}
+
 // Read one complete frame. A new load can be acknowledged before or
 // after the other clerk completes. Never stop QEMU with a live grant.
 static int progress(word hz,word awaiting) {
     word tag,r[CLERK_WORDS];
     if (!transfer(guest_fd,&tag,sizeof tag,0)) die("lost native guest, grants held");
+    if (!tag) return policy_message(hz);
     if (awaiting && tag==awaiting) return 1;
     Admission *a=NULL;
     for (unsigned i=0;i<LIVE_SLOTS;i++)
@@ -148,6 +205,55 @@ static int progress(word hz,word awaiting) {
     active--;
     guest_idle=!active;
     return 0;
+}
+
+static Switch activate(const char *key,word hz) {
+    word msg[5]={POLICY_TICKET};
+    char elf[FILE_LIMIT];
+    if (key[1]) {
+        space=key;
+        word snapshot[3],id=begin_attempt(hz,snapshot,1);
+        if (!id) {
+            if (snapshot[1]!=UNFUNDED) die("expected a fresh scheduler request");
+            return (Switch){.status=NO_CREDIT,.previous=installed};
+        }
+        Admission *p=services;
+        if (p->id) p++;
+        if (p->id) die("scheduler transition already pending");
+        strcpy(p->key,key);
+        p->id=id;
+        p->revision=snapshot[0];
+        load_request(p->revision,1,msg,elf);
+        p->ms=msg[1];
+        msg[0]=POLICY_TICKET;
+        msg[2]=id;
+    }
+    if (!active) kill(guest_pid,SIGCONT);
+    guest_idle=0;
+    if (!transfer(guest_fd,msg,sizeof msg,1) || !send_image(elf,msg[4]))
+        die("scheduler transfer interrupted, grants held");
+    // Clerk completions and old-policy retirement may precede the switch.
+    while (progress(hz,0)!=2) {}
+    if (transition.id!=msg[2] ||
+        (msg[2] ? transition.status!=INSTALLED && transition.status!=BAD_IMAGE
+                : transition.status!=BUILTIN))
+        die("unexpected scheduler transition");
+    if (transition.status==INSTALLED) {
+        space=key;
+        sqlite3_stmt *q=query("INSERT INTO policy_runs(attempt,boot,activated,live,previous)"
+                              " SELECT id,?3,?4,?5,?6 FROM attempts WHERE space=?1 AND id=?2 AND state='held'");
+        number(q,2,transition.id);
+        number(q,3,boot_id);
+        number(q,4,transition.at);
+        number(q,5,transition.live);
+        number(q,6,transition.previous);
+        row(q);
+        sql(sqlite3_finalize(q));
+        if (sqlite3_changes(db)!=1) die("unknown scheduler activation");
+    }
+    if (transition.status!=BAD_IMAGE) installed=msg[2];
+    guest_idle=!active;
+    return transition;
 }
 
 static word submit(const char *key,word hz,int deferred) {
@@ -227,7 +333,11 @@ static void live(const char *mode) {
             word done=DONE;
             if (!io(0,&done,sizeof done,1)) break;
         } else if (batch) die("missing group release");
-        else if (key[1]==WAIT_PREFIX) {
+        else if (key[1]==POLICY_PREFIX) {
+            if (key[41]) die("invalid scheduler request");
+            Switch ack=activate(key+1,hz);
+            if (!io(0,&ack,sizeof ack,1)) break;
+        } else if (key[1]==WAIT_PREFIX) {
             while (find_job(key+2)) progress(hz,0);
             word done=DONE;
             if (!io(0,&done,sizeof done,1)) break;
@@ -244,6 +354,7 @@ static void live(const char *mode) {
     }
     if (batch) release_group(); // admitted requests survive a dropped REPL
     while (active) progress(hz,0);
+    if (installed) activate("%",hz);
 }
 
 // The first two length-prefixed manifest fields are collection and work.
@@ -266,6 +377,31 @@ static void jobs(void) {
         if (!len || len>40 || len>size-8-root) continue;
         printf("%s %s %s %lld %.*s\n",sqlite3_column_text(q,0),sqlite3_column_text(q,1),
                sqlite3_column_text(q,2),sqlite3_column_int64(q,3),(int)len,source+8+root);
+    }
+    sql(sqlite3_finalize(q));
+}
+
+static void schedulers(void) {
+    sqlite3_stmt *q=query(
+        "SELECT a.id,p.sponsor,coalesce(r.status,a.state),coalesce(r.calls,0),"
+        " coalesce(a.spent,0),coalesce(a.returned,0),a.hz,coalesce(a.charge_ns,0),p.source,"
+        " r.activated,r.live,r.previous,r.boot"
+        " FROM attempts a JOIN programs p USING(space,revision)"
+        " LEFT JOIN policy_runs r ON r.attempt=a.id"
+        " WHERE substr(a.space,1,1)='%' AND substr(p.source,5,length(cast(?1 AS blob)))=cast(?1 AS blob)"
+        " ORDER BY a.id DESC");
+    while (row(q)) {
+        const char *source=sqlite3_column_blob(q,8);
+        size_t size=sqlite3_column_bytes(q,8);
+        uint32_t root;
+        if (size<4) continue;
+        memcpy(&root,source,4);
+        if (root!=strlen(space) || root>=size-4) continue;
+        printf("%lld %s %s %lld %lld %lld %lld %lld %lld %lld %lld %lld %.*s\n",sqlite3_column_int64(q,0),
+               sqlite3_column_text(q,1),sqlite3_column_text(q,2),sqlite3_column_int64(q,3),
+               sqlite3_column_int64(q,4),sqlite3_column_int64(q,5),sqlite3_column_int64(q,6),
+               sqlite3_column_int64(q,7),sqlite3_column_int64(q,9),sqlite3_column_int64(q,10),
+               sqlite3_column_int64(q,11),sqlite3_column_int64(q,12),(int)(size-4-root),source+4+root);
     }
     sql(sqlite3_finalize(q));
 }

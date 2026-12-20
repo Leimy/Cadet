@@ -2,7 +2,15 @@
 
 Run [check-models.sh](check-models.sh) from keel-spark to check the Lean sources and run the TLA+ suites under each experiment's model directory. The script uses the cached JRE, TLC and Lean under build/caps/tools. Set JAVA, TLA_JAR and LEAN to absolute paths to use external tools.
 
-All **23 TLA+ models** completed their configured runs. The suites also observed **84 expected counterexamples** in intentionally broken variants. All four Lean files checked. The twelve named results queried with `#print axioms` reported no axiom dependencies. See the [run summary](build/verification/summary.log). The models have different scopes and assumptions. A passing earlier model remains a statement about that particular design.
+All **24 TLA+ models** completed their configured runs. The suites also observed **88 expected counterexamples** in intentionally broken variants. All four Lean files checked. The thirteen named results queried with `#print axioms` reported no axiom dependencies. See the [run summary](build/verification/summary.log). The models have different scopes and assumptions. A passing earlier model remains a statement about that particular design.
+
+## Live scheduler replacement
+
+[Scheduler.tla](native/model/Scheduler.tla) covers two service grants, one clerk with two turns, a replacement and a resident fallback. A turn committed before a switch may finish afterward. The model allows the timer to overshoot the remaining service grant. TLC visited **34 distinct states**. [Four counterexamples](build/verification/native.log) detect switching during a decision, charging the clerk for policy execution, leaving a depleted service selected and dropping an already committed turn.
+
+The `separatePolicies` theorem in [Migration.lean](native/model/Migration.lean) shows that deleting every service interval from a finite trace preserves a clerk's charge when its ticket is distinct from all service tickets. It relies on accurate assignment of tickets to intervals. The bounded model checks safety, with a serialized decision and an abstract timer. Neither check proves progress or the physical delivery of a timer interrupt.
+
+[The four-CPU test](native/policy.fnl) checks the live handoff in each of eight clerk traces, sponsor accounting, rejected replacements, actual preemption of an infinite loop and recovery from a service protocol error. [Reopening](native/reopen-policy.fnl) checks that a detached worker settled both grants and that collecting an old clerk cannot overwrite newer work.
 
 ## Time slicing and migration
 
@@ -16,7 +24,7 @@ All **23 TLA+ models** completed their configured runs. The suites also observed
 | Reset the grant | A resumed job regains its spent credit |
 | Bill queue time | The sponsor pays for time outside the dispatched interval |
 
-[Migration.lean](native/model/Migration.lean) checks any finite list of reported intervals. For each immutable ticket, the accumulated debit plus the remainder equals the original grant. The debit is the smaller of that grant and the sum of the ticket's interval lengths. Other tickets contribute zero. CPU reassignment and shifts of the intervals that preserve their lengths leave the debit unchanged. All four results report no axiom dependencies.
+[Migration.lean](native/model/Migration.lean) checks any finite list of reported intervals. For each immutable ticket, the accumulated debit plus the remainder equals the original grant. The debit is the smaller of that grant and the sum of the ticket's interval lengths. Other tickets contribute zero. CPU reassignment and shifts of the intervals that preserve their lengths leave the debit unchanged. These four results and the service separation result report no axiom dependencies.
 
 The model treats a stop, debit and new offer as one visible transition. It assumes distinct sponsors, fixed tickets, no counter wrap and no crash. It checks safety within those bounds. The arithmetic proof assumes authentic, unique reports. Neither result proves fairness, interrupt delivery, ARM memory ordering, the implementation or the full eight-job state space. [The guest check](native/eight.fnl) runs eight real ELFs on four virtual CPUs, checks disjoint CPU intervals, reconciles receipts with SQLite and exercises independent exhaustion.
 

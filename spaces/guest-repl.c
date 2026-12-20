@@ -113,7 +113,7 @@ static int send_job(lua_State *L) {
         uint64_t disposition;
         int batch=lua_toboolean(L,2);
         if (size>=sizeof ref || (!size && !batch) ||
-            (size && strchr("!?+=",packet[0]))) return luaL_error(L,"invalid request ID");
+            (size && strchr("!?+=%",packet[0]))) return luaL_error(L,"invalid request ID");
         if (batch) ref[0]=size ? BATCH_PREFIX : RELEASE_PREFIX;
         memcpy(ref+batch,packet,size);
         if (!transfer(serial,ref,sizeof ref,1) ||
@@ -133,6 +133,24 @@ static int send_job(lua_State *L) {
     if (pthread_create(&reader,NULL,read_reply,NULL)) return lost(L);
     pending=1;
     return 0;
+}
+static int policy_guest(lua_State *L) {
+    if (serial<0 || !native || pending || routing) return luaL_error(L,"native guest unavailable");
+    char ref[41]={POLICY_PREFIX};
+    size_t n;
+    const char *id=luaL_checklstring(L,1,&n);
+    if (n>=sizeof ref-1) return luaL_error(L,"invalid scheduler request");
+    memcpy(ref+1,id,n);
+    Switch reply;
+    if (!transfer(serial,ref,sizeof ref,1) || !transfer(serial,&reply,sizeof reply,0) ||
+        reply.status<INSTALLED || reply.status>BAD_IMAGE) return lost(L);
+    const char *status[]={"","installed","builtin","unfunded","invalid-elf"};
+    lua_pushinteger(L,reply.id);
+    lua_pushstring(L,status[reply.status]);
+    lua_pushinteger(L,reply.previous);
+    lua_pushinteger(L,reply.at);
+    lua_pushinteger(L,reply.live);
+    return 5;
 }
 static int route_guest(lua_State *L) {
     if (serial<0 || !native || pending) return luaL_error(L,"native guest unavailable");
@@ -188,6 +206,7 @@ void guest_api(lua_State *L) {
     atexit(shutdown_guest);
     lua_register(L,"connect_guest",connect_guest);
     lua_register(L,"send_job",send_job);
+    lua_register(L,"policy_guest",policy_guest);
     lua_register(L,"route_guest",route_guest);
     lua_register(L,"collect_guest",collect);
     lua_register(L,"disconnect_guest",disconnect_guest);

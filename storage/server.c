@@ -136,12 +136,14 @@ static void fetch(const char *ref) {
             printf("run %lld %lld %lld %lld %lld\n",sqlite3_column_int64(q,11),
                    sqlite3_column_int64(q,12),sqlite3_column_int64(q,13),
                    sqlite3_column_int64(q,14),sqlite3_column_int64(q,15));
-            sqlite3_stmt *pieces=query("SELECT cpu,started,finished FROM native_slices"
-                " JOIN attempts a ON a.id=attempt WHERE a.space=?1 AND attempt=?2 ORDER BY seq");
+            sqlite3_stmt *pieces=query("SELECT cpu,started,finished,coalesce(p.policy,0)"
+                " FROM native_slices s LEFT JOIN slice_policies p USING(attempt,seq)"
+                " JOIN attempts a ON a.id=s.attempt WHERE a.space=?1 AND s.attempt=?2 ORDER BY s.seq");
             number(pieces,2,sqlite3_column_int64(q,16));
             while (row(pieces))
-                printf("slice %lld %lld %lld\n",sqlite3_column_int64(pieces,0),
-                       sqlite3_column_int64(pieces,1),sqlite3_column_int64(pieces,2));
+                printf("slice %lld %lld %lld %lld\n",sqlite3_column_int64(pieces,0),
+                       sqlite3_column_int64(pieces,1),sqlite3_column_int64(pieces,2),
+                       sqlite3_column_int64(pieces,3));
             sql(sqlite3_finalize(pieces));
         }
     }
@@ -260,6 +262,7 @@ int main(int argc,char **argv) {
     umask(0077);
     setvbuf(stdout,NULL,_IOLBF,0);
     int worker=argc==4 && !strcmp(argv[1],"live");
+    int policies=argc==4 && !strcmp(argv[1],"schedulers");
     int listing=argc==4 && !strcmp(argv[1],"jobs");
     int installing=argc==8 && !strcmp(argv[1],"install");
     int staging=argc==9 && !strcmp(argv[1],"stage");
@@ -267,9 +270,9 @@ int main(int argc,char **argv) {
     int funding=argc==6 && !strcmp(argv[1],"fund");
     int showing=argc==4 && !strcmp(argv[1],"balance");
     int closing=argc==5 && !strcmp(argv[1],"forfeit");
-    if (!(worker || listing || installing || staging || fetching || funding || showing || closing ||
+    if (!(worker || policies || listing || installing || staging || fetching || funding || showing || closing ||
           ((argc==5 || argc==6) && !strcmp(argv[1],"serve"))))
-        die("store live DB MODE | jobs DB COLLECTION\n"
+        die("store live DB MODE | jobs DB COLLECTION | schedulers DB COLLECTION\n"
             "store stage DB SPACE UNITS RATE SPONSOR MS ID < packet | fetch DB SPACE ID\n"
             "store fund DB SPONSOR MS ID | balance DB SPONSOR | forfeit DB SPONSOR ATTEMPT\n"
             "store install DB SPACE UNITS RATE SPONSOR MS < packet | serve DB SPACE SOCKET [before|after|lost|pause]");
@@ -287,6 +290,7 @@ int main(int argc,char **argv) {
     ledger_schema();
     if (worker) live(argv[3]);
     else if (listing) jobs();
+    else if (policies) schedulers();
     else if (installing || staging) install(argv+4,staging ? argv[8] : NULL);
     else if (fetching) fetch(argv[4]);
     else if (funding) fund(integer(argv[4]),argv[5]);

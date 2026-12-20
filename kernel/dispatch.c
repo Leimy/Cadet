@@ -9,7 +9,7 @@ typedef struct { frame *regs; word root; } resume;
 typedef struct __attribute__((aligned(16))) {
     frame loader,actor;
     word phase,epoch,grant,start,ticket,size,args[2],reads;
-    word conditional,closed,begun,event,version,ready,left;
+    word service,conditional,closed,begun,event,version,ready,left;
     word reply[10];
 } context;
 enum { IDLE, POSTED, LOADING, PREPARED, ACTIVE, COMPLETE };
@@ -25,7 +25,7 @@ extern word open_grant(word,word,word),close_grant(word,word),debit_slice(word,w
 extern _Noreturn void report_failure(word line);
 #define check(p) do { if (!(p)) report_failure(__LINE__); } while (0)
 _Static_assert(sizeof(frame)==272 && sizeof(context)%16==0,"aligned exception frames");
-_Static_assert(CONTEXTS==8 && CORES==4,"update the boot mappings for this configuration");
+_Static_assert(CONTEXTS==10 && CORES==4,"update the boot mappings for this configuration");
 
 static word read_word(word *p) { return __atomic_load_n(p,__ATOMIC_ACQUIRE); }
 static void publish(word *p,word v) { __atomic_store_n(p,v,__ATOMIC_RELEASE); }
@@ -71,9 +71,20 @@ static resume dispatch(word cpu,frame *f) {
         init(&s->loader,(word)load_actor,LOADER_STACK+4096,s->size);
         return enter(&s->loader,ACTOR_ID(i)-1);
     }
-    if (op!=K_RUN || !quantum || !token || !claim(&s->ready,token,0)) return start_cpu(cpu);
-
+    // A resumable endpoint receives two opaque words per call. Its grant
+    // spans all replies. Only the issuer can retire an idle endpoint.
+    if ((op!=K_RUN && op!=K_CALL) || !token || read_word(&s->ready)!=token ||
+        (op==K_RUN && !quantum) || !claim(&s->ready,token,0)) return start_cpu(cpu);
+    if ((op==K_CALL)!=s->service) {
+        publish(&s->ready,token);
+        return start_cpu(cpu);
+    }
     check(claim(&s->phase,PREPARED,ACTIVE));
+    if (s->service) {
+        s->args[0]=f->r[2];
+        s->args[1]=f->r[3];
+        quantum=s->grant;
+    }
     if (!s->left) {
         s->left=open_grant(i,s->grant,++s->epoch);
         check(s->left==s->grant);
@@ -94,14 +105,16 @@ static resume loaded(word cpu,word i,word entry) {
     if (entry) {
         prepare(&s->actor,entry,s->ticket,s->grant);
         s->actor.status=0x340;
-        if (!s->conditional) publish(&s->event,s->ticket);
+        word notify=s->conditional ? 0 : s->ticket;
         offer(s);
+        // A load acknowledgement permits immediate use of the offered frame.
+        if (notify) publish(&s->event,notify);
     } else {
         s->reply[0]=s->ticket;
         s->reply[1]=K_REJECTED;
         s->reply[5]=s->grant;
-        publish(&s->event,s->conditional ? ~0UL : s->ticket);
         publish(&s->phase,COMPLETE);
+        publish(&s->event,s->conditional ? ~0UL : s->ticket);
     }
     return start_cpu(cpu);
 }
@@ -136,13 +149,15 @@ static resume actor_call(word cpu,word i,word now,word irq,word svc) {
     frame *caller=&sched[cpu];
     caller->r[1]=s->start;
     caller->r[2]=now;
-    if (irq && elapsed<s->left) {
+    int yielded=s->service && !irq && svc && f->r[8]==K_YIELD;
+    if ((yielded || (!s->service && irq)) && elapsed<s->left) {
         // The exception frame already contains the exact interrupted PC.
         // Debit this interval before allowing another CPU to claim it.
         word left=debit_slice(i,elapsed);
         check(left==s->left-elapsed);
         s->left=left;
         caller->r[0]=K_PAUSED;
+        if (yielded) caller->r[1]=f->r[0];
         offer(s);
         return start_cpu(cpu);
     }
@@ -154,7 +169,7 @@ static resume actor_call(word cpu,word i,word now,word irq,word svc) {
         commit(s,f,irq || !left);
         if (!s->begun) publish(&s->event,~0UL);
     } else {
-        s->reply[1]=irq || !left ? K_TIMEOUT : f->r[8]!=K_REPLY ? K_FAULT : K_OK;
+        s->reply[1]=irq || !left ? K_TIMEOUT : (s->service || f->r[8]!=K_REPLY) ? K_FAULT : K_OK;
         s->reply[2]=s->reply[1] ? 0 : f->r[0];
         s->reply[3]=s->reply[1] ? 0 : s->reads;
     }
@@ -183,18 +198,28 @@ static resume message(word cpu,frame *f,word now) {
     word phase=read_word(&s->phase);
     if (op==K_POST && phase==IDLE) {
         check(arg && arg!=~0UL && f->r[1] && f->r[1]<=0x7fffffff &&
-              f->r[4] && f->r[4]<=FILE_LIMIT && f->r[5]<=1);
+              f->r[4] && f->r[4]<=FILE_LIMIT && f->r[5]<=K_SERVICE);
         s->ticket=arg;
         s->grant=f->r[1];
         s->args[0]=f->r[2];
         s->args[1]=f->r[3];
         s->size=f->r[4];
-        s->conditional=f->r[5];
+        s->conditional=f->r[5]==K_CONDITIONAL;
+        s->service=f->r[5]==K_SERVICE;
         s->left=0;
         s->reads=s->begun=0;
         for (word k=0;k<10;k++) s->reply[k]=0;
         publish(&s->closed,0);
         publish(&s->phase,POSTED);
+        f->r[0]=1;
+    } else if (op==K_RETIRE && phase==PREPARED && s->service &&
+               s->ticket==f->r[1] && claim(&s->ready,s->version,0)) {
+        word left=s->left ? close_grant(i,0) : s->grant;
+        check(left<=s->grant);
+        s->reply[0]=s->ticket;
+        s->reply[4]=s->grant-left;
+        s->reply[5]=left;
+        publish(&s->phase,COMPLETE);
         f->r[0]=1;
     } else if (op==K_WITHDRAW && phase==ACTIVE) withdraw(s,f->r[1],now);
     else if (op==K_EVENT) f->r[0]=read_word(&s->event);

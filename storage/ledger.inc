@@ -25,6 +25,12 @@ static void ledger_schema(void) {
          "CREATE TABLE IF NOT EXISTS native_slices("
          " attempt INTEGER REFERENCES native_runs(attempt),seq INTEGER,cpu INTEGER NOT NULL,"
          " started INTEGER NOT NULL,finished INTEGER NOT NULL,PRIMARY KEY(attempt,seq)) WITHOUT ROWID;"
+         "CREATE TABLE IF NOT EXISTS policy_runs("
+         " attempt INTEGER PRIMARY KEY REFERENCES attempts(id),status TEXT,calls INTEGER,"
+         " boot INTEGER,activated INTEGER,live INTEGER,previous INTEGER);"
+         "CREATE TABLE IF NOT EXISTS slice_policies("
+         " attempt INTEGER,seq INTEGER,policy INTEGER NOT NULL REFERENCES attempts(id),"
+         " PRIMARY KEY(attempt,seq),FOREIGN KEY(attempt,seq) REFERENCES native_slices(attempt,seq)) WITHOUT ROWID;"
          "CREATE INDEX IF NOT EXISTS by_sponsor ON attempts(sponsor);"
          "CREATE VIEW IF NOT EXISTS balances AS "
          " SELECT sponsor,funded_ns,coalesce(held,0) held_ns,coalesce(charged,0) spent_ns,"
@@ -117,6 +123,7 @@ static word begin_attempt(word hz,word snapshot[3],int native) {
     // A native request ID covers one execution. Issue a new ID to retry
     // a failed job, even when another grant would be affordable.
     else if (native && state) {
+        if (space[0]==POLICY_PREFIX && !strcmp(state,"published")) snapshot[1]=RECOVERED;
         if (!strcmp(state,"fault")) snapshot[1]=FAULT;
         if (!strcmp(state,"exhausted")) snapshot[1]=EXHAUSTED;
         if (!strcmp(state,"forfeited")) snapshot[1]=FORFEITED;
@@ -204,6 +211,17 @@ static word settle(word id,word *r,word hz,word ms,const Run *run) {
             number(q,4,run->slices[i].cpu);
             number(q,5,run->slices[i].start);
             number(q,6,run->slices[i].end);
+            row(q);
+            sql(sqlite3_reset(q));
+        }
+        sql(sqlite3_finalize(q));
+        // Missing rows denote the resident EL0 policy, including older ledgers.
+        q=query("INSERT INTO slice_policies SELECT id,?3,?4 FROM attempts WHERE space=?1 AND id=?2");
+        number(q,2,id);
+        for (word i=0;i<run->count;i++) {
+            if (!run->slices[i].policy) continue;
+            number(q,3,i);
+            number(q,4,run->slices[i].policy);
             row(q);
             sql(sqlite3_reset(q));
         }

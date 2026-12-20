@@ -2,6 +2,9 @@
 #include "port.h"
 #include "../kernel/ipc.h"
 
+void cadet_yield(unsigned long reply) {
+    invoke(K_YIELD,reply,0);
+}
 void cadet_propose(Handle delegation) {
     invoke(K_BEGIN,delegation,0);
 }

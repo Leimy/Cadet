@@ -80,6 +80,14 @@ Back in the original collection, import the answer. No bindings or connected gue
 
 `recover` reports `pending` before admission, `held` during an outstanding reservation or `ready` when publication still needs a guest boot. Once published, the first successful import returns `stored` with the answer and original `charge_ns`. A full fork can be compacted before retrying. A changed target, used input, environment selection or executable can make the answer `stale`. An edit to an unread input is harmless. Deleting an imported answer prevents an old receipt from recreating it. A parent merge is still a separate decision.
 
+## Live scheduler receipts
+
+The [live native connection](../LOADER.md#who-pays-for-the-scheduler) reserves scheduler grants in the same ledger as clerks. Each installation creates a private request prefixed with `%` and a fresh attempt. Its manifest pins the collection path, program Space and executable object. The admission reserves credit before transfer. A failed admission has no attempt. A rejected ELF has a zero-cost receipt.
+
+`policy_runs` records a successful installation's boot ID, guest counter, previous policy and unfinished clerk count. An open attempt holds its full reservation until retirement, fault or timeout. Settlement updates the attempt's charge and the policy's final status and call count in one transaction. A normal retirement uses the existing terminal state `published` in `attempts` and `retired` in `policy_runs`. It publishes no clerk result. The host stores each clerk's `native_slices` and the corresponding `slice_policies` rows together. A missing association means resident scheduling, including receipts from earlier versions.
+
+`cadet.schedulers` reads the history for the current collection, including unsettled attempts. Reconnecting starts a new guest with the resident policy. To use a funded policy again, explicitly select it with `cadet.scheduler`.
+
 ## Scope
 
 SQLite and the fork journal have separate commits. The server publishes the answer for its pinned SQLite revision. The REPL decides whether that answer is still valid for the fork. It checks the original collection path, the selected object, the output and formula versions, and the dependencies selected by Keel's actual read mask. Keep the collection at its original path for import. The stable operation ID in the journal survives compaction.

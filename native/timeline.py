@@ -1,4 +1,4 @@
-"""Render the first eight requests from native/eight.fnl. No live guest needed."""
+"""Render the first eight requests from native/eight.fnl or native/policy.fnl. No live guest needed."""
 import json
 from pathlib import Path
 import sqlite3
@@ -17,6 +17,18 @@ runs = db.execute("""
 if len(runs) != 8 or len({(r[1], r[2]) for r in runs}) != 1:
     raise SystemExit("Expected eight published job1..job8 receipts from the same boot")
 
+# Pre-scheduler ledgers have no policy tables. Their traces are still valid.
+policies = {}
+if db.execute("SELECT 1 FROM sqlite_master WHERE name='slice_policies'").fetchone():
+    for epoch, at, live, payer, calls, charge, source in db.execute("""
+        SELECT r.attempt,r.activated,r.live,a.sponsor,r.calls,a.charge_ns,p.source
+        FROM policy_runs r JOIN attempts a ON a.id=r.attempt JOIN programs p USING(space,revision)
+        WHERE r.boot=? ORDER BY r.activated
+    """, (runs[0][1],)):
+        offset = 4 + int.from_bytes(source[:4], "little")
+        name = source[offset:].decode().split()[0]
+        policies[epoch] = dict(epoch=epoch, at=at, live=live, sponsor=payer, name=name,
+                               calls=calls, charge=charge)
 jobs = []
 for attempt, boot, hz, cap, charge, total, asid, sponsor in runs:
     slices = db.execute("""
@@ -26,9 +38,15 @@ for attempt, boot, hz, cap, charge, total, asid, sponsor in runs:
     if not slices or (ticks * 10**9 + hz - 1) // hz != charge:
         raise SystemExit("Slice log and ledger disagree")
     wait = (slices[-1][2] - slices[0][1] - ticks) * 1000 / hz
-    jobs.append(dict(sponsor=sponsor, asid=asid, answer=total, slices=slices,
+    issued = [0] * len(slices)
+    if policies:
+        for seq, epoch in db.execute("SELECT seq,policy FROM slice_policies WHERE attempt=?", (attempt,)):
+            issued[seq] = epoch
+    jobs.append(dict(issued=issued, sponsor=sponsor, asid=asid, answer=total, slices=slices,
                      cap=cap / 10**6, bill=charge / 10**6, wait=wait))
 db.close()
+used = {p for job in jobs for p in job["issued"]}
+policies = [p for epoch, p in policies.items() if epoch in used]
 print("""<!DOCTYPE html>
 <html lang="en"><meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
@@ -49,6 +67,11 @@ section{background:white;padding:22px;border-radius:13px;border:1px solid #dae3e
 .axis span{position:absolute;font-size:12px;color:#466072}
 .bar{position:absolute;inset-block:0;display:grid;place-items:center;box-shadow:inset 0 0 0 .6px white;
 color:white;font-weight:650;overflow:hidden;cursor:pointer;border-radius:4px}
+#policies{display:flex;gap:16px;flex-wrap:wrap;align-items:center}
+#policies span{padding-left:10px;border-left:5px solid}
+#policies strong{display:block}
+.marker{pointer-events:none;position:absolute;inset-block:-3px;z-index:1;border-left:2px dashed #142635;
+box-shadow:1px 0 white,-1px 0 white}
 #info{min-height:3em;color:#294961}
 table{border-collapse:collapse;text-align:right;font-variant-numeric:tabular-nums;width:100%;white-space:nowrap}
 td,th{padding:8px 10px;border-bottom:1px solid #e0e6eb}
@@ -63,13 +86,14 @@ tr.active{background:#eef5f7}
 <main><small>Cadet &nbsp; / &nbsp; Keel &nbsp; / &nbsp; guest execution</small>
 <h1>Eight clerks on four CPUs</h1>
 <p>Each block is one measured turn. Pick a sponsor to follow its clerk across CPUs.</p>
-<section><div id="chart"></div>
+<section><div id="policies"></div><div id="chart"></div>
 <p id="info" aria-live="polite"></p>
 <table><thead><tr><th>Sponsor</th><th>ASID</th><th>Turns</th><th>Cap</th><th>Billed</th>
 <th>Off CPU</th><th>Total</th></tr></thead><tbody></tbody></table></section>
 <p>Times are in milliseconds from the first dispatch. Off CPU counts gaps between turns.
 The guest clock can keep ticking during host delays. Totals come from the eight private forks.</p>
 </main><script>""")
+print("const policies =", json.dumps(policies).replace("<", "\\u003c"), ";")
 print("const hz =", hz, ", jobs =", json.dumps(jobs).replace("<", "\\u003c"), ";")
 print("""
 const colors=['#036980','#97411c','#6044a5','#086344','#a7326d','#2758b5','#825800','#475569'];
@@ -89,6 +113,33 @@ for(let t=0;t<duration*1000/hz-5;t+=20){
  const tick=document.createElement('span');tick.style.left=t*hz/10/duration+'%';
  tick.textContent=t;axis.lastChild.append(tick);
 }
+const byId=new Map(policies.map((p,i)=>[p.epoch,{...p,color:colors[(i*3+2)%8]}]));
+const panel=document.querySelector('#policies');
+if(byId.size){
+ panel.style.marginBottom='22px';
+ const toggle=document.createElement('button');
+ toggle.textContent='Color by scheduler';
+ toggle.setAttribute('aria-pressed','false');
+ toggle.onclick=()=>{
+  const on=toggle.getAttribute('aria-pressed')==='false';
+  toggle.setAttribute('aria-pressed',on);
+  for(const [bar,i,policy] of bars)
+   bar.style.background=on?(policy?.color||'#646b75'):colors[i];
+ };
+ panel.append(toggle);
+ for(const p of byId.values()){
+  const card=document.createElement('span'),head=document.createElement('strong');
+  card.style.borderColor=p.color;
+  const during=p.at>start&&p.at<start+duration;
+  head.textContent=p.name+' · '+(during?ms(p.at)+' ms · '+p.live+' live':'at first dispatch');
+  card.append(head,p.sponsor+' · '+(p.charge==null?'grant held':p.calls+' calls · '+p.charge.toLocaleString()+' ns'));
+  panel.append(card);
+  if(during) for(const lane of lanes){
+   const marker=document.createElement('div');marker.className='marker';
+   marker.style.left=100*(p.at-start)/duration+'%';lane.append(marker);
+  }
+ }
+}
 let selected=-1;
 function select(i){
  selected=i===selected?-1:i;
@@ -103,8 +154,9 @@ jobs.forEach((j,i)=>{
  j.slices.forEach(([cpu,a,b],k)=>{
   const bar=document.createElement('div');bar.className='bar';bar.textContent=i+1;
   Object.assign(bar.style,{left:100*(a-start)/duration+'%',width:100*(b-a)/duration+'%',background:colors[i]});
-  bar.title=j.sponsor+' · turn '+(k+1)+' · CPU '+cpu+' · '+ms(a)+'–'+ms(b)+' ms';
-  bar.onclick=()=>select(i);lanes[cpu].append(bar);bars.push([bar,i]);
+  const policy=byId.get(j.issued[k]);
+  bar.title=(policy?.name||'resident')+' · '+j.sponsor+' · turn '+(k+1)+' · CPU '+cpu+' · '+ms(a)+'–'+ms(b)+' ms';
+  bar.onclick=()=>select(i);lanes[cpu].append(bar);bars.push([bar,i,policy]);
  });
  const row=document.querySelector('tbody').insertRow();rows.push(row);
  const btn=document.createElement('button'),chip=document.createElement('b');

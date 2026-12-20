@@ -19,18 +19,19 @@ This directory is the starting point for the four-CPU native image used by `(cad
 
 ## Who picks a CPU?
 
-**[The EL0 scheduler](../native/scheduler.c) picks the CPU.** CPU 0 boots the machine and starts its peers. Each of the four CPUs enters the same loop with its own saved frame, stack and local timer. Each can run a loaded program, a loader or the serial endpoint. No CPU number confers authority over a service. Keel identifies a caller by the exception frame it owns.
+**[EL0 code](../native/scheduler.c) picks the CPU.** CPU 0 boots the machine and starts its peers. Each of the four CPUs enters the same loop with its own saved frame, stack and local timer. Each can run a loaded program, a loader or the serial endpoint. No CPU number confers authority over a service. Keel identifies a caller by the exception frame it owns.
 
-The transport and schedulers share [two user pages](../native/schedule.h) for their placement decisions and slice histories. The transport sets the first preferred CPU. Each scheduler thread scans its local candidates in circular order. For a group it requests 10 ms turns and directs each interrupted clerk to the next CPU. Between turns it offers to load an image or drive the serial port. The CPU choice and quantum are EL0 decisions. Keel limits the requested interval to the remaining credit.
+The transport and dispatcher share [three user pages](../native/schedule.h) for placement, service selection and slice histories. The transport picks the first preferred CPU. By default, each dispatcher scans local candidates in circular order. For a group it requests 10 ms turns and sends each interrupted clerk to the next CPU. A [separately loaded policy](../native/choose.c) can choose a local candidate, migration target and turn length. Keel limits the requested interval to available credit.
 
 | Actor or service | Address space ID | User mappings |
 |---|---|---|
 | [Serial transport](../native/transport.c) | 1 | Device page, writable staging area, shared scheduling pages, private stack |
 | [Scheduler threads](../native/scheduler.c) | 2 | Four stacks and shared scheduling pages |
-| [ELF loaders](../native/loader.c) | Odd IDs 3 through 17 | Shared read-only staging area and separate writable, non-executable destinations |
-| [Loaded programs](../native/actor.h) | Even IDs 4 through 18 | Identical virtual layout backed by separate code, data and stack pages |
+| [ELF loaders](../native/loader.c) | Odd IDs 3 through 21 | Shared read-only staging area and separate writable, non-executable destinations |
+| [Clerks or supervisor](../native/actor.h) | Even IDs 4 through 18 | Identical virtual layout backed by separate code, data and stack pages |
+| [Replaceable policy](../native/choose.c) and candidate | 20 and 22 | Same private ELF layout, no shared scheduling pages |
 
-The built-in services share read-only code. Neither loaded program has access to that code or the device. The boot-time [mapping check](native-pages.c) inspects the actual page descriptors.
+The built-in services share read-only code. No loaded program has access to that code or the device. The boot-time [mapping check](native-pages.c) inspects the actual page descriptors.
 
 ### Follow a migrating clerk
 
@@ -44,9 +45,17 @@ The built-in services share read-only code. Neither loaded program has access to
 
 For a [supervisor](../native/router.c), the transport translates a name into a numbered choice. The final conditional operation competes atomically with withdrawal of its permit. Keel enforces the permitted range. The REPL checks namespace versions before changing a binding.
 
+### How a policy becomes replaceable
+
+**Keel provides a resumable endpoint.** The transport can post a service with an opaque ticket and a finite grant. A dispatcher claims its readiness generation with `K_CALL` and supplies two words. The service reads them through `K_READ` and yields one word via `K_YIELD`. Keel debits that interval before offering the frame again. The next call resumes the same service with new inputs and its remaining budget. The timer covers the entire remainder so even a non-yielding service terminates. Only the transport can retire an idle service using `K_RETIRE` with the matching ticket.
+
+**Cadet supplies the scheduling protocol.** The first input is a bit mask of locally runnable slots. The second carries the CPU in the low byte and the scan cursor in the next byte. The answer packs a slot, the next CPU and a duration in milliseconds at bit offsets 0, 8 and 16. The [EL0 dispatcher](../native/scheduler.c) checks membership, CPU range and a 10–250 ms duration. The service has no clerk authority, serial page or access to the clerk's budget. An invalid answer, timeout or fault selects the resident policy.
+
+The transport loads a candidate into the spare address space before changing the selection. A shared EL0 lock serializes each decision through the turn reservation and also guards the switch. It is released before running the clerk. A previously committed turn keeps its issuer and migration target. The transport retires the old service and sends a separate bill to SQLite. [Run the live replacement](../LOADER.md#who-pays-for-the-scheduler) to see the boundary in the actual receipts.
+
 ### Limits of the prototype
 
-Four CPUs and eight execution contexts are provisioned at boot. The message layout and memory windows are fixed. Scheduler, transport and loaders are trusted, built-in EL0 services. Their polling and loading time falls outside the program grants. Ordinary `spawn` requests use one turn. `spawn-all` requests use time slices and can migrate within this guest. Supervisor control still needs the connection exclusively. Process recovery on another machine and recovery of a running frame after guest failure remain future work.
+Four CPUs and ten execution contexts are provisioned at boot. Eight can host clerks. Two allow an installed service and its replacement to coexist. The message layout and memory windows are fixed. The trusted EL0 dispatcher, transport and loaders run outside program grants. The resident policy gives an ordinary `spawn` one turn and time-slices `spawn-all`. An installed policy serves both. Supervisor control uses the resident dispatcher and needs the connection exclusively. Running frames cannot be recovered after guest failure.
 
 The standalone formula and storage test images still use [their own dispatcher](../formula/live.c) with privileged test transport. The link check below applies to the interactive native image only. See [verification scope](../VERIFICATION.md) for the individual SPARK and model-checking results. The C and assembly in this image have no whole-kernel proof.
 
@@ -59,6 +68,7 @@ From the repository root after [toolchain setup](../README.md#reproduce-on-apple
 . ./env.sh
 aarch64-elf-size -A build/native/guest.elf
 sh kernel/check-layout.sh
+CADET_ACCEL=hvf ./spaces/repl.sh --fresh native/policy.fnl
 CADET_ACCEL=hvf ./spaces/repl.sh --fresh native/eight.fnl
 CADET_ACCEL=hvf ./spaces/repl.sh --fresh native/parallel.fnl
 CADET_ACCEL=hvf ./spaces/repl.sh --fresh native/routes.fnl
@@ -66,6 +76,6 @@ CADET_ACCEL=hvf ./spaces/repl.sh --fresh native/routes.fnl
 
 The [linker script](../policy/map.ld) assigns privileged code to `.kernel` and the built-in user code to `.user`. [The build check](check-layout.sh) verifies input object placement and checks the live kernel's C dependencies. Inspect `build/native/guest.map` for individual symbols. Section sizes include padding and read-only data. Writable state, stacks, translation tables and separately loaded actors have separate footprints.
 
-In a disposable build, reversing the next-CPU step in [scheduler.c](../native/scheduler.c) changed the first clerk's route from 1 → 2 → 3 → 0 to 1 → 0 → 3 → 2 on HVF. Extracting `.kernel` with `aarch64-elf-objcopy -O binary -j .kernel` gave identical privileged bytes in both builds. The `.user` bytes changed. Replacing this built-in scheduler still requires rebuilding and booting the guest. See the [migration model and Lean results](../VERIFICATION.md#time-slicing-and-migration) for the accounting assumptions.
+[The policy test](../native/policy.fnl) changes direction and turn length within a single guest boot. Both scheduler ELFs are external to the boot image. Changing the resident fallback still takes a new build. See [the model and Lean results](../VERIFICATION.md#live-scheduler-replacement) for the accounting assumptions.
 
 [The native check](../native/check.sh) also runs a 190 ms clerk with a 3 ms grant on each CPU. It checks the elapsed guest interval as well as the charge. A late voluntary reply with the charge capped at 3 ms would fail the elapsed-time check.

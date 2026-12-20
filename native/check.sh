@@ -44,5 +44,17 @@ build/spaces/cadet "$d/eight" native/eight.fnl
 sqlite3 "$d/eight/sponsors.sqlite" 'PRAGMA foreign_key_check' >"$d/fk"
 test ! -s "$d/fk"
 test "$(sqlite3 "$d/eight/sponsors.sqlite" 'SELECT count(*) FROM native_runs')" = 15
+mkdir "$d/policy"
+build/spaces/cadet "$d/policy" native/policy.fnl
+db="$d/policy/sponsors.sqlite"
+i=0
+while test "$(held)" != 0; do
+    i=$((i+1))
+    test "$i" -lt 250 || exit 1
+    sleep 0.02
+done
+build/spaces/cadet "$d/policy" native/reopen-policy.fnl
+sqlite3 "$db" 'PRAGMA foreign_key_check' >"$d/fk"
+test ! -s "$d/fk"
 cmp "$d/boot.img" build/native/guest.img
 echo "PASS unchanged guest image on $CADET_ACCEL"
