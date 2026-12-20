@@ -29,7 +29,7 @@ Type these expressions at the `>>` prompt. In Fennel, `:main` is a short way to 
 (cadet.get :main :rate)
 ```
 
-The first two commands tell you which books exist and where Cadet keeps this one. The next two write into it. You should now see both records in `show` and the number 6 from `get`.
+The first command lists `main` and `ns_user`. The latter stores your local names. The second command shows where Cadet keeps `main`. The next two write into it. You should now see both records in `show` and the number 6 from `get`.
 
 **There is no global current Space.** You just selected one by giving its name to a command. A worker can also select one through a local name, as we'll do next.
 
@@ -39,9 +39,9 @@ This session runs in one Mac process. Your practice files are under `build/space
 
 A **fork** creates a new Space with its own journal. We'll fork `main` to make `quote`. They start with the same records. After that, each can change independently. The fork keeps its starting point in a file called `origin`. You can even fork a fork.
 
-An **actor** is a worker. Its **namespace** is a list of names local to that worker. Think of a **binding** like mounting a filesystem at a path. Two actors can both use a name like `work` and reach different places. Rebinding changes where the next call goes. It moves no records.
+An **actor** is a worker. Its **namespace** is itself a Space. Each record gives the worker a local name for a Space. Think of a **binding** like mounting a filesystem at a path. Two actors can both use a name like `work` and reach different places. Rebinding changes where the next call goes. It moves no records.
 
-At startup Cadet binds `user`'s `work` to `main`. Read the second line below as “when the clerk asks for work, give the clerk my quote Space.” You can still inspect that very same Space by its name, `quote`. This is private working data in the sense that edits stay off the shop's books until you merge them. Anyone in this trusted REPL can name either Space.
+On first use Cadet binds `user`'s `work` to `main` and saves that choice in `ns_user`. Read the second line below as “when the clerk asks for work, give the clerk my quote Space.” You can still inspect that very same Space by its name, `quote`. This is private working data in the sense that edits stay off the shop's books until you merge them. Anyone in this trusted REPL can name either Space.
 
 ```fennel
 (cadet.fork :main :quote)
@@ -184,9 +184,12 @@ The first result is `managed`. The second installs 10 and wakes the shop's own c
 
 | Saved in each Space | Local to this running session |
 |---|---|
-| Records, versions and deletion markers | Actors and their bindings |
-| Fork ancestry and starting records | Ordinary functions you typed at the prompt |
-| Formula source, last result and its input versions | Sponsor grants, remaining credit and attempt counts |
+| Actor namespaces and their bindings | Running coroutines and guest connections |
+| Records, versions and deletion markers | Ordinary functions you typed at the prompt |
+| Fork ancestry and starting records | Hosted formula grants, remaining instructions and attempt counts |
+| Formula source, last result and its input versions | Compiled formula functions |
+
+To give a second clerk the same local names, [fork the namespace](REPL.md#fork-a-namespace). To give the clerk an independent copy of the quote, fork the quote and change the new clerk's `work` binding. The [native example](../LOADER.md#restart-with-two-workers) uses both steps and keeps its sponsor balance separately in SQLite.
 
 Reopening a Space can serve a still-current result immediately. A changed input without a matching result leaves work pending, even after compaction or a restart. Inspect the source with `cadet.formula` and grant fresh credit to run it again.
 

@@ -131,3 +131,11 @@
 (cadet.compact :trial)
 (cadet.disconnect)
 (print "PASS seven rejected images, timer exhaustion, recovery and parent conflict")
+
+;; Save two launch configurations for the next process. Only work differs.
+(cadet.bind :worker :program :clerk)
+(cadet.bind :worker :work :quote)
+(cadet.fork-actor :worker :alternate)
+(cadet.bind :alternate :work :other)
+(cadet.compact (cadet.namespace :worker))
+(cadet.compact (cadet.namespace :alternate))

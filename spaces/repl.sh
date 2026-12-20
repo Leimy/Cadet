@@ -29,6 +29,10 @@ case "$#" in
             "$bin" "$dir" --repl < spaces/repl-test.fnl > "$dir/transcript" 2>&1
             grep -q 'REPL result.*126' "$dir/transcript" || { cat "$dir/transcript"; exit 1; }
             echo "PASS interactive Fennel evaluation against a reopened fork"
+            namespaces=$(mktemp -d build/spaces/namespaces.XXXXXX)
+            echo "Namespace checks in $namespaces"
+            CADET_PHASE=setup "$bin" "$namespaces" spaces/namespaces.fnl
+            CADET_PHASE=reopen "$bin" "$namespaces" spaces/namespaces.fnl
             reads=$(mktemp -d build/spaces/reads.XXXXXX)
             echo "Read tracking checks in $reads"
             "$bin" "$reads" spaces/reads.fnl

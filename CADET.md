@@ -11,7 +11,7 @@ Cadet is a distributed operating system experiment. Keel is its small AArch64 ke
 - **Give old replicas a way back.** After compaction, returning replicas download a consistent snapshot and resume at its cursor. Disconnected edits survive on a fork. The hosted experiment accepts conditional changes to unchanged records and preserves conflicts locally.
 - **Account for actual work.** Reserve credit before dispatch. Save the answer with its CPU charge so a retry can finish publication. If a crash loses the measurement, keep the uncertainty visible as a hold.
 
-The native launcher's `program`, `work` and optional `env` bindings select code, data and settings independently. A program Space holds an executable entry for each available architecture. The guest currently runs AArch64.
+The hosted REPL saves [each actor's namespace](spaces/REPL.md#fork-a-namespace) in a Space. Forking it copies the bindings. The referenced Spaces remain shared until a binding changes. The native launcher's `program`, `work` and optional `env` bindings select code, data and settings independently. A program Space holds an executable entry for each available architecture. The guest currently runs AArch64.
 
 ## What runs today
 

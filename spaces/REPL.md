@@ -46,7 +46,7 @@ For example, the persistent Space `main` lives in `.cadet/main/space.log`. A for
 
 `cadet` is the table of commands available at the prompt. A dot selects a function. For example, `(cadet.get :main :rate)` calls `get` with two arguments. In Fennel, `:main` is shorthand for the string `"main"`. Parentheses call a function, square brackets make a sequence, and braces make a table of key–value pairs. `(cadet.help)` lists commands, `(cadet.help :run)` explains one, and `,help` is the Fennel REPL's own help.
 
-An **actor's namespace** is a table of names local to that actor. A **binding** says which Space a local name selects. An actor here is a named worker that runs one function at a time. In the demo, two actors use the same local name, `work`.
+An **actor's namespace** is a saved Space. Each record maps a local name to the name of another Space. A **binding** says which Space a local name selects. An actor here is a named worker that runs one function at a time. In the demo, two actors use the same local name, `work`.
 
 ```text
 user    / work  ──► main      units 7   rate 6   total 0
@@ -63,11 +63,34 @@ Think of binding like mounting a filesystem. Each actor can mount a different Sp
 (cadet.run :worker :work read-total)
 ```
 
-The answers are 0 and 42. `fn` defines the function and `[s]` names its argument. Cadet passes a view of the selected Space as `s`. The function only needs the local record name. Bindings and ordinary prompt functions last for this session. Written records and source saved with `cadet.define` survive exit.
+The answers are 0 and 42. `fn` defines the function and `[s]` names its argument. Cadet passes a view of the selected Space as `s`. The function only needs the local record name. An ordinary function you type at the prompt lasts for this session. Bindings, written records and source saved with `cadet.define` survive exit when you reopen the same collection.
+
+### Fork a namespace
+
+Imagine testing a second price with the same clerk. Fork the data to give the second worker a separate place to write. Fork the namespace to give it the same starting set of bindings. Then change just its `work` entry. In the demo, try
+
+```fennel
+(cadet.namespace :worker)
+(cadet.show :ns_worker)
+(cadet.where :ns_worker)
+(cadet.fork :trial :estimate)
+(cadet.put :estimate :rate 8)
+(cadet.fork-actor :worker :alternate)
+(cadet.bind :alternate :work :estimate)
+(cadet.run :worker :work (fn [s] (s.get :rate)))
+(cadet.run :alternate :work (fn [s] (s.get :rate)))
+(cadet.diff :ns_alternate)
+```
+
+The two reads give 6 and 8. The namespace diff shows one change from `trial` to `estimate`. The rate belongs to the data fork and appears in `(cadet.diff :estimate)`. If both actors still pointed at `trial`, they would see each other's writes there.
+
+`fork-actor` above is shorthand for `(cadet.fork :ns_worker :ns_alternate)`. The reserved `ns_` prefix keeps the namespace separate even if a data Space is called `worker`. The namespace holds only bindings to existing Spaces. Use `(cadet.history :ns_alternate :work)` to inspect retained versions. Use `(cadet.remove :ns_alternate :work)` to unbind a slot. Merging `(cadet.merge :ns_alternate [:work])` would redirect the original worker's future calls too. A conflicting edit to the parent's slot will block that merge. Leave the two workers separate for this walkthrough.
+
+For a [restart with two native clerks](../LOADER.md#restart-with-two-workers), open the same collection twice with `./spaces/repl.sh`. Each `--demo` or `--fresh` starts a different collection. On the first launch of this version, repeat any bindings you made in an older REPL once. Those sessions never wrote their bindings to disk.
 
 ### Can a binding act like an environment variable?
 
-The actor can rely on a familiar name while the launcher decides what it means. A binding points to an entire Space. For example, bind `env` to a configuration Space and read `arch` inside it. A fork can override the setting without changing the original. Each fork starts from a snapshot. Bindings last for the session, and settings in a saved Space survive it.
+The actor can rely on a familiar name while the launcher decides what it means. A binding points to an entire Space. For example, bind `env` to a configuration Space and read `arch` inside it. A fork can override the setting without changing the original. Each fork starts from a snapshot. Both the binding and the settings survive a restart.
 
 The [native clerk walkthrough](../LOADER.md) uses three bindings. `program` selects a Space with executable versions, `work` picks a data fork and `env` optionally supplies an architecture preference. Keel checks the actual machine type before running the program.
 
@@ -155,7 +178,9 @@ The worker gets 7 and 8. `local` names the product for the duration of the funct
 | `(cadet.put :main :rate 8)` | Immediately creates or replaces the value in the named Space. Explicit writes to the parent take effect without a merge. |
 | `(cadet.remove :main :note)` | Deletes an existing record and records the deletion cursor. |
 | `(cadet.fork :main :trial)` | Copies the current records into an independent named Space. The destination must be new. Forks can themselves be forked. |
-| `(cadet.bind :worker :work :trial)` | Creates the actor if needed and points its local slot `work` at `trial`. Rebinding changes the next dispatch. No records move. |
+| `(cadet.namespace :worker)` | Returns the name `ns_worker`, even before the Space exists. |
+| `(cadet.bind :worker :work :trial)` | Creates the namespace if needed and saves the binding. Rebinding changes the next dispatch. Repeating a binding is a no-op. A full namespace journal compacts automatically on bind. |
+| `(cadet.fork-actor :worker :alternate)` | Forks the namespace. Both sets of bindings initially point to the same Spaces. |
 | `(cadet.bindings :worker)` | Returns a copy of this actor's slot-to-Space table. |
 | `(cadet.run :worker :work compute)` | Calls the function with the resolved view followed by any arguments after `compute`. Writes take effect as the function runs. |
 | `(cadet.reads :trial :total)` | Returns the input versions saved with the current output. An empty table means no tracked reads. `nil` means no record of the inputs. |
@@ -224,4 +249,4 @@ The hosted actors are Lua coroutines in one trusted macOS process. They share a 
 
 ## Setup and verification
 
-The launcher uses a Mac C compiler, Lua 5.4.8 and Fennel 1.5.3. On a fresh checkout, run `./policy/host.sh` once from Keel to fetch and build missing tools locally. It requires no guest cross-compiler. The launcher works offline once the tools are present. Run `./spaces/repl.sh --check` for the [actor](forks.fnl), [restart](resume.fnl), [read tracking](reads.fnl), [cold reopen](reads-reopen.fnl), [formula](formulas.fnl) and [formula restart](formulas-reopen.fnl) tests.
+The launcher uses a Mac C compiler, Lua 5.4.8 and Fennel 1.5.3. On a fresh checkout, run `./policy/host.sh` once from Keel to fetch and build missing tools locally. It requires no guest cross-compiler. The launcher works offline once the tools are present. Run `./spaces/repl.sh --check` for the [actor](forks.fnl), [restart](resume.fnl), [namespace](namespaces.fnl), [read tracking](reads.fnl), [cold reopen](reads-reopen.fnl), [formula](formulas.fnl) and [formula restart](formulas-reopen.fnl) tests.

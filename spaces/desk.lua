@@ -1,10 +1,10 @@
--- Trusted hosted session. Actor bindings are private to the session. Fork
--- data and ancestry persist independently of bindings and of parent history.
+-- Trusted hosted session. Each namespace is a journaled Space. Only the
+-- coroutine that executes hosted calls belongs to this particular session.
 local R=dofile("spaces/records.lua")
 local inputs=dofile("spaces/inputs.lua")
 local root,attach,create,list=space_root,attach_log,create_log,list_spaces
 attach_log,create_log,list_spaces,space_root=nil,nil,nil,nil
-local spaces,actors={},{}
+local spaces,workers={},{}
 local running={}
 local function tracking(name)
     local job=running[coroutine.running()]
@@ -15,6 +15,23 @@ local function label(s)
     assert(type(s)=="string" and #s<=40 and s:match("^[a-z][a-z0-9-]*$"),
            "use a lowercase name of up to 40 letters, digits and hyphens")
     return s
+end
+-- Ordinary labels never contained underscores. A namespace has a stable
+-- name, even when an actor and its program have the same label.
+function api.namespace(actor)
+    return "ns_"..label(actor)
+end
+local function actorOf(name)
+    return type(name)=="string" and name:match("^ns_(.*)$") or nil
+end
+local function spaceName(name)
+    label(actorOf(name) or name)
+    return name
+end
+local function exists(name)
+    if spaces[name] then return true end
+    for _,saved in ipairs(list()) do if saved==name then return true end end
+    return false
 end
 local function keyname(s)
     assert(type(s)=="string" and #s<=64 and s:match("^[%w-]+$"),"invalid record name")
@@ -30,7 +47,7 @@ end
 local function origin(dir)
     local f,err,code=io.open(dir.."/origin","r")
     if not f then assert(code==2,err); return nil end
-    local parent=label(f:read("l"))
+    local parent=spaceName(f:read("l"))
     local g,n,count=assert(f:read("l")):match("^base (%d+) (%d+) (%d+)$")
     local base={parent=parent,g=tonumber(g)-1,n=tonumber(n),rows={}}
     for _=1,tonumber(count) do
@@ -47,7 +64,7 @@ local function origin(dir)
     return base
 end
 local function open(name)
-    label(name)
+    spaceName(name)
     if spaces[name] then return spaces[name] end
     local dir=root.."/"..name
     local f=assert(io.open(dir.."/space.log","r"),"unknown Space: "..name)
@@ -55,12 +72,12 @@ local function open(name)
     local store={named=true}
     local send=assert(loadfile("spaces/space.lua"))(store)
     attach(send,dir,store)
-    local s={name=name,send=send,state=store.inspect,base=origin(dir)}
+    local s={name=name,actor=actorOf(name),send=send,state=store.inspect,base=origin(dir)}
     spaces[name]=s
     return s
 end
 function api.new(name)
-    create(root,label(name))
+    create(root,spaceName(name))
     return api.info(name)
 end
 function inputs.external(name,key)
@@ -76,7 +93,7 @@ end
 function api.info(name)
     local s=open(name)
     local state=s.state()
-    return {name=name,generation=state.g,cursor=state.n,parent=s.base and s.base.parent,
+    return {name=name,actor=s.actor,generation=state.g,cursor=state.n,parent=s.base and s.base.parent,
             forkedAt=s.base and s.base.n,baseGeneration=s.base and s.base.g}
 end
 function api.where(name)
@@ -110,8 +127,11 @@ function api.history(name,key)
     return {cut=state.cut,entries=entries}
 end
 function api.fork(parent,name)
-    label(name)
-    local state=open(parent).state()
+    spaceName(name)
+    local source=open(parent)
+    assert((source.actor~=nil)==(actorOf(name)~=nil),
+           "fork a namespace with (cadet.fork-actor :worker :other), data with cadet.fork")
+    local state=source.state()
     local rows=R.freeze(state.rows)
     -- Child cursors continue above inherited versions, in a fresh generation.
     local seed={("base %d %d %d"):format(state.g+1,state.n,#rows)}
@@ -122,6 +142,9 @@ function api.fork(parent,name)
     seed[#seed+1]="seal "..state.n
     create(root,name,parent,seed)
     return api.info(name)
+end
+api["fork-actor"]=function(parent,child)
+    return api.fork(api.namespace(parent),api.namespace(child))
 end
 function api.show(name)
     local out,state,reads={},open(name).state(),tracking(name)
@@ -153,6 +176,11 @@ function api.compact(name)
 end
 
 local function write(s,key,v,expected,id,reads)
+    -- Enforce the binding shape on every path, including put and merge.
+    if s.actor then
+        label(key)
+        if v~=nil then open(v) end
+    end
     local state=s.state()
     local body
     if v==nil then
@@ -173,8 +201,12 @@ local function write(s,key,v,expected,id,reads)
     assert(result:match("^stored ") or result:match("^seen "),result)
     return result
 end
-formulas=assert(loadfile("spaces/formulas.lua"))(api,open,write,value,keyname,label,inputs)
-assert(loadfile("spaces/guest.lua"))(api,open,write,value,keyname,label,inputs,formulas)
+local function dataSpace(name)
+    assert(not actorOf(name),"choose a data or program Space for this operation")
+    return open(name)
+end
+formulas=assert(loadfile("spaces/formulas.lua"))(api,dataSpace,write,value,keyname,label,inputs)
+assert(loadfile("spaces/guest.lua"))(api,dataSpace,write,value,keyname,label,inputs,formulas)
 local function editable(s,key)
     assert(not formulas.managed(s.state(),keyname(key)),"remove the formula with cadet.undefine first")
 end
@@ -195,38 +227,45 @@ function api.remove(name,key)
     return result
 end
 
--- Each actor owns a namespace and a coroutine. A job sees a view of the
--- binding chosen at dispatch. The host REPL is trusted, not a sandbox.
+-- Resolve from the current journal on each dispatch, including after a
+-- merge. A previously issued view keeps its original target.
 function api.bind(actor,slot,name)
-    label(actor); label(slot); open(name)
-    if not actors[actor] then
-        local function loop(...)
-            local args=table.pack(...)
-            while true do
-                args=table.pack(coroutine.yield(pcall(table.unpack(args,1,args.n))))
-            end
-        end
-        actors[actor]={bindings={},worker=coroutine.create(loop)}
-    end
-    actors[actor].bindings[slot]=name
-    return name
+    local ns=api.namespace(actor)
+    label(slot)
+    open(name)
+    if not exists(ns) then api.new(ns) end
+    local state=open(ns).state()
+    if value(state.rows[slot])==name then return name end
+    if state.room==0 then api.compact(ns) end
+    return api.put(ns,slot,name)
+end
+local function namespaceOf(actor)
+    local ns=api.namespace(actor)
+    assert(exists(ns),"unknown actor: "..actor..". Create it with cadet.bind or cadet.fork-actor")
+    return ns
 end
 function api.bindings(actor)
-    local out={}
-    for slot,name in pairs(assert(actors[actor],"unknown actor").bindings) do out[slot]=name end
-    return out
+    return api.show(namespaceOf(actor))
+end
+local function loop(...)
+    local args=table.pack(...)
+    while true do
+        args=table.pack(coroutine.yield(pcall(table.unpack(args,1,args.n))))
+    end
 end
 function api.run(actor,slot,job,...)
-    local a=assert(actors[actor],"unknown actor")
-    local name=assert(a.bindings[slot],"unbound slot")
+    local name=assert(api.get(namespaceOf(actor),label(slot)),"unbound slot: "..slot)
+    open(name)
     local view={name=name,get=function(k) return api.get(name,k) end,
                 put=function(k,v) return api.put(name,k,v) end,
                 remove=function(k) return api.remove(name,k) end,
                 show=function() return api.show(name) end}
-    assert(not running[a.worker],"actor already running")
-    running[a.worker]={name=name,reads={}}
-    local r=table.pack(coroutine.resume(a.worker,job,view,...))
-    running[a.worker]=nil
+    local worker=workers[actor] or coroutine.create(loop)
+    workers[actor]=worker
+    assert(not running[worker],"actor already running")
+    running[worker]={name=name,reads={}}
+    local r=table.pack(coroutine.resume(worker,job,view,...))
+    running[worker]=nil
     assert(r[1],r[2])
     assert(r[2],r[3])
     return table.unpack(r,3,r.n)
@@ -245,7 +284,7 @@ local function plan(name)
     for key in pairs(keys) do
         local was,now,want=base.rows[key],p.rows[key],f.rows[key]
         if (not was or not want or was.version~=want.version) and not key:match("^[@_]") then
-            local op=want and inputs.operation(name,want) or ("from-"..name.."-del-"..f.removed[key])
+            local op=inputs.operation(name,want,f.removed[key])
             local reads=want and want.reads or f.removedReads[key]
             local status,stale,translated
             if formulas.managed(p,key) or formulas.managed(f,key) then status="managed"
@@ -303,8 +342,10 @@ local commands={
     {"put"," :main :rate 6","Create or replace a value immediately."},
     {"remove"," :trial :rate","Delete a record from this Space."},
     {"fork"," :main :trial","Create an independent Space from main's current state."},
-    {"bind"," :worker :work :trial","Make work mean trial for the worker actor in this session."},
-    {"bindings"," :worker","Show this actor's local names."},
+    {"namespace"," :worker","Return the name of the actor's Space, ns_worker. The first bind creates it."},
+    {"bind"," :worker :work :trial","Save work -> trial in the worker's namespace for future calls."},
+    {"bindings"," :worker","Show the actor's saved slot-to-Space bindings."},
+    {"fork-actor"," :worker :other","Fork ns_worker into ns_other. Both actors initially reference the same Spaces."},
     {"run"," :worker :work (fn [s k] (s.get k)) :rate","Resolve work for worker. Call the function with that Space view, then any extra arguments."},
     {"reads"," :trial :total","Which inputs produced total? Returns saved versions, {} for no inputs or nil for unknown."},
     {"inputs"," :trial :total","Alias of reads. Show the inputs to one saved output."},
@@ -340,9 +381,10 @@ function api.help(topic)
     assert(not topic,"unknown command. Use (cadet.help) to list commands")
     print("Examples only. (cadet.help :run) for one command. ,help for Fennel. Ctrl-D to exit.")
 end
-if #api.spaces()==0 then create(root,"main") end
-api.bind("user","work","main")
+if not exists("main") then create(root,"main") end
+if not exists(api.namespace("user")) then api.bind("user","work","main") end
 cadet=api
 if arg[#arg]=="--repl" then
-    print("Cadet  |  "..root.."  |  user/work -> main  |  (cadet.help)")
+    local work=api.bindings("user").work or "(unbound)"
+    print("Cadet  |  "..root.."  |  user/work -> "..work.."  |  (cadet.help)")
 end

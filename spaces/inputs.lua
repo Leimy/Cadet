@@ -45,8 +45,12 @@ function M.observe(reads,state,key)
     end
 end
 
-function M.operation(name,row)
-    return "from-"..name.."-"..row.version
+function M.operation(name,row,removed)
+    -- Journal operation IDs allow hyphens but no underscores. Keep the
+    -- existing IDs for data forks and a distinct prefix for namespaces.
+    local actor=name:match("^ns_(.+)$")
+    local origin=actor and ("binding-"..actor) or ("from-"..name)
+    return origin.."-"..(row and row.version or ("del-"..removed))
 end
 
 -- Compare with the fixed fork point. A fork-only input is allowed while
