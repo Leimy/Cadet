@@ -8,7 +8,7 @@ typedef struct { word r[31],sp,pc,status; } frame;
 typedef struct { frame *regs; word root; } resume;
 typedef struct __attribute__((aligned(16))) {
     frame loader,actor;
-    word phase,epoch,grant,start,ticket,size,args[2],reads;
+    word phase,epoch,grant,limit,start,ticket,size,args[2],reads;
     word service,conditional,closed,begun,event,version,ready,left;
     word reply[10];
 } context;
@@ -25,7 +25,7 @@ extern word open_grant(word,word,word),close_grant(word,word),debit_slice(word,w
 extern _Noreturn void report_failure(word line);
 #define check(p) do { if (!(p)) report_failure(__LINE__); } while (0)
 _Static_assert(sizeof(frame)==272 && sizeof(context)%16==0,"aligned exception frames");
-_Static_assert(CONTEXTS==10 && CORES==4,"update the boot mappings for this configuration");
+_Static_assert(CONTEXTS==11 && CORES==4,"update the boot mappings for this configuration");
 
 static word read_word(word *p) { return __atomic_load_n(p,__ATOMIC_ACQUIRE); }
 static void publish(word *p,word v) { __atomic_store_n(p,v,__ATOMIC_RELEASE); }
@@ -61,7 +61,8 @@ static void offer(context *s) {
 }
 
 static resume dispatch(word cpu,frame *f) {
-    word op=f->r[8],i=f->r[0],token=f->r[1],quantum=f->r[2];
+    word op=f->r[8],i=f->r[0],token=f->r[1];
+    word quantum=op==K_CALL ? f->r[4] : f->r[2];
     f->r[0]=0;
     if (op==K_PUMP && claim(&busy,0,1)) return enter(&endpoint,1);
     if (i>=CONTEXTS) return start_cpu(cpu);
@@ -74,7 +75,7 @@ static resume dispatch(word cpu,frame *f) {
     // A resumable endpoint receives two opaque words per call. Its grant
     // spans all replies. Only the issuer can retire an idle endpoint.
     if ((op!=K_RUN && op!=K_CALL) || !token || read_word(&s->ready)!=token ||
-        (op==K_RUN && !quantum) || !claim(&s->ready,token,0)) return start_cpu(cpu);
+        !quantum || !claim(&s->ready,token,0)) return start_cpu(cpu);
     if ((op==K_CALL)!=s->service) {
         publish(&s->ready,token);
         return start_cpu(cpu);
@@ -83,13 +84,13 @@ static resume dispatch(word cpu,frame *f) {
     if (s->service) {
         s->args[0]=f->r[2];
         s->args[1]=f->r[3];
-        quantum=s->grant;
     }
     if (!s->left) {
         s->left=open_grant(i,s->grant,++s->epoch);
         check(s->left==s->grant);
     }
     if (quantum>s->left) quantum=s->left;
+    s->limit=quantum;
     s->reply[6]=cpu;
     s->reply[7]=ACTOR_ID(i);
     asm volatile("isb; mrs %0,cntvct_el0":"=r"(s->start));
@@ -124,7 +125,11 @@ static resume actor_call(word cpu,word i,word now,word irq,word svc) {
     frame *f=&s->actor;
     check(read_word(&s->phase)==ACTIVE && cpu==s->reply[6]);
     if (!irq && !svc) f->r[8]=0;
-    if (!irq && f->r[0]==s->ticket && now-s->start<s->left) {
+    word elapsed=now-s->start;
+    // A late syscall cannot beat a pending timer interrupt. Bound the
+    // whole service invocation, including all its reads, on every exit.
+    int expired=s->service && elapsed>=s->limit;
+    if (!irq && !expired && f->r[0]==s->ticket && elapsed<s->left) {
         if (s->conditional && f->r[8]==K_BEGIN && !s->begun) {
             s->begun=1;
             publish(&s->event,s->ticket);
@@ -145,11 +150,12 @@ static resume actor_call(word cpu,word i,word now,word irq,word svc) {
         check(id==27);
         asm volatile("msr icc_eoir1_el1,%0; isb"::"r"(id));
     }
-    word elapsed=now-s->start;
+    if (s->service) s->reply[3]=elapsed;
+    if (expired) elapsed=s->limit; // timer delivery lag is outside the call grant
     frame *caller=&sched[cpu];
     caller->r[1]=s->start;
     caller->r[2]=now;
-    int yielded=s->service && !irq && svc && f->r[8]==K_YIELD;
+    int yielded=s->service && !expired && !irq && svc && f->r[8]==K_YIELD;
     if ((yielded || (!s->service && irq)) && elapsed<s->left) {
         // The exception frame already contains the exact interrupted PC.
         // Debit this interval before allowing another CPU to claim it.
@@ -168,8 +174,10 @@ static resume actor_call(word cpu,word i,word now,word irq,word svc) {
     if (s->conditional) {
         commit(s,f,irq || !left);
         if (!s->begun) publish(&s->event,~0UL);
+    } else if (s->service) {
+        s->reply[1]=!left ? K_TIMEOUT : expired ? K_DEADLINE : K_FAULT;
     } else {
-        s->reply[1]=irq || !left ? K_TIMEOUT : (s->service || f->r[8]!=K_REPLY) ? K_FAULT : K_OK;
+        s->reply[1]=irq || !left ? K_TIMEOUT : f->r[8]!=K_REPLY ? K_FAULT : K_OK;
         s->reply[2]=s->reply[1] ? 0 : f->r[0];
         s->reply[3]=s->reply[1] ? 0 : s->reads;
     }

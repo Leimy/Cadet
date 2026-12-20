@@ -47,8 +47,8 @@ SECTIONS {
         replacement_top = .;
     }
     /* The native guest maps the context pool into every privileged root.
-       After four pages come 16 table triples, 10 loader stacks and 10 images. */
+       After four pages come 18 table triples, 11 loader stacks and 11 images. */
     .contexts 0x40140000 (NOLOAD) : { *(.keel.contexts) }
     ASSERT(SIZEOF(.contexts) <= 16384, "context pool overflow")
-    image_size = SIZEOF(.contexts) ? 0x402c8000 - _start : replacement_top - _start;
+    image_size = SIZEOF(.contexts) ? 0x402dc000 - _start : replacement_top - _start;
 }

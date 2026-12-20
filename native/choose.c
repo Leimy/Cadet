@@ -10,18 +10,19 @@
 #endif
 
 long actor(const Startup *start) {
+#ifdef STALL_AFTER
+    unsigned calls=0;
+#endif
     for (;;) {
         unsigned mask=cadet_get(start->work,1);
         unsigned position=cadet_get(start->work,2);
         unsigned cpu=position&3, slot=position>>8;
         while (!(mask & (1U<<slot))) slot=(slot+1)%8;
-#ifdef STALL
-        (void)cpu;
-        // A real timer must interrupt this decision. No cooperative exit.
-        for (;;) __asm__ volatile("nop");
-#else
+#ifdef STALL_AFTER
+        // Exercise actual preemption, including a hang after valid turns.
+        if (calls++==STALL_AFTER) for (;;) __asm__ volatile("nop");
+#endif
         unsigned next=(cpu+STEP)%4;
         cadet_yield(slot | next<<8 | TURN_MS<<16);
-#endif
     }
 }

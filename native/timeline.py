@@ -1,4 +1,4 @@
-"""Render the first eight requests from native/eight.fnl or native/policy.fnl. No live guest needed."""
+"""Render the first eight requests from the native eight, policy or deadline examples. No live guest needed."""
 import json
 from pathlib import Path
 import sqlite3
@@ -29,6 +29,18 @@ if db.execute("SELECT 1 FROM sqlite_master WHERE name='slice_policies'").fetchon
         name = source[offset:].decode().split()[0]
         policies[epoch] = dict(epoch=epoch, at=at, live=live, sponsor=payer, name=name,
                                calls=calls, charge=charge)
+# Installation can precede activation by many turns. A promoted standby
+# takes over at the failure observation, including after the REPL exits.
+if db.execute("SELECT 1 FROM sqlite_master WHERE name='policy_stops'").fetchone():
+    for epoch, successor, at, elapsed, limit, status in db.execute("""
+        SELECT f.attempt,f.successor,f.failed_at,f.last_ticks,p.units,r.status
+        FROM policy_stops f JOIN policy_runs r USING(attempt)
+        JOIN attempts a ON a.id=f.attempt JOIN programs p USING(space,revision)
+        WHERE r.boot=?
+    """, (runs[0][1],)):
+        policies[epoch].update(stop=status, elapsed=elapsed, limit=limit)
+        if successor in policies:
+            policies[successor].update(at=at, promoted=True)
 jobs = []
 for attempt, boot, hz, cap, charge, total, asid, sponsor in runs:
     slices = db.execute("""
@@ -46,7 +58,10 @@ for attempt, boot, hz, cap, charge, total, asid, sponsor in runs:
                      cap=cap / 10**6, bill=charge / 10**6, wait=wait))
 db.close()
 used = {p for job in jobs for p in job["issued"]}
-policies = [p for epoch, p in policies.items() if epoch in used]
+policies = sorted((p for epoch, p in policies.items() if epoch in used), key=lambda p: p["at"])
+for p in policies:
+    if p.get("promoted"):
+        p["live"] = sum(j["slices"][0][1] <= p["at"] < j["slices"][-1][2] for j in jobs)
 print("""<!DOCTYPE html>
 <html lang="en"><meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
@@ -131,8 +146,14 @@ if(byId.size){
   const card=document.createElement('span'),head=document.createElement('strong');
   card.style.borderColor=p.color;
   const during=p.at>start&&p.at<start+duration;
-  head.textContent=p.name+' · '+(during?ms(p.at)+' ms · '+p.live+' live':'at first dispatch');
+  const action=p.promoted?'backup took over at ':'';
+  head.textContent=p.name+' · '+(during?action+ms(p.at)+' ms · '+p.live+' live':'at first dispatch');
   card.append(head,p.sponsor+' · '+(p.charge==null?'grant held':p.calls+' calls · '+p.charge.toLocaleString()+' ns'));
+  if(p.stop==='deadline'){
+   const detail=document.createElement('div');
+   detail.textContent=p.limit+' ms deadline · last call '+(p.elapsed*1000/hz).toFixed(6)+' ms';
+   card.append(detail);
+  }
   panel.append(card);
   if(during) for(const lane of lanes){
    const marker=document.createElement('div');marker.className='marker';

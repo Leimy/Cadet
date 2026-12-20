@@ -75,34 +75,38 @@ static void decision(word *r) {
     }
     send_words(r,6);
 }
-// The two service slots allow the old image to keep making decisions
-// while the new one loads. Switch only between committed decisions.
+// Keep both services usable while their replacement loads in a spare slot.
 static void retire(word i,word why) {
     word n=i-LIVE_SLOTS,id=state->service[n].id;
     invoke(K_RETIRE,i,id);
     if (invoke(K_FETCH,i,0)!=id) __builtin_trap();
     word outcome=invoke(K_FETCH,i,1);
     if (outcome==K_TIMEOUT) why=DEPLETED;
+    else if (outcome==K_DEADLINE) why=DEADLINE;
     else if (outcome==K_FAULT) why=FAILED;
     word report[]={0,POLICY_BILL,id,why,invoke(K_FETCH,i,4),invoke(K_FETCH,i,5),
-                   state->service[n].calls};
+                   state->service[n].calls,state->service[n].failed_at,
+                   state->service[n].successor,invoke(K_FETCH,i,3)};
     invoke(K_RELEASE,i,0);
-    state->service[n].id=state->service[n].failed=0;
-    send_words(report,7);
+    state->service[n].id=state->service[n].failed_at=state->service[n].successor=0;
+    send_words(report,sizeof report/sizeof *report);
 }
 static void failures(void) {
-    for (word n=0;n<2;n++)
-        if (state->service[n].failed) retire(n+LIVE_SLOTS,FAILED);
+    for (word n=0;n<SERVICE_SLOTS;n++)
+        if (state->service[n].failed_at) retire(n+LIVE_SLOTS,FAILED);
 }
 static void install(word *msg,const unsigned char *occupied) {
-    word incoming=msg[2],i=0;
+    word incoming=msg[2],i=0,backup=msg[0]==BACKUP_TICKET;
     if (incoming) {
         if (!msg[4] || msg[4]>FILE_LIMIT) __builtin_trap();
         receive_image(msg[4]);
         while (!acquire()) {}
         failures();
-        i=state->current==LIVE_SLOTS ? LIVE_SLOTS+1 : LIVE_SLOTS;
-        word n=i-LIVE_SLOTS;
+        word n=0;
+        while (n<SERVICE_SLOTS && state->service[n].id) n++;
+        if (n==SERVICE_SLOTS || !msg[3] || msg[3]>250) __builtin_trap();
+        i=n+LIVE_SLOTS;
+        state->service[n].limit=state->hz*msg[3]/1000;
         state->service[n].id=incoming;
         state->service[n].calls=0;
         unlock();
@@ -114,15 +118,20 @@ static void install(word *msg,const unsigned char *occupied) {
     }
     while (!acquire()) {}
     failures();
-    word old=state->current;
+    word *target=backup ? &state->backup : &state->current;
+    word old=*target;
     word previous=old ? state->service[old-LIVE_SLOTS].id : 0;
-    word status=incoming ? INSTALLED : BUILTIN;
+    word status=backup ? (incoming ? STANDBY : DISARMED) : (incoming ? INSTALLED : BUILTIN);
     if (i && invoke(K_FETCH,i,0)) {
         retire(i,BAD_IMAGE);
         status=BAD_IMAGE;
     } else {
         if (old) retire(old,RETIRED);
-        state->current=i;
+        *target=i;
+        if (!backup && !i && state->backup) {
+            retire(state->backup,RETIRED);
+            state->backup=0;
+        }
     }
     word at,live=0;
     asm volatile("isb; mrs %0,cntvct_el0":"=r"(at));
@@ -133,7 +142,7 @@ static void install(word *msg,const unsigned char *occupied) {
     send_words(ack,7);
 }
 void transport(void) {
-    _Static_assert(LIVE_SLOTS+2==CONTEXTS,"host and transport capacity");
+    _Static_assert(LIVE_SLOTS+SERVICE_SLOTS==CONTEXTS,"host and transport capacity");
     word hz=invoke(K_CLOCK,0,0);
     state->hz=hz;
     word hello[]={NATIVE_HELLO,hz,183};
@@ -187,7 +196,7 @@ void transport(void) {
             } else {
                 word msg[5];
                 receive(msg,sizeof msg);
-                if (msg[0]==POLICY_TICKET) {
+                if (msg[0]==POLICY_TICKET || msg[0]==BACKUP_TICKET) {
                     install(msg,occupied);
                     continue;
                 }

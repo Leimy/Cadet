@@ -27,9 +27,9 @@ The transport and dispatcher share [three user pages](../native/schedule.h) for 
 |---|---|---|
 | [Serial transport](../native/transport.c) | 1 | Device page, writable staging area, shared scheduling pages, private stack |
 | [Scheduler threads](../native/scheduler.c) | 2 | Four stacks and shared scheduling pages |
-| [ELF loaders](../native/loader.c) | Odd IDs 3 through 21 | Shared read-only staging area and separate writable, non-executable destinations |
+| [ELF loaders](../native/loader.c) | Odd IDs 3 through 23 | Shared read-only staging area and separate writable, non-executable destinations |
 | [Clerks or supervisor](../native/actor.h) | Even IDs 4 through 18 | Identical virtual layout backed by separate code, data and stack pages |
-| [Replaceable policy](../native/choose.c) and candidate | 20 and 22 | Same private ELF layout, no shared scheduling pages |
+| [Replaceable policy](../native/choose.c), standby and candidate | 20, 22 and 24 | Same private ELF layout, no shared scheduling pages |
 
 The built-in services share read-only code. No loaded program has access to that code or the device. The boot-time [mapping check](native-pages.c) inspects the actual page descriptors.
 
@@ -47,15 +47,15 @@ For a [supervisor](../native/router.c), the transport translates a name into a n
 
 ### How a policy becomes replaceable
 
-**Keel provides a resumable endpoint.** The transport can post a service with an opaque ticket and a finite grant. A dispatcher claims its readiness generation with `K_CALL` and supplies two words. The service reads them through `K_READ` and yields one word via `K_YIELD`. Keel debits that interval before offering the frame again. The next call resumes the same service with new inputs and its remaining budget. The timer covers the entire remainder so even a non-yielding service terminates. Only the transport can retire an idle service using `K_RETIRE` with the matching ticket.
+**Keel provides a resumable endpoint.** The transport can post a service with an opaque ticket and a finite grant. A dispatcher claims its readiness generation with `K_CALL` and supplies two words plus a per-call tick limit in `x4`. The service reads them through `K_READ` and yields one word via `K_YIELD`. Keel debits that interval before offering the frame again. The next call resumes the same service with new inputs and its remaining budget. The timer covers the smaller of the call limit and the grant left. Keel checks the sampled elapsed time on synchronous exits too, so a late yield cannot win a race with a pending timer. A missed deadline closes the grant and returns unused ticks. Exhaustion takes precedence if the grant ran out. The raw last interval remains available separately from the capped debit. Only the transport can retire an idle service using `K_RETIRE` with the matching ticket.
 
-**Cadet supplies the scheduling protocol.** The first input is a bit mask of locally runnable slots. The second carries the CPU in the low byte and the scan cursor in the next byte. The answer packs a slot, the next CPU and a duration in milliseconds at bit offsets 0, 8 and 16. The [EL0 dispatcher](../native/scheduler.c) checks membership, CPU range and a 10–250 ms duration. The service has no clerk authority, serial page or access to the clerk's budget. An invalid answer, timeout or fault selects the resident policy.
+**Cadet supplies the scheduling protocol.** The first input is a bit mask of locally runnable slots. The second carries the CPU in the low byte and the scan cursor in the next byte. The answer packs a slot, the next CPU and a duration in milliseconds at bit offsets 0, 8 and 16. The [EL0 dispatcher](../native/scheduler.c) checks membership, CPU range and a 10–250 ms duration. The service has no clerk authority, serial page or access to the clerk's budget. An invalid answer, timeout or fault consumes the standby slot and promotes that service. The dispatcher retries the same local mask and cursor before reserving a clerk turn. If there is no standby or the retry fails, the resident policy decides. Keel knows only about the generic call limit. The [takeover rule](../LOADER.md#give-each-decision-a-deadline) lives in EL0.
 
 The transport loads a candidate into the spare address space before changing the selection. A shared EL0 lock serializes each decision through the turn reservation and also guards the switch. It is released before running the clerk. A previously committed turn keeps its issuer and migration target. The transport retires the old service and sends a separate bill to SQLite. [Run the live replacement](../LOADER.md#who-pays-for-the-scheduler) to see the boundary in the actual receipts.
 
 ### Limits of the prototype
 
-Four CPUs and ten execution contexts are provisioned at boot. Eight can host clerks. Two allow an installed service and its replacement to coexist. The message layout and memory windows are fixed. The trusted EL0 dispatcher, transport and loaders run outside program grants. The resident policy gives an ordinary `spawn` one turn and time-slices `spawn-all`. An installed policy serves both. Supervisor control uses the resident dispatcher and needs the connection exclusively. Running frames cannot be recovered after guest failure.
+Four CPUs and eleven execution contexts are provisioned at boot. Eight can host clerks. Three allow an active service, standby and replacement to coexist. The message layout and memory windows are fixed. The trusted EL0 dispatcher, transport and loaders run outside program grants. The resident policy gives an ordinary `spawn` one turn and time-slices `spawn-all`. An installed policy serves both. Supervisor control uses the resident dispatcher and needs the connection exclusively. Running frames cannot be recovered after guest failure.
 
 The standalone formula and storage test images still use [their own dispatcher](../formula/live.c) with privileged test transport. The link check below applies to the interactive native image only. See [verification scope](../VERIFICATION.md) for the individual SPARK and model-checking results. The C and assembly in this image have no whole-kernel proof.
 
@@ -68,6 +68,7 @@ From the repository root after [toolchain setup](../README.md#reproduce-on-apple
 . ./env.sh
 aarch64-elf-size -A build/native/guest.elf
 sh kernel/check-layout.sh
+CADET_ACCEL=hvf ./spaces/repl.sh --fresh native/deadline.fnl
 CADET_ACCEL=hvf ./spaces/repl.sh --fresh native/policy.fnl
 CADET_ACCEL=hvf ./spaces/repl.sh --fresh native/eight.fnl
 CADET_ACCEL=hvf ./spaces/repl.sh --fresh native/parallel.fnl

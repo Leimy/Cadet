@@ -58,5 +58,6 @@ aarch64-elf-ar rcs "$d/libcadet.a" "$d/runtime.o"
 ./native/link.sh "$d/short.elf" native/clerk.c -DWORK_MS=40
 ./native/link.sh "$d/forward.elf" native/choose.c
 ./native/link.sh "$d/reverse.elf" native/choose.c -DSTEP=3 -DTURN_MS=15
-./native/link.sh "$d/stall.elf" native/choose.c -DSTALL
+./native/link.sh "$d/stall.elf" native/choose.c -DSTALL_AFTER=0
+./native/link.sh "$d/late.elf" native/choose.c -DSTALL_AFTER=16
 echo "Built $d/guest.img, storage.img, crt0.o, libcadet.a, clerk.elf, router.elf and timing and scheduler examples"

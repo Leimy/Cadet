@@ -82,9 +82,11 @@ Back in the original collection, import the answer. No bindings or connected gue
 
 ## Live scheduler receipts
 
-The [live native connection](../LOADER.md#who-pays-for-the-scheduler) reserves scheduler grants in the same ledger as clerks. Each installation creates a private request prefixed with `%` and a fresh attempt. Its manifest pins the collection path, program Space and executable object. The admission reserves credit before transfer. A failed admission has no attempt. A rejected ELF has a zero-cost receipt.
+The [live native connection](../LOADER.md#who-pays-for-the-scheduler) reserves scheduler grants in the same ledger as clerks. Each installation creates a private request prefixed with `%` and a fresh attempt. Its manifest pins the collection path, program Space and executable object. The two integer arguments (`units` and `rate` in the shared programs table) store the per-decision limit in milliseconds and the standby flag for these private requests. Older scheduler receipts have zero in both fields. The admission reserves credit before transfer. A failed admission has no attempt. A rejected ELF has a zero-cost receipt.
 
 `policy_runs` records a successful installation's boot ID, guest counter, previous policy and unfinished clerk count. An open attempt holds its full reservation until retirement, fault or timeout. Settlement updates the attempt's charge and the policy's final status and call count in one transaction. A normal retirement uses the existing terminal state `published` in `attempts` and `retired` in `policy_runs`. It publishes no clerk result. The host stores each clerk's `native_slices` and the corresponding `slice_policies` rows together. A missing association means resident scheduling, including receipts from earlier versions.
+
+`policy_stops` records the failed call's raw tick duration, the guest counter when EL0 observed the failure and the successor attempt, if any. It commits with the outgoing charge. A deadline miss with credit left has status `deadline` in `policy_runs` and the generic state `fault` in `attempts`. Reaching the end of the grant produces `exhausted`. The backup has its own hold from installation. It is billed only for calls it actually receives. Promotion does not reserve a second grant. Disarming an unused backup returns the full amount.
 
 `cadet.schedulers` reads the history for the current collection, including unsettled attempts. Reconnecting starts a new guest with the resident policy. To use a funded policy again, explicitly select it with `cadet.scheduler`.
 

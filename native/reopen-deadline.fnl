@@ -1,0 +1,20 @@
+;; Reopen the ledger offline and follow the handoff from the slice issuer.
+(local clerk (cadet.collect :leave))
+(assert (and (= :stored clerk.status) (= 77 clerk.value)))
+(local history {})
+(local totals {:primary 0 :backup 0})
+(each [_ row (ipairs (cadet.schedulers))]
+  (tset history row.epoch row)
+  (tset totals row.sponsor (+ (. totals row.sponsor) row.charge_ns)))
+(local backup (. history (. clerk.slices 1 :policy)))
+(local primary (. history backup.took_over_from))
+(assert (and (= :exhausted primary.status) (= 0 primary.returned)
+             (= 1000000 primary.charge_ns) (= 5 primary.deadline_ms)
+             (= :retired backup.status) (= backup.epoch primary.successor)
+             (= 1 backup.calls) (= primary.failed_at backup.promoted_at)
+             (= clerk.boot primary.boot backup.boot)))
+(each [name spent (pairs totals)]
+  (local account (cadet.balance name))
+  (assert (and (= 0 account.held) (= spent account.spent)
+               (= account.funded (+ spent account.available)))))
+(print "PASS disconnected grant exhaustion, backup promotion and durable settlement")

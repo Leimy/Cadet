@@ -2,7 +2,7 @@
 // Private, little-endian AArch64 guest / 64-bit host control protocol.
 // The request holds a SQLite attempt, a program image and a sealed
 // choice. No quote records are exported to a supervisor.
-#define NATIVE_HELLO 0x434144455409UL
+#define NATIVE_HELLO 0x43414445540aUL
 #define ROUTE_TICKET (~0UL)
 // Clerk ACK = positive attempt ID. Completion = ~ID, then 10 words
 // including CPU, ASID and the two guest counter samples, followed by
@@ -17,12 +17,15 @@
 #define DEFER (1UL<<63)
 typedef struct { unsigned long cpu,start,end,policy; } Slice;
 #define POLICY_PREFIX '%'
+#define BACKUP_PREFIX '&'
+#define SERVICE_SLOTS 3
+#define BACKUP_TICKET (~5UL)
 #define POLICY_TICKET (~2UL)
 #define POLICY_ACK (~3UL)
 #define POLICY_BILL (~4UL)
-enum { INSTALLED=1, BUILTIN, NO_CREDIT, BAD_IMAGE, RETIRED, DEPLETED, FAILED };
+enum { INSTALLED=1, BUILTIN, NO_CREDIT, BAD_IMAGE, STANDBY, DISARMED, RETIRED, DEPLETED, FAILED, DEADLINE };
 typedef struct { unsigned long id,status,previous,at,live; } Switch;
-typedef struct { unsigned long id,status,spent,left,calls; } Bill;
+typedef struct { unsigned long id,status,spent,left,calls,failed_at,successor,last_ticks; } Bill;
 #define WAIT_PREFIX '?'
 #define ROUTE_PREFIX '!'
 typedef struct {

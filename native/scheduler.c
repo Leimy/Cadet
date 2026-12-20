@@ -27,12 +27,12 @@ void release_group(void) {
 
 // One decision at a time across CPUs. The installed policy has no mappings
 // of the dispatcher, clerk data, trace or serial device.
-static word choose(word service,word mask,word pos) {
+static word choose(word service,word mask,word pos,word limit) {
     word token=invoke(K_PEEK,service,0);
     register word x0 asm("x0")=service,x1 asm("x1")=token;
-    register word x2 asm("x2")=mask,x3 asm("x3")=pos,x8 asm("x8")=K_CALL;
+    register word x2 asm("x2")=mask,x3 asm("x3")=pos,x4 asm("x4")=limit,x8 asm("x8")=K_CALL;
     asm volatile("svc #0" : "+r"(x0),"+r"(x1),"+r"(x2) :
-                 "r"(x3),"r"(x8) : "memory");
+                 "r"(x3),"r"(x4),"r"(x8) : "memory");
     return x0==K_PAUSED ? x1 : 0;
 }
 
@@ -47,10 +47,12 @@ static void run(word cpu,word *cursor) {
     word i=*cursor;
     while (!(mask&(1UL<<i))) i=(i+1)%LIVE_SLOTS;
     word next=(cpu+1)%CORES,quantum=plans[i].quantum,issuer=0;
-    word service=state->current;
-    if (service && !plans[i].conditional) {
+    // The failed call never reserved a turn. Offer the same mask and
+    // cursor once to the standby, then use resident dispatch if needed.
+    while (state->current && !plans[i].conditional) {
+        word service=state->current;
         word n=service-LIVE_SLOTS;
-        word answer=choose(service,mask,cpu|(*cursor<<8));
+        word answer=choose(service,mask,cpu|(*cursor<<8),state->service[n].limit);
         state->service[n].calls++;
         word slot=answer&255,target=(answer>>8)&255,ms=answer>>16;
         if (slot<LIVE_SLOTS && (mask&(1UL<<slot)) && target<CORES && ms>=10 && ms<=250) {
@@ -58,11 +60,14 @@ static void run(word cpu,word *cursor) {
             next=target;
             quantum=ms*state->hz/1000;
             issuer=state->service[n].id;
-        } else {
-            // A fault, exhausted grant or invalid proposal cannot strand work.
-            state->service[n].failed=1;
-            state->current=0;
+            break;
         }
+        word at;
+        asm volatile("isb; mrs %0,cntvct_el0":"=r"(at));
+        state->service[n].failed_at=at;
+        state->current=state->backup;
+        state->backup=0;
+        state->service[n].successor=state->current ? state->service[state->current-LIVE_SLOTS].id : 0;
     }
     Plan *p=&plans[i];
     word token=invoke(K_PEEK,i,0),expected=cpu;

@@ -236,7 +236,58 @@ The pause is on the Mac. The guest keeps running. The reply's `epoch` is the new
 (cadet.balance :backup)
 ```
 
-Calling `cadet.scheduler` without arguments selects the resident policy and settles the outgoing grant. `cadet.schedulers` lists installations newest first, including recovered history after a REPL restart. While an installation is held, the worker has no final call count or debit yet. On retirement it records calls, spent and returned ticks, frequency and the charge in nanoseconds. It rounds up once for the whole grant. Time waiting for work is free. The sponsor's remaining funds stay available for a later explicit installation.
+Calling `cadet.scheduler` without arguments selects the resident policy and settles both the active and standby grants. `cadet.schedulers` lists installations newest first, including recovered history after a REPL restart. While an installation is held, the worker has no final call count or debit yet. On retirement it records calls, spent and returned ticks, frequency and the charge in nanoseconds. It rounds up once for the whole grant. Time waiting for work is free. The sponsor's remaining funds stay available for a later explicit installation.
+
+### Give each decision a deadline
+
+**This is preemptive multitasking.** A clerk can keep computing without volunteering to yield. The CPU timer interrupts it, Keel saves its registers, and the dispatcher can run another clerk. A scheduling program can also run too long. For that case the dispatcher needs a decision it can use now. Keel ends the late call and the dispatcher asks the backup to decide again. The old answer can never be applied later.
+
+Three numbers control different things.
+
+| Limit | Example | What happens when it ends |
+|---|---|---|
+| Clerk turn | 10 ms | Keel saves the clerk so it can resume later if it still has credit. |
+| Scheduler decision | 3 ms | Keel stops the service. Cadet discards any late answer and retries the pending choice with the backup. |
+| Scheduler grant | 100 ms | The sponsor has paid for all the time it authorized. The scheduler stops even if its current decision has time left. |
+
+The effective timer on each call is the smaller of the decision allowance and the grant left. Reads inside a call do not restart the clock. A successful reply earns a fresh time limit for the next decision, while the balance keeps decreasing. The optional fourth argument to both commands is a whole number of milliseconds from 1 to 250. It defaults to **5 ms**. The limit starts when Keel dispatches the call. Guest timer delivery and host scheduling can add latency. The sponsor's charge for that decision stops at the limit.
+
+Run [the automatic takeover experiment](native/deadline.fnl) in a fresh collection.
+
+```sh
+./native/build.sh
+CADET_ACCEL=hvf ./spaces/repl.sh --fresh native/deadline.fnl
+```
+
+The primary makes 16 decisions, then loops forever on its 17th call. The separately funded standby takes over while eight clerks are live. It changes their migration direction and uses 15 ms turns. The experiment also hangs both policies on the same decision, then disconnects with one final job in flight. Run `./native/check.sh hvf` for the [offline checks](native/reopen-deadline.fnl) that the short grant expired first and both sponsors settled. Use the printed ledger path with the [timeline command](#reading-the-bill). The marker shows the takeover time. A failed call issues no clerk turn.
+
+For an interactive run, open `./spaces/repl.sh --fresh` and enter the following. Both executables come from ordinary program Spaces. The standby is ready before any clerk needs it. The host reserves its grant immediately and bills it only for execution.
+
+```fennel
+(cadet.connect :hvf :native)
+(cadet.new :late)
+(cadet.executable :late :aarch64 "build/native/late.elf")
+(cadet.new :reserve)
+(cadet.executable :reserve :aarch64 "build/native/reverse.elf")
+(cadet.deposit :primary 100 :initial)
+(cadet.deposit :backup 100 :initial)
+(cadet.scheduler :late :primary 100 3)
+(cadet.backup :reserve :backup 100 5)
+```
+
+Now create the eight workers and run the group from [the earlier example](#eight-clerks-on-four-cpus), omitting its second `cadet.connect`. After collecting the jobs, inspect the receipts.
+
+```fennel
+(cadet.schedulers)
+(cadet.balance :primary)
+(cadet.scheduler)
+(cadet.balance :backup)
+(cadet.schedulers)
+```
+
+The first scheduler's `successor` should match the second scheduler's `epoch`. The reverse link is `took_over_from`. The second receipt keeps `backup true` to identify its original role. Its `at` is when it was armed. Its `promoted_at` is when it took over. For failures, `last_ticks / frequency` measures the final call in seconds before the billing cap. A failed decision counts as a call.
+
+Promotion consumes the standby slot. The promoted scheduler keeps its own grant and stays active until it fails or you replace or retire it. Call `cadet.backup` again with a funded program to arm a new standby. Calling `(cadet.backup)` disarms only the waiting standby. Calling `(cadet.scheduler)` retires both and returns to resident dispatch. A standby armed on its own waits for a primary. Replacing one program preserves the other.
 
 ### What if a policy fails?
 
@@ -244,12 +295,14 @@ Calling `cadet.scheduler` without arguments selects the resident policy and sett
 |---|---|
 | Sponsor cannot cover a new reservation | `unfunded`. The current policy stays installed. |
 | Candidate fails the ELF loader | `invalid-elf`. All candidate credit returns and the previous policy stays installed. |
-| Current policy loops until the timer fires | `exhausted`. The bill stops at the grant. The resident dispatcher chooses the pending turn and keeps serving later requests. |
-| Program faults, returns like a clerk or proposes an invalid turn | `fault`. Charge elapsed ticks, return unused credit and use the resident dispatcher. |
-| REPL disconnects | The worker drains admitted jobs, settles the scheduler and shuts down the guest. A new guest starts with resident scheduling. |
+| A decision misses its deadline with credit left | `deadline`. Return remaining credit, promote the standby and retry the pending choice. |
+| The grant runs out first or ties the deadline | `exhausted`. The full grant was consumed. Promote the standby. |
+| Program faults, returns like a clerk or proposes an invalid turn | `fault`. Charge elapsed ticks, return unused credit and promote the standby. |
+| No standby is armed, or it also fails | The resident EL0 dispatcher chooses the pending turn and serves later requests. |
+| REPL disconnects | The worker drains admitted jobs, settles both service grants and shuts down the guest. A new guest starts with resident scheduling. |
 | Storage worker or guest dies before a durable receipt | The attempt can remain held. The surviving ledger cannot reconstruct an unreported interval. |
 
-Decisions are serialized. A stuck policy can delay new turns until its remaining grant expires. Already executing clerks retain their own deadlines. There is no automatic withdrawal from another account, automatic restart or guarantee of fairness from arbitrary scheduling code. To resume a paid policy, use another explicit installation, depositing funds first if necessary.
+Decisions are serialized. Two stuck policies can delay new turns by both call limits plus timer and dispatch overhead. Already executing clerks retain their own deadlines. There is no automatic withdrawal from another account, automatic restart or guarantee of fairness from arbitrary scheduling code. To resume a paid policy, use another explicit installation, depositing funds first if necessary.
 
 ## Disconnect and come back
 
@@ -413,8 +466,8 @@ Resolution tries the bound environment's `arch`, the program's `arch`, then the 
 ## What runs where
 
 - **Mac.** The REPL saves bindings in namespace Spaces and stages a snapshot of each launch in SQLite. A [storage worker](storage/live.inc) sends the executable over a private serial connection. The collection keeps immutable files named `.elf-XXXXXX` beside the Space directories. Forks and selective merges share them by reference. Keep these files with the collection when copying it. Old objects are retained.
-- **Guest user mode (EL0).** Each CPU runs the same [scheduling loop](native/scheduler.c). The [serial endpoint](native/transport.c) receives requests, translates a destination name into a numbered choice and sends replies. The ten [ELF loaders](native/loader.c) each have write access to one destination.
-- **[Keel (EL1)](kernel/README.md).** Keel claims ready work atomically, switches address spaces, records reads of numbered input slots, enforces the timer and checks a conditional choice against the permitted range. Up to four of the ten loaded contexts can execute at once.
+- **Guest user mode (EL0).** Each CPU runs the same [scheduling loop](native/scheduler.c). The [serial endpoint](native/transport.c) receives requests, translates a destination name into a numbered choice and sends replies. The eleven [ELF loaders](native/loader.c) each have write access to one destination.
+- **[Keel (EL1)](kernel/README.md).** Keel claims ready work atomically, switches address spaces, records reads of numbered input slots, enforces the timer and checks a conditional choice against the permitted range. Up to four of the eleven loaded contexts can execute at once.
 - **Runtime.** [The startup stub](native/crt0.c) receives a versioned [startup record](native/actor.h) in `x0` and calls `actor`. [libcadet.a](native/runtime.c) provides `cadet_get`, `cadet_reply` and `cadet_yield` for resumable services. Keel tracks actual input reads on calls through the launch's `work` handle. Returning a signed integer replies to the caller. The current interface supports integer `units` and `rate` and a single `total` result.
 - **Time.** Keel meters each clerk and its reads against one grant across all slices. Loading and transport are outside this grant. An invalid image returns `invalid-elf` with zero clerk ticks. Exhaustion or a fault publishes nothing. Both live native dispatch and [staged jobs](storage/NATIVE.md) use the persistent ledger. A machine failure before a receipt is durable can leave a hold. Guest CPU state is never checkpointed.
 - **Format.** The [link script](native/actor.ld.S) emits a static little-endian AArch64 ELF64 `ET_EXEC` with exactly two [loadable segments](https://gabi.xinuos.com/elf/07-pheader.html). The loader checks bounds, permissions and the entry point, copies initialized bytes and clears the rest of both windows and the stack. [Fixed mappings](kernel/native-pages.c) give the clerk 32 KiB of executable read-only code, 32 KiB of writable data and a 16 KiB stack. Images can be up to 64 KiB. Use trusted, integer-only actors linked with this runtime. Dynamic libraries, general OS binaries and persistent process state are outside this prototype.

@@ -9,8 +9,8 @@ typedef struct {
 } Plan;
 typedef struct {
     Plan jobs[LIVE_SLOTS];
-    word lock,current,hz;
-    struct { word id,calls,failed; } service[2];
+    word lock,current,backup,hz;
+    struct { word id,calls,limit,failed_at,successor; } service[SERVICE_SLOTS];
 } Control;
 _Static_assert(sizeof(Control)<=12288,"schedule exceeds three pages");
 static Control *const state=(Control *)POLICY_PAGE;

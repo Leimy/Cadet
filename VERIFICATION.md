@@ -2,7 +2,15 @@
 
 Run [check-models.sh](check-models.sh) from keel-spark to check the Lean sources and run the TLA+ suites under each experiment's model directory. The script uses the cached JRE, TLC and Lean under build/caps/tools. Set JAVA, TLA_JAR and LEAN to absolute paths to use external tools.
 
-All **24 TLA+ models** completed their configured runs. The suites also observed **88 expected counterexamples** in intentionally broken variants. All four Lean files checked. The thirteen named results queried with `#print axioms` reported no axiom dependencies. See the [run summary](build/verification/summary.log). The models have different scopes and assumptions. A passing earlier model remains a statement about that particular design.
+All **25 TLA+ models** completed their configured runs. The suites also observed **92 expected counterexamples** in intentionally broken variants. All four Lean files checked. The fifteen named results queried with `#print axioms` reported no axiom dependencies. See the [run summary](build/verification/summary.log). The models have different scopes and assumptions. A passing earlier model remains a statement about that particular design.
+
+## Decision deadlines and backup promotion
+
+[Deadline.tla](native/model/Deadline.tla) checks a primary, a separately funded standby and resident fallback over three clerk turns. TLC explored **31 distinct states** including replies exactly at the limit, timer overshoot and a standby grant shorter than its deadline. It checked completion under weak fairness of the next step. This assumes each attempt eventually returns or times out. [Four mutations](build/verification/native.log) catch charging beyond the call limit, committing a late answer, skipping the standby and billing a waiting clerk.
+
+[Migration.lean](native/model/Migration.lean) now also checks two arithmetic properties for arbitrary natural tick counts. After a missed deadline the capped debit plus the unused balance equals the original credit. When the remaining grant is shorter and runs out first, the debit equals that remainder.
+
+[The four-CPU test](native/deadline.fnl) runs a scheduler through 16 successful decisions and then an infinite loop. It checks the actual final interval, returned credit, single-boot handoff, reverse migration, all eight results and a double failure. [Cold reopen](native/reopen-deadline.fnl) reconciles the detached receipts. The model and proofs do not establish an upper bound on interrupt latency or prove implementation correctness.
 
 ## Live scheduler replacement
 

@@ -119,6 +119,26 @@ theorem separatePolicies (j cap : Nat) (xs : List Slice) (policy : Nat → Bool)
         contradiction
       rw [withoutPolicies, h, if_pos rfl, ih, used, ticks, if_neg other, Nat.zero_add]
 
+-- A deadline applies independently to each call before grant accounting.
+-- A missed call can consume at most the deadline, even with IRQ overshoot.
+def callDebit (credit deadline elapsed : Nat) : Nat :=
+  min credit (min deadline elapsed)
+
+theorem missedCall (credit deadline elapsed : Nat) (late : deadline ≤ elapsed) :
+    callDebit credit deadline elapsed + (credit - deadline) = credit := by
+  rw [callDebit, @Nat.min_def deadline elapsed, if_pos late]
+  exact splitCap credit deadline
+
+theorem shorterGrant (credit deadline elapsed : Nat)
+    (small : credit ≤ deadline) (expired : credit ≤ elapsed) :
+    callDebit credit deadline elapsed = credit := by
+  rw [callDebit, @Nat.min_def deadline elapsed]
+  split
+  · rw [Nat.min_def, if_pos small]
+  · rw [Nat.min_def, if_pos expired]
+
+#print axioms missedCall
+#print axioms shorterGrant
 #print axioms separatePolicies
 #print axioms conserved
 #print axioms oneCap

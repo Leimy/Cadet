@@ -26,35 +26,39 @@ build/spaces/cadet "$(mktemp -d build/spaces/routes.XXXXXX)" native/routes.fnl
 mkdir "$d/pair"
 CADET_REOPEN_PAIR=yes build/spaces/cadet "$d/pair" native/parallel.fnl
 db="$d/pair/sponsors.sqlite"
+# A detached worker may still be closing the WAL after the last receipt.
+read_ledger() {
+    sqlite3 -cmd '.timeout 3000' "$@"
+}
 held() {
-    sqlite3 -cmd '.timeout 2000' "$db" "SELECT count(*) FROM attempts WHERE state='held'"
+    read_ledger "$db" "SELECT count(*) FROM attempts WHERE state='held'"
+}
+wait_for_receipts() {
+    i=0
+    while test "$(held)" != 0; do
+        i=$((i+1))
+        test "$i" -lt 250 || exit 1
+        sleep 0.02
+    done
 }
 test "$(held)" = 2
-i=0
-while test "$(held)" != 0; do
-    i=$((i+1))
-    test "$i" -lt 250 || exit 1
-    sleep 0.02
-done
+wait_for_receipts
 build/spaces/cadet "$d/pair" native/reopen-pair.fnl
-test "$(sqlite3 "$db" 'SELECT count(*) FROM attempts')" = 13
-test "$(sqlite3 "$db" 'SELECT count(*) FROM native_runs')" = 13
+test "$(read_ledger "$db" 'SELECT count(*) FROM attempts')" = 13
+test "$(read_ledger "$db" 'SELECT count(*) FROM native_runs')" = 13
 mkdir "$d/eight"
 build/spaces/cadet "$d/eight" native/eight.fnl
-sqlite3 "$d/eight/sponsors.sqlite" 'PRAGMA foreign_key_check' >"$d/fk"
+read_ledger "$d/eight/sponsors.sqlite" 'PRAGMA foreign_key_check' >"$d/fk"
 test ! -s "$d/fk"
-test "$(sqlite3 "$d/eight/sponsors.sqlite" 'SELECT count(*) FROM native_runs')" = 15
-mkdir "$d/policy"
-build/spaces/cadet "$d/policy" native/policy.fnl
-db="$d/policy/sponsors.sqlite"
-i=0
-while test "$(held)" != 0; do
-    i=$((i+1))
-    test "$i" -lt 250 || exit 1
-    sleep 0.02
+test "$(read_ledger "$d/eight/sponsors.sqlite" 'SELECT count(*) FROM native_runs')" = 15
+for example in policy deadline; do
+    mkdir "$d/$example"
+    build/spaces/cadet "$d/$example" "native/$example.fnl"
+    db="$d/$example/sponsors.sqlite"
+    wait_for_receipts
+    build/spaces/cadet "$d/$example" "native/reopen-$example.fnl"
+    read_ledger "$db" 'PRAGMA foreign_key_check' >"$d/fk"
+    test ! -s "$d/fk"
 done
-build/spaces/cadet "$d/policy" native/reopen-policy.fnl
-sqlite3 "$db" 'PRAGMA foreign_key_check' >"$d/fk"
-test ! -s "$d/fk"
 cmp "$d/boot.img" build/native/guest.img
 echo "PASS unchanged guest image on $CADET_ACCEL"

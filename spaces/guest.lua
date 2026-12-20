@@ -120,8 +120,8 @@ local function resolve(name,env,machine)
 end
 
 -- Each installation gets its own image snapshot and sponsor reservation.
--- A zero-argument call retires it and selects the resident EL0 loop.
-function api.scheduler(program,sponsor,ms)
+-- Pin the per-call deadline and role alongside the executable.
+local function configure(backup,program,sponsor,ms,deadline)
     assert(arch,"connect a native guest first")
     assert(not job,"collect the supervisor first")
     local id,imageId="",nil
@@ -129,22 +129,27 @@ function api.scheduler(program,sponsor,ms)
         label(program)
         label(sponsor)
         assert(math.type(ms)=="integer" and ms>=1 and ms<=250,"grant 1..250 milliseconds")
+        if deadline==nil then deadline=5 end
+        assert(math.type(deadline)=="integer" and deadline>=1 and deadline<=250,
+               "decision deadline 1..250 milliseconds")
         local bytes,_,image=resolve(program,nil,arch)
         imageId=image
         id=new_id()
         local source=string.pack("<s4",api.where())..program.." "..image
-        local command=("build/storage/store stage %s '%%%s' 0 0 %s %d %s >/dev/null"):format(
-            database(ledger),id,sponsor,ms,id)
+        local command=("build/storage/store stage %s '%%%s' %d %d %s %d %s >/dev/null"):format(
+            database(ledger),id,deadline,backup and 1 or 0,sponsor,ms,id)
         local pipe=assert(io.popen(command,"w"))
         assert(pipe:write(string.pack("<s4s4",source,bytes)))
         assert(pipe:close(),"staging scheduler failed")
     else
-        assert(sponsor==nil and ms==nil,"omit all arguments to retire the scheduler")
+        assert(sponsor==nil and ms==nil and deadline==nil,"omit all arguments to retire the scheduler")
     end
-    local epoch,status,previous,at,live=exchange(policyControl,id)
+    local epoch,status,previous,at,live=exchange(policyControl,id,backup)
     return {epoch=epoch,status=status,previous=previous,at=at,live=live,
-            program=program,image=imageId,sponsor=sponsor}
+            program=program,image=imageId,sponsor=sponsor,deadline_ms=deadline,backup=backup}
 end
+function api.scheduler(...) return configure(false,...) end
+function api.backup(...) return configure(true,...) end
 
 function api.schedulers(path)
     path=account_path(path)
@@ -153,15 +158,21 @@ function api.schedulers(path)
     assert(file,err):close()
     local pipe=assert(io.popen(("build/storage/store schedulers %s %s"):format(
         database(path),database(api.where())),"r"))
+    local fields={"epoch","sponsor","status","calls","spent","returned","frequency","charge_ns",
+                  "at","live","previous","boot","deadline_ms","backup","failed_at","successor",
+                  "last_ticks","took_over_from","promoted_at","program","image"}
     local rows={}
     for line in pipe:lines() do
-        local epoch,sponsor,status,calls,spent,left,hz,ns,at,live,previous,boot,program,image=line:match(
-            "^(%d+) ([%w-]+) ([%w-]+) (%d+) (%d+) (%d+) (%d+) (%d+) (%d+) (%d+) (%d+) (%d+) ([%w-]+) ([%w-]+)$")
-        assert(epoch,"invalid scheduler listing")
-        rows[#rows+1]={epoch=tonumber(epoch),sponsor=sponsor,status=status,calls=tonumber(calls),
-                       spent=tonumber(spent),returned=tonumber(left),frequency=tonumber(hz),
-                       charge_ns=tonumber(ns),program=program,image=image,boot=tonumber(boot),
-                       at=tonumber(at),live=tonumber(live),previous=tonumber(previous)}
+        local row={}
+        local nextField=line:gmatch("%S+")
+        for _,k in ipairs(fields) do
+            local v=assert(nextField(),"incomplete scheduler listing")
+            if k=="sponsor" or k=="status" or k=="program" or k=="image" then row[k]=v
+            else row[k]=assert(tonumber(v),"invalid scheduler number") end
+        end
+        assert(not nextField(),"invalid scheduler listing")
+        row.backup=row.backup==1
+        rows[#rows+1]=row
     end
     assert(pipe:close(),"cannot list schedulers")
     return rows
