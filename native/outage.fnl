@@ -1,0 +1,105 @@
+(local guest (cadet.connect (os.getenv :CADET_ACCEL) :native))
+(local hz guest.frequency)
+(assert (= 4 guest.cpus))
+(each [_ name (ipairs [:stranded :long])]
+  (cadet.new name)
+  (cadet.executable name :aarch64 (.. "build/native/" name ".elf")))
+(cadet.put :main :rate 6)
+(var boot nil)
+
+(fn run [units grant]
+  (local ref (.. :case units))
+  (local payer (.. :sponsor units))
+  (cadet.fork :main ref)
+  (cadet.put ref :units units)
+  (cadet.bind :worker :work ref)
+  (cadet.bind :worker :program :stranded)
+  (cadet.deposit payer grant :initial)
+  (when (= units 6)
+    (each [_ delay (ipairs [0 -1 1.25 251])]
+      (assert (not (pcall cadet.spawn-all [[:worker payer grant ref]] {:recovery-grace-ms delay}))))
+    (assert (= 0 (length (cadet.jobs)))))
+  (cadet.spawn-all [[:worker payer grant ref]] {:recovery-grace-ms 12})
+  (local r (cadet.collect ref))
+  (set boot (or boot r.boot))
+  (print ref r.status r.value r.asid r.spent r.returned)
+  (local f (assert r.recovery "missing fence"))
+  (local turn (. r.slices f.turn))
+  (print "lost CPU" f.cpu "generation" f.generation "remaining" f.remaining
+         "resumed on CPU" f.resumed_on "old bank retired" f.retired)
+  (assert (and (= boot r.boot) (>= r.asid 41) (if (= units 6) (= f.turn 1) (> f.turn 1))
+               (= turn.cpu f.resumed_on) (not= turn.cpu f.cpu)
+               (= turn.generation (+ f.generation 1))
+               (<= (if (= 1 f.turn) 0 (. r.slices (- f.turn 1) :finished))
+                   f.started f.fenced turn.queued_at turn.started)))
+  (var left (// (* hz grant) 1000))
+  (each [n s (ipairs r.slices)]
+    (when (= n f.turn) (assert (= f.remaining left)))
+    (set left (math.max 0 (- left (- s.finished s.started)))))
+  (local b (cadet.balance payer))
+  (assert (and (= r.returned left) (= (+ r.spent left) (// (* hz grant) 1000))
+               (= b.held 0) (= b.spent r.charge_ns (// (+ (* r.spent 1000000000) (- hz 1)) hz))
+               (= b.funded (+ b.available b.spent))))
+  (if (= units 10)
+      (assert (and (= r.status :exhausted) (= 0 left) (not (cadet.get ref :total))))
+      (let [reads (cadet.reads ref :total)]
+        (assert (and (= r.status :stored) (= (* units 6) r.value (cadet.get ref :total))
+                     reads.units reads.rate))))
+  r)
+
+(fn witness [name]
+  (cadet.fork :main name)
+  (cadet.put name :units 11)
+  (cadet.bind :helper :program :long)
+  (cadet.bind :helper :work name)
+  (cadet.deposit name 250 :initial)
+  (cadet.spawn-all [[:helper name 250 name]])
+  (local r (cadet.collect name))
+  (assert (and (= boot r.boot) (= :stored r.status) (= 66 r.value) (not r.recovery)))
+  r)
+
+;; Before the first timer stop there is no committed prefix.
+(local first (run 6 250))
+(assert (= first.recovery.remaining (// hz 4)))
+;; The old CPU returns during the replacement's run.
+(local reading (run 7 250))
+(assert reading.recovery.retired)
+;; The old CPU returns with a poisoned reply after the new reply is committed.
+(local late (run 8 250))
+(assert (not late.recovery.retired))
+(witness :during)
+(local after (witness :after))
+(var rejoined false)
+(each [_ s (ipairs after.slices)]
+  (when (= s.cpu late.recovery.cpu) (set rejoined true)))
+(assert (and rejoined (= 6 after.asid)
+             (= :already (. (cadet.collect :case8) :status)) (= 48 (cadet.get :case8 :total))))
+;; Exhaustion applies to the remaining balance, including previous turns.
+(run 10 70)
+;; PSCI CPU_OFF. The missing processor never participates again.
+(local gone (run 9 250))
+(assert (not gone.recovery.retired))
+(local next-job (witness :survivors))
+(each [_ s (ipairs next-job.slices)] (assert (not= s.cpu gone.recovery.cpu)))
+;; The powered-off CPU's memory stays quarantined. A full group can admit
+;; seven. The eighth request stays pending and costs nothing until retry.
+(local batch [])
+(for [i 1 8]
+  (local name (.. :queue i))
+  (cadet.fork :main name)
+  (cadet.put name :units i)
+  (cadet.bind name :program :long)
+  (cadet.bind name :work name)
+  (cadet.deposit name 250 :initial)
+  (table.insert batch [name name 250 name]))
+(local tickets (cadet.spawn-all batch {:steal-ms 3 :recovery-grace-ms 40}))
+(assert (and (= :busy (. tickets 8 :status)) (= 0 (. (cadet.balance :queue8) :held))))
+(for [i 1 7]
+  (local r (cadet.collect (.. :queue i)))
+  (assert (and (= r.status :stored) (= r.value (* i 6)) (not r.recovery)))
+  (each [_ s (ipairs r.slices)] (assert (not= s.cpu gone.recovery.cpu))))
+(assert (= :admitted (. (cadet.spawn :queue8 :queue8 250 :queue8) :status)))
+(assert (= 48 (. (cadet.collect :queue8) :value)))
+(cadet.disconnect)
+(print "PASS seven live slots, one quarantined, uncharged retry accepted")
+(print "PASS rollback, stale returns, exhaustion and progress after CPU_OFF")

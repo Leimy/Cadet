@@ -399,13 +399,14 @@ api["spawn-all"]=function(requests,options)
     assert(arch,"connect a native guest first")
     assert(not job,"collect the pending result first")
     assert(type(requests)=="table" and #requests>=1 and #requests<=8,"expected 1..8 requests")
-    local delay=0
+    local delay,grace=0,0
     if options~=nil then
         assert(type(options)=="table","expected scheduling options")
         for k,v in pairs(options) do
-            assert(k=="steal-ms" and math.type(v)=="integer" and v>=1 and v<=250,
-                   "expected steal-ms from 1 to 250")
-            delay=v
+            assert((k=="steal-ms" or k=="recovery-grace-ms") and
+                   math.type(v)=="integer" and v>=1 and v<=250,
+                   "expected steal-ms or recovery-grace-ms from 1 to 250")
+            if k=="steal-ms" then delay=v else grace=v end
         end
     end
     local seen,tickets={},{}
@@ -417,7 +418,7 @@ api["spawn-all"]=function(requests,options)
         tickets[i]=stage(r[1],r[2],r[3],ref,ledger,true)
     end
     for _,t in ipairs(tickets) do admit(t,true) end
-    exchange(send,"",true,delay)
+    exchange(send,"",true,delay,grace)
     return tickets
 end
 
@@ -465,6 +466,15 @@ local function recover(name,ref,path)
                                    policy=tonumber(policy),started=a,finished=b,
                                    decision_start=tonumber(x),decision_end=tonumber(y),spent=ticks}
                 left=left-ticks
+                body=tail
+            end
+            if body:sub(1,6)=="fence " then
+                local seq,g,c,a,b,leftAtFence,miss,retired,tail=body:match(
+                    "^fence (%d+) (%d+) (%d+) (%d+) (%d+) (%d+) (%d+) (%d+)\n(.*)$")
+                local resume=assert(slices[tonumber(seq)],"invalid recovery receipt")
+                out.recovery={turn=tonumber(seq),generation=tonumber(g),cpu=tonumber(c),
+                              started=tonumber(a),fenced=tonumber(b),remaining=tonumber(leftAtFence),
+                              miss_mask=tonumber(miss),retired=retired=="1",resumed_on=resume.cpu}
                 body=tail
             end
             if #slices>0 then

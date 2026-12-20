@@ -115,7 +115,10 @@ static int send_job(lua_State *L) {
         if (size>=sizeof ref || (!size && !batch) ||
             (size && strchr("!?+=%&",packet[0]))) return luaL_error(L,"invalid request ID");
         if (batch) ref[0]=size ? BATCH_PREFIX : RELEASE_PREFIX;
-        if (!size) ref[1]=(unsigned char)luaL_checkinteger(L,3);
+        if (!size) {
+            ref[1]=(unsigned char)luaL_checkinteger(L,3);
+            ref[2]=(unsigned char)luaL_checkinteger(L,4);
+        }
         memcpy(ref+batch,packet,size);
         if (!transfer(serial,ref,sizeof ref,1) ||
             !transfer(serial,&disposition,sizeof disposition,0)) return lost(L);
@@ -124,7 +127,7 @@ static int send_job(lua_State *L) {
             return 0;
         }
         lua_pushstring(L,!disposition ? "admitted" : disposition==UNFUNDED ? "unfunded" :
-                         disposition==HELD ? "held" : "finished");
+                         disposition==HELD ? "held" : disposition==NO_SLOT ? "busy" : "finished");
         return 1;
     }
     if (size<=40 || size>488) return luaL_error(L,"bad guest request");
@@ -173,11 +176,11 @@ static int route_guest(lua_State *L) {
         if (!transfer(serial,&revoke,1,1) || !transfer(serial,&reply,sizeof reply,0) ||
             reply.epoch!=routing || reply.status==ROUTE_RUNNING) return lost(L);
     }
-    if (reply.asid!=4 || reply.status<ROUTE_RUNNING || reply.status>ROUTE_UNFUNDED ||
-        (!reply.epoch && reply.status!=ROUTE_UNFUNDED)) return lost(L);
+    if (reply.asid!=4 || reply.status<ROUTE_RUNNING || reply.status>ROUTE_BUSY ||
+        (!reply.epoch && reply.status<ROUTE_UNFUNDED)) return lost(L);
     routing=reply.status==ROUTE_RUNNING ? reply.epoch : 0;
     const char *status[]={"","running","allowed","denied","revoked","exhausted",
-                          "fault","invalid-elf","unfunded"};
+                          "fault","invalid-elf","unfunded","busy"};
     lua_pushinteger(L,reply.epoch);
     lua_pushstring(L,status[reply.status]);
     lua_pushinteger(L,reply.asid);

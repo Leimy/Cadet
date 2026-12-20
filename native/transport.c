@@ -161,6 +161,12 @@ void transport(void) {
         failures();
         for (word i=0;i<LIVE_SLOTS;i++) {
             if (!occupied[i]) continue;
+            if (occupied[i]==2) {
+                // The ledger can settle while the missing CPU is still
+                // away. Its private pages cannot be reused until it traps.
+                if (invoke(K_RELEASE,i,0)) occupied[i]=0;
+                continue;
+            }
             if (!ack[i]) {
                 word event=invoke(K_EVENT,i,0);
                 if (!event) continue;
@@ -180,7 +186,7 @@ void transport(void) {
             // A failure during this scan must reach SQLite first, even if
             // its fallback clerk ran to completion in just a few ticks.
             failures();
-            invoke(K_RELEASE,i,0);
+            word retired=invoke(K_RELEASE,i,0);
             if (conditional[i]) decision(receipt);
             else {
                 word tag=~receipt[0];
@@ -188,8 +194,12 @@ void transport(void) {
                 send_words(receipt,CLERK_WORDS);
                 send_words(&p->count,1);
                 send_words((const word *)p->log,p->count*(sizeof(Slice)/sizeof(word)));
+                if (p->loss.generation) {
+                    p->loss.retired=retired;
+                    send_words((const word *)&p->loss,sizeof(Loss)/sizeof(word));
+                }
             }
-            occupied[i]=0;
+            occupied[i]=retired ? 0 : 2;
         }
         if (!(uart[6]&16)) {
             if (control) {
@@ -204,8 +214,15 @@ void transport(void) {
                     install(msg,occupied);
                     continue;
                 }
+                if (msg[0]==CAPACITY_TICKET) {
+                    word pinned=0;
+                    for (word k=0;k<LIVE_SLOTS;k++)
+                        if (occupied[k]==2) pinned|=1UL<<k;
+                    send_words(&pinned,1);
+                    continue;
+                }
                 if (msg[0]==RELEASE_TICKET) {
-                    release_group(msg[1]);
+                    release_group(msg[1],msg[2]);
                     continue;
                 }
                 if (!msg[0] || !msg[4] || msg[4]>FILE_LIMIT)

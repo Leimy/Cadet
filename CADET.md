@@ -20,6 +20,7 @@ These are separate experiments. There is no single image running all of Cadet.
 
 | Experiment | What to follow |
 |---|---|
+| [Recovering a running clerk](LOADER.md#recovering-a-running-clerk) | Run `./native/outage.sh hvf` to power off a guest CPU and test a delayed reply. Follow the original grant into the replacement address space. |
 | [Work stealing](LOADER.md#work-stealing) | Run `CADET_ACCEL=hvf ./spaces/repl.sh --fresh native/steal.fnl` and `./native/race.sh hvf`. Follow a queued clerk past a stalled scheduler and race two CPUs for one saved frame. |
 | [One scheduler per CPU](LOADER.md#one-scheduler-per-cpu) | Run `CADET_ACCEL=hvf ./spaces/repl.sh --fresh native/percpu.fnl`. Measure decisions and clerk starts on three CPUs during a fourth scheduler's missed deadline. |
 | [Replacing the scheduler](LOADER.md#who-pays-for-the-scheduler) | Run `CADET_ACCEL=hvf ./spaces/repl.sh --fresh native/policy.fnl`. Match the scheduler that issued each turn to its own sponsor bill. |

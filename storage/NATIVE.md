@@ -92,6 +92,8 @@ For [local scheduling](../LOADER.md#one-scheduler-per-cpu), `policy_decisions` a
 
 For [work stealing](../LOADER.md#work-stealing), the same transaction stores a `native_claims` row per slice. The attempt and sequence identify the winning interval in `native_slices`. The new row adds the original CPU, readiness generation, placement tick and rejected CPU mask. The host checks increasing generations, interval order, a valid mask excluding the winner and reconciliation with Keel's one capped debit. A delayed losing decision may still have consumed scheduler time. Its call counts in `policy_runs` and its policy sponsor's bill, with no extra clerk interval. Pre-existing receipts read back with zero generation, timestamp and misses, and the actual CPU as their source.
 
+For [a revoked running turn](../LOADER.md#recovering-a-running-clerk), `native_fences` stores one row per affected attempt. Its zero-based sequence points at the replacement in `native_slices`. The old generation, CPU, interval, remaining credit and retirement state are evidence only. The worker checks that the generation advances, the replacement starts after the fence on another CPU and the remaining ticks agree with the committed prefix. A single transaction records this evidence, the measured slices and the one sponsor debit. A cold `collect` still validates the original Space versions.
+
 `cadet.schedulers` reads the history for the current collection, including unsettled attempts. Reconnecting starts a new guest with the resident policy. To use a funded policy again, explicitly select it with `cadet.scheduler-on` or `cadet.scheduler`.
 
 ## Scope

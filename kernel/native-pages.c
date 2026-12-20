@@ -77,8 +77,18 @@ void map_policy(word *first,word base) {
         map(actor,DATA_BASE,pa+WINDOW,WINDOW,USER|XN);
         map(actor,STACK_BASE,pa+2*WINDOW,STACK_SIZE,USER|XN);
 
-        // Inspect every user leaf in each executable root. Each page must
-        // belong to this context and have exactly one matching loader alias.
+        if (i<BANKS) {
+            word *bank=(word *)BANK_ROOT(i);
+            init_root(bank,base);
+            pool(bank);
+            map(bank,CODE_BASE,pa,WINDOW,USER|RO);
+            map(bank,DATA_BASE,BANK_PA(i),WINDOW,USER|XN);
+            map(bank,STACK_BASE,BANK_PA(i)+WINDOW,STACK_SIZE,USER|XN);
+            map(loader,BANK_ALIAS,BANK_PA(i),WINDOW+STACK_SIZE,USER|XN);
+        }
+
+        // Check both roots, including every non-image leaf. The only
+        // shared executable pages are the immutable instructions.
         for (word j=0;j<PAGES;j++) {
             word va=0x40000000UL+j*PAGE;
             word leaf=actor[L3+j],expected=0;
@@ -89,6 +99,14 @@ void map_policy(word *first,word base) {
                 if (leaf!=(expected|USER|(va<DATA_BASE ? RO : XN)) ||
                     loader[L3+j]!=(expected|USER|XN)) return;
             } else if ((leaf&0x43)==0x43) return;
+            if (i<BANKS) {
+                word other=((word *)BANK_ROOT(i))[L3+j];
+                if (expected && va>=DATA_BASE) {
+                    word off=expected-pa-WINDOW;
+                    word alias=L3+((BANK_ALIAS+off)/PAGE)%PAGES;
+                    if (other!=((BANK_PA(i)+off)|USER|XN) || loader[alias]!=other) return;
+                } else if (other!=leaf) return;
+            }
         }
     }
     report[1]=1;

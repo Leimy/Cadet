@@ -29,6 +29,7 @@ The transport and dispatcher share [six user pages](../native/schedule.h) for pl
 | [Scheduler threads](../native/scheduler.c) | 2 | Four stacks and shared scheduling pages |
 | [ELF loaders](../native/loader.c) | Odd IDs 3 through 39 | Shared read-only staging area and separate writable, non-executable destinations |
 | [Clerks or supervisor](../native/actor.h) | Even IDs 4 through 18 | Identical virtual layout backed by separate code, data and stack pages |
+| Checkpoint continuations | 41 through 48 | Same immutable instructions, separate writable data and stack. Only the slot's own loader can write both banks |
 | [Replaceable policy](../native/choose.c), standby and candidate | Even IDs 20 through 40 | Same private ELF layout, no shared scheduling pages |
 
 The two resident services share read-only code. The [linker](../policy/map.ld) places the dispatcher on its own EL0 text page. In the loaded roots the same virtual address maps to private image backing. No loaded program has access to that code or the device. The boot-time [mapping check](native-pages.c) inspects the actual page descriptors.
@@ -42,6 +43,17 @@ The two resident services share read-only code. The [linker](../policy/map.ld) p
 5. The actor reads numbered slots via `K_READ`. A timer interrupt saves its frame. Keel charges the elapsed interval, retaining the same ticket, ASID, stack, registers and read mask. If credit remains, it publishes a new generation only after that debit. With release/acquire ordering the next claimant sees the saved state. An old observation cannot start a second copy. There is no debit while waiting for another claim.
 6. The EL0 caller logs the CPU and counter samples, then assigns the next turn. On reply, fault or exhaustion, Keel closes the book once. The transport waits for the final log entry and all outstanding proposals before releasing the slot. It sends the kernel receipt and EL0 trace to the host.
 7. The host [checks the intervals](../storage/live.inc) against the kernel's aggregate charge and records them with the attempt in one SQLite transaction. [Collection](../LOADER.md#eight-clerks-on-four-cpus) separately checks fork and program versions.
+
+### Revoking a running generation
+
+[Recovery policy](../native/scheduler.c) stays at EL0. The dispatcher selects protected turns, sets the grace period, watches for overdue work and places the replacement. [The private loader](../native/loader.c) copies writable memory while the actor is stopped. The [mapping check](native-pages.c) checks both sets of pages against the loader aliases at boot.
+
+* `K_RUN_SAVED` opens the same kind of grant as `K_RUN`. Before each primary turn, Keel enters the loader to copy the bank, saves the actor registers into the now idle loader frame and records the read mask. Only then can the turn become revocable.
+* The running generation is an atomic token. A trap takes it before touching the grant, read set or reply. A nonterminal read restores it. `K_FENCE` can take the same token if the programmed end is older than the caller's cutoff. The first successful claim wins.
+* A winning fence restores the saved reads and offers the saved frame in the other address space with a fresh generation. The credit book is still open with the balance from the last timer stop. The losing CPU's trap writes to its own original frame. Keel discards the operation, stops that local timer and returns `K_FENCED` to its dispatcher.
+* `K_RELEASE` refuses reuse of either bank while the old execution could still write. The transport can deliver the winning receipt independently. An old dispatcher returning after reuse can update its own availability only.
+
+[The live test](../LOADER.md#recovering-a-running-clerk) covers revocation of an uncommitted actor turn. A CPU lost inside an operation after Keel has claimed the token remains outside the fault model.
 
 For a [supervisor](../native/router.c), the transport translates a name into a numbered choice. The final conditional operation competes atomically with withdrawal of its permit. Keel enforces the permitted range. The REPL checks namespace versions before changing a binding.
 
@@ -78,7 +90,7 @@ CADET_ACCEL=hvf ./spaces/repl.sh --fresh native/parallel.fnl
 CADET_ACCEL=hvf ./spaces/repl.sh --fresh native/routes.fnl
 ```
 
-The [linker script](../policy/map.ld) assigns privileged code to `.kernel` and the built-in user code to `.user`. [The build check](check-layout.sh) verifies input object placement and checks the live kernel's C dependencies. Inspect `build/native/guest.map` for individual symbols. Section sizes include padding and read-only data. Writable state, stacks, translation tables and separately loaded actors have separate footprints.
+The [linker script](../policy/map.ld) assigns privileged code to `.kernel` and the built-in user code to `.user` and `.dispatcher`. [The build check](check-layout.sh) verifies input object placement and checks the live kernel's C dependencies. Inspect `build/native/guest.map` for individual symbols. Section sizes include padding and read-only data. Writable state, stacks, translation tables and separately loaded actors have separate footprints.
 
 [The policy test](../native/policy.fnl) changes direction and turn length within a single guest boot. Both scheduler ELFs are external to the boot image. Changing the resident fallback still takes a new build. See [the model and Lean results](../VERIFICATION.md#live-scheduler-replacement) for the accounting assumptions.
 

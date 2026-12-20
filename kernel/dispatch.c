@@ -10,6 +10,7 @@ typedef struct __attribute__((aligned(16))) {
     frame loader,actor;
     word phase,epoch,grant,limit,start,ticket,size,args[2],reads;
     word service,conditional,closed,begun,event,version,ready,left;
+    word banked,alternate,lease,pinned,saved_reads;
     word reply[10];
 } context;
 enum { IDLE, POSTED, LOADING, PREPARED, ACTIVE, COMPLETE };
@@ -20,7 +21,7 @@ static context slots[CONTEXTS] __attribute__((section(".keel.contexts")));
 static word busy DATA;
 extern word tables[],vm_tables[];
 extern char client_a_top[];
-extern void scheduler(void),transport(void),load_actor(void);
+extern void scheduler(void),transport(void),load_actor(void),save_bank(void);
 extern word open_grant(word,word,word),close_grant(word,word),debit_slice(word,word);
 extern _Noreturn void report_failure(word line);
 #define check(p) do { if (!(p)) report_failure(__LINE__); } while (0)
@@ -33,7 +34,8 @@ static int claim(word *p,word old,word next) {
     return __atomic_compare_exchange_n(p,&old,next,0,__ATOMIC_ACQ_REL,__ATOMIC_ACQUIRE);
 }
 static resume enter(frame *f,word asid) {
-    word base=asid>=7 ? EXTRA_ROOT(asid) : asid==6 ? (word)vm_tables : (word)(tables+(asid-1)*3*512);
+    word base=asid>=BANK_ASID(0) ? BANK_ROOT(asid-BANK_ASID(0)) :
+              asid>=7 ? EXTRA_ROOT(asid) : asid==6 ? (word)vm_tables : (word)(tables+(asid-1)*3*512);
     return (resume){f,base|(asid<<48)};
 }
 static void init(frame *f,word pc,word top,word arg) {
@@ -60,6 +62,22 @@ static void offer(context *s) {
     publish(&s->ready,s->version);
 }
 
+static resume launch(context *s) {
+    word at;
+    asm volatile("isb; mrs %0,cntvct_el0":"=r"(at));
+    publish(&s->start,at);
+    if (s->left==s->grant) s->reply[8]=at;
+    // Resolve every reference before making the run revocable.
+    resume result=enter(s->alternate ? &s->loader : &s->actor,s->reply[7]);
+    asm volatile("msr cntv_cval_el0,%0; msr cntv_ctl_el0,%1; isb"
+                 :: "r"(at+s->limit),"r"(1UL):"memory");
+    if (s->banked && !s->alternate) {
+        publish(&s->pinned,1);
+        publish(&s->lease,s->version);
+    }
+    return result;
+}
+
 static resume dispatch(word cpu,frame *f) {
     word op=f->r[8],i=f->r[0],token=f->r[1];
     word quantum=op==K_CALL ? f->r[4] : f->r[2];
@@ -67,6 +85,18 @@ static resume dispatch(word cpu,frame *f) {
     if (op==K_PUMP && claim(&busy,0,1)) return enter(&endpoint,1);
     if (i>=CONTEXTS) return start_cpu(cpu);
     context *s=&slots[i];
+    // The caller chooses the cutoff. A trap and revocation compete
+    // for the very same running generation. Neither waits for the other.
+    if (op==K_FENCE && token && read_word(&s->lease)==token &&
+        read_word(&s->start)+read_word(&s->limit)<=quantum && claim(&s->lease,token,0)) {
+        f->r[0]=s->reply[6]+1;
+        f->r[1]=s->start;
+        f->r[2]=s->left;
+        s->alternate=1;
+        s->reads=s->saved_reads;
+        offer(s);
+        return start_cpu(cpu);
+    }
     if (op==K_PEEK) f->r[0]=read_word(&s->ready);
     if (op==K_LOAD && claim(&s->phase,POSTED,LOADING)) {
         init(&s->loader,(word)load_actor,LOADER_STACK+4096,s->size);
@@ -74,7 +104,7 @@ static resume dispatch(word cpu,frame *f) {
     }
     // A resumable endpoint receives two opaque words per call. Its grant
     // spans all replies. Only the issuer can retire an idle endpoint.
-    if ((op!=K_RUN && op!=K_CALL) || !token || read_word(&s->ready)!=token ||
+    if ((op!=K_RUN && op!=K_RUN_SAVED && op!=K_CALL) || !token || read_word(&s->ready)!=token ||
         !quantum || !claim(&s->ready,token,0)) return start_cpu(cpu);
     if ((op==K_CALL)!=s->service) {
         publish(&s->ready,token);
@@ -86,22 +116,35 @@ static resume dispatch(word cpu,frame *f) {
         s->args[1]=f->r[3];
     }
     if (!s->left) {
+        s->banked=op==K_RUN_SAVED && !s->conditional && i<BANKS;
         s->left=open_grant(i,s->grant,++s->epoch);
         check(s->left==s->grant);
     }
     if (quantum>s->left) quantum=s->left;
-    s->limit=quantum;
+    publish(&s->limit,quantum);
     s->reply[6]=cpu;
-    s->reply[7]=ACTOR_ID(i);
-    asm volatile("isb; mrs %0,cntvct_el0":"=r"(s->start));
-    asm volatile("msr cntv_cval_el0,%0; msr cntv_ctl_el0,%1; isb"
-                 :: "r"(s->start+quantum),"r"(1UL):"memory");
-    if (s->left==s->grant) s->reply[8]=s->start;
-    return enter(&s->actor,s->reply[7]);
+    s->reply[7]=s->alternate ? BANK_ASID(i) : ACTOR_ID(i);
+    if (s->banked && !s->alternate) {
+        // This loader alone has both writable banks. No other CPU can
+        // run the endpoint until the loader returns to this dispatcher.
+        init(&s->loader,(word)save_bank,LOADER_STACK+4096,0);
+        return enter(&s->loader,ACTOR_ID(i)-1);
+    }
+    return launch(s);
 }
 
 static resume loaded(word cpu,word i,word entry) {
     context *s=&slots[i];
+    if (read_word(&s->phase)==ACTIVE) {
+        check(s->banked && !s->alternate && s->reply[6]==cpu);
+        // The loader frame becomes the saved continuation in the other root.
+        for (word k=0;k<31;k++) s->loader.r[k]=s->actor.r[k];
+        s->loader.sp=s->actor.sp;
+        s->loader.pc=s->actor.pc;
+        s->loader.status=s->actor.status;
+        s->saved_reads=s->reads;
+        return launch(s);
+    }
     check(read_word(&s->phase)==LOADING);
     if (entry) {
         prepare(&s->actor,entry,s->ticket,s->grant);
@@ -120,9 +163,27 @@ static resume loaded(word cpu,word i,word entry) {
     return start_cpu(cpu);
 }
 
-static resume actor_call(word cpu,word i,word now,word irq,word svc) {
+static resume resume_actor(context *s,frame *f) {
+    resume result=enter(f,s->reply[7]);
+    if (s->banked && !s->alternate) publish(&s->lease,s->version);
+    return result;
+}
+
+static resume actor_call(word cpu,word i,frame *f,word now,word irq,word svc) {
     context *s=&slots[i];
-    frame *f=&s->actor;
+    // x1 in the suspended dispatcher is the original K_RUN token.
+    // A revoked CPU can only finish its own timer and unpin the old bank.
+    if (f==&s->actor && s->banked && !claim(&s->lease,sched[cpu].r[1],0)) {
+        asm volatile("msr cntv_ctl_el0,xzr; isb" ::: "memory");
+        if (irq) {
+            word id;
+            asm volatile("mrs %0,icc_iar1_el1":"=r"(id));
+            if (id==27) asm volatile("msr icc_eoir1_el1,%0; isb"::"r"(id));
+        }
+        sched[cpu].r[0]=K_FENCED;
+        publish(&s->pinned,0);
+        return start_cpu(cpu);
+    }
     check(read_word(&s->phase)==ACTIVE && cpu==s->reply[6]);
     if (!irq && !svc) f->r[8]=0;
     word elapsed=now-s->start;
@@ -133,18 +194,18 @@ static resume actor_call(word cpu,word i,word now,word irq,word svc) {
         if (s->conditional && f->r[8]==K_BEGIN && !s->begun) {
             s->begun=1;
             publish(&s->event,s->ticket);
-            return enter(f,s->reply[7]);
+            return resume_actor(s,f);
         }
         if (!s->conditional && f->r[8]==K_READ && (f->r[1]==1 || f->r[1]==2)) {
             word index=f->r[1]-1;
             s->reads|=1UL<<index;
             f->r[0]=s->args[index];
-            return enter(f,s->reply[7]);
+            return resume_actor(s,f);
         }
     }
     word id=0;
     if (irq) asm volatile("mrs %0,icc_iar1_el1":"=r"(id));
-    if (irq && id==1023) return enter(f,s->reply[7]);
+    if (irq && id==1023) return resume_actor(s,f);
     asm volatile("msr cntv_ctl_el0,xzr; isb" ::: "memory");
     if (irq) {
         check(id==27);
@@ -199,7 +260,8 @@ static resume message(word cpu,frame *f,word now) {
     }
     if (op==K_CLOCK) f->r[0]=report[0];
     if (op==K_STOP) {
-        for (word k=0;k<CONTEXTS;k++) check(read_word(&slots[k].phase)==IDLE);
+        for (word k=0;k<CONTEXTS;k++) check(read_word(&slots[k].phase)==IDLE ||
+            (read_word(&slots[k].phase)==COMPLETE && slots[k].alternate));
         register word off asm("x0")=0x84000008;
         asm volatile("hvc #0"::"r"(off):"memory");
     }
@@ -216,6 +278,8 @@ static resume message(word cpu,frame *f,word now) {
         s->size=f->r[4];
         s->conditional=f->r[5]==K_CONDITIONAL;
         s->service=f->r[5]==K_SERVICE;
+        s->banked=0;
+        s->alternate=0;
         s->left=0;
         s->reads=s->begun=0;
         for (word k=0;k<10;k++) s->reply[k]=0;
@@ -236,6 +300,8 @@ static resume message(word cpu,frame *f,word now) {
     else if (phase==COMPLETE && op==K_FETCH && f->r[1]<10)
         f->r[0]=s->reply[f->r[1]];
     else if (phase==COMPLETE && op==K_RELEASE) {
+        if (s->alternate && read_word(&s->pinned)) return enter(f,1);
+        f->r[0]=1;
         publish(&s->event,0);
         publish(&s->phase,IDLE);
     }
@@ -248,7 +314,8 @@ resume handle(word cpu,frame *f,word now,word irq) {
     asm volatile("mrs %0,esr_el1":"=r"(esr));
     word svc=esr==0x56000000;
     for (word i=0;i<CONTEXTS;i++)
-        if (f==&slots[i].actor) return actor_call(cpu,i,now,irq,svc);
+        if (f==&slots[i].actor || (f==&slots[i].loader && slots[i].alternate))
+            return actor_call(cpu,i,f,now,irq,svc);
     check(!irq && svc);
     if (f==&sched[cpu]) return dispatch(cpu,f);
     if (f==&endpoint) return message(cpu,f,now);

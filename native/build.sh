@@ -20,7 +20,7 @@ done
 set -- -mno-outline-atomics -Os -ffreestanding -fno-stack-protector -fno-pie -fno-unwind-tables \
     -fno-asynchronous-unwind-tables -mgeneral-regs-only -fno-jump-tables \
     -Wall -Wextra -Werror -Inative -Icoalesce -Iformula
-for name in guest race storage; do
+for name in guest race outage storage; do
     obj=$d/$name
     mkdir -p "$obj"
     flags=
@@ -36,6 +36,7 @@ for name in guest race storage; do
         deps=-MMD
         transport="$obj/transport.o $obj/scheduler.o"
         "$cc" "$@" -c native/transport.c -o "$obj/transport.o"
+        if [ "$name" = outage ]; then entry=native/outage.S; fi
         fixture=
         if [ "$name" = race ]; then fixture=-DCLAIM_RACE; fi
         "$cc" "$@" $fixture -c native/scheduler.c -o "$obj/scheduler.o"
@@ -62,6 +63,7 @@ aarch64-elf-ar rcs "$d/libcadet.a" "$d/runtime.o"
 ./native/link.sh "$d/clerk.elf" native/clerk.c
 ./native/link.sh "$d/router.elf" native/router.c
 ./native/link.sh "$d/long.elf" native/clerk.c -DWORK_MS=190
+./native/link.sh "$d/stranded.elf" native/stranded.c
 ./native/link.sh "$d/short.elf" native/clerk.c -DWORK_MS=40
 ./native/link.sh "$d/forward.elf" native/choose.c
 ./native/link.sh "$d/reverse.elf" native/choose.c -DSTEP=3 -DTURN_MS=15

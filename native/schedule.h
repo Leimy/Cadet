@@ -5,7 +5,8 @@
 #include "../kernel/ipc.h"
 typedef struct {
     word turn,first,quantum,count,conditional;
-    word gate,readers,generation,queued_at,delay;
+    word gate,readers,generation,queued_at,delay,grace;
+    Loss loss;
     Slice log[MAX_SLICES];
 } Plan;
 // A dispatcher and the transport synchronize only over the selected pair.
@@ -17,7 +18,7 @@ typedef struct __attribute__((aligned(64))) {
 } Service;
 typedef struct {
     Plan jobs[LIVE_SLOTS];
-    word hz;
+    word hz,offline;
     Pair pair[POLICY_SCOPES];
     Service service[SERVICE_SLOTS];
 } Control;
@@ -32,4 +33,4 @@ static inline void unlock(Pair *pair) {
     __atomic_store_n(&pair->lock,0,__ATOMIC_RELEASE);
 }
 void place(word slot,word cursor,word hz,word deferred,word conditional);
-void release_group(word delay_ms);
+void release_group(word delay_ms,word grace_ms);

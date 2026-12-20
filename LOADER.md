@@ -294,7 +294,68 @@ Each dispatcher saves the generation it saw **before** asking its scheduler. Kee
 
 A scheduler that actually ran still bills its **own** sponsor for that decision, even if someone else wins. A missed claim adds zero clerk ticks. The transport keeps the log until all dispatchers holding old decisions let go. The clerk can finish before the slow decision returns, while collection can still wait for its deadline.
 
-The [race test](native/race.fnl) uses a separate image with a [user-mode barrier](native/race.h). It releases the local dispatcher and one peer toward the same generation at a common counter value. The build compares the linked kernel bytes of both images. Either contender may win. The test requires one rejection per race, checks reuse of the same slot and exhausts the final grant. This tests contention on one saved frame. A running clerk, a failed machine or a CPU frozen inside the kernel is outside that guarantee.
+The [race test](native/race.fnl) uses a separate image with a [user-mode barrier](native/race.h). It releases the local dispatcher and one peer toward the same generation at a common counter value. The build compares the linked kernel bytes of both images. Either contender may win. The test requires one rejection per race, checks reuse of the same slot and exhausts the final grant. This tests contention on one saved frame. For a CPU that stops during a running turn, see [recovering a running clerk](#recovering-a-running-clerk).
+
+## Recovering a running clerk
+
+A **queued** clerk has a saved frame that another CPU can claim. A **running** clerk has already consumed that offer. Some of its newest state might exist only on the missing CPU. Reading its live stack would also be unsafe if that CPU woke up and wrote to it.
+
+For a protected turn, Cadet keeps a checkpoint from **before** the turn began. If the CPU disappears, the other CPUs can revoke its right to finish the turn and replay from that checkpoint. The old execution may still have instructions left to run. It has no way to change the replacement's memory, publish a reply or charge the clerk again.
+
+### Try a missing CPU
+
+From the checkout, run the following with the [toolchain](README.md#reproduce-on-apple-silicon) available. The second command builds and checks the hosted REPL. Use `tcg` for emulation.
+
+```sh
+./native/build.sh
+./spaces/repl.sh --check
+./native/outage.sh hvf
+```
+
+The [experiment](native/outage.fnl) boots a separate four-CPU QEMU image. Its [test entry code](native/outage.S) intercepts a marked clerk trap **before Keel processes the read or reply**. This puts the disappearance at a reproducible point while the grant is active. The test never powers off a physical Mac core. The ordinary guest has the recovery mechanism and omits this injection code.
+
+| What happens | Required outcome |
+|---|---|
+| The first turn disappears | Execution restarts with the entire original grant. The result is 36. |
+| A read stalls for 100 ms after a timer stop | A peer resumes from a checkpoint with the earlier units read. The original CPU's delayed read is discarded. The result is 42. |
+| The original CPU returns a damaged answer of −999 | The replacement has already computed 48. The old reply cannot change the fork or the bill. The CPU can run fresh work. |
+| The grant is only 70 ms | Earlier turns still count. The replacement exhausts the remaining credit and publishes nothing. |
+| The guest executes PSCI `CPU_OFF` on the running CPU | A peer computes 54. Other jobs continue on the three surviving CPUs. The missing CPU's old memory stays reserved. |
+
+To inspect the guest clock intervals, use the directory printed by the script and open the resulting HTML.
+
+```sh
+python3 native/outage.py PATH/data/sponsors.sqlite > build/native/outage.html
+```
+
+### Protect your own clerk
+
+In a connected native session, use [a funded worker with a program and a work fork](#eight-clerks-on-four-cpus). The option applies to the whole group. You can combine it with `:steal-ms` or use it on its own.
+
+```fennel
+(do
+  (cadet.spawn-all [[:worker :billing 250 :protected]] {:recovery-grace-ms 12})
+  (local r (cadet.collect :protected))
+  (print r.status r.value r.charge_ns r.recovery))
+```
+
+Choose a whole number from 1 through 250 ms. The grace period starts at the scheduled end of a turn. With a 10 ms turn and 12 ms of grace, another dispatcher can attempt revocation after 22 ms. A slow host can trigger the same response as a lost CPU. Reaching the threshold only authorizes an attempt. If the original CPU has already stopped the turn, the revocation fails and its stop stands. Omitting the option avoids the checkpoint copies.
+
+A normal receipt has no `recovery` field. On recovery, inspect the following fields in `r.recovery`.
+
+| Fields | Meaning |
+|---|---|
+| `cpu`, `resumed_on` | The old CPU and the CPU that first ran the replacement |
+| `turn`, `generation` | Index of the replayed turn in `r.slices` and the abandoned generation. The replacement has the next generation |
+| `started`, `fenced` | Guest ticks from dispatch to observation of the successful revocation. This interval includes waiting |
+| `remaining` | Credit in ticks at the checkpoint. It equals the original grant less the earlier committed turns |
+| `retired` | Whether the old execution had already stopped when the guest issued this receipt. A later return leaves the historical receipt intact |
+
+**Who pays?** The sponsor pays for completed turns and the successful execution of the replayed turn, subject to the original cap. The abandoned turn contributes zero. The machine owner absorbs that uncertain interval and the cost of copying 32 KiB of data and 16 KiB of stack per protected turn. The actual work done before a CPU disappeared is unknowable. The ledger stores one attempt and rounds its aggregate charge once.
+
+**What can come back?** The old CPU can return to the dispatcher after its stale trap is rejected. Until then, its slot stays quarantined. One permanently lost CPU leaves seven usable clerk slots. A group member that cannot fit returns `busy` without any reservation. Retry the same request ID when capacity is available.
+
+**Limits.** The guest keeps one spare memory bank per protected clerk, so it tolerates one lost running turn per launch. At least one peer must reach its dispatch loop. This covers a clerk executing in user mode with coherent shared RAM, including a pending trap before Keel accepts it. It does not cover a CPU lost during a kernel transition, the checkpoint copy itself, a lost scheduler or a whole guest restart. The checkpoint lives in guest RAM. Only receipts and published data survive reboot. Replay is safe for the current sealed-input, single-reply ABI. External effects such as sending mail would need their own protection against repetition.
 
 ## Who pays for the scheduler?
 
@@ -584,7 +645,7 @@ Resolution tries the bound environment's `arch`, the program's `arch`, then the 
 - **Guest user mode (EL0).** Each CPU runs the same [scheduling loop](native/scheduler.c). The [serial endpoint](native/transport.c) receives requests, translates a destination name into a numbered choice and sends replies. The nineteen [ELF loaders](native/loader.c) each have write access to one destination.
 - **[Keel (EL1)](kernel/README.md).** Keel claims ready work atomically, switches address spaces, records reads of numbered input slots, enforces the timer and checks a conditional choice against the permitted range. Up to four of the nineteen loaded contexts can execute at once.
 - **Runtime.** [The startup stub](native/crt0.c) receives a versioned [startup record](native/actor.h) in `x0` and calls `actor`. [libcadet.a](native/runtime.c) provides `cadet_get`, `cadet_reply` and `cadet_yield` for resumable services. Keel tracks actual input reads on calls through the launch's `work` handle. Returning a signed integer replies to the caller. The current interface supports integer `units` and `rate` and a single `total` result.
-- **Time.** Keel meters each clerk and its reads against one grant across all slices. Loading and transport are outside this grant. An invalid image returns `invalid-elf` with zero clerk ticks. Exhaustion or a fault publishes nothing. Both live native dispatch and [staged jobs](storage/NATIVE.md) use the persistent ledger. A machine failure before a receipt is durable can leave a hold. Guest CPU state is never checkpointed.
+- **Time.** Keel meters each clerk and its reads against one grant across all slices. Loading and transport are outside this grant. An invalid image returns `invalid-elf` with zero clerk ticks. Exhaustion or a fault publishes nothing. Both live native dispatch and [staged jobs](storage/NATIVE.md) use the persistent ledger. A machine failure before a receipt is durable can leave a hold. Optional running-turn checkpoints live only in guest RAM.
 - **Format.** The [link script](native/actor.ld.S) emits a static little-endian AArch64 ELF64 `ET_EXEC` with exactly two [loadable segments](https://gabi.xinuos.com/elf/07-pheader.html). The loader checks bounds, permissions and the entry point, copies initialized bytes and clears the rest of both windows and the stack. [Fixed mappings](kernel/native-pages.c) give the clerk 32 KiB of executable read-only code, 32 KiB of writable data and a 16 KiB stack. Images can be up to 64 KiB. Use trusted, integer-only actors linked with this runtime. Dynamic libraries, general OS binaries and persistent process state are outside this prototype.
 
 ## Repeat the checks

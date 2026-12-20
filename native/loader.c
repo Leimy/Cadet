@@ -54,6 +54,15 @@ void scheduler(void) {
 #include "../storage/client.inc"
 #else
 #include "../kernel/ipc.h"
+// Enter only with the source stopped. Both banks are private to this
+// loader. The executable mapping is read-only and shared by the two roots.
+void save_bank(void) {
+    word *copy=(word *)BANK_ALIAS;
+    for (word i=0;i<WINDOW/sizeof(word);i++) *copy++=((word *)DATA_BASE)[i];
+    for (word i=0;i<STACK_SIZE/sizeof(word);i++) *copy++=((word *)STACK_BASE)[i];
+    invoke(K_READY,1,0);
+    __builtin_trap();
+}
 void load_actor(word size) {
     invoke(K_READY,load(size),0);
     __builtin_trap();

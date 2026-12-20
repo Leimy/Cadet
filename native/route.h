@@ -2,7 +2,7 @@
 // Private, little-endian AArch64 guest / 64-bit host control protocol.
 // The request holds a SQLite attempt, a program image and a sealed
 // choice. No quote records are exported to a supervisor.
-#define NATIVE_HELLO 0x43414445540cUL
+#define NATIVE_HELLO 0x43414445540dUL
 #define ROUTE_TICKET (~0UL)
 // Clerk ACK = positive attempt ID. Completion = ~ID, then 10 words
 // including CPU, ASID and the two guest counter samples, followed by
@@ -17,6 +17,10 @@
 #define DEFER (1UL<<63)
 typedef struct { unsigned long cpu,start,end,policy,call_start,call_end,
     source,generation,queued_at,miss_mask; } Slice;
+// A switched root carries one abandoned (unbilled) interval after the log.
+typedef struct {
+    unsigned long generation,cpu,start,fenced,left,seq,miss_mask,retired;
+} Loss;
 #define POLICY_PREFIX '%'
 #define BACKUP_PREFIX '&'
 // Scope 0 is the optional shared policy. Scopes 1..4 select CPUs 0..3.
@@ -27,6 +31,8 @@ typedef struct { unsigned long cpu,start,end,policy,call_start,call_end,
 #define POLICY_TICKET (~2UL)
 #define POLICY_ACK (~3UL)
 #define POLICY_BILL (~4UL)
+#define CAPACITY_TICKET (~6UL)
+#define NO_SLOT (~7UL)
 enum { INSTALLED=1, BUILTIN, NO_CREDIT, BAD_IMAGE, STANDBY, DISARMED, RETIRED, DEPLETED, FAILED, DEADLINE };
 typedef struct { unsigned long id,status,previous,at,live; } Switch;
 typedef struct { unsigned long id,status,spent,left,calls,failed_at,successor,last_ticks,last_start; } Bill;
@@ -39,4 +45,4 @@ typedef struct {
     unsigned long epoch, status, asid, choice, spent, returned, revoked_at, charge_ns;
 } RouteReply;
 enum { ROUTE_RUNNING=1, ROUTE_ALLOWED, ROUTE_DENIED, ROUTE_REVOKED,
-       ROUTE_EXHAUSTED, ROUTE_FAULT, ROUTE_INVALID, ROUTE_UNFUNDED };
+       ROUTE_EXHAUSTED, ROUTE_FAULT, ROUTE_INVALID, ROUTE_UNFUNDED, ROUTE_BUSY };

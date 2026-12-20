@@ -2,7 +2,15 @@
 
 Run [check-models.sh](check-models.sh) from keel-spark to check the Lean sources and run the TLA+ suites under each experiment's model directory. The script uses the cached JRE, TLC and Lean under build/caps/tools. Set JAVA, TLA_JAR and LEAN to absolute paths to use external tools.
 
-All **27 TLA+ models** completed their configured runs. The suites also observed **100 expected counterexamples** in intentionally broken variants. All four Lean files checked. The seventeen named results queried with `#print axioms` reported no axiom dependencies. See the [run summary](build/verification/summary.log). The models have different scopes and assumptions. A passing earlier model remains a statement about that particular design.
+All **28 TLA+ models** completed their configured runs. The suites also observed **105 expected counterexamples** in intentionally broken variants. All four Lean files checked. The eighteen named results queried with `#print axioms` reported no axiom dependencies. See the [run summary](build/verification/summary.log). The models have different scopes and assumptions. A passing earlier model remains a statement about that particular design.
+
+## Losing a CPU during a turn
+
+[Fence.tla](native/model/Fence.tla) starts with one committed turn. Either of the next two turns can be interrupted by a revocation. The old CPU can stay away forever or return before or after settlement. The model checks that only committed turns consume credit, revocation restores the checkpoint, the old reply cannot publish and memory stays pinned until retirement. With weak fairness of the surviving execution steps, settlement does not require the old CPU to come back. TLC explored **51 distinct states**. The five [negative tests](build/verification/native.log) accept a stale reply, copy dirty state, bill the abandoned turn, replenish the grant or recycle the slot too soon.
+
+The [Lean theorem `fencedBill`](native/model/Migration.lean) gives the same bill for a committed prefix followed by proposals under the new generation as for the prefix plus a replacement using only the remaining credit with all proposals for the fenced generation deleted. It assumes exclusive, monotonically advancing generations and authentic stop samples.
+
+[The guest fixture](native/outage.S) interposes on a marked actor trap just before entering Keel's handler. [The tests](native/outage.fnl) exercise a real virtual CPU power-off, stale reads and replies, original grant exhaustion, admission under quarantine and [cold receipt recovery](native/reopen-outage.fnl). The fault model assumes working shared memory and progress by the surviving dispatchers. It does not prove recovery from failure inside Keel, ARM memory ordering or an exactly-once guarantee for arbitrary external effects.
 
 ## Stealing a queued turn
 

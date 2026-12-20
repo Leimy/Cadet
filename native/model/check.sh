@@ -5,7 +5,7 @@ out=$PWD/build/native/model
 java=${JAVA:-$PWD/build/caps/tools/jre/Contents/Home/bin/java}
 jar=${TLA_JAR:-$PWD/build/caps/tools/tla2tools.jar}
 mkdir -p "$out"
-cp native/model/Steal.* native/model/PerCPU.* native/model/Deadline.* native/model/Scheduler.* native/model/Migration.* "$out/"
+cp native/model/Fence.* native/model/Steal.* native/model/PerCPU.* native/model/Deadline.* native/model/Scheduler.* native/model/Migration.* "$out/"
 cd "$out"
 model=Migration
 run_model() {
@@ -62,3 +62,11 @@ run_model Reassign 'Invariant Placement is violated'
 run_model BillMiss 'Invariant Once is violated'
 run_model EarlyRelease 'Invariant Pinned is violated'
 run_model Restart 'Invariant Saved is violated'
+
+model=Fence
+run_model Fence
+run_model StaleReply 'Invariant NoZombie is violated'
+run_model DirtyCopy 'Invariant Snapshot is violated'
+run_model BillLost 'Invariant Once is violated'
+run_model FreshGrant 'Invariant Conserved is violated'
+run_model Recycle 'Invariant Isolated is violated'

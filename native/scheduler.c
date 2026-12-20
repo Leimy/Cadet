@@ -35,7 +35,8 @@ void place(word i,word cursor,word hz,word deferred,word conditional) {
     Plan *p=&plans[i];
     lock_plan(p);
     __atomic_store_n(&p->delay,0,__ATOMIC_RELAXED);
-    p->generation=p->log[0].miss_mask=0;
+    __atomic_store_n(&p->grace,0,__ATOMIC_RELAXED);
+    p->generation=p->log[0].miss_mask=p->loss.generation=0;
     p->queued_at=now();
 #ifdef CLAIM_RACE
     barrier->arrived=barrier->at=0;
@@ -47,11 +48,12 @@ void place(word i,word cursor,word hz,word deferred,word conditional) {
     assign(p,deferred ? HELD_BACK : p->first);
     unlock_plan(p);
 }
-void release_group(word delay_ms) {
+void release_group(word delay_ms,word grace_ms) {
     for (word i=0;i<LIVE_SLOTS;i++) {
         Plan *p=&plans[i];
         if (__atomic_load_n(&p->turn,__ATOMIC_ACQUIRE)!=HELD_BACK) continue;
         lock_plan(p);
+        __atomic_store_n(&p->grace,state->hz*grace_ms/1000,__ATOMIC_RELAXED);
         __atomic_store_n(&p->delay,state->hz*delay_ms/1000,__ATOMIC_RELAXED);
         p->queued_at=now();
         assign(p,p->first);
@@ -59,17 +61,50 @@ void release_group(word delay_ms) {
     }
 }
 
-typedef struct { word generation,source,queued_at,seq; } Offer;
+typedef struct { word generation,source,queued_at,seq,saved; } Offer;
+
+// The EL0 watchdog chooses how late is too late. It can revoke only the
+// generation it observed. A successful fence hands back the unchanged
+// balance and a new offer, with the abandoned frame on a private bank.
+static void watch(word i,word cpu) {
+    Plan *p=&plans[i];
+    if (!__atomic_load_n(&p->grace,__ATOMIC_RELAXED)) return;
+    lock_plan(p);
+    word at=now();
+    if (p->turn<CORES && p->grace && !p->loss.generation &&
+        p->generation && at-p->queued_at>=p->grace) {
+        register word x0 asm("x0")=i,x1 asm("x1")=p->generation;
+        register word x2 asm("x2")=at-p->grace,x8 asm("x8")=K_FENCE;
+        asm volatile("svc #0" : "+r"(x0),"+r"(x1),"+r"(x2) : "r"(x8) : "memory");
+        if (x0) {
+            word old=x0-1,start=x1,left=x2;
+            p->loss=(Loss){p->generation,old,start,now(),left,p->count,
+                           p->log[p->count].miss_mask,0};
+            __atomic_fetch_or(&state->offline,1UL<<old,__ATOMIC_RELEASE);
+            drop(p,old);
+            p->log[p->count].miss_mask=0;
+            p->generation=invoke(K_PEEK,i,0);
+            p->queued_at=now();
+            assign(p,cpu);
+        }
+    }
+    unlock_plan(p);
+}
 
 static int capture(word i,word cpu,int remote,Offer *o) {
     Plan *p=&plans[i];
     word src=__atomic_load_n(&p->turn,__ATOMIC_ACQUIRE);
     if (src>=CORES || (src!=cpu)!=remote) return 0;
-    if (remote && !__atomic_load_n(&p->delay,__ATOMIC_RELAXED)) return 0;
+    word offline=__atomic_load_n(&state->offline,__ATOMIC_ACQUIRE);
+    int stranded=(offline>>src)&1;
+    if (remote && !stranded && !__atomic_load_n(&p->delay,__ATOMIC_RELAXED)) return 0;
     lock_plan(p);
     int ok=0;
     if (src!=p->turn) goto done;
-    if (remote && (!p->delay || now()-p->queued_at<p->delay)) goto done;
+    // The original CPU may already have come back. The first replay
+    // still goes to a different CPU.
+    if (p->loss.generation && p->loss.seq==p->count && cpu==p->loss.cpu) goto done;
+    if (remote && !stranded && (!p->delay || now()-p->queued_at<p->delay)) goto done;
 #ifdef CLAIM_RACE
     // The test image admits just one thief for the second turn.
     if (remote && (p->count!=1 || cpu!=(src+1)%CORES)) goto done;
@@ -79,7 +114,7 @@ static int capture(word i,word cpu,int remote,Offer *o) {
     // has recorded the interval and selected the next queue.
     if (!token || (p->generation && token!=p->generation)) goto done;
     p->generation=token;
-    *o=(Offer){token,src,p->queued_at,p->count};
+    *o=(Offer){token,src,p->queued_at,p->count,p->grace};
     __atomic_fetch_or(&p->readers,1UL<<cpu,__ATOMIC_RELAXED);
     ok=1;
 done:
@@ -168,18 +203,26 @@ static void run(word cpu,word *cursor) {
 #endif
     *cursor=(i+1)%LIVE_SLOTS;
     register word x0 asm("x0")=i,x1 asm("x1")=o.generation,x2 asm("x2")=quantum;
-    register word x8 asm("x8")=K_RUN;
+    register word x8 asm("x8")=o.saved ? K_RUN_SAVED : K_RUN;
     asm volatile("svc #0" : "+r"(x0),"+r"(x1),"+r"(x2) : "r"(x8) : "memory");
     // Copy the SVC results out of caller-saved registers before locking.
     word outcome=x0;
     trace.start=x1;
     trace.end=x2;
     lock_plan(p);
+    if (outcome==K_FENCED) {
+        // The watchdog already dropped our pin. This slot may even have
+        // been reused. Only this CPU's availability can change.
+        __atomic_fetch_and(&state->offline,~(1UL<<cpu),__ATOMIC_RELEASE);
+        unlock_plan(p);
+        return;
+    }
     Slice *entry=&p->log[o.seq];
     if (outcome==K_MISSED) {
         // Another CPU may already be several turns ahead. Only append
         // evidence to this generation, never touch its successor.
-        entry->miss_mask|=1UL<<cpu;
+        if (o.generation==p->loss.generation) p->loss.miss_mask|=1UL<<cpu;
+        else entry->miss_mask|=1UL<<cpu;
     } else {
         if (o.seq!=p->count || o.seq>=MAX_SLICES) __builtin_trap();
         trace.source=o.source;
@@ -203,6 +246,7 @@ static void run(word cpu,word *cursor) {
 __attribute__((section(".text.scheduler"))) void scheduler(word cpu) {
     word cursor=0;
     for (;;) {
+        for (word i=0;i<LIVE_SLOTS;i++) watch(i,cpu);
         run(cpu,&cursor);
         for (word i=0;i<CONTEXTS;i++) invoke(K_LOAD,i,0);
         invoke(K_PUMP,0,0);

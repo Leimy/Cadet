@@ -152,6 +152,16 @@ static void fetch(const char *ref) {
                        sqlite3_column_int64(pieces,7),sqlite3_column_int64(pieces,8),
                        sqlite3_column_int64(pieces,9));
             sql(sqlite3_finalize(pieces));
+            sqlite3_stmt *f=query("SELECT seq+1,generation,cpu,started,fenced,credit,miss_mask,retired"
+                " FROM native_fences JOIN attempts ON attempts.id=attempt"
+                " WHERE space=?1 AND attempt=?2");
+            number(f,2,sqlite3_column_int64(q,16));
+            if (row(f)) {
+                printf("fence");
+                for (int k=0;k<8;k++) printf(" %lld",sqlite3_column_int64(f,k));
+                printf("\n");
+            }
+            sql(sqlite3_finalize(f));
         }
     }
     if (!strcmp(state,"published")) {

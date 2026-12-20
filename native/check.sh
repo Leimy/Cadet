@@ -64,5 +64,6 @@ for example in policy deadline percpu steal; do
     test ! -s "$d/fk"
 done
 ./native/race.sh "$CADET_ACCEL"
+./native/outage.sh "$CADET_ACCEL"
 cmp "$d/boot.img" build/native/guest.img
 echo "PASS unchanged guest image on $CADET_ACCEL"

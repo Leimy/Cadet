@@ -407,7 +407,7 @@ local commands={
     {"clerk","","Install the sample native program in the clerk Space. Run ./native/build.sh first."},
     {"executable",' :clerk :aarch64 "build/native/clerk.elf"',"Copy an ELF into the collection and publish its name in the program Space."},
     {"spawn"," :worker :billing 50 :invoice","Reserve 50 ms and run the bound native program. Omit the final ID to generate a ticket."},
-    {"spawn-all"," [[:worker :billing 250 :invoice] [:other :sales 200 :estimate]]","Release up to eight funded clerks together. Add {:steal-ms 3} after the group to let idle CPUs take turns waiting at least 3 ms. Collect each by ID."},
+    {"spawn-all"," [[:worker :billing 250 :invoice] [:other :sales 200 :estimate]]","Release up to eight funded clerks together. Optional {:steal-ms 3 :recovery-grace-ms 12} lets idle CPUs take queued turns after 3 ms and recover running turns 12 ms past their timer limit. Either option works alone. Collect by ID."},
     {"scheduler-on"," 2 :forward :ops2 100 3","Run a private scheduler for CPU 2. Reserve 100 ms from ops2 and allow 3 ms per decision. Supply only the CPU to retire its local pair."},
     {"backup-on"," 2 :reverse :reserve2 100 5","Arm a standby for CPU 2 only. Supply just the CPU to disarm the standby."},
     {"scheduler"," :forward :ops 100 3","Install one shared policy for CPUs without a local override. Reserve 100 ms from ops. Omit arguments to retire the shared pair."},

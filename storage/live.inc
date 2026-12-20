@@ -23,9 +23,27 @@ static int send_image(const char *elf,word size) {
     return transfer(guest_fd,wire,n,1);
 }
 
+// Recheck quarantined memory only on an otherwise idle serial stream.
+// During a group, a slot can retire early, but never becomes less available
+// than the conservative host count. Admission cannot reuse a pinned slot.
+static word pinned_slots;
+static void refresh_capacity(void) {
+    if (!pinned_slots) return;
+    word msg[5]={CAPACITY_TICKET},mask;
+    kill(guest_pid,SIGCONT);
+    if (!transfer(guest_fd,msg,sizeof msg,1) || !transfer(guest_fd,&mask,sizeof mask,0) ||
+        (mask&~pinned_slots)) die("invalid quarantine reply");
+    pinned_slots=mask;
+}
+
 // The controller and guest share one terminal byte per supervisor attempt.
 // Transport can consume withdrawal while another CPU is running the ELF.
 static int live_route(word hz) {
+    refresh_capacity();
+    if (pinned_slots&2) {
+        RouteReply busy={.asid=4,.status=ROUTE_BUSY};
+        return io(0,&busy,sizeof busy,1);
+    }
     word snapshot[3],attempt=begin_attempt(hz,snapshot,1);
     RouteReply reply={.epoch=attempt,.asid=4};
     if (!attempt) {
@@ -93,7 +111,7 @@ static int live_route(word hz) {
 // Never rely on reply order or on the revision (often 1 in both Spaces).
 typedef struct {
     char key[42];
-    word id,revision,ms,limit,scope;
+    word id,revision,ms,limit,scope,grace;
 } Admission;
 static Admission running[LIVE_SLOTS];
 static word boot_id;
@@ -209,11 +227,26 @@ static int progress(word hz,word awaiting) {
     if (!transfer(guest_fd,&run.count,sizeof run.count,0) || run.count>MAX_SLICES ||
         !transfer(guest_fd,run.slices,run.count*sizeof(Slice),0))
         die("missing slice log, grant held");
+    int recovered=run.asid>=BANK_ASID(0);
+    Loss *loss=&run.loss;
+    if (recovered && (!a->grace || run.asid>=BANK_ASID(BANKS) ||
+        !transfer(guest_fd,loss,sizeof *loss,0) || !loss->generation ||
+        loss->seq>=run.count || loss->cpu>=4 || loss->retired>1 ||
+        loss->miss_mask>=16 || (loss->miss_mask&(1UL<<loss->cpu))))
+        die("invalid recovery record, grant held");
     // Reconcile the EL0 scheduler's samples against the kernel receipt.
     // Only time in a dispatched interval counts. Saturate at the one grant.
     word left=ticks,last=0;
     for (word i=0;i<run.count;i++) {
         Slice slice=run.slices[i];
+        if (recovered && i==loss->seq) {
+            if (loss->start<last || loss->fenced<loss->start ||
+                loss->fenced-loss->start<a->grace || loss->left!=left ||
+                (i && loss->generation!=run.slices[i-1].generation+1) ||
+                slice.generation!=loss->generation+1 || slice.cpu==loss->cpu)
+                die("invalid recovered turn, grant held");
+            last=loss->fenced;
+        }
         if (!left || slice.cpu>=4 || slice.source>=4 || slice.queued_at<last ||
             slice.start<slice.queued_at || slice.end<slice.start || !slice.generation ||
             (i && slice.generation<=run.slices[i-1].generation) ||
@@ -232,11 +265,12 @@ static int progress(word hz,word awaiting) {
         (rejected && (run.count || r[8] || r[9])) ||
         (!rejected && (!run.count || run.slices[0].start!=r[8] || last!=r[9] ||
                        run.slices[run.count-1].cpu!=r[6] ||
-                       r[7]<4 || r[7]>2+2*LIVE_SLOTS || (r[7]&1))))
+                       (!recovered && (r[7]<4 || r[7]>2+2*LIVE_SLOTS || (r[7]&1))))))
         die("invalid execution receipt, grant held");
     r[0]=a->revision;
     if (rejected) r[1]=2;
     settle(a->id,r,hz,a->ms,rejected ? NULL : &run);
+    if (recovered && !loss->retired) pinned_slots|=1UL<<(run.asid-BANK_ASID(0));
     a->id=0;
     active--;
     guest_idle=!active;
@@ -302,7 +336,11 @@ static Switch activate(const char *key,word hz,int backup,word scope) {
 
 static word submit(const char *key,word hz,int deferred) {
     // Apply backpressure only when all execution contexts are occupied.
-    while (active==LIVE_SLOTS) progress(hz,0);
+    while (active && active+__builtin_popcountl(pinned_slots)>=LIVE_SLOTS) {
+        if (deferred) return NO_SLOT;
+        progress(hz,0);
+    }
+    if (!active) refresh_capacity();
     space=key;
     word snapshot[3],id=begin_attempt(hz,snapshot,1);
     if (!id) return snapshot[1];
@@ -310,6 +348,7 @@ static word submit(const char *key,word hz,int deferred) {
     while (a->id) a++;
     strcpy(a->key,key);
     a->id=id;
+    a->grace=0;
     a->revision=snapshot[0];
     word job[5];
     char elf[FILE_LIMIT];
@@ -326,9 +365,11 @@ static word submit(const char *key,word hz,int deferred) {
     return 0;
 }
 
-static void release_group(word delay_ms) {
-    if (delay_ms>250) die("invalid steal delay");
-    word msg[5]={RELEASE_TICKET,delay_ms};
+static void release_group(word delay_ms,word grace_ms,word hz) {
+    if (delay_ms>250 || grace_ms>250) die("invalid scheduling delay");
+    for (unsigned i=0;i<LIVE_SLOTS;i++)
+        if (running[i].id) running[i].grace=hz*grace_ms/1000;
+    word msg[5]={RELEASE_TICKET,delay_ms,grace_ms};
     if (active && !transfer(guest_fd,msg,sizeof msg,1))
         die("group release interrupted, grants held");
 }
@@ -373,7 +414,7 @@ static void live(const char *mode) {
             word disposition=submit(key+1,hz,1);
             if (!io(0,&disposition,sizeof disposition,1)) break;
         } else if (key[1]==RELEASE_PREFIX) {
-            release_group((unsigned char)key[2]);
+            release_group((unsigned char)key[2],(unsigned char)key[3],hz);
             batch=0;
             word done=DONE;
             if (!io(0,&done,sizeof done,1)) break;
@@ -401,7 +442,7 @@ static void live(const char *mode) {
             if (!io(0,&disposition,sizeof disposition,1)) break;
         }
     }
-    if (batch) release_group(0); // admitted requests survive a dropped REPL
+    if (batch) release_group(0,0,hz); // admitted requests survive a dropped REPL
     while (active) progress(hz,0);
     for (word scope=0;scope<POLICY_SCOPES;scope++)
         if (pairs[scope].installed || pairs[scope].standby) activate("%",hz,0,scope);

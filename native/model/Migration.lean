@@ -187,6 +187,27 @@ theorem noReplay (j cap g : Nat) (winner : Slice) (xs : List (Nat × Slice)) :
     bill j cap (winner :: accepted (g+1) (eraseToken g xs)) := by
   rw [accepted, if_pos rfl, obsolete g (g+1) xs (Nat.lt_succ_self g)]
 
+-- A checkpoint retains the original account. Debit the surviving prefix
+-- and pass only its remainder to the replacement. No lost interval is
+-- included. The execution log can span arbitrarily many CPUs.
+private theorem splitBill (j cap : Nat) (xs ys : List Slice) :
+    bill j cap (xs ++ ys) =
+      bill j cap xs + bill j (cap - used j xs) ys := by
+  induction xs generalizing cap with
+  | nil => rw [List.nil_append, bill, used, Nat.zero_add, Nat.sub_zero]
+  | cons s xs ih =>
+    rw [List.cons_append, bill, ih, bill, used, subtract, Nat.add_assoc]
+
+-- After fencing g, any later proposals from that CPU with token g
+-- disappear from the bill, even after more turns have completed.
+theorem fencedBill (j cap g : Nat) (prefixLog : List Slice)
+    (later : List (Nat × Slice)) :
+    bill j cap (prefixLog ++ accepted (g+1) later) =
+      bill j cap prefixLog +
+        bill j (cap - used j prefixLog) (accepted (g+1) (eraseToken g later)) := by
+  rw [splitBill, obsolete g (g+1) later (Nat.lt_succ_self g)]
+
+#print axioms fencedBill
 #print axioms noReplay
 #print axioms concurrentBill
 #print axioms missedCall

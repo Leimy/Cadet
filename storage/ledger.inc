@@ -29,6 +29,11 @@ static void ledger_schema(void) {
          " attempt INTEGER,seq INTEGER,source INTEGER NOT NULL,generation INTEGER NOT NULL,"
          " queued_at INTEGER NOT NULL,miss_mask INTEGER NOT NULL,UNIQUE(attempt,generation),"
          " PRIMARY KEY(attempt,seq),FOREIGN KEY(attempt,seq) REFERENCES native_slices(attempt,seq)) WITHOUT ROWID;"
+         "CREATE TABLE IF NOT EXISTS native_fences("
+         " attempt INTEGER PRIMARY KEY,seq INTEGER NOT NULL,generation INTEGER NOT NULL,"
+         " cpu INTEGER NOT NULL,started INTEGER NOT NULL,fenced INTEGER NOT NULL,"
+         " credit INTEGER NOT NULL,miss_mask INTEGER NOT NULL,retired INTEGER NOT NULL,"
+         " FOREIGN KEY(attempt,seq) REFERENCES native_slices(attempt,seq));"
          "CREATE TABLE IF NOT EXISTS policy_runs("
          " attempt INTEGER PRIMARY KEY REFERENCES attempts(id),status TEXT,calls INTEGER,"
          " boot INTEGER,activated INTEGER,live INTEGER,previous INTEGER);"
@@ -180,6 +185,7 @@ static word begin_attempt(word hz,word snapshot[3],int native) {
 typedef struct {
     word boot,cpu,asid,started,finished,count;
     Slice slices[MAX_SLICES];
+    Loss loss;
 } Run;
 static word settle(word id,word *r,word hz,word ms,const Run *run) {
     word ticks=hz*ms/1000;
@@ -240,6 +246,22 @@ static word settle(word id,word *r,word hz,word ms,const Run *run) {
             sql(sqlite3_reset(q));
         }
         sql(sqlite3_finalize(q));
+        if (run->loss.generation) {
+            const Loss *f=&run->loss;
+            q=query("INSERT INTO native_fences SELECT id,?3,?4,?5,?6,?7,?8,?9,?10 FROM attempts"
+                    " WHERE space=?1 AND id=?2");
+            number(q,2,id);
+            number(q,3,f->seq);
+            number(q,4,f->generation);
+            number(q,5,f->cpu);
+            number(q,6,f->start);
+            number(q,7,f->fenced);
+            number(q,8,f->left);
+            number(q,9,f->miss_mask);
+            number(q,10,f->retired);
+            row(q);
+            sql(sqlite3_finalize(q));
+        }
         // Missing rows denote the resident EL0 policy, including older ledgers.
         q=query("INSERT INTO slice_policies SELECT id,?3,?4 FROM attempts WHERE space=?1 AND id=?2");
         number(q,2,id);

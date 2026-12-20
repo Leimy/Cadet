@@ -29,6 +29,7 @@ For the [native guest](LOADER.md), install the system SQLite development headers
 ./native/build.sh
 CADET_ACCEL=hvf ./spaces/repl.sh --fresh native/steal.fnl
 ./native/race.sh hvf
+./native/outage.sh hvf
 CADET_ACCEL=hvf ./spaces/repl.sh --fresh native/percpu.fnl
 CADET_ACCEL=hvf ./spaces/repl.sh --fresh native/deadline.fnl
 CADET_ACCEL=hvf ./spaces/repl.sh --fresh native/policy.fnl
@@ -37,7 +38,7 @@ CADET_ACCEL=hvf ./spaces/repl.sh --fresh native/parallel.fnl
 CADET_ACCEL=hvf ./spaces/repl.sh --fresh native/routes.fnl
 ```
 
-Each test creates a disposable collection. [Work stealing](LOADER.md#work-stealing) lets an idle CPU resume a queued clerk while another scheduler is stuck. The race test synchronizes two dispatchers on one saved frame and checks for a single debit.
+Each test creates a disposable collection. [Work stealing](LOADER.md#work-stealing) lets an idle CPU resume a queued clerk while another scheduler is stuck. The race test synchronizes two dispatchers on one saved frame and checks for a single debit. [Recovering a running clerk](LOADER.md#recovering-a-running-clerk) powers off a guest CPU, replays from the last checkpoint and separately tests a late reply from a returning CPU.
 
 [One scheduler per CPU](LOADER.md#one-scheduler-per-cpu) hangs CPU 2's policy and checks that the other three CPUs keep scheduling while only CPU 2 promotes a backup. [Decision deadlines](LOADER.md#give-each-decision-a-deadline) interrupt a hung policy and hand the pending decision to a separately sponsored backup while eight clerks run. [Who pays for the scheduler?](LOADER.md#who-pays-for-the-scheduler) switches between two funded policies during a run, then exhausts a third and checks that all eight clerks finish. [Eight clerks on four CPUs](LOADER.md#eight-clerks-on-four-cpus) shows migration and per-sponsor billing. The [parallel example](LOADER.md#run-two-clerks-concurrently) runs two clerks against separate forks, measures overlap and exhausts one grant. The last test loads a sponsored supervisor, revokes its permit during execution and runs a clerk against the worker's selected fork. Use `tcg` for emulation. For interactive use, start `./spaces/repl.sh` and enter `(cadet.connect :hvf :native)`. Follow [the walkthrough](LOADER.md#choose-code-data-and-settings) to create the actors and bindings.
 
