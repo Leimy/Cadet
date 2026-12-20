@@ -51,7 +51,7 @@ build/spaces/cadet "$d/eight" native/eight.fnl
 read_ledger "$d/eight/sponsors.sqlite" 'PRAGMA foreign_key_check' >"$d/fk"
 test ! -s "$d/fk"
 test "$(read_ledger "$d/eight/sponsors.sqlite" 'SELECT count(*) FROM native_runs')" = 15
-for example in policy deadline percpu; do
+for example in policy deadline percpu steal; do
     mkdir "$d/$example"
     build/spaces/cadet "$d/$example" "native/$example.fnl"
     if test "$example" = percpu; then
@@ -63,5 +63,6 @@ for example in policy deadline percpu; do
     read_ledger "$db" 'PRAGMA foreign_key_check' >"$d/fk"
     test ! -s "$d/fk"
 done
+./native/race.sh "$CADET_ACCEL"
 cmp "$d/boot.img" build/native/guest.img
 echo "PASS unchanged guest image on $CADET_ACCEL"

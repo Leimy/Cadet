@@ -115,6 +115,7 @@ static int send_job(lua_State *L) {
         if (size>=sizeof ref || (!size && !batch) ||
             (size && strchr("!?+=%&",packet[0]))) return luaL_error(L,"invalid request ID");
         if (batch) ref[0]=size ? BATCH_PREFIX : RELEASE_PREFIX;
+        if (!size) ref[1]=(unsigned char)luaL_checkinteger(L,3);
         memcpy(ref+batch,packet,size);
         if (!transfer(serial,ref,sizeof ref,1) ||
             !transfer(serial,&disposition,sizeof disposition,0)) return lost(L);

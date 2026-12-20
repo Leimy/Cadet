@@ -20,7 +20,7 @@ done
 set -- -mno-outline-atomics -Os -ffreestanding -fno-stack-protector -fno-pie -fno-unwind-tables \
     -fno-asynchronous-unwind-tables -mgeneral-regs-only -fno-jump-tables \
     -Wall -Wextra -Werror -Inative -Icoalesce -Iformula
-for name in guest storage; do
+for name in guest race storage; do
     obj=$d/$name
     mkdir -p "$obj"
     flags=
@@ -36,7 +36,9 @@ for name in guest storage; do
         deps=-MMD
         transport="$obj/transport.o $obj/scheduler.o"
         "$cc" "$@" -c native/transport.c -o "$obj/transport.o"
-        "$cc" "$@" -c native/scheduler.c -o "$obj/scheduler.o"
+        fixture=
+        if [ "$name" = race ]; then fixture=-DCLAIM_RACE; fi
+        "$cc" "$@" $fixture -c native/scheduler.c -o "$obj/scheduler.o"
     fi
     "$cc" -DPOLICY_VM -DNATIVE -DTIMER_TEST -c "$entry" -o "$obj/entry.o"
     "$cc" "$@" $flags $deps -c kernel/native-pages.c -o "$obj/service.o"
@@ -48,6 +50,11 @@ for name in guest storage; do
     aarch64-elf-objcopy -O binary "$d/$name.elf" "$d/$name.img"
 done
 sh kernel/check-layout.sh
+# Only EL0 changes to synchronize contenders. Check the linked privileged bytes.
+for name in guest race; do
+    aarch64-elf-objcopy -j .kernel -O binary "$d/$name.elf" "$d/$name/kernel.bin"
+done
+cmp "$d/guest/kernel.bin" "$d/race/kernel.bin"
 "$cc" "$@" -c native/crt0.c -o "$d/crt0.o"
 "$cc" "$@" -c native/runtime.c -o "$d/runtime.o"
 aarch64-elf-ar rcs "$d/libcadet.a" "$d/runtime.o"

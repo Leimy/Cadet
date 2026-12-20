@@ -37,7 +37,7 @@
   (assert (and (= :stored r.status) (= sponsor r.sponsor) (= boot r.boot)
                (= (* 7 (+ 10 i)) r.value (cadet.get (.. :quote i) :total))
                (= (// (* cap hz) 1000) (+ r.spent r.returned))
-               (> r.migrations 0) (not (. spaces r.asid))))
+               (= 0 r.steals r.claim_misses) (> r.migrations 0) (not (. spaces r.asid))))
   (tset spaces r.asid true)
   (set latest (math.max latest r.started))
   (set earliest (math.min earliest r.finished))

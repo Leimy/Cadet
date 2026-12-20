@@ -2,7 +2,15 @@
 
 Run [check-models.sh](check-models.sh) from keel-spark to check the Lean sources and run the TLA+ suites under each experiment's model directory. The script uses the cached JRE, TLC and Lean under build/caps/tools. Set JAVA, TLA_JAR and LEAN to absolute paths to use external tools.
 
-All **26 TLA+ models** completed their configured runs. The suites also observed **95 expected counterexamples** in intentionally broken variants. All four Lean files checked. The sixteen named results queried with `#print axioms` reported no axiom dependencies. See the [run summary](build/verification/summary.log). The models have different scopes and assumptions. A passing earlier model remains a statement about that particular design.
+All **27 TLA+ models** completed their configured runs. The suites also observed **100 expected counterexamples** in intentionally broken variants. All four Lean files checked. The seventeen named results queried with `#print axioms` reported no axiom dependencies. See the [run summary](build/verification/summary.log). The models have different scopes and assumptions. A passing earlier model remains a statement about that particular design.
+
+## Stealing a queued turn
+
+[Steal.tla](native/model/Steal.tla) starts when the queue delay has elapsed. Three CPUs can retain proposals for a clerk with three turns. One CPU can finish several turns while another holds an old proposal. TLC visited **302 distinct states**. The model separates claiming the frame, stopping it and recording the next queue. It checks the original generation, placement, one debit and one step per winning stop, and that release waits for all readers. It checks completion under weak fairness of the next step. Five [negative tests](build/verification/native.log) refresh an old token, overwrite placement on a miss, charge a miss, release early or restart a saved computation.
+
+The [Lean theorem `noReplay`](native/model/Migration.lean) covers an arbitrary list of later proposals. After a win, removing all later proposals for that generation preserves every sponsor's capped bill. The theorem assumes a serial order at the atomic claim and a generation that advances without wrapping.
+
+[The live test](native/steal.fnl) measures a stolen turn inside an actual stalled call. [Cold collection and an eight-clerk run](native/reopen-steal.fnl) check retained reads, bills and policy calls. [The barrier test](native/race.fnl) submits the same saved generation twice, including across slot reuse and exhaustion. It synchronizes the target counter tick in EL0. It cannot force simultaneous physical instruction issue. These checks do not prove ARM memory ordering, timer delivery or survival of a failed CPU.
 
 ## Independent scheduling on four CPUs
 

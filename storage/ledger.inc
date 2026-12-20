@@ -25,6 +25,10 @@ static void ledger_schema(void) {
          "CREATE TABLE IF NOT EXISTS native_slices("
          " attempt INTEGER REFERENCES native_runs(attempt),seq INTEGER,cpu INTEGER NOT NULL,"
          " started INTEGER NOT NULL,finished INTEGER NOT NULL,PRIMARY KEY(attempt,seq)) WITHOUT ROWID;"
+         "CREATE TABLE IF NOT EXISTS native_claims("
+         " attempt INTEGER,seq INTEGER,source INTEGER NOT NULL,generation INTEGER NOT NULL,"
+         " queued_at INTEGER NOT NULL,miss_mask INTEGER NOT NULL,UNIQUE(attempt,generation),"
+         " PRIMARY KEY(attempt,seq),FOREIGN KEY(attempt,seq) REFERENCES native_slices(attempt,seq)) WITHOUT ROWID;"
          "CREATE TABLE IF NOT EXISTS policy_runs("
          " attempt INTEGER PRIMARY KEY REFERENCES attempts(id),status TEXT,calls INTEGER,"
          " boot INTEGER,activated INTEGER,live INTEGER,previous INTEGER);"
@@ -219,6 +223,19 @@ static word settle(word id,word *r,word hz,word ms,const Run *run) {
             number(q,4,run->slices[i].cpu);
             number(q,5,run->slices[i].start);
             number(q,6,run->slices[i].end);
+            row(q);
+            sql(sqlite3_reset(q));
+        }
+        sql(sqlite3_finalize(q));
+        q=query("INSERT INTO native_claims SELECT id,?3,?4,?5,?6,?7 FROM attempts"
+                " WHERE space=?1 AND id=?2");
+        number(q,2,id);
+        for (word i=0;i<run->count;i++) {
+            number(q,3,i);
+            number(q,4,run->slices[i].source);
+            number(q,5,run->slices[i].generation);
+            number(q,6,run->slices[i].queued_at);
+            number(q,7,run->slices[i].miss_mask);
             row(q);
             sql(sqlite3_reset(q));
         }

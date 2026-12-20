@@ -243,6 +243,7 @@ The worker gets 7 and 8. `local` names the product for the duration of the funct
 | `(cadet.executable :clerk :aarch64 "build/native/clerk.elf")` | Save a copy of the file and publish its object name under `:elf-aarch64` in the clerk Space. |
 | `(cadet.spawn :worker :billing 50 :invoice)` | Reserve 50 ms from billing's persistent account and dispatch the bound actor. Omit the request ID to generate one. [Two clerks can run concurrently](../LOADER.md#run-two-clerks-concurrently) with separate sponsors. An unfunded request runs nothing. |
 | `(cadet.spawn-all [[:a :red 250 :first] [:b :blue 125 :second]])` | [Time-slice up to eight clerks](../LOADER.md#eight-clerks-on-four-cpus). Each row supplies actor, sponsor, grant in ms and optional ID. Each receipt records its own slices and migrations. |
+| `(cadet.spawn-all [[:worker :billing 250 :invoice]] {:steal-ms 3})` | [Allow idle CPUs to take queued turns](../LOADER.md#work-stealing) after 3 ms. Accepts 1–250 whole ms. Omit the option to keep the original assignments. Collect by ID and inspect `steals`, `claim_misses` and each slice's `source`, `cpu`, `generation` and `miss_mask`. |
 | `(cadet.scheduler-on 2 :forward :ops2 100 3)` | [Install a private scheduler on CPU 2](../LOADER.md#one-scheduler-per-cpu). Give it 100 ms in total and 3 ms per decision. CPUs are numbered 0 through 3. |
 | `(cadet.backup-on 2 :reverse :reserve2 100 5)` | Install a standby that takes over only on CPU 2. |
 | `(cadet.backup-on 2)` | Disarm CPU 2's waiting standby. A promoted scheduler keeps running. |

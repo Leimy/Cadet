@@ -1,8 +1,30 @@
 // Trusted EL0 dispatch, validation and recovery. A separately loaded service
-// can select the next local clerk, migration target and duration.
+// can select the next eligible clerk, migration target and duration.
 #include "port.h"
 #include "schedule.h"
 
+static word now(void) {
+    word t;
+    asm volatile("isb; mrs %0,cntvct_el0":"=r"(t));
+    return t;
+}
+
+#ifdef CLAIM_RACE
+#include "race.h"
+#endif
+
+// Only protect short metadata updates. No policy or clerk runs under
+// this lock. A reader pins the log against collection and slot reuse,
+// but cannot prevent another CPU from taking the same offer.
+static void lock_plan(Plan *p) {
+    while (__atomic_exchange_n(&p->gate,1,__ATOMIC_ACQUIRE)) {}
+}
+static void unlock_plan(Plan *p) {
+    __atomic_store_n(&p->gate,0,__ATOMIC_RELEASE);
+}
+static void drop(Plan *p,word cpu) {
+    __atomic_fetch_and(&p->readers,~(1UL<<cpu),__ATOMIC_RELEASE);
+}
 static void assign(Plan *p,word cpu) {
     __atomic_store_n(&p->turn,cpu,__ATOMIC_RELEASE);
 }
@@ -11,18 +33,63 @@ static void assign(Plan *p,word cpu) {
 // together, in rotating order. Ordinary calls retain their full grant.
 void place(word i,word cursor,word hz,word deferred,word conditional) {
     Plan *p=&plans[i];
+    lock_plan(p);
+    __atomic_store_n(&p->delay,0,__ATOMIC_RELAXED);
+    p->generation=p->log[0].miss_mask=0;
+    p->queued_at=now();
+#ifdef CLAIM_RACE
+    barrier->arrived=barrier->at=0;
+#endif
     p->count=0;
     p->conditional=conditional;
     p->first=cursor%CORES;
     p->quantum=deferred ? hz/100 : ~0UL; // 10 ms turns
     assign(p,deferred ? HELD_BACK : p->first);
+    unlock_plan(p);
 }
-void release_group(void) {
+void release_group(word delay_ms) {
     for (word i=0;i<LIVE_SLOTS;i++) {
         Plan *p=&plans[i];
-        if (__atomic_load_n(&p->turn,__ATOMIC_ACQUIRE)==HELD_BACK)
-            assign(p,p->first);
+        if (__atomic_load_n(&p->turn,__ATOMIC_ACQUIRE)!=HELD_BACK) continue;
+        lock_plan(p);
+        __atomic_store_n(&p->delay,state->hz*delay_ms/1000,__ATOMIC_RELAXED);
+        p->queued_at=now();
+        assign(p,p->first);
+        unlock_plan(p);
     }
+}
+
+typedef struct { word generation,source,queued_at,seq; } Offer;
+
+static int capture(word i,word cpu,int remote,Offer *o) {
+    Plan *p=&plans[i];
+    word src=__atomic_load_n(&p->turn,__ATOMIC_ACQUIRE);
+    if (src>=CORES || (src!=cpu)!=remote) return 0;
+    if (remote && !__atomic_load_n(&p->delay,__ATOMIC_RELAXED)) return 0;
+    lock_plan(p);
+    int ok=0;
+    if (src!=p->turn) goto done;
+    if (remote && (!p->delay || now()-p->queued_at<p->delay)) goto done;
+#ifdef CLAIM_RACE
+    // The test image admits just one thief for the second turn.
+    if (remote && (p->count!=1 || cpu!=(src+1)%CORES)) goto done;
+#endif
+    word token=invoke(K_PEEK,i,0);
+    // A timer can publish a new kernel token before the previous winner
+    // has recorded the interval and selected the next queue.
+    if (!token || (p->generation && token!=p->generation)) goto done;
+    p->generation=token;
+    *o=(Offer){token,src,p->queued_at,p->count};
+    __atomic_fetch_or(&p->readers,1UL<<cpu,__ATOMIC_RELAXED);
+    ok=1;
+done:
+    unlock_plan(p);
+    return ok;
+}
+
+static void discard(word mask,word cpu) {
+    for (word i=0;i<LIVE_SLOTS;i++)
+        if (mask&(1UL<<i)) drop(&plans[i],cpu);
 }
 
 // Each endpoint has a private frame and credit book. Keel returns the
@@ -39,16 +106,22 @@ static word choose(word service,word mask,word pos,word limit,Slice *trace) {
 }
 
 static void run(word cpu,word *cursor) {
+    Offer offers[LIVE_SLOTS];
     word mask=0;
     for (word j=0;j<LIVE_SLOTS;j++)
-        if (__atomic_load_n(&plans[j].turn,__ATOMIC_ACQUIRE)==cpu && invoke(K_PEEK,j,0))
-            mask|=1UL<<j;
+        if (capture(j,cpu,0,&offers[j])) mask|=1UL<<j;
+    // An idle dispatcher can offer one aged turn to its own policy.
+    for (word j=0;!mask && j<LIVE_SLOTS;j++) {
+        word k=(*cursor+j)%LIVE_SLOTS;
+        if (capture(k,cpu,1,&offers[k])) mask=1UL<<k;
+    }
     Pair *local=&state->pair[cpu+1],*pair=local;
-    if (!mask || !acquire(local)) return;
+    if (!mask) return;
+    if (!acquire(local)) { discard(mask,cpu); return; }
     // Only CPUs explicitly using a shared installation contend on pair 0.
     if (!local->enabled && __atomic_load_n(&state->pair[0].enabled,__ATOMIC_ACQUIRE)) {
         pair=&state->pair[0];
-        if (!acquire(pair)) { unlock(local); return; }
+        if (!acquire(pair)) { unlock(local); discard(mask,cpu); return; }
     }
     Slice trace={.cpu=cpu};
 
@@ -71,8 +144,7 @@ static void run(word cpu,word *cursor) {
             trace.policy=state->service[n].id;
             break;
         }
-        word at;
-        asm volatile("isb; mrs %0,cntvct_el0":"=r"(at));
+        word at=now();
         state->service[n].last_start=trace.call_start;
         trace.call_start=trace.call_end=0;
         pair->current=pair->backup;
@@ -85,25 +157,50 @@ static void run(word cpu,word *cursor) {
         __atomic_store_n(&state->service[n].failed_at,at,__ATOMIC_RELEASE);
     }
     Plan *p=&plans[i];
-    word token=invoke(K_PEEK,i,0),expected=cpu;
-    int reserved=token && __atomic_compare_exchange_n(&p->turn,&expected,RUNNING,0,
-                                                       __ATOMIC_ACQ_REL,__ATOMIC_ACQUIRE);
     if (pair!=local) unlock(pair);
     unlock(local);
-    if (!reserved) return;
+    discard(mask&~(1UL<<i),cpu);
+    Offer o=offers[i];
+    // Never refresh the token after a slow decision. Even a standby
+    // answering a timed-out call is deciding about the original frame.
+#ifdef CLAIM_RACE
+    if (p->delay && o.seq==1) rendezvous(cpu,o.source);
+#endif
     *cursor=(i+1)%LIVE_SLOTS;
-    register word x0 asm("x0")=i,x1 asm("x1")=token,x2 asm("x2")=quantum;
+    register word x0 asm("x0")=i,x1 asm("x1")=o.generation,x2 asm("x2")=quantum;
     register word x8 asm("x8")=K_RUN;
     asm volatile("svc #0" : "+r"(x0),"+r"(x1),"+r"(x2) : "r"(x8) : "memory");
-    if (x0==K_MISSED) { assign(p,cpu); return; }
-    if (p->count>=MAX_SLICES) __builtin_trap();
+    // Copy the SVC results out of caller-saved registers before locking.
+    word outcome=x0;
     trace.start=x1;
     trace.end=x2;
-    p->log[p->count++]=trace;
-    assign(p,x0==K_PAUSED ? next : LOG_READY);
+    lock_plan(p);
+    Slice *entry=&p->log[o.seq];
+    if (outcome==K_MISSED) {
+        // Another CPU may already be several turns ahead. Only append
+        // evidence to this generation, never touch its successor.
+        entry->miss_mask|=1UL<<cpu;
+    } else {
+        if (o.seq!=p->count || o.seq>=MAX_SLICES) __builtin_trap();
+        trace.source=o.source;
+        trace.generation=o.generation;
+        trace.queued_at=o.queued_at;
+        trace.miss_mask=entry->miss_mask;
+        *entry=trace;
+        p->count++;
+        if (outcome==K_PAUSED) {
+            if (p->count>=MAX_SLICES) __builtin_trap();
+            p->log[p->count].miss_mask=0;
+            p->queued_at=now();
+            p->generation=invoke(K_PEEK,i,0);
+            assign(p,next);
+        } else assign(p,LOG_READY);
+    }
+    drop(p,cpu);
+    unlock_plan(p);
 }
 
-void scheduler(word cpu) {
+__attribute__((section(".text.scheduler"))) void scheduler(word cpu) {
     word cursor=0;
     for (;;) {
         run(cpu,&cursor);

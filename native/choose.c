@@ -1,5 +1,5 @@
 // A separately linked EL0 scheduling policy. Input 1 is a ready mask
-// local to this CPU. Input 2 packs the CPU number and circular scan cursor.
+// offered to this CPU, possibly one aged remote turn. Input 2 packs the CPU number and circular scan cursor.
 // Return the slot, the CPU to use after preemption and a turn in ms.
 #include "actor.h"
 #ifndef STEP

@@ -1,4 +1,4 @@
-"""Render the first eight requests from the native eight, policy, deadline or percpu examples. No live guest needed."""
+"""Render the native group examples or a rescued clerk. No live guest needed."""
 import json
 from pathlib import Path
 import sqlite3
@@ -11,11 +11,17 @@ db = sqlite3.connect(Path(sys.argv[1]).resolve().as_uri() + "?mode=ro", uri=True
 runs = db.execute("""
     SELECT a.id, r.boot, a.hz, a.grant_ns, a.charge_ns, a.total, r.asid, a.sponsor
     FROM attempts a JOIN native_runs r ON r.attempt=a.id
-    WHERE a.space GLOB '@job[1-8]' AND a.state='published'
+    WHERE (a.space GLOB '@job[1-8]' OR a.space='@rescued') AND a.state='published'
     ORDER BY a.space
 """).fetchall()
-if len(runs) != 8 or len({(r[1], r[2]) for r in runs}) != 1:
-    raise SystemExit("Expected eight published job1..job8 receipts from the same boot")
+rescue = len(runs) == 1 and db.execute(
+    "SELECT space FROM attempts WHERE id=?", (runs[0][0],)).fetchone()[0] == "@rescued"
+if not rescue and (len(runs) != 8 or len({(r[1], r[2]) for r in runs}) != 1):
+    raise SystemExit("Expected job1..job8 from one boot or the rescued clerk example")
+title = "Stealing a queued turn" if rescue else "Eight clerks on four CPUs"
+intro = ("Select a turn to inspect its queue, running CPU and rejected claims. Gold edges mark steals."
+         if rescue else "Each block is one measured turn. Pick a sponsor to follow its clerk across CPUs.")
+has_claims = db.execute("SELECT 1 FROM sqlite_master WHERE name='native_claims'").fetchone()
 
 # Pre-scheduler ledgers have no policy tables. Their traces are still valid.
 policies = {}
@@ -65,7 +71,14 @@ for attempt, boot, hz, cap, charge, total, asid, sponsor in runs:
     if samples:
         for seq, a, b in db.execute("SELECT seq,started,finished FROM policy_decisions WHERE attempt=?", (attempt,)):
             intervals[seq] = [a, b]
-    jobs.append(dict(issued=issued, decisions=intervals, sponsor=sponsor, asid=asid, answer=total, slices=slices,
+    claims = {}
+    if has_claims:
+        for seq, src, gen, queued, mask in db.execute("""
+            SELECT seq,source,generation,queued_at,miss_mask FROM native_claims WHERE attempt=?
+        """, (attempt,)):
+            claims[seq] = dict(src=src, gen=gen, queued=queued,
+                               losers=[cpu for cpu in range(4) if mask & (1 << cpu)])
+    jobs.append(dict(issued=issued, claims=claims, decisions=intervals, sponsor=sponsor, asid=asid, answer=total, slices=slices,
                      cap=cap / 10**6, bill=charge / 10**6, wait=wait))
 db.close()
 used = {p for job in jobs for p in job["issued"]}
@@ -79,7 +92,7 @@ for p in policies:
 print("""<!DOCTYPE html>
 <html lang="en"><meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
-<title>Cadet · Eight clerks on four CPUs</title>
+<title>Cadet · """ + title + """</title>
 <style>
 *{box-sizing:border-box}
 body{font:16px/1.5 system-ui,sans-serif;background:#f3f5f6;color:#142635;margin:0}
@@ -96,6 +109,8 @@ section{background:white;padding:22px;border-radius:13px;border:1px solid #dae3e
 .axis span{position:absolute;font-size:12px;color:#466072}
 .bar{position:absolute;inset-block:0;display:grid;place-items:center;box-shadow:inset 0 0 0 .6px white;
 color:white;font-weight:650;overflow:hidden;cursor:pointer;border-radius:4px}
+.bar.stolen{border-bottom:5px solid #ffb53f}
+.bar:focus-visible{outline:3px solid #193957;z-index:2}
 #policies{display:flex;gap:16px;flex-wrap:wrap;align-items:center}
 #policies span{padding-left:10px;border-left:5px solid}
 #policies strong{display:block}
@@ -117,19 +132,20 @@ td b{display:inline-block;padding:1px 7px;margin-right:9px;color:white;border-ra
 tr.active{background:#eef5f7}
 </style>
 <main><small>Cadet &nbsp; / &nbsp; Keel &nbsp; / &nbsp; guest execution</small>
-<h1>Eight clerks on four CPUs</h1>
-<p>Each block is one measured turn. Pick a sponsor to follow its clerk across CPUs.</p>
+<h1>""" + title + """</h1>
+<p>""" + intro + """</p>
 <section><div id="summary"></div><div id="policies"></div><div id="chart"></div>
 <p id="info" aria-live="polite"></p>
 <table><thead><tr><th>Sponsor</th><th>ASID</th><th>Turns</th><th>Cap</th><th>Billed</th>
 <th>Off CPU</th><th>Total</th></tr></thead><tbody></tbody></table></section>
 <p>Times are in milliseconds from the first displayed interval. Off CPU counts gaps between turns.
-The guest clock can keep ticking during host delays. Totals come from the eight private forks.</p>
+The guest clock can keep ticking during host delays. Results come from private forks.</p>
 </main><script>""")
 print("const policies =", json.dumps(policies).replace("<", "\\u003c"), ";")
 print("const hz =", hz, ", jobs =", json.dumps(jobs).replace("<", "\\u003c"), ";")
 print("""
 const colors=['#036980','#97411c','#6044a5','#086344','#a7326d','#2758b5','#825800','#475569'];
+const rescue=jobs.length===1;
 const local=policies.filter(p=>p.cpu!=null);
 const misses=local.filter(p=>p.failedStart);
 const start=Math.min(...jobs.map(j=>j.decisions[0]?.[0]??j.slices[0][1]),...misses.map(p=>p.failedStart));
@@ -168,7 +184,12 @@ for(const p of misses){
  });
  const summary=document.createElement('p');
  const counts=progress.map((n,cpu)=>'CPU '+cpu+' ('+n+')').filter((_,cpu)=>cpu!==p.cpu);
- summary.textContent='While CPU '+p.cpu+' was stuck, these CPUs made new decisions and started clerk turns — '+
+ if(rescue){
+  const j=jobs[0],k=j.slices.findIndex(([cpu,x,y],n)=>
+   j.claims[n]?.src===p.cpu&&cpu!==p.cpu&&x>=a&&y<=b);
+  if(k>=0) summary.textContent='While CPU '+p.cpu+' was stuck, CPU '+j.slices[k][0]+
+    ' took turn '+(k+1)+' at '+ms(j.slices[k][1])+' ms. The dashed line marks the backup taking over.';
+ }else summary.textContent='While CPU '+p.cpu+' was stuck, these CPUs made new decisions and started clerk turns — '+
    counts.join(', ')+'. Stripes show scheduler time. The dashed line marks local takeover.';
  document.querySelector('#summary').append(summary);
 }
@@ -216,12 +237,22 @@ function select(i){
 }
 jobs.forEach((j,i)=>{
  j.slices.forEach(([cpu,a,b],k)=>{
-  const bar=document.createElement('div');bar.className='bar';bar.textContent=i+1;
+  const bar=document.createElement(rescue?'button':'div');
+  bar.className='bar';bar.textContent=rescue?k+1:i+1;
+  if(rescue){bar.style.padding='0';bar.style.fontSize='13px'}
   Object.assign(bar.style,{left:100*(a-start)/duration+'%',width:100*(b-a)/duration+'%',background:colors[i]});
   const policy=byId.get(j.issued[k]);
   if(local.length&&j.decisions[k]) decision(cpu,...j.decisions[k],policy.name+' decision');
   bar.title=(policy?.name||'resident')+' · '+j.sponsor+' · turn '+(k+1)+' · CPU '+cpu+' · '+ms(a)+'–'+ms(b)+' ms';
-  bar.onclick=()=>select(i);lanes[cpu].append(bar);bars.push([bar,i,policy]);
+  const claim=j.claims[k];
+  if(claim){
+   if(cpu!==claim.src) bar.className+=' stolen';
+   bar.title+=' · generation '+claim.gen+' · queued on CPU '+claim.src+
+     ' for '+((a-claim.queued)*1000/hz).toFixed(2)+' ms'+
+     (claim.losers.length?' · CPU '+claim.losers.join(', ')+' rejected · 0 extra clerk ticks':'');
+  }
+  bar.onclick=rescue?()=>{info.textContent=bar.title}:()=>select(i);
+  lanes[cpu].append(bar);bars.push([bar,i,policy]);
  });
  const row=document.querySelector('tbody').insertRow();rows.push(row);
  const btn=document.createElement('button'),chip=document.createElement('b');
@@ -231,4 +262,5 @@ jobs.forEach((j,i)=>{
   row.insertCell().textContent=v;
 });
 select(-1);
+if(rescue) bars.find(([bar])=>bar.className.includes('stolen'))?.[0].onclick();
 </script></html>""")

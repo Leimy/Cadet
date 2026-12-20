@@ -243,7 +243,58 @@ After promotion, `:ops2` should have 140 ms available. The standby's reservation
 | `(cadet.scheduler :forward :ops 100 5)` | Share a single instance and grant among CPUs without local overrides. These decisions serialize. |
 | `(cadet.scheduler)` | Retire only the shared pair. Local overrides remain in place. |
 
-A CPU with no override uses the shared policy if installed, otherwise its resident dispatcher. If both local policies fail, that CPU stays on resident dispatch until explicitly reconfigured. The other CPUs retain their policies. A clerk already queued for the affected CPU can still wait for its recovery. This prototype has no work stealing. Disconnecting drains admitted jobs and retires every pair.
+A CPU with no override uses the shared policy if installed, otherwise its resident dispatcher. If both local policies fail, that CPU stays on resident dispatch until explicitly reconfigured. The other CPUs retain their policies. By default a clerk queued for the affected CPU waits for its recovery. A group can opt into [work stealing](#work-stealing). Disconnecting drains admitted jobs and retires every pair.
+
+## Work stealing
+
+Suppose CPU 1 has run your clerk for 10 ms. The timer interrupts it after it reads `:units`. Its next turn is waiting for CPU 2, whose scheduler gets stuck. CPU 0 is idle. Can CPU 0 finish the quote before CPU 2 recovers?
+
+A **queue** here is a set of slots marked with a preferred CPU. A **steal** means another CPU wins the right to run one of those turns. The clerk keeps the same address space, stack, saved registers, work handle, recorded reads and grant. There is no copy of the clerk and no second launch. Even CPU 1 can take the turn back. That counts as a steal without a migration.
+
+### Try it
+
+From the checkout, build and run the [complete example](native/steal.fnl) on four virtual CPUs. Use `tcg` in place of `hvf` for emulation.
+
+```sh
+./native/build.sh
+CADET_ACCEL=hvf ./spaces/repl.sh --fresh native/steal.fnl
+./native/race.sh hvf
+```
+
+The first example binds a clerk to a fork with 7 units at a rate of 6. CPU 2's scheduler loops on the second turn. Its deadline is 60 ms. The test requires an idle peer to **start and finish that turn during the stalled call**, then checks the answer, the failed claim and the bill. To inspect the actual run, substitute the printed ledger path below and open the HTML. Select a gold-edged block to see who won.
+
+```sh
+python3 native/timeline.py "PATH/sponsors.sqlite" > build/native/steal.html
+```
+
+In your own connected session, use a fresh request ID with a bound worker and a funded account. The second argument sets the minimum wait for every turn in the group, including the first.
+
+```fennel
+(do
+  (cadet.spawn-all [[:worker :billing 250 :invoice]] {:steal-ms 3})
+  (local r (cadet.collect :invoice))
+  (print r.value r.steals r.claim_misses r.charge_ns)
+  (each [n s (ipairs r.slices)]
+    (when s.stolen (print n s.source s.cpu s.generation s.miss_mask))))
+```
+
+Choose a whole number from 1 to 250 ms. An idle dispatcher first looks for ready local work, then offers one sufficiently old remote turn to its own scheduler. Queue age alone is enough. A healthy busy CPU can lose a turn too. A shorter wait can save latency at the cost of more competing decisions. Omit the option for the original placement rules. Single `spawn` requests and supervisor operations remain outside the experiment.
+
+### What if both CPUs say go?
+
+Each dispatcher saves the generation it saw **before** asking its scheduler. Keel accepts a matching generation once, with an atomic compare-and-exchange. Only the winner restores the frame. A late answer cannot take a newer turn, even if the clerk has already landed back on the same queue. Only the winner records a billed interval and chooses the next queue. The loser records a miss against the old turn and looks for new work.
+
+| Receipt | Meaning |
+|---|---|
+| `source`, `cpu`, `stolen` | Preferred CPU, actual CPU and whether they differ |
+| `queued_at`, `started`, `finished` | Guest ticks at placement, resume and stop. Only the last two determine the clerk debit |
+| `generation` | One offer of this guest slot. It advances across turns and slot reuse within this boot |
+| `miss_mask` | One bit per CPU whose claim lost. A value of 4 means CPU 2 lost |
+| `steals`, `claim_misses` | Total stolen turns and total rejected claims. A turn can have several losers or none |
+
+A scheduler that actually ran still bills its **own** sponsor for that decision, even if someone else wins. A missed claim adds zero clerk ticks. The transport keeps the log until all dispatchers holding old decisions let go. The clerk can finish before the slow decision returns, while collection can still wait for its deadline.
+
+The [race test](native/race.fnl) uses a separate image with a [user-mode barrier](native/race.h). It releases the local dispatcher and one peer toward the same generation at a common counter value. The build compares the linked kernel bytes of both images. Either contender may win. The test requires one rejection per race, checks reuse of the same slot and exhausts the final grant. This tests contention on one saved frame. A running clerk, a failed machine or a CPU frozen inside the kernel is outside that guarantee.
 
 ## Who pays for the scheduler?
 

@@ -153,6 +153,41 @@ theorem concurrentBill (j cap : Nat) (xs ys zs : List Slice) (merge : Interleave
   | left s _ ih => rw [used, used, ih, Nat.add_assoc]
   | right s _ ih => rw [used, used, ih, Nat.add_left_comm]
 
+-- Linearize resume attempts at the kernel's compare-and-exchange. Each
+-- success contributes its measured interval and advances the generation.
+-- There is no wrap or reuse. Rejected proposals contribute no interval.
+def accepted (g : Nat) : List (Nat × Slice) → List Slice
+  | [] => []
+  | (k, s) :: xs =>
+    if k = g then s :: accepted (g+1) xs else accepted g xs
+
+def eraseToken (old : Nat) : List (Nat × Slice) → List (Nat × Slice)
+  | [] => []
+  | (k, s) :: xs =>
+    if k = old then eraseToken old xs else (k, s) :: eraseToken old xs
+
+private theorem obsolete (old g : Nat) (xs : List (Nat × Slice)) (lt : old < g) :
+    accepted g (eraseToken old xs) = accepted g xs := by
+  induction xs generalizing g with
+  | nil => rfl
+  | cons a xs ih =>
+    obtain ⟨k, s⟩ := a
+    by_cases h : k = old
+    · subst k
+      rw [eraseToken, if_pos rfl, accepted, if_neg (Nat.ne_of_lt lt), ih g lt]
+    · rw [eraseToken, if_neg h, accepted, accepted]
+      by_cases eq : k = g
+      · rw [if_pos eq, if_pos eq, ih (g+1) (Nat.lt_succ_of_lt lt)]
+      · rw [if_neg eq, if_neg eq, ih g lt]
+
+-- After either CPU wins, deleting every later attempt at the same
+-- generation preserves every sponsor's bill, even across later turns.
+theorem noReplay (j cap g : Nat) (winner : Slice) (xs : List (Nat × Slice)) :
+    bill j cap (accepted g ((g, winner) :: xs)) =
+    bill j cap (winner :: accepted (g+1) (eraseToken g xs)) := by
+  rw [accepted, if_pos rfl, obsolete g (g+1) xs (Nat.lt_succ_self g)]
+
+#print axioms noReplay
 #print axioms concurrentBill
 #print axioms missedCall
 #print axioms shorterGrant

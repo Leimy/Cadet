@@ -174,7 +174,8 @@ void transport(void) {
             for (word k=1;k<CLERK_WORDS;k++) receipt[k]=invoke(K_FETCH,i,k);
             Plan *p=&plans[i];
             if (receipt[1]!=K_REJECTED &&
-                __atomic_load_n(&p->turn,__ATOMIC_ACQUIRE)!=LOG_READY) continue;
+                (__atomic_load_n(&p->turn,__ATOMIC_ACQUIRE)!=LOG_READY ||
+                 __atomic_load_n(&p->readers,__ATOMIC_ACQUIRE))) continue;
             // The last clerk receipt lets the host park an idle guest.
             // A failure during this scan must reach SQLite first, even if
             // its fallback clerk ran to completion in just a few ticks.
@@ -204,7 +205,7 @@ void transport(void) {
                     continue;
                 }
                 if (msg[0]==RELEASE_TICKET) {
-                    release_group();
+                    release_group(msg[1]);
                     continue;
                 }
                 if (!msg[0] || !msg[4] || msg[4]>FILE_LIMIT)

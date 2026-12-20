@@ -14,7 +14,7 @@ SECTIONS {
     }
     ASSERT(. <= _start + 12288, "kernel text overflow")
     . = _start + 12288;
-    .user : { *(.text.user .sponsor.user) *supervisor.o(.text* .rodata*) *loader.o(.text* .rodata*) *transport.o(.text* .rodata*) *scheduler.o(.text* .rodata*) }
+    .user : { *(.text.user .sponsor.user) *supervisor.o(.text* .rodata*) *loader.o(.text* .rodata*) *transport.o(.text* .rodata*) }
     ASSERT(SIZEOF(.user) <= 4096, "EL0 text overflow")
     . = _start + 16384;
     .port : { *(.data.port .data.grants) }
@@ -28,6 +28,8 @@ SECTIONS {
         vm_tables = .; . += 12288;
     }
     ASSERT(vm_tables == _start + 30*4096, "bad table offset")
+    .dispatcher : { *scheduler.o(.text.scheduler) *scheduler.o(.text* .rodata*) }
+    ASSERT(SIZEOF(.dispatcher) <= 4096 && ADDR(.dispatcher) == 0x400a1000, "bad EL0 dispatcher page")
     .vmtext : { *(.text* .rodata* .eh_frame*) }
     ASSERT(. <= _start + 128*4096, "policy code overflow")
     . = _start + 128*4096;

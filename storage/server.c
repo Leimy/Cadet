@@ -137,16 +137,20 @@ static void fetch(const char *ref) {
                    sqlite3_column_int64(q,12),sqlite3_column_int64(q,13),
                    sqlite3_column_int64(q,14),sqlite3_column_int64(q,15));
             sqlite3_stmt *pieces=query("SELECT cpu,s.started,s.finished,coalesce(p.policy,0),"
-                " coalesce(d.started,0),coalesce(d.finished,0)"
+                " coalesce(d.started,0),coalesce(d.finished,0),coalesce(c.source,s.cpu),"
+                " coalesce(c.generation,0),coalesce(c.queued_at,0),coalesce(c.miss_mask,0)"
                 " FROM native_slices s LEFT JOIN slice_policies p USING(attempt,seq)"
                 " LEFT JOIN policy_decisions d USING(attempt,seq)"
+                " LEFT JOIN native_claims c USING(attempt,seq)"
                 " JOIN attempts a ON a.id=s.attempt WHERE a.space=?1 AND s.attempt=?2 ORDER BY s.seq");
             number(pieces,2,sqlite3_column_int64(q,16));
             while (row(pieces))
-                printf("slice %lld %lld %lld %lld %lld %lld\n",sqlite3_column_int64(pieces,0),
+                printf("slice %lld %lld %lld %lld %lld %lld %lld %lld %lld %lld\n",sqlite3_column_int64(pieces,0),
                        sqlite3_column_int64(pieces,1),sqlite3_column_int64(pieces,2),
                        sqlite3_column_int64(pieces,3),sqlite3_column_int64(pieces,4),
-                       sqlite3_column_int64(pieces,5));
+                       sqlite3_column_int64(pieces,5),sqlite3_column_int64(pieces,6),
+                       sqlite3_column_int64(pieces,7),sqlite3_column_int64(pieces,8),
+                       sqlite3_column_int64(pieces,9));
             sql(sqlite3_finalize(pieces));
         }
     }

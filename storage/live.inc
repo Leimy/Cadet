@@ -214,9 +214,12 @@ static int progress(word hz,word awaiting) {
     word left=ticks,last=0;
     for (word i=0;i<run.count;i++) {
         Slice slice=run.slices[i];
-        if (!left || slice.cpu>=4 || slice.start<last || slice.end<slice.start)
+        if (!left || slice.cpu>=4 || slice.source>=4 || slice.queued_at<last ||
+            slice.start<slice.queued_at || slice.end<slice.start || !slice.generation ||
+            (i && slice.generation<=run.slices[i-1].generation) ||
+            slice.miss_mask>=16 || (slice.miss_mask&(1UL<<slice.cpu)))
             die("invalid slice ordering, grant held");
-        if (slice.policy ? (!slice.call_start || slice.call_start<last ||
+        if (slice.policy ? (!slice.call_start || slice.call_start<slice.queued_at ||
                             slice.call_end<slice.call_start || slice.call_end>slice.start)
                          : (slice.call_start || slice.call_end))
             die("invalid decision interval, grant held");
@@ -323,8 +326,9 @@ static word submit(const char *key,word hz,int deferred) {
     return 0;
 }
 
-static void release_group(void) {
-    word msg[5]={RELEASE_TICKET};
+static void release_group(word delay_ms) {
+    if (delay_ms>250) die("invalid steal delay");
+    word msg[5]={RELEASE_TICKET,delay_ms};
     if (active && !transfer(guest_fd,msg,sizeof msg,1))
         die("group release interrupted, grants held");
 }
@@ -369,7 +373,7 @@ static void live(const char *mode) {
             word disposition=submit(key+1,hz,1);
             if (!io(0,&disposition,sizeof disposition,1)) break;
         } else if (key[1]==RELEASE_PREFIX) {
-            release_group();
+            release_group((unsigned char)key[2]);
             batch=0;
             word done=DONE;
             if (!io(0,&done,sizeof done,1)) break;
@@ -397,7 +401,7 @@ static void live(const char *mode) {
             if (!io(0,&disposition,sizeof disposition,1)) break;
         }
     }
-    if (batch) release_group(); // admitted requests survive a dropped REPL
+    if (batch) release_group(0); // admitted requests survive a dropped REPL
     while (active) progress(hz,0);
     for (word scope=0;scope<POLICY_SCOPES;scope++)
         if (pairs[scope].installed || pairs[scope].standby) activate("%",hz,0,scope);
