@@ -22,7 +22,7 @@ typedef struct {
     Pair pair[POLICY_SCOPES];
     Service service[SERVICE_SLOTS];
 } Control;
-_Static_assert(sizeof(Control)<=6*4096,"schedule exceeds six pages");
+_Static_assert(sizeof(Control)<=SCHEDULE_PAGES*4096,"schedule exceeds shared pages");
 static Control *const state=(Control *)POLICY_PAGE;
 static Plan *const plans=(Plan *)POLICY_PAGE;
 enum { HELD_BACK=CORES, LOG_READY };

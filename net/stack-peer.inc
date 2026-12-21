@@ -1,6 +1,7 @@
 // Independent Ethernet peer for the four-CPU image. Only the host knows
 // test counts. The guest runs until the host closes the service over UART.
 #include "stack.h"
+#define KEEL_NOTIFICATIONS
 #include "../native/route.h"
 
 static uint64_t serial_word(int fd) {
@@ -126,7 +127,59 @@ static void udp_test(void) {
            GOOD_UDP,BAD_UDP+BAD_IP);
 }
 
-static void stack_session(int fd,const char *text,unsigned port) {
+static Sample sample_accounts(int fd,unsigned retired) {
+    byte request=SAMPLE_STACK+retired;
+    Sample s;
+    transfer(fd,&request,1,1);
+    transfer(fd,&s,sizeof s,0);
+    return s;
+}
+
+static void charge(const char *label,Sample before,Sample after,unsigned mask) {
+    unsigned long ticks[2]={0,0};
+    check(after.at>before.at && after.interrupts>=before.interrupts,"sample order");
+    for (unsigned i=0;i<MEMBERS;i++) {
+        check(after.left[i] && before.left[i]>=after.left[i],"grant conservation");
+        unsigned long delta=before.left[i]-after.left[i];
+        check(!!delta==((mask>>i)&1),"unexpected payer");
+        ticks[i==APPLICATION_SLOT]+=delta;
+    }
+    check(mask ? after.interrupts>before.interrupts : after.interrupts==before.interrupts,
+          "interrupt delivery");
+    printf("%-16s IRQs %lu  interface %lu ticks  application %lu ticks\n",
+           label,after.interrupts-before.interrupts,ticks[0],ticks[1]);
+}
+
+static void sleep_test(int fd,uint64_t hz,Sample start) {
+    // Stay silent longer than either sponsor's entire allocation.
+    check(poll(NULL,0,350)==0,"idle interval");
+    Sample idle=sample_accounts(fd,0);
+    check(idle.at-start.at>hz*INTERFACE_MS/1000,"guest idle longer than grant");
+    charge("quiet link",start,idle,0);
+    printf("All four parked for %.1f ms of guest time\n",1000.*(idle.at-start.at)/hz);
+
+    // The very first input is an unsolicited, checksummed datagram.
+    // The peer already knows the destination MAC on this private wire.
+    byte p[1514];
+    unsigned n=make_datagram(p,100,11);
+    set16(p+36,9999);
+    set16(p+40,0);
+    unsigned sum=udp_checksum(p,19);
+    set16(p+40,sum?sum:65535);
+    send_frame(p,n);
+    Sample drop=sample_accounts(fd,1);
+    charge("unbound UDP 9999",idle,drop,7);
+    arp_test(0);
+    Sample arp=sample_accounts(fd,2);
+    charge("ARP",drop,arp,3);
+    verify_datagram(101,12,"hello, Keel!");
+    Sample app=sample_accounts(fd,3);
+    charge("bound UDP 7001",arp,app,15);
+    check(poll(NULL,0,100)==0,"return to idle");
+    charge("quiet again",app,sample_accounts(fd,3),0);
+}
+
+static void stack_session(int fd,const char *text,unsigned port,int sleeping) {
     const char *names[]={"nic","ipv4","udp","service"};
     check(serial_word(fd)==STACK_HELLO && serial_word(fd)==4,"four-CPU bootstrap");
     uint64_t hz=serial_word(fd);
@@ -134,20 +187,25 @@ static void stack_session(int fd,const char *text,unsigned port) {
     for (unsigned i=0;i<MEMBERS;i++) load_actor(fd,i,names[i]);
     check(serial_word(fd)==STACK_READY,"NIC ready");
     puts("Four network actors running");
-    if (text) {
+    Sample start=sample_accounts(fd,0);
+    if (sleeping) sleep_test(fd,hz,start);
+    else if (text) {
         arp_test(0);
         verify_datagram(100+port-7000,(unsigned)strlen(text),text);
     } else {
         ping_test(0,0,fd);
         udp_test();
     }
-    byte stop=1;
-    transfer(fd,&stop,1,1);
-
-    unsigned total=text ? 2 : 16+GOOD_UDP+BAD_UDP+BAD_IP;
-    unsigned replies=text ? 2 : 13+GOOD_UDP,good=text ? 1 : GOOD_UDP;
-    const unsigned rx[]={total,total,text?1:GOOD_UDP+BAD_UDP,good};
+    unsigned total=sleeping ? 3 : text ? 2 : 16+GOOD_UDP+BAD_UDP+BAD_IP;
+    unsigned replies=sleeping || text ? 2 : 13+GOOD_UDP;
+    unsigned good=sleeping || text ? 1 : GOOD_UDP;
+    const unsigned rx[]={total,total,sleeping?2:text?1:GOOD_UDP+BAD_UDP,good};
     const unsigned tx[]={replies,replies,good,good};
+    Sample drained=sample_accounts(fd,total);
+    check(drained.interrupts>start.interrupts,"hardware wake");
+    byte stop=STOP_STACK;
+    transfer(fd,&stop,1,1);
+    unsigned long spent[2]={0,0},left[2]={0,0};
     const unsigned asid[]={6,4,8,10};
     unsigned seen=0,cpu_mask=0;
     Slice log[MEMBERS*MAX_SLICES];
@@ -175,9 +233,17 @@ static void stack_session(int fd,const char *text,unsigned port) {
             elapsed+=s.end-s.start;
             last=s.end;
         }
-        check(last==r[9] && elapsed==r[4] && r[4]+r[5]==hz*STACK_GRANT_MS/1000,"actor credit");
+        check(last==r[9] && elapsed==r[4] && r[4]+r[5]==grant_ticks(i,hz),"actor credit");
+        check(grant_ticks(i,hz)>=start.left[i] && start.left[i]>=drained.left[i] &&
+              drained.left[i]>=r[5],"parked receipts");
+        spent[i==APPLICATION_SLOT]+=r[4];
+        left[i==APPLICATION_SLOT]+=r[5];
         printf("%-7s ASID %2u  received %2u  replied %2u  turns %2llu  CPU %.3f ms\n",
                names[i],asid[i],rx[i],tx[i],(unsigned long long)count,1000.*elapsed/hz);
     }
     check(cpu_mask==15,"activity on all four CPUs");
+    check(spent[0]+left[0]==hz*INTERFACE_MS/1000 &&
+          spent[1]+left[1]==hz*APPLICATION_MS/1000,"sponsor conservation");
+    printf("INTx %lu  interface %lu spent + %lu returned  application %lu spent + %lu returned (ticks)\n",
+           drained.interrupts,spent[0],left[0],spent[1],left[1]);
 }

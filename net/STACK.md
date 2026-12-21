@@ -23,6 +23,30 @@ Use `tcg` in place of `hvf` for software emulation. Each command starts a fresh 
 
 The [Mac peer](peer.c) at `192.0.2.1` and the guest at `192.0.2.2` share a **private Ethernet link** over a local socket pair. The addresses exist only there. No Mac interface or route is installed. Use the peer to reach the guest. A separate serial connection carries executables, readiness, shutdown and receipts. All test packets and replies travel through the virtual NIC.
 
+## Who pays for an unsolicited packet?
+
+**The interface owner pays to find out where a packet belongs.** A sender cannot select a payer by putting a port number in a packet. The [launcher](launch.c) starts the NIC, IPv4 and UDP actors with 80 ms each from a 240 ms interface allocation. The application has its own 60 ms grant. [These amounts](stack.h) are test policy. They are fixed for one boot and kept outside the SQLite ledger.
+
+Try it on a quiet wire.
+
+```sh
+build/net/peer hvf sleep
+```
+
+The peer waits for all four actors to park, waits another 350 ms, then sends a correctly checksummed UDP datagram to an unbound port. Next it asks for the guest's Ethernet address and sends a request to the uppercase service. This is one HVF run. Times and interrupt counts vary.
+
+| Interval | NIC interrupts | Interface ticks | Application ticks |
+|---|---:|---:|---:|
+| Quiet for 351.3 ms | 0 | 0 | 0 |
+| Unbound port 9999 | 1 | 1,152 | 0 |
+| ARP | 2 | 1,308 | 0 |
+| Bound port 7001 | 2 | 2,386 | 52 |
+| Quiet again | 0 | 0 | 0 |
+
+The interface pays for the return path too. The application pays when its own code runs, including processing any request that UDP accepts on a bound port. A stranger who knows a bound port can cause that work. This test has no per-client admission or rate control. If a grant runs out, Keel stops that actor. There is no automatic borrowing or restart here.
+
+For each row the peer asks the issuer for parked balances after the driver has retired the expected frames. The final totals also include startup and shutdown. The idle check compares individual grant balances in ticks, so rounding to milliseconds cannot hide a debit. The peer controls the traffic between samples. These observations are separate reads of quiescent actors, with no global snapshot guarantee during concurrent arrivals.
+
 ## Follow one request
 
 ```text
@@ -37,7 +61,7 @@ Mac peer  ⇄  QEMU virtio-net-pci
                  application      (address space 10)
 ```
 
-1. The [driver](nic.c) negotiates the device and posts four receive buffers. The card writes a frame into one of them. The driver copies the frame into a message for the IPv4 actor.
+1. The [driver](nic.c) negotiates the device and posts four receive buffers. The card writes a frame into one of them. An interrupt wakes the driver, which copies the frame into a message for the IPv4 actor.
 2. The [IPv4 actor](ipv4.c) [validates the headers](ethernet.h), answers ARP and ICMP Echo itself, and passes UDP traffic up without Ethernet padding. It remembers where to send the reply.
 3. The [UDP actor](udp.c) checks the ports, length and checksum. Its two fixed bindings select `ECHO` on port 7000 and `UPPER` on 7001. The [application](service.c) receives just that operation and the data. It returns the bytes unchanged or converts ASCII lowercase to uppercase.
 4. UDP builds a checksummed reply. IPv4 adds the return addresses and Ethernet envelope. The driver transmits it and waits for completion before recycling the buffer.
@@ -46,16 +70,25 @@ To change the application, edit [service.c](service.c) and run `./native/link.sh
 
 ## Where Keel stops
 
-The [network image](stack-build.sh) reuses Keel's entry, dispatch and accounting code. [Board setup](platform.c) runs once at boot. It assigns the NIC registers and eight pinned DMA pages to the driver. The SMMU limits the device to those eight pages. The [user-space launcher](launch.c) assigns the four slots in a fixed order and loads one ELF per slot through the [native loader](../native/loader.c). The ordinary REPL guest has no such device grant.
+The [network image](stack-build.sh) enables [generic notifications](../kernel/notify.inc) in Keel's dispatcher and uses the ordinary timer and credit book. [Board setup](platform.c) runs once at boot. It assigns the NIC registers and eight pinned DMA pages to the driver. The SMMU limits the device to those eight pages. The [user-space launcher](launch.c) assigns the four slots in a fixed order and loads one ELF per slot through the [native loader](../native/loader.c). The ordinary REPL guest has no such device grant.
 
-Adjacent actors share a [pair of message pages](channel.h). Each page has one writer and a read-only receiver. The writer fills a cell before publishing its sequence number. The reader copies it into private memory. The driver can have two frames outstanding. Even a discarded frame gets a local acknowledgement so its cell can be used again. No packet handling requires a new system call. The [single-CPU experiment](README.md#follow-one-packet) separately explores lending a packet page in place.
+Adjacent actors share a [pair of message pages](channel.h). Each page has one writer and a read-only receiver. The writer fills a cell before publishing its sequence number. The reader copies it into private memory. The driver can have two frames outstanding. Even a discarded frame gets a local acknowledgement so its cell can be used again. A notification wakes the neighbor after publication. The bytes stay in user space. The [single-CPU experiment](README.md#follow-one-packet) separately explores lending a packet page in place.
 
-Each actor has **250 ms of guest CPU time** for the whole run. The [user-space scheduler](../native/scheduler.c) can move actors between CPUs. Keel charges each actor for its own turns, including polling. These are boot grants with no SQLite sponsor transaction. A busy wait costs credit even on an idle link, so this image is for short exchanges. A persistent service needs a way to sleep until a packet or a message arrives.
+## How the actors sleep
+
+1. The NIC requests receive and transmit completion interrupts. Its PCI line (INTx) is wired to GIC interrupt 36 on virtual CPU 0. Keel masks and acknowledges that line, then posts a notification to the device owner. Only that actor can rearm the line. The driver clears the device status and rearms **before** draining both rings. Several completions can share one interrupt.
+2. A channel writer publishes its message and calls `cadet_signal` with a local selector. Selector 0 points down the stack and 1 points up. The board connects neighbors at boot. An actor cannot choose a destination by CPU or address space number.
+3. A reader that finds no work calls `cadet_wait`. A pending signal makes the wait return immediately. Otherwise Keel parks the saved continuation, charges that turn and withholds the ready token until a notification arrives. On wake the reader rechecks its queues. Notifications can coalesce. The queues hold the actual data.
+4. The [EL0 scheduler](../native/scheduler.c) may resume an actor on another CPU. With no work it requests a hardware wait for interrupt (`WFI`) bounded to 0.5 ms so it can also check the serial port and other CPUs' queues. The maintenance timer cannot make a parked actor runnable.
+
+**Zero idle ticks applies to the four actor grants.** The resident scheduler, serial pump and interrupt delivery use system CPU time outside those grants. Keel handles the peripheral interrupt between turns. A busy CPU 0 can therefore delay delivery until it returns to dispatch. There is no promised latency bound. The test image records up to 160 turns per actor and is intended for bounded runs.
 
 ## Check the whole path
 
 ```sh
 build/net/peer tcg stack
+./net/check.sh hvf 12 sleep
+./net/check.sh tcg 12 sleep
 ./net/check.sh hvf 12 stack
 ./net/check.sh tcg 12 stack
 ```
@@ -69,6 +102,6 @@ The full test sends 40 frames. The per-actor counts explain where they went.
 | UDP | 22 | 18 | Discarded four with a bad checksum, length or port |
 | Application | 18 | 18 | Handled only accepted payloads |
 
-The [peer checks](stack-peer.inc) cover empty, odd and full-length payloads, padding, both UDP checksum conventions for zero, and pairs of back-to-back requests. The peer verifies the returned bytes independently, checks activity on all four CPUs and reconciles each actor's slice intervals with its grant. See [verification scope](../VERIFICATION.md#network-message-channels) for the TLA+, Lean and SPARK checks.
+The [peer checks](stack-peer.inc) cover empty, odd and full-length payloads, padding, both UDP checksum conventions for zero, and pairs of back-to-back requests. The peer verifies the returned bytes independently, checks activity on all four CPUs and reconciles each actor's slice intervals with its grant. See [verification scope](../VERIFICATION.md#network-sleep-and-accounting) for the TLA+, Lean and SPARK checks.
 
 This is one interface with a fixed address and two reply services. There is no DHCP, IP forwarding, fragment reassembly, IP options, guest TCP or general sockets API yet. The [hosted Space](../spaces/README.md) continues to use macOS TCP. Its traffic does not pass through this image.

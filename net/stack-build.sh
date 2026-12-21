@@ -1,6 +1,6 @@
 #!/bin/sh
-# Native entry, dispatch, ELF loader, scheduler and credit book. Only
-# the board setup and the one-shot serial bootstrap differ from guest.img.
+# Use the native dispatcher with optional boot-bound notifications. Keep
+# boot-only page construction outside the three runtime kernel text pages.
 set -eu
 cd "$(dirname "$0")/.."
 . ./env.sh
@@ -12,15 +12,19 @@ mkdir -p "$d/stack"
 cc=aarch64-elf-gcc
 set -- -mno-outline-atomics -Os -ffreestanding -fno-stack-protector -fno-pie \
     -fno-unwind-tables -fno-asynchronous-unwind-tables -mgeneral-regs-only \
-    -fno-jump-tables -Wall -Wextra -Werror -Inative -Icoalesce -Iformula
+    -fno-jump-tables -Wall -Wextra -Werror -Inative -Icoalesce -Iformula -DKEEL_NOTIFICATIONS
+"$cc" "$@" -DNATIVE -MMD -c kernel/dispatch.c -o "$d/stack/dispatch.o"
+"$cc" "$@" -c native/scheduler.c -o "$d/stack/scheduler.o"
+"$cc" "$@" -DNATIVE -MMD -c kernel/native-pages.c -o "$d/stack/bootmap.o"
 "$cc" "$@" -c net/platform.c -o "$d/stack/platform.o"
 "$cc" "$@" -c net/launch.c -o "$d/stack/transport.o"
-aarch64-elf-ld -z max-page-size=4096 --defsym=board_end=0x40416000 -T policy/map.ld --gc-sections \
+aarch64-elf-ld -z max-page-size=4096 --defsym=board_end=0x4042a000 -T policy/map.ld --gc-sections \
     --wrap=map_policy -Map="$d/stack.map" \
-    "$n/guest/entry.o" "$n/enable.o" "$n/pages.o" "$n/mapping.o" "$n/guest/service.o" \
-    "$n/guest/loader.o" "$d/stack/transport.o" "$n/guest/scheduler.o" \
-    "$n/guest/dispatch.o" "$n/credit.o" "$n/fuel.o" "$d/stack/platform.o" "$d/lease.o" \
+    "$n/guest/entry.o" "$n/enable.o" "$n/pages.o" "$n/mapping.o" "$d/stack/bootmap.o" \
+    "$n/guest/loader.o" "$d/stack/transport.o" "$d/stack/scheduler.o" \
+    "$d/stack/dispatch.o" "$n/credit.o" "$n/fuel.o" "$d/stack/platform.o" "$d/lease.o" \
     -o "$d/stack.elf"
+sh kernel/check-layout.sh "$d/stack"
 # The four actor implementations must arrive through the ELF loader.
 if aarch64-elf-nm "$d/stack.elf" | grep -Eq ' [Tt] (actor|ip_actor|driver)$'; then
     echo "Unexpected actor in boot image" >&2

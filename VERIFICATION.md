@@ -2,7 +2,7 @@
 
 Run [check-models.sh](check-models.sh) from keel-spark to check the Lean sources and run the TLA+ suites under each experiment's model directory. The script uses the cached JRE, TLC and Lean under build/caps/tools. Set JAVA, TLA_JAR and LEAN to absolute paths to use external tools.
 
-All **29 TLA+ models** completed their configured runs. The suites also observed **109 expected counterexamples** in intentionally broken variants. All five Lean files checked. The nineteen named results queried with `#print axioms` reported no axiom dependencies. See the [run summary](build/verification/summary.log). The models have different scopes and assumptions. A passing earlier model remains a statement about that particular design.
+All **30 TLA+ models** completed their configured runs. The suites also observed **113 expected counterexamples** in intentionally broken variants. All six Lean files checked. The twenty-one named results queried with `#print axioms` reported no axiom dependencies. See the [run summary](build/verification/summary.log). The models have different scopes and assumptions. A passing earlier model remains a statement about that particular design.
 
 ## Losing a CPU during a turn
 
@@ -83,6 +83,14 @@ The [scheduler experiment](policy/README.md) adds a sixth address space and an i
 
 [External supervision](relief/README.md) joins a replacement template and its grant in a single conditional store. The [Relief model](relief/model/Relief.tla) checks 72 states and finds [four expected counterexamples](build/verification/relief.log). [GNATprove](build/relief/proof.log) discharged 93 checks including shared service and page code. The [hosted TCP test](spaces/README.md) exercises event delivery separately. It uses a single log authority and makes no distributed election claim.
 
+## Network sleep and accounting
+
+[Sleep.tla](net/model/Sleep.tla) models a level interrupt, a software signal sharing the same latch, an empty check racing a wait, and two packets, one unbound and one accepted. TLC explored **206 distinct states**. Under weak fairness of the next step, both packets drain and the actor can park again. [Four negative runs](build/verification/net.log) lose an early notification, omit rearming, bill a parked actor or charge the application before admission.
+
+[Sleep.lean](net/model/Sleep.lean) proves that removing every idle interval preserves both remaining balances and that application credit depends only on the initial grant and application turns. Each interface subgrant is independent. The proofs assume correctly labelled execution intervals. These models do not cover interrupt latency, device ordering or the implementation of the atomic operations.
+
+The [peer](net/stack-peer.inc) sampled parked grants in 12 fresh HVF boots and 12 TCG boots. Each stayed idle longer than either allocation, received an unsolicited unbound datagram, answered ARP and a bound UDP request, then went quiet again. The check requires zero idle debit, a device interrupt for each exchange and the exact set of charged actors. It also compares individual execution intervals to final Keel receipts and reconciles both sponsors. [The walkthrough](net/STACK.md#who-pays-for-an-unsolicited-packet) explains excluded system overhead.
+
 ## Network message channels
 
 [Channel.tla](net/model/Channel.tla) models one pair of pages with two cells per direction, six requests and one discard. TLC explored **34 distinct states**. The receiver must consume the intended sequence and the sender may have at most two outstanding requests. With weak fairness of the next step all six replies arrive. [Four mutations](build/verification/net.log) expose excess sends, accepting an old sequence, publishing before the payload and omitting the acknowledgement on a drop.
@@ -99,6 +107,7 @@ GNATprove discharged 64 checks in the [network project](net/lease.ads), includin
 
 ## What Lean adds
 
+- [Sleep.lean](net/model/Sleep.lean) checks idle intervals and independent application accounting.
 - [Channel.lean](net/model/Channel.lean) checks the cell reuse rule for the native message channels.
 - [Dma.lean](net/model/Dma.lean) proves that abstract page translation stays within the granted range and that outstanding writes remain confined across retirement for any finite number of pending requests.
 - [Delegation.lean](caps/model/Delegation.lean) checks lineage and attenuation at arbitrary depth, invalidation of descendants after a group epoch changes, and preservation of denied revoke authority.

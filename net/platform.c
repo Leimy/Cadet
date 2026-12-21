@@ -1,9 +1,14 @@
 // Boot-only QEMU virt platform, linked exclusively into stack.img.
 // No network code runs here after the MMU is enabled.
 #include "../kernel/layout.h"
+#include "../kernel/notify.h"
+#include "route.h"
 #include "net.h"
 #include "stack.h"
 
+#define GIC 0x08000000UL
+#define SPI 36
+extern u64 uart_l2[];
 #define PCI 0x3f008000UL
 #define SMMU 0x09050000UL
 #define DMA_POOL 0x40400000UL
@@ -36,6 +41,16 @@ void __wrap_map_policy(u64 *first,u64 base) {
     _Static_assert(ACTOR_ID(0)==6 && ACTOR_ID(1)==4 && ACTOR_ID(2)==8 &&
                    ACTOR_ID(3)==10 && MEMBERS==4,"boot manifest changed");
     u64 *const actors[]={first,tables+9*512,(u64 *)EXTRA_ROOT(8),(u64 *)EXTRA_ROOT(10)};
+    // EL1 alone can mask and unmask the shared peripheral interrupt.
+    check(!uart_l2[GIC>>21],0x705);
+    uart_l2[GIC>>21]=GIC|0x0060000000000705UL;
+    notices.distributor=GIC;
+    notices.line=SPI;
+    notices.owner=1; // 1-based slot, zero denotes no authority
+    wr32(GIC+0x84,REG32(GIC+0x84)|(1u<<(SPI-32)));
+    wr8(GIC+0x400+SPI,0xc0); // below the virtual timer's priority
+    wr64(GIC+0x6000+SPI*8,0);
+    asm volatile("msr icc_pmr_el1,%0; isb"::"r"(0xa0UL):"memory");
     pci_prepare();
     protect_dma(1);
     check(dma_tables[0]==(u64)(dma_tables+512)+3 &&
@@ -47,12 +62,24 @@ void __wrap_map_policy(u64 *first,u64 base) {
     }
     for (unsigned p=0;p<4;p++) grant(actors[0],NIC_BAR+p*STRIDE,BAR+p*STRIDE,MMIO);
     *(u64 *)STATUS=0;
+    *((u64 *)STATUS+1)=0;
     *(u64 *)(STATUS+STRIDE)=0;
     grant(tables,LINK_STOP,STATUS+STRIDE,0);
     grant(actors[0],LINK_STOP,STATUS+STRIDE,READ_ONLY);
     grant(actors[0],LINK_UP,STATUS,0);
     grant(tables,LINK_UP,STATUS,READ_ONLY);
+    // The native schedule starts with six pages. Only the dispatcher
+    // and launcher can see the extended interval records.
+    _Static_assert(SCHEDULE_PAGES==26,"update the board memory reservation");
+    for (unsigned i=6;i<SCHEDULE_PAGES;i++) {
+        u64 pa=0x40416000UL+(i-6)*STRIDE;
+        for (unsigned j=0;j<STRIDE/8;j++) ((u64 *)pa)[j]=0;
+        grant(tables,POLICY_PAGE+i*STRIDE,pa,0);
+        grant(tables+3*512,POLICY_PAGE+i*STRIDE,pa,0);
+    }
     for (unsigned i=0;i<MEMBERS-1;i++) {
+        notices.bell[i].peer[1]=i+2;
+        notices.bell[i+1].peer[0]=i+1;
         u64 up=LINKS+2*i*STRIDE,down=up+STRIDE;
         for (unsigned j=0;j<STRIDE/8;j++) {
             ((u64 *)up)[j]=0;
@@ -64,6 +91,6 @@ void __wrap_map_policy(u64 *first,u64 base) {
         grant(actors[i],ABOVE_IN,down,READ_ONLY);
     }
     barrier();
-    wr16(PCI+4,0x406);  // polling, INTx disabled, memory and bus mastering enabled
+    wr16(PCI+4,0x006);  // INTx, memory and bus mastering enabled
     barrier();
 }

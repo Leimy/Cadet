@@ -54,6 +54,11 @@ resume start_cpu(word cpu) { return enter(&sched[cpu],2); }
 
 #include "launch.inc"
 #include "delegation.inc"
+#ifdef KEEL_NOTIFICATIONS
+#include "notify.inc"
+#else
+static int sleeping(word i) { (void)i; return 0; }
+#endif
 
 // Every handoff gets a fresh identity, even when a slot is reused.
 static void offer(context *s) {
@@ -82,6 +87,12 @@ static resume dispatch(word cpu,frame *f) {
     word op=f->r[8],i=f->r[0],token=f->r[1];
     word quantum=op==K_CALL ? f->r[4] : f->r[2];
     f->r[0]=0;
+#ifdef KEEL_NOTIFICATIONS
+    if (op==K_IDLE) {
+        idle(i);
+        return start_cpu(cpu);
+    }
+#endif
     if (op==K_PUMP && claim(&busy,0,1)) return enter(&endpoint,1);
     if (i>=CONTEXTS) return start_cpu(cpu);
     context *s=&slots[i];
@@ -97,7 +108,10 @@ static resume dispatch(word cpu,frame *f) {
         offer(s);
         return start_cpu(cpu);
     }
-    if (op==K_PEEK) f->r[0]=read_word(&s->ready);
+    if (op==K_PEEK) {
+        f->r[0]=read_word(&s->ready);
+        if (sleeping(i)) f->r[0]=0;
+    }
     if (op==K_LOAD && claim(&s->phase,POSTED,LOADING)) {
         init(&s->loader,(word)load_actor,LOADER_STACK+4096,s->size);
         return enter(&s->loader,ACTOR_ID(i)-1);
@@ -106,7 +120,7 @@ static resume dispatch(word cpu,frame *f) {
     // spans all replies. Only the issuer can retire an idle endpoint.
     if ((op!=K_RUN && op!=K_RUN_SAVED && op!=K_CALL) || !token || read_word(&s->ready)!=token ||
         !quantum || !claim(&s->ready,token,0)) return start_cpu(cpu);
-    if ((op==K_CALL)!=s->service) {
+    if ((op==K_CALL)!=s->service || sleeping(i)) {
         publish(&s->ready,token);
         return start_cpu(cpu);
     }
@@ -203,6 +217,24 @@ static resume actor_call(word cpu,word i,frame *f,word now,word irq,word svc) {
             return resume_actor(s,f);
         }
     }
+    int waiting=0;
+#ifdef KEEL_NOTIFICATIONS
+    if (!irq && svc && !s->service && !s->banked && !s->conditional && elapsed<s->left) {
+        word sel=f->r[0];
+        if (f->r[8]==K_SIGNAL && sel<2 && notices.bell[i].peer[sel]) {
+            ring(notices.bell[i].peer[sel]);
+            return resume_actor(s,f);
+        }
+        if (f->r[8]==K_REARM && notices.owner==i+1) {
+            mask_line(1);
+            return resume_actor(s,f);
+        }
+        if (f->r[8]==K_WAIT) {
+            if (!park(i)) return resume_actor(s,f);
+            waiting=1;
+        }
+    }
+#endif
     word id=0;
     if (irq) asm volatile("mrs %0,icc_iar1_el1":"=r"(id));
     if (irq && id==1023) return resume_actor(s,f);
@@ -219,12 +251,12 @@ static resume actor_call(word cpu,word i,frame *f,word now,word irq,word svc) {
     // Yield returns its value in x1, so expose the dispatch sample in x3.
     if (s->service) caller->r[3]=s->start;
     int yielded=s->service && !expired && !irq && svc && f->r[8]==K_YIELD;
-    if ((yielded || (!s->service && irq)) && elapsed<s->left) {
+    if ((yielded || waiting || (!s->service && irq)) && elapsed<s->left) {
         // The exception frame already contains the exact interrupted PC.
         // Debit this interval before allowing another CPU to claim it.
         word left=debit_slice(i,elapsed);
         check(left==s->left-elapsed);
-        s->left=left;
+        publish(&s->left,left);
         caller->r[0]=K_PAUSED;
         if (yielded) caller->r[1]=f->r[0];
         offer(s);
@@ -259,6 +291,10 @@ static resume message(word cpu,frame *f,word now) {
         return start_cpu(cpu);
     }
     if (op==K_CLOCK) f->r[0]=report[0];
+#ifdef KEEL_NOTIFICATIONS
+    if (op==K_INTERRUPTS) f->r[0]=read_word(&notices.interrupts);
+    if (op==K_SIGNAL && notices.owner) ring(notices.owner);
+#endif
     if (op==K_STOP) {
         for (word k=0;k<CONTEXTS;k++) check(read_word(&slots[k].phase)==IDLE ||
             (read_word(&slots[k].phase)==COMPLETE && slots[k].alternate));
@@ -268,6 +304,17 @@ static resume message(word cpu,frame *f,word now) {
     if (i>=CONTEXTS) return enter(f,1);
     context *s=&slots[i];
     word phase=read_word(&s->phase);
+#ifdef KEEL_NOTIFICATIONS
+    // The issuer samples a parked grant. A running actor has no such receipt.
+    if (op==K_BALANCE && phase==PREPARED) {
+        word token=read_word(&s->ready);
+        if (token && sleeping(i)) {
+            word left=read_word(&s->left);
+            // Reject a sample that crossed a concurrent claim and re-park.
+            if (read_word(&s->ready)==token) f->r[0]=left;
+        }
+    }
+#endif
     if (op==K_POST && phase==IDLE) {
         check(arg && arg!=~0UL && f->r[1] && f->r[1]<=0x7fffffff &&
               f->r[4] && f->r[4]<=FILE_LIMIT && f->r[5]<=K_SERVICE);

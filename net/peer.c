@@ -119,13 +119,14 @@ int main(int argc,char **argv) {
         (!strcmp(argv[3],"7000") || !strcmp(argv[3],"7001")) && strlen(argv[4])<=1472;
     int suite=argc==3 && (!strcmp(argv[2],"fence") || !strcmp(argv[2],"echo") ||
         !strcmp(argv[2],"yield") || !strcmp(argv[2],"unbound") ||
-        !strcmp(argv[2],"tamper") || !strcmp(argv[2],"stack"));
+        !strcmp(argv[2],"tamper") || !strcmp(argv[2],"stack") || !strcmp(argv[2],"sleep"));
     check((request || suite) && (!strcmp(argv[1],"hvf") || !strcmp(argv[1],"tcg")),
-          "use hvf|tcg stack or hvf|tcg udp 7000|7001 MESSAGE (max 1472 bytes)");
+          "use hvf|tcg stack|sleep or hvf|tcg udp 7000|7001 MESSAGE (max 1472 bytes)");
     int negative=!strcmp(argv[2],"fence"), unbound=!strcmp(argv[2],"unbound");
     int tamper=!strcmp(argv[2],"tamper");
     int yielding=!strcmp(argv[2],"yield");
-    int stack=request || !strcmp(argv[2],"stack");
+    int sleeping=!strcmp(argv[2],"sleep");
+    int stack=request || sleeping || !strcmp(argv[2],"stack");
     int link[2], uart[2];
     check(socketpair(AF_UNIX,SOCK_STREAM,0,link)==0,"private Ethernet");
     check((stack ? socketpair(AF_UNIX,SOCK_STREAM,0,uart) : pipe(uart))==0,"UART");
@@ -154,12 +155,13 @@ int main(int argc,char **argv) {
     atexit(cleanup);
     close(link[1]); close(uart[1]); wire=link[0];
     if (stack) {
-        stack_session(uart[0],request ? argv[4] : NULL,request ? atoi(argv[3]) : 0);
+        stack_session(uart[0],request ? argv[4] : NULL,request ? atoi(argv[3]) : 0,sleeping);
         int status;
         check(waitpid(child,&status,0)==child,"stack waitpid");
         child=0;
         check(WIFEXITED(status) && !WEXITSTATUS(status),"stack exit");
-        puts(request ? "PASS native UDP exchange" : "PASS four EL0 actors, ARP, ICMP, UDP, application and per-actor grants");
+        puts(sleeping ? "PASS sleeping actors, IRQ wake and two sponsor accounts" :
+             request ? "PASS native UDP exchange" : "PASS four EL0 actors, ARP, ICMP, UDP, application and per-actor grants");
         return 0;
     }
     uint64_t report[256]={0};

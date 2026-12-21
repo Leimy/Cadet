@@ -21,6 +21,7 @@ static inline void send_msg(u64 base,u64 seq,const Message *m) {
     c->m.len=m->len;
     for (unsigned i=0;i<m->len;i++) c->m.bytes[i]=m->bytes[i];
     __atomic_store_n(&c->seq,seq,__ATOMIC_RELEASE);
+    cadet_signal(base==ABOVE_OUT ? 1 : 0);
 }
 static inline int try_msg(u64 base,u64 seq,Message *m) {
     const volatile Cell *c=cell(base,seq);
@@ -33,7 +34,7 @@ static inline int try_msg(u64 base,u64 seq,Message *m) {
     return 1;
 }
 static inline void receive_msg(u64 base,u64 seq,Message *m) {
-    while (!try_msg(base,seq,m)) {}
+    while (!try_msg(base,seq,m)) cadet_wait();
 }
 static inline void ask(u64 seq,Message *m) {
     send_msg(ABOVE_OUT,seq,m);

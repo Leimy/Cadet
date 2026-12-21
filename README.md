@@ -23,9 +23,10 @@ The [four-CPU network guest](net/STACK.md) runs the VirtIO driver, IPv4, UDP and
 ```sh
 ./net/stack-build.sh
 build/net/peer hvf udp 7001 "Hello, Keel!"
+build/net/peer hvf sleep
 ```
 
-The guest replies `HELLO, KEEL!` on a private Ethernet link. Use port 7000 for echo or run `build/net/peer hvf stack` to see ARP, ping, UDP and four CPU receipts. The [earlier two-actor guest](net/README.md) explores lending a packet page.
+The guest replies `HELLO, KEEL!` on a private Ethernet link. The [sleep test](net/STACK.md#who-pays-for-an-unsolicited-packet) waits longer than either sponsor’s CPU allocation, then shows who pays for an unbound port and a valid request. Use port 7000 for echo or run `build/net/peer hvf stack` to see ARP, ping, UDP and four CPU receipts. The [earlier two-actor guest](net/README.md) explores lending a packet page.
 
 ## Reproduce on Apple silicon
 

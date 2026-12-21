@@ -9,8 +9,15 @@
 // a count and that many Slice records.
 #define CLERK_WORDS 10
 #define LIVE_SLOTS 8
+#ifdef KEEL_NOTIFICATIONS
+// Short, independently charged wakeups can outnumber timer preemptions.
+#define MAX_SLICES 160
+#define SCHEDULE_PAGES 26
+#else
 // The EL0 policy uses at least 10 ms turns and admits at most 250 ms.
 #define MAX_SLICES 32
+#define SCHEDULE_PAGES 6
+#endif
 #define BATCH_PREFIX '+'
 #define RELEASE_PREFIX '='
 #define RELEASE_TICKET (~1UL)

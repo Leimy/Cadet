@@ -19,7 +19,11 @@ This directory is the starting point for the four-CPU native image used by `(cad
 
 ## Where is the network stack?
 
-The [network guest](../net/STACK.md) uses the same entry, dispatch and CPU accounting objects. Its extra privileged code is [board setup](../net/platform.c) in the optional `.board` section. Before enabling the MMU it configures PCI and the SMMU, grants one actor the device registers and DMA pool, and maps one-way message pages between neighbors. These grants are fixed until shutdown. The normal REPL image omits this setup.
+The [network guest](../net/STACK.md) builds the same dispatch source with optional [generic notifications](notify.inc). The normal REPL image omits those operations. Before enabling the MMU, [board setup](../net/platform.c) configures PCI and the SMMU, grants one actor the registers and DMA pool, binds one peripheral interrupt, and maps one-way pages and matching signal selectors between neighbors. Boot code in `.board` includes the initial page builder. Both images run the [link and dependency check](check-layout.sh).
+
+The notification state is a single latch per actor. `K_WAIT` atomically parks only if the latch is empty. Keel debits the ending interval and saves the continuation as for a timer pause. Both token lookup and the final claim check the latch. `K_SIGNAL` can post to a preassigned neighbor, and the issuer can wake the device owner for shutdown. A post makes the actor eligible again. It grants no CPU time. The issuer can read the remaining credit of a parked generation with `K_BALANCE` and count device interrupts with `K_INTERRUPTS`.
+
+Only a dispatcher can call `K_IDLE`. The dispatcher supplies its idle timeout. Keel opens the external interrupt priority band between turns, waits if requested, masks an asserted level interrupt, acknowledges it and posts to its owner. The timer retains its usual higher priority. Only the bound owner can call `K_REARM`. The driver clears the hardware cause. See [sleep and charging](../net/STACK.md#how-the-actors-sleep) for the tradeoffs.
 
 The [EL0 launcher](../net/launch.c) loads [VirtIO](../net/nic.c), [IPv4](../net/ipv4.c), [UDP](../net/udp.c) and [the application](../net/service.c) as four independent ELF files. They handle queues, packets and port selection in user space. No network system calls were added.
 
@@ -27,7 +31,7 @@ The [EL0 launcher](../net/launch.c) loads [VirtIO](../net/nic.c), [IPv4](../net/
 
 **[EL0 code](../native/scheduler.c) picks the CPU.** CPU 0 boots the machine and starts its peers. Each of the four CPUs enters the same loop with its own saved frame, stack and local timer. Each can run a loaded program, a loader or the serial endpoint. No CPU number confers authority over a service. Keel identifies a caller by the exception frame it owns.
 
-The transport and dispatcher share [six user pages](../native/schedule.h) for placement, service selection and slice histories. The transport picks the first preferred CPU. By default, each dispatcher scans local candidates in circular order. For a group it requests 10 ms turns and sends each interrupted clerk to the next CPU. A [separately loaded policy](../native/choose.c) can choose an eligible candidate, migration target and turn length. Keel limits the requested interval to available credit.
+In the REPL guest the transport and dispatcher share [six user pages](../native/schedule.h) for placement, service selection and slice histories. The network image reserves 20 extra pages for frequent short turns. The transport picks the first preferred CPU. By default, each dispatcher scans local candidates in circular order. For a group it requests 10 ms turns and sends each interrupted clerk to the next CPU. A [separately loaded policy](../native/choose.c) can choose an eligible candidate, migration target and turn length. Keel limits the requested interval to available credit.
 
 | Actor or service | Address space ID | User mappings |
 |---|---|---|

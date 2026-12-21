@@ -35,7 +35,7 @@ These are separate experiments. There is no single image running all of Cadet.
 | [IPC](ipc/README.md) and [capabilities](caps/README.md) | A caller lends CPU time to a server. Follow reply and cancellation through the [nested case](nested/README.md). |
 | [External supervision](relief/README.md) | Four CPUs, two sponsors racing to fund one replacement supervisor, one winner charged. |
 | [Hosted Space](spaces/README.md) | Four-CPU guests stream recovery events to a serial bridge. The hosted Lua Space uses macOS TCP and rebuilds its log index after a crash. Independent observer processes resume from saved cursors. |
-| [Native networking](net/STACK.md) | Four QEMU CPUs run separate EL0 VirtIO, IPv4, UDP and application actors. Two fixed UDP port bindings select echo and uppercase on a private Ethernet link. Each actor has its own CPU grant. Guest TCP remains future work. |
+| [Native networking](net/STACK.md) | Four QEMU CPUs run separate EL0 VirtIO, IPv4, UDP and application actors. Two fixed UDP port bindings select echo and uppercase on a private Ethernet link. Interrupts and messages wake parked actors. The [interface owner pays for classification](net/STACK.md#who-pays-for-an-unsolicited-packet) and each application pays for its own execution. Guest TCP remains future work. |
 | [Packet loans](net/README.md) | The earlier single-CPU driver lends a buffer to the IP actor for ARP and ICMP, then takes the same page back for transmission. |
 
 ## Earlier network and recovery checks

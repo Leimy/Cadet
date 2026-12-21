@@ -5,9 +5,24 @@
 #include "serial.h"
 #include "stack.h"
 
+// Called only by the issuer. A sample is available when every turn
+// has ended and the driver has retired the requested number of frames.
+static int sample(unsigned want) {
+    if (__atomic_load_n((word *)LINK_UP+1,__ATOMIC_ACQUIRE)<want) return 0;
+    Sample s;
+    for (word i=0;i<MEMBERS;i++) {
+        s.left[i]=invoke(K_BALANCE,i,0);
+        if (!s.left[i]) return 0;
+    }
+    s.interrupts=invoke(K_INTERRUPTS,0,0);
+    asm volatile("isb; mrs %0,cntvct_el0":"=r"(s.at));
+    send_words((const word *)&s,sizeof s/sizeof(word));
+    return 1;
+}
+
 void transport(void) {
     word hz=invoke(K_CLOCK,0,0);
-    state->hz=hz;
+    __atomic_store_n(&state->hz,hz,__ATOMIC_RELEASE);
     word hello[]={STACK_HELLO,CORES,hz};
     send_words(hello,3);
     for (word i=0;i<MEMBERS;i++) {
@@ -15,7 +30,7 @@ void transport(void) {
         receive(&size,sizeof size);
         if (!size || size>FILE_LIMIT) __builtin_trap();
         receive_image(size);
-        word msg[]={i+1,hz*STACK_GRANT_MS/1000,0,0,size};
+        word msg[]={i+1,grant_ticks(i,hz),0,0,size};
         place(i,i,hz,1,0);
         if (!post(msg,K_ONCE,i)) __builtin_trap();
         word ack;
@@ -25,16 +40,18 @@ void transport(void) {
     }
     release_group(0,0);
     word ready=0,done=0;
+    unsigned char request=0;
     while (done!=(1UL<<MEMBERS)-1) {
         if (!ready && __atomic_load_n((word *)LINK_UP,__ATOMIC_ACQUIRE)) {
             ready=STACK_READY;
             send_words(&ready,1);
         }
-        if (!(uart[6]&16)) {
-            unsigned char stop;
-            receive(&stop,1);
-            if (stop==1) __atomic_store_n((word *)LINK_STOP,1,__ATOMIC_RELEASE);
-        }
+        if (!request && !(uart[6]&16)) receive(&request,1);
+        if (request==STOP_STACK) {
+            __atomic_store_n((word *)LINK_STOP,1,__ATOMIC_RELEASE);
+            invoke(K_SIGNAL,0,0);
+            request=0;
+        } else if (request>=SAMPLE_STACK && sample(request-SAMPLE_STACK)) request=0;
         for (word i=0;i<MEMBERS;i++) {
             Plan *p=&plans[i];
             if ((done>>i)&1 || !invoke(K_FETCH,i,0) ||

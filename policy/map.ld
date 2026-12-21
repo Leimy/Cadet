@@ -31,7 +31,7 @@ SECTIONS {
     .dispatcher : { *scheduler.o(.text.scheduler) *scheduler.o(.text* .rodata*) }
     ASSERT(SIZEOF(.dispatcher) <= 4096 && ADDR(.dispatcher) == 0x400a1000, "bad EL0 dispatcher page")
     /* Optional board setup executes before the MMU comes on. */
-    .board ALIGN(4096) : { *platform.o(.text* .rodata*) *lease.o(.text* .rodata*) }
+    .board ALIGN(4096) : { *bootmap.o(.text* .rodata*) *platform.o(.text* .rodata*) *lease.o(.text* .rodata*) }
     .vmtext : { *(.text* .rodata* .eh_frame*) }
     ASSERT(. <= _start + 128*4096, "policy code overflow")
     . = _start + 128*4096;

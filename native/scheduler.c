@@ -151,6 +151,11 @@ static void run(word cpu,word *cursor) {
         if (capture(k,cpu,1,&offers[k])) mask=1UL<<k;
     }
     Pair *local=&state->pair[cpu+1],*pair=local;
+#ifdef KEEL_NOTIFICATIONS
+    // Also take pending device interrupts while busy. Bound idle sleep
+    // to half a millisecond for remote queue changes and the serial pump.
+    invoke(K_IDLE,mask ? 0 : __atomic_load_n(&state->hz,__ATOMIC_ACQUIRE)/2000,0);
+#endif
     if (!mask) return;
     if (!acquire(local)) { discard(mask,cpu); return; }
     // Only CPUs explicitly using a shared installation contend on pair 0.

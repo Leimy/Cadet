@@ -5,7 +5,7 @@ out=$PWD/build/net/model
 java=${JAVA:-$PWD/build/caps/tools/jre/Contents/Home/bin/java}
 jar=${TLA_JAR:-$PWD/build/caps/tools/tla2tools.jar}
 mkdir -p "$out"
-cp net/model/Dma.* net/model/Channel.* "$out/"
+cp net/model/Dma.* net/model/Channel.* net/model/Sleep.* "$out/"
 cd "$out"
 model=Dma
 run_model() {
@@ -41,3 +41,10 @@ run_model Oversubscribe 'Invariant Credits is violated'
 run_model IgnoreStamp 'Invariant Fresh is violated'
 run_model EarlyStamp 'Invariant Fresh is violated'
 run_model SilentDrop 'Temporal property Drained was violated'
+
+model=Sleep
+run_model Sleep
+run_model LoseEdge 'Temporal property Done was violated'
+run_model SkipRearm 'Temporal property Done was violated'
+run_model BillIdle 'Invariant Pay is violated'
+run_model BillEarly 'Invariant Pay is violated'

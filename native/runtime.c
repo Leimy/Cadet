@@ -5,6 +5,9 @@
 void cadet_yield(unsigned long reply) {
     invoke(K_YIELD,reply,0);
 }
+void cadet_wait(void) { invoke(K_WAIT,0,0); }
+void cadet_signal(unsigned port) { invoke(K_SIGNAL,port,0); }
+void cadet_rearm(void) { invoke(K_REARM,0,0); }
 void cadet_propose(Handle delegation) {
     invoke(K_BEGIN,delegation,0);
 }
