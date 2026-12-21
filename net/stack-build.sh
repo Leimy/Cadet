@@ -13,6 +13,7 @@ cc=aarch64-elf-gcc
 set -- -mno-outline-atomics -Os -ffreestanding -fno-stack-protector -fno-pie \
     -fno-unwind-tables -fno-asynchronous-unwind-tables -mgeneral-regs-only \
     -fno-jump-tables -Wall -Wextra -Werror -Inative -Icoalesce -Iformula -DKEEL_NOTIFICATIONS
+"$cc" -DPOLICY_VM -DNATIVE -DTIMER_TEST -DKEEL_NOTIFICATIONS -c kernel/entry.S -o "$d/stack/entry.o"
 "$cc" "$@" -DNATIVE -MMD -c kernel/dispatch.c -o "$d/stack/dispatch.o"
 "$cc" "$@" -c native/scheduler.c -o "$d/stack/scheduler.o"
 "$cc" "$@" -DNATIVE -MMD -c kernel/native-pages.c -o "$d/stack/bootmap.o"
@@ -20,7 +21,7 @@ set -- -mno-outline-atomics -Os -ffreestanding -fno-stack-protector -fno-pie \
 "$cc" "$@" -c net/launch.c -o "$d/stack/transport.o"
 aarch64-elf-ld -z max-page-size=4096 --defsym=board_end=0x4042a000 -T policy/map.ld --gc-sections \
     --wrap=map_policy -Map="$d/stack.map" \
-    "$n/guest/entry.o" "$n/enable.o" "$n/pages.o" "$n/mapping.o" "$d/stack/bootmap.o" \
+    "$d/stack/entry.o" "$n/enable.o" "$n/pages.o" "$n/mapping.o" "$d/stack/bootmap.o" \
     "$n/guest/loader.o" "$d/stack/transport.o" "$d/stack/scheduler.o" \
     "$d/stack/dispatch.o" "$n/credit.o" "$n/fuel.o" "$d/stack/platform.o" "$d/lease.o" \
     -o "$d/stack.elf"

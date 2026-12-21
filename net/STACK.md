@@ -79,9 +79,36 @@ Adjacent actors share a [pair of message pages](channel.h). Each page has one wr
 1. The NIC requests receive and transmit completion interrupts. Its PCI line (INTx) is wired to GIC interrupt 36 on virtual CPU 0. Keel masks and acknowledges that line, then posts a notification to the device owner. Only that actor can rearm the line. The driver clears the device status and rearms **before** draining both rings. Several completions can share one interrupt.
 2. A channel writer publishes its message and calls `cadet_signal` with a local selector. Selector 0 points down the stack and 1 points up. The board connects neighbors at boot. An actor cannot choose a destination by CPU or address space number.
 3. A reader that finds no work calls `cadet_wait`. A pending signal makes the wait return immediately. Otherwise Keel parks the saved continuation, charges that turn and withholds the ready token until a notification arrives. On wake the reader rechecks its queues. Notifications can coalesce. The queues hold the actual data.
-4. The [EL0 scheduler](../native/scheduler.c) may resume an actor on another CPU. With no work it requests a hardware wait for interrupt (`WFI`) bounded to 0.5 ms so it can also check the serial port and other CPUs' queues. The maintenance timer cannot make a parked actor runnable.
+4. The [EL0 scheduler](../native/scheduler.c) chooses the CPU for the next turn. If the actor goes to sleep, the dispatcher registers that CPU with Keel. If the selected CPU is already waiting for an interrupt (`WFI`), a post sends a targeted interprocessor interrupt (IPI). An earlier post tells the CPU to check its queue again before sleeping. The 0.5 ms maintenance timer still serves the serial port. It cannot make a parked actor runnable.
 
 **Zero idle ticks applies to the four actor grants.** The resident scheduler, serial pump and interrupt delivery use system CPU time outside those grants. Keel handles the peripheral interrupt between turns. A busy CPU 0 can therefore delay delivery until it returns to dispatch. There is no promised latency bound. The test image records up to 160 turns per actor and is intended for bounded runs.
+
+## Measure a remote wakeup
+
+Suppose CPU 1 delivers a message to UDP while UDP is parked on CPU 3. The sender uses the same local channel selector as before. Keel signals CPU 3 with GIC software interrupt 1 if it has committed to waiting. CPU 3's dispatcher checks its queue and chooses a turn. Several signals can share one interrupt. The [kernel notes](../kernel/README.md#how-does-one-cpu-wake-another) explain the races during migration and entry to sleep.
+
+Run `build/net/peer hvf stack` to see the interrupt counts for all four CPUs. For a repeatable comparison after building, run
+
+```sh
+python3 net/bench.py hvf 8
+```
+
+The [benchmark](bench.py) runs three settings in the **same guest image**. The timer controls use 500 µs or 50 µs waits to find work queued by another CPU. The normal guest uses IPIs with a 500 µs maintenance wait. All three use the interrupt-driven NIC and the same four ELFs.
+
+Results on this Mac with QEMU 11.1.3 and HVF across 96 fresh boots follow. Round trips include host transport, guest scheduling and the full UDP echo. Times are medians unless indicated.
+
+| Measurement | 500 µs timer | 50 µs timer | Targeted IPI |
+|---|---:|---:|---:|
+| 64 bytes, sequential | 1.331 ms | 0.161 ms | 0.087 ms |
+| 64 bytes, sequential, 95th percentile | 2.018 ms | 0.240 ms | 0.100 ms |
+| 64 bytes, 10 ms between sends | 1.809 ms | 0.183 ms | 0.154 ms |
+| First echo after a 900 ms pause | 1.998 ms | 0.237 ms | 0.300 ms |
+| 1,472 bytes, two outstanding, one-way payload rate | 11.56 Mbit/s | 90.35 Mbit/s | 177.26 Mbit/s |
+| Estimated host CPU during 900 ms idle | 177.3 ms | 376.7 ms | 176.9 ms |
+
+Each setting ran eight rounds of four workloads. Each timed burst followed ARP and three warm-up echoes. The peer recorded 32 round trips per burst with a monotonic clock and checked the replies. Each latency row pools 256 samples per setting except the first echo after a long pause, which uses eight. That pause ends with a serial balance read before the first send. The rate counts payload in one direction across the timed bursts. The run uses a private QEMU Ethernet link and says little about sustained transfers or real hardware.
+
+For the host CPU estimate, the script subtracts CPU time for a normal run from a paired run with a 900 ms pause. This includes QEMU and peer processes and varies with host activity. The 0.4 ms difference between the IPI and slow timer estimates is within that variation. The [peer](stack-peer.inc) requires two stable readings before starting the idle interval so a late transmit interrupt stays with the preceding exchange. During the pause it checks for zero device interrupts, zero IPIs and zero actor charges. The script writes the individual times and interrupt counts to `build/net/hvf/bench.csv`.
 
 ## Check the whole path
 

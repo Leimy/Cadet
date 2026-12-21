@@ -19,6 +19,9 @@ typedef struct __attribute__((aligned(64))) {
 typedef struct {
     Plan jobs[LIVE_SLOTS];
     word hz,offline;
+#ifdef KEEL_NOTIFICATIONS
+    word idle_ticks,ipi;
+#endif
     Pair pair[POLICY_SCOPES];
     Service service[SERVICE_SLOTS];
 } Control;

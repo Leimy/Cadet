@@ -67,7 +67,13 @@ static unsigned make_datagram(byte *p,unsigned seq,unsigned len) {
     return 34+n<60 ? 60 : 34+n;
 }
 
-static void verify_datagram(unsigned seq,unsigned len,const char *text) {
+static uint64_t host_ns(void) {
+    struct timespec t;
+    check(!clock_gettime(CLOCK_MONOTONIC,&t),"monotonic clock");
+    return (uint64_t)t.tv_sec*1000000000+t.tv_nsec;
+}
+
+static uint64_t verify_datagram(unsigned seq,unsigned len,const char *text) {
     byte p[1514],r[1514];
     unsigned sent=make_datagram(p,seq,len);
     if (text) {
@@ -78,6 +84,7 @@ static void verify_datagram(unsigned seq,unsigned len,const char *text) {
         send_frame(p,sent);
     }
     unsigned got=receive(r);
+    uint64_t arrived=host_ns();
     check_link(r);
     check(got==sent && get16(r+12)==0x800 && r[14]==0x45 && r[23]==17 &&
           r[22]==64 && !checksum(r+14,20) && get16(r+16)==28+len &&
@@ -92,6 +99,7 @@ static void verify_datagram(unsigned seq,unsigned len,const char *text) {
     }
     for (unsigned i=42+len;i<got;i++) check(!r[i],"Ethernet padding");
     if (text) printf("UDP 192.0.2.2:%u replied (%u bytes) %.*s\n",get16(r+34),len,(int)len,r+42);
+    return arrived;
 }
 
 enum { GOOD_UDP=18, BAD_UDP=4, BAD_IP=2 };
@@ -135,17 +143,38 @@ static Sample sample_accounts(int fd,unsigned retired) {
     return s;
 }
 
+// A frame can be visible to the peer before its TX interrupt has run.
+// Require two stable parked readings before STARTING an idle interval.
+// Include trailing work in the preceding exchange. Never retry or trim
+// an idle measurement after it begins.
+static Sample settled(int fd,unsigned retired) {
+    Sample a=sample_accounts(fd,retired);
+    for (int i=0;i<5;i++) {
+        check(poll(NULL,0,2)==0,"TX drain");
+        Sample b=sample_accounts(fd,retired);
+        if (a.interrupts==b.interrupts && !memcmp(a.left,b.left,sizeof a.left) &&
+            !memcmp(a.ipi,b.ipi,sizeof a.ipi)) return b;
+        a=b;
+    }
+    check(0,"failed to reach quiet link");
+    return a;
+}
+
 static void charge(const char *label,Sample before,Sample after,unsigned mask) {
     unsigned long ticks[2]={0,0};
     check(after.at>before.at && after.interrupts>=before.interrupts,"sample order");
     for (unsigned i=0;i<MEMBERS;i++) {
         check(after.left[i] && before.left[i]>=after.left[i],"grant conservation");
         unsigned long delta=before.left[i]-after.left[i];
+        if (!!delta!=((mask>>i)&1))
+            fprintf(stderr,"%s actor %u changed by %lu ticks, %lu NIC interrupts\n",
+                    label,i,delta,after.interrupts-before.interrupts);
         check(!!delta==((mask>>i)&1),"unexpected payer");
         ticks[i==APPLICATION_SLOT]+=delta;
     }
     check(mask ? after.interrupts>before.interrupts : after.interrupts==before.interrupts,
           "interrupt delivery");
+    if (!mask) check(!memcmp(before.ipi,after.ipi,sizeof before.ipi),"IPI during silence");
     printf("%-16s IRQs %lu  interface %lu ticks  application %lu ticks\n",
            label,after.interrupts-before.interrupts,ticks[0],ticks[1]);
 }
@@ -173,22 +202,70 @@ static void sleep_test(int fd,uint64_t hz,Sample start) {
     Sample arp=sample_accounts(fd,2);
     charge("ARP",drop,arp,3);
     verify_datagram(101,12,"hello, Keel!");
-    Sample app=sample_accounts(fd,3);
+    Sample app=settled(fd,3);
     charge("bound UDP 7001",arp,app,15);
     check(poll(NULL,0,100)==0,"return to idle");
     charge("quiet again",app,sample_accounts(fd,3),0);
 }
 
-static void stack_session(int fd,const char *text,unsigned port,int sleeping) {
+enum { WARM=3, BURST=32 };
+static void benchmark(int fd,const char *test,uint64_t hz,int use_ipi) {
+    int large=!strcmp(test,"large"),spaced=!strcmp(test,"spaced");
+    unsigned len=large ? 1472 : 64, depth=large ? 2 : 1;
+    unsigned size[BURST],issued=0;
+    byte frame[BURST][1514];
+    uint64_t sent[BURST],received[BURST];
+    for (unsigned i=0;i<BURST;i++) size[i]=make_datagram(frame[i],100+2*i,len);
+    arp_test(0);
+    for (unsigned i=0;i<WARM;i++) {
+        send_frame(frame[i],size[i]);
+        verify_datagram(100+2*i,len,NULL);
+    }
+    Sample before=settled(fd,1+WARM);
+    if (!strcmp(test,"idle")) {
+        check(!poll(NULL,0,900),"idle pause");
+        Sample rested=sample_accounts(fd,1+WARM);
+        charge("quiet link",before,rested,0);
+        check(rested.at-before.at>=hz*8/10,"guest idle interval");
+        before=rested;
+    }
+    // Time from send through the complete Ethernet reply. Keep setup,
+    // UART sampling and output out of the timed burst.
+    for (unsigned i=0;i<BURST;i++) {
+        while (issued<i+depth && issued<BURST) {
+            if (spaced) check(!poll(NULL,0,10),"message interval");
+            sent[issued]=host_ns();
+            send_frame(frame[issued],size[issued]);
+            issued++;
+        }
+        received[i]=verify_datagram(100+2*i,len,NULL);
+        check(received[i]>sent[i],"positive round trip");
+    }
+    Sample after=sample_accounts(fd,1+WARM+BURST);
+    unsigned long ipis=0;
+    for (unsigned i=0;i<4;i++) {
+        check(after.ipi[i]>=before.ipi[i],"IPI counter order");
+        ipis+=after.ipi[i]-before.ipi[i];
+    }
+    check(!!ipis==use_ipi,"IPI delivery during burst");
+    printf("BURST %llu %lu\n",(unsigned long long)(received[BURST-1]-sent[0]),ipis);
+    for (unsigned i=0;i<BURST;i++)
+        printf("RTT %llu\n",(unsigned long long)(received[i]-sent[i]));
+}
+
+static void stack_session(int fd,const char *text,unsigned port,int sleeping,
+                          const char *test,uint64_t period) {
     const char *names[]={"nic","ipv4","udp","service"};
     check(serial_word(fd)==STACK_HELLO && serial_word(fd)==4,"four-CPU bootstrap");
     uint64_t hz=serial_word(fd);
     check(hz>0,"guest clock");
+    transfer(fd,&period,sizeof period,1);
     for (unsigned i=0;i<MEMBERS;i++) load_actor(fd,i,names[i]);
     check(serial_word(fd)==STACK_READY,"NIC ready");
     puts("Four network actors running");
     Sample start=sample_accounts(fd,0);
-    if (sleeping) sleep_test(fd,hz,start);
+    if (test) benchmark(fd,test,hz,!period);
+    else if (sleeping) sleep_test(fd,hz,start);
     else if (text) {
         arp_test(0);
         verify_datagram(100+port-7000,(unsigned)strlen(text),text);
@@ -196,13 +273,18 @@ static void stack_session(int fd,const char *text,unsigned port,int sleeping) {
         ping_test(0,0,fd);
         udp_test();
     }
-    unsigned total=sleeping ? 3 : text ? 2 : 16+GOOD_UDP+BAD_UDP+BAD_IP;
-    unsigned replies=sleeping || text ? 2 : 13+GOOD_UDP;
-    unsigned good=sleeping || text ? 1 : GOOD_UDP;
-    const unsigned rx[]={total,total,sleeping?2:text?1:GOOD_UDP+BAD_UDP,good};
+    int suite=!test && !sleeping && !text;
+    unsigned good=test ? WARM+BURST : suite ? GOOD_UDP : 1;
+    unsigned udp=good+(suite ? BAD_UDP : sleeping ? 1 : 0);
+    unsigned total=udp+(suite ? 16+BAD_IP : 1);
+    unsigned replies=good+(suite ? 13 : 1);
+    const unsigned rx[]={total,total,udp,good};
     const unsigned tx[]={replies,replies,good,good};
     Sample drained=sample_accounts(fd,total);
     check(drained.interrupts>start.interrupts,"hardware wake");
+    if (suite) for (unsigned i=0;i<4;i++) check(drained.ipi[i]>start.ipi[i],"IPI on every CPU");
+    printf("SGI 1 received by CPU 0..3: %lu %lu %lu %lu\n",
+           drained.ipi[0],drained.ipi[1],drained.ipi[2],drained.ipi[3]);
     byte stop=STOP_STACK;
     transfer(fd,&stop,1,1);
     unsigned long spent[2]={0,0},left[2]={0,0};

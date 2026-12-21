@@ -10,6 +10,7 @@
 #include <sys/socket.h>
 #include <sys/wait.h>
 #include <unistd.h>
+#include <time.h>
 typedef uint8_t byte;
 static int wire;
 static pid_t child;
@@ -117,16 +118,21 @@ static void ping_test(int negative,int tamper,int serial) {
 int main(int argc,char **argv) {
     int request=argc==5 && !strcmp(argv[2],"udp") &&
         (!strcmp(argv[3],"7000") || !strcmp(argv[3],"7001")) && strlen(argv[4])<=1472;
+    int bench=argc==5 && !strcmp(argv[2],"bench") &&
+        (!strcmp(argv[3],"ipi") || !strcmp(argv[3],"500") || !strcmp(argv[3],"50")) &&
+        (!strcmp(argv[4],"small") || !strcmp(argv[4],"large") ||
+         !strcmp(argv[4],"idle") || !strcmp(argv[4],"spaced"));
     int suite=argc==3 && (!strcmp(argv[2],"fence") || !strcmp(argv[2],"echo") ||
         !strcmp(argv[2],"yield") || !strcmp(argv[2],"unbound") ||
         !strcmp(argv[2],"tamper") || !strcmp(argv[2],"stack") || !strcmp(argv[2],"sleep"));
-    check((request || suite) && (!strcmp(argv[1],"hvf") || !strcmp(argv[1],"tcg")),
-          "use hvf|tcg stack|sleep or hvf|tcg udp 7000|7001 MESSAGE (max 1472 bytes)");
+    check((request || suite || bench) && (!strcmp(argv[1],"hvf") || !strcmp(argv[1],"tcg")),
+          "use hvf|tcg stack|sleep, udp 7000|7001 MESSAGE (max 1472 bytes), "
+          "or bench ipi|500|50 small|large|idle|spaced");
     int negative=!strcmp(argv[2],"fence"), unbound=!strcmp(argv[2],"unbound");
     int tamper=!strcmp(argv[2],"tamper");
     int yielding=!strcmp(argv[2],"yield");
     int sleeping=!strcmp(argv[2],"sleep");
-    int stack=request || sleeping || !strcmp(argv[2],"stack");
+    int stack=request || bench || sleeping || !strcmp(argv[2],"stack");
     int link[2], uart[2];
     check(socketpair(AF_UNIX,SOCK_STREAM,0,link)==0,"private Ethernet");
     check((stack ? socketpair(AF_UNIX,SOCK_STREAM,0,uart) : pipe(uart))==0,"UART");
@@ -155,7 +161,8 @@ int main(int argc,char **argv) {
     atexit(cleanup);
     close(link[1]); close(uart[1]); wire=link[0];
     if (stack) {
-        stack_session(uart[0],request ? argv[4] : NULL,request ? atoi(argv[3]) : 0,sleeping);
+        stack_session(uart[0],request ? argv[4] : NULL,request ? atoi(argv[3]) : 0,sleeping,
+                      bench ? argv[4] : NULL,bench && strcmp(argv[3],"ipi") ? atoi(argv[3]) : 0);
         int status;
         check(waitpid(child,&status,0)==child,"stack waitpid");
         child=0;

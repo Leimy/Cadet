@@ -27,6 +27,14 @@ Only a dispatcher can call `K_IDLE`. The dispatcher supplies its idle timeout. K
 
 The [EL0 launcher](../net/launch.c) loads [VirtIO](../net/nic.c), [IPv4](../net/ipv4.c), [UDP](../net/udp.c) and [the application](../net/service.c) as four independent ELF files. They handle queues, packets and port selection in user space. No network system calls were added.
 
+## How does one CPU wake another?
+
+In the notification-enabled image the EL0 dispatcher publishes its next queue under the plan lock. Only a dispatcher can call `K_ROUTE`. The arguments name the actor slot and the CPU whose queue should be checked. Keel stores that CPU in the actor's parked latch. If a signal arrived first, the latch is already posted and Keel requests a check immediately. If it arrives later, the signal finds the selected CPU in the latch. An actor can only signal a boot-bound neighbor.
+
+A [per-CPU flag](notify.inc) closes the gap between an empty queue scan and `WFI`. A post changes the flag to rescan. If the CPU has already committed to wait, the first such post also raises GIC SGI 1 on that CPU. Further posts coalesce until the next scan. The [entry code](entry.S) enables the interrupt on each redistributor at a priority masked during actor execution. `K_IDLE` acknowledges it between turns. The issuer can read each CPU's received count via `K_INTERRUPTS`.
+
+An interrupt carries no dispatch token. Even a delayed interrupt only causes the scheduler to scan again. The existing readiness claim and grant checks still govern execution. See [the model](../VERIFICATION.md#interprocessor-wakeups) and [measurements](../net/STACK.md#measure-a-remote-wakeup).
+
 ## Who picks a CPU?
 
 **[EL0 code](../native/scheduler.c) picks the CPU.** CPU 0 boots the machine and starts its peers. Each of the four CPUs enters the same loop with its own saved frame, stack and local timer. Each can run a loaded program, a loader or the serial endpoint. No CPU number confers authority over a service. Keel identifies a caller by the exception frame it owns.

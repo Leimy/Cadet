@@ -8,6 +8,7 @@ typedef struct {
 } Bell;
 typedef struct {
     Bell bell[CONTEXTS];
+    struct { unsigned long state,received; } cpu[CORES];
     unsigned long distributor,line,owner,interrupts;
 } Notifications;
 extern Notifications notices;

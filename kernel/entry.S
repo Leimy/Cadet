@@ -17,6 +17,9 @@ boot:
     adr x0, stack_top
     mov sp, x0
     bl setup_gic
+#ifdef KEEL_NOTIFICATIONS
+    bl enable_wake
+#endif
     bl enable_mmu
     adr x0, report
     mrs x1, cntfrq_el0
@@ -64,6 +67,9 @@ secondary:
     msr icc_pmr_el1, x3
     msr icc_ctlr_el1, xzr
     msr icc_igrpen1_el1, x0
+#ifdef KEEL_NOTIFICATIONS
+    bl enable_wake
+#endif
     adr x0, tables
     movk x0, #1, lsl #48
     msr ttbr0_el1, x0
@@ -92,6 +98,27 @@ online:
     bl local
     bl start_cpu
     b resume
+#ifdef KEEL_NOTIFICATIONS
+// QEMU virt. Give each CPU one group 1 software interrupt. Like the
+// peripheral line, SGI 1 is visible only in the dispatcher's idle call.
+enable_wake:
+    mrs x0, mpidr_el1
+    and x0, x0, #255
+    mov x1, #0x080b0000
+    add x1, x1, x0, lsl #17
+    ldr w2, [x1, #0x80]
+    orr w2, w2, #2
+    str w2, [x1, #0x80]
+    mov w2, #0xc0
+    strb w2, [x1, #0x401]
+    mov w2, #2
+    str w2, [x1, #0x100]
+    dsb sy
+    mov x2, #0xa0
+    msr icc_pmr_el1, x2
+    isb
+    ret
+#endif
 local:
     mrs x0, mpidr_el1
     and x0, x0, #255

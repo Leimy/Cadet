@@ -152,9 +152,9 @@ static void run(word cpu,word *cursor) {
     }
     Pair *local=&state->pair[cpu+1],*pair=local;
 #ifdef KEEL_NOTIFICATIONS
-    // Also take pending device interrupts while busy. Bound idle sleep
-    // to half a millisecond for remote queue changes and the serial pump.
-    invoke(K_IDLE,mask ? 0 : __atomic_load_n(&state->hz,__ATOMIC_ACQUIRE)/2000,0);
+    // A maintenance tick serves the serial pump. An IPI can interrupt
+    // this wait as soon as a peer posts to a locally queued actor.
+    invoke(K_IDLE,mask ? 0 : __atomic_load_n(&state->idle_ticks,__ATOMIC_ACQUIRE),0);
 #endif
     if (!mask) return;
     if (!acquire(local)) { discard(mask,cpu); return; }
@@ -240,8 +240,14 @@ static void run(word cpu,word *cursor) {
             if (p->count>=MAX_SLICES) __builtin_trap();
             p->log[p->count].miss_mask=0;
             p->queued_at=now();
-            p->generation=invoke(K_PEEK,i,0);
             assign(p,next);
+#ifdef KEEL_NOTIFICATIONS
+            // Still holding the plan lock. Route a parked turn to its
+            // new queue, or notify that queue immediately if ready.
+            p->generation=state->ipi ? invoke(K_ROUTE,i,next) : invoke(K_PEEK,i,0);
+#else
+            p->generation=invoke(K_PEEK,i,0);
+#endif
         } else assign(p,LOG_READY);
     }
     drop(p,cpu);

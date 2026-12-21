@@ -15,6 +15,7 @@ static int sample(unsigned want) {
         if (!s.left[i]) return 0;
     }
     s.interrupts=invoke(K_INTERRUPTS,0,0);
+    for (word i=0;i<CORES;i++) s.ipi[i]=invoke(K_INTERRUPTS,i+1,0);
     asm volatile("isb; mrs %0,cntvct_el0":"=r"(s.at));
     send_words((const word *)&s,sizeof s/sizeof(word));
     return 1;
@@ -25,6 +26,13 @@ void transport(void) {
     __atomic_store_n(&state->hz,hz,__ATOMIC_RELEASE);
     word hello[]={STACK_HELLO,CORES,hz};
     send_words(hello,3);
+    // Zero selects targeted wakes. The two polling intervals are
+    // experimental controls and use the identical kernel and actors.
+    word period;
+    receive(&period,sizeof period);
+    if (period && period!=500 && period!=50) __builtin_trap();
+    state->ipi=!period;
+    __atomic_store_n(&state->idle_ticks,hz*(period ? period : 500)/1000000,__ATOMIC_RELEASE);
     for (word i=0;i<MEMBERS;i++) {
         word size;
         receive(&size,sizeof size);

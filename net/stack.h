@@ -10,7 +10,7 @@
 #define LINK_UP   0x400c4000UL
 #define LINK_STOP 0x400c5000UL
 #define MEMBERS   4
-#define STACK_HELLO 0x43414445544e03UL
+#define STACK_HELLO 0x43414445544e04UL
 #define STACK_READY 0x43414445544e02UL
 // Cold-boot funding policy. The interface prepays three separate reserves.
 // A port binding never carries permission to move money between owners.
@@ -23,5 +23,5 @@ static inline unsigned long grant_ticks(unsigned slot,unsigned long hz) {
 #define STOP_STACK 1
 #define SAMPLE_STACK 2
 typedef struct {
-    unsigned long at,interrupts,left[MEMBERS];
+    unsigned long at,interrupts,left[MEMBERS],ipi[4];
 } Sample;

@@ -89,7 +89,7 @@ static resume dispatch(word cpu,frame *f) {
     f->r[0]=0;
 #ifdef KEEL_NOTIFICATIONS
     if (op==K_IDLE) {
-        idle(i);
+        idle(cpu,i);
         return start_cpu(cpu);
     }
 #endif
@@ -108,6 +108,9 @@ static resume dispatch(word cpu,frame *f) {
         offer(s);
         return start_cpu(cpu);
     }
+#ifdef KEEL_NOTIFICATIONS
+    if (op==K_ROUTE) f->r[0]=route(i,token);
+#endif
     if (op==K_PEEK) {
         f->r[0]=read_word(&s->ready);
         if (sleeping(i)) f->r[0]=0;
@@ -292,7 +295,8 @@ static resume message(word cpu,frame *f,word now) {
     }
     if (op==K_CLOCK) f->r[0]=report[0];
 #ifdef KEEL_NOTIFICATIONS
-    if (op==K_INTERRUPTS) f->r[0]=read_word(&notices.interrupts);
+    if (op==K_INTERRUPTS && arg<=CORES)
+        f->r[0]=arg ? read_word(&notices.cpu[arg-1].received) : read_word(&notices.interrupts);
     if (op==K_SIGNAL && notices.owner) ring(notices.owner);
 #endif
     if (op==K_STOP) {

@@ -5,7 +5,7 @@ out=$PWD/build/net/model
 java=${JAVA:-$PWD/build/caps/tools/jre/Contents/Home/bin/java}
 jar=${TLA_JAR:-$PWD/build/caps/tools/tla2tools.jar}
 mkdir -p "$out"
-cp net/model/Dma.* net/model/Channel.* net/model/Sleep.* "$out/"
+cp net/model/Dma.* net/model/Channel.* net/model/Sleep.* net/model/Wake.* "$out/"
 cd "$out"
 model=Dma
 run_model() {
@@ -48,3 +48,10 @@ run_model LoseEdge 'Temporal property Done was violated'
 run_model SkipRearm 'Temporal property Done was violated'
 run_model BillIdle 'Invariant Pay is violated'
 run_model BillEarly 'Invariant Pay is violated'
+
+model=Wake
+run_model Wake
+run_model SkipRoute 'Temporal property Progress was violated'
+run_model IgnoreRescan 'Temporal property Progress was violated'
+run_model SkipIPI 'Temporal property Progress was violated'
+run_model RunOnIRQ 'Invariant Authorized is violated'

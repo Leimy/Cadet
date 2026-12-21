@@ -50,7 +50,6 @@ void __wrap_map_policy(u64 *first,u64 base) {
     wr32(GIC+0x84,REG32(GIC+0x84)|(1u<<(SPI-32)));
     wr8(GIC+0x400+SPI,0xc0); // below the virtual timer's priority
     wr64(GIC+0x6000+SPI*8,0);
-    asm volatile("msr icc_pmr_el1,%0; isb"::"r"(0xa0UL):"memory");
     pci_prepare();
     protect_dma(1);
     check(dma_tables[0]==(u64)(dma_tables+512)+3 &&

@@ -2,7 +2,7 @@
 
 Run [check-models.sh](check-models.sh) from keel-spark to check the Lean sources and run the TLA+ suites under each experiment's model directory. The script uses the cached JRE, TLC and Lean under build/caps/tools. Set JAVA, TLA_JAR and LEAN to absolute paths to use external tools.
 
-All **30 TLA+ models** completed their configured runs. The suites also observed **113 expected counterexamples** in intentionally broken variants. All six Lean files checked. The twenty-one named results queried with `#print axioms` reported no axiom dependencies. See the [run summary](build/verification/summary.log). The models have different scopes and assumptions. A passing earlier model remains a statement about that particular design.
+All **31 TLA+ models** completed their configured runs. The suites also observed **117 expected counterexamples** in intentionally broken variants. All seven Lean files checked. The twenty-two named results queried with `#print axioms` reported no axiom dependencies. See the [run summary](build/verification/summary.log). The models have different scopes and assumptions. A passing earlier model remains a statement about that particular design.
 
 ## Losing a CPU during a turn
 
@@ -83,6 +83,14 @@ The [scheduler experiment](policy/README.md) adds a sixth address space and an i
 
 [External supervision](relief/README.md) joins a replacement template and its grant in a single conditional store. The [Relief model](relief/model/Relief.tla) checks 72 states and finds [four expected counterexamples](build/verification/relief.log). [GNATprove](build/relief/proof.log) discharged 93 checks including shared service and page code. The [hosted TCP test](spaces/README.md) exercises event delivery separately. It uses a single log authority and makes no distributed election claim.
 
+## Interprocessor wakeups
+
+[Wake.tla](net/model/Wake.tla) follows one parked actor moving to a new queue, two posts and a possible stale interrupt. TLC explored **60 distinct states**. With weak fairness of the next step and no fallback timer, the CPU reaches a ready turn and sends at most one new interrupt. [Four mutations](build/verification/net.log) miss the post before placement, sleep through an early post, omit the required IPI or run solely on a stale interrupt.
+
+[Wake.lean](net/model/Wake.lean) considers arbitrary numbers of queue notifications on either side of a single idle transition. For any nonempty burst, the CPU must rescan. Exactly one interrupt is requested if the first notification follows the decision to sleep, otherwise zero. The proof assumes ordered atomic transitions and abstracts physical delivery and timing.
+
+The [live test](net/stack-peer.inc) checks interrupt reception on all four CPUs in a full stack run. The [benchmark](net/STACK.md#measure-a-remote-wakeup) also counts IPIs during the timed traffic, checks the timer controls receive none, and compares actor charges during quiet intervals. These results do not establish a hard latency bound.
+
 ## Network sleep and accounting
 
 [Sleep.tla](net/model/Sleep.tla) models a level interrupt, a software signal sharing the same latch, an empty check racing a wait, and two packets, one unbound and one accepted. TLC explored **206 distinct states**. Under weak fairness of the next step, both packets drain and the actor can park again. [Four negative runs](build/verification/net.log) lose an early notification, omit rearming, bill a parked actor or charge the application before admission.
@@ -107,6 +115,7 @@ GNATprove discharged 64 checks in the [network project](net/lease.ads), includin
 
 ## What Lean adds
 
+- [Wake.lean](net/model/Wake.lean) checks how notifications coalesce at the transition to idle.
 - [Sleep.lean](net/model/Sleep.lean) checks idle intervals and independent application accounting.
 - [Channel.lean](net/model/Channel.lean) checks the cell reuse rule for the native message channels.
 - [Dma.lean](net/model/Dma.lean) proves that abstract page translation stays within the granted range and that outstanding writes remain confined across retirement for any finite number of pending requests.
