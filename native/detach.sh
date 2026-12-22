@@ -35,8 +35,12 @@ check_finished() {
         test "$i" -lt 250 || { echo "Guest did not shut down"; exit 1; }
         sleep 0.02
     done
-    test "$(sqlite3 "$db" "SELECT count(*) FROM attempts WHERE space='@$1' AND
-        state='published' AND reads=3 AND charge_ns>=150000000")" = 1
+    # Wall time includes gaps between turns. Bill only dispatched intervals.
+    test "$(sqlite3 "$db" "SELECT count(*) FROM attempts a JOIN native_runs r ON r.attempt=a.id
+        WHERE a.space='@$1' AND a.state='published' AND a.reads=3 AND a.spent>0
+          AND (r.finished-r.started)*1000>=150*a.hz
+          AND a.spent=(SELECT sum(finished-started) FROM native_slices WHERE attempt=a.id)
+          AND a.charge_ns=(a.spent*1000000000+a.hz-1)/a.hz")" = 1
 }
 check_left() {
     # The process has exited while the clerk still owns the grant.

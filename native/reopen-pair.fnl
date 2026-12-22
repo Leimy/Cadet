@@ -7,8 +7,14 @@
 (assert (= :finished (. (cadet.spawn :a :red 250 :depart) :status)))
 (local a (cadet.collect :depart))
 (local b (cadet.collect :return))
-(assert (and (= 63 a.value) (= 56 b.value)
-             (= a.boot b.boot) (not= a.cpu b.cpu) (not= a.asid b.asid)
+(var parallel false)
+(each [_ x (ipairs a.slices)]
+  (each [_ y (ipairs b.slices)]
+    (when (and (< x.started y.finished) (< y.started x.finished))
+      (assert (not= x.cpu y.cpu))
+      (set parallel true))))
+(assert (and parallel (= 63 a.value) (= 56 b.value)
+             (= a.boot b.boot) (not= a.asid b.asid)
              (< a.started b.finished) (< b.started a.finished)
              (= :already (. (cadet.collect :return) :status))
              (= red.spent (. (cadet.balance :red) :spent))

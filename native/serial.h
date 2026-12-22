@@ -3,15 +3,17 @@
 static volatile unsigned *const uart=(volatile unsigned *)SERIAL_PAGE;
 #ifdef KEEL_NOTIFICATIONS
 // QEMU virt PL011. The issuer is the sole owner of this mapping.
-// With FIFO off, a single byte asserts the level until DR is read.
-enum { RX_IRQ=16, TX_IRQ=32 };
+// Drain an incoming frame in FIFO bursts. Enable the receive timeout
+// alongside RX for short tails and one-byte commands.
+enum { RX_IRQ=16, TX_IRQ=32, RX_TIMEOUT=64 };
 // HVF requires single-register MMIO stores without base writeback.
 static void uart_write(unsigned index,unsigned value) {
     asm volatile("str %w0,[%1]" :: "r"(value),"r"(uart+index) : "memory");
 }
-static void serial_start(void) {
+static inline void serial_start(void) {
     uart_write(14,0);      // IMSC
-    uart_write(11,0x60);   // LCR_H, eight data bits
+    uart_write(13,0);       // lowest FIFO trigger
+    uart_write(11,0x70);   // LCR_H, eight data bits
     uart_write(12,0x301);  // CR, UART + RX + TX
     asm volatile("dsb sy" ::: "memory");
 }
@@ -19,7 +21,7 @@ static word serial_count(void) {
     return invoke(K_INTERRUPTS,K_IRQS,K_ISSUER_LINE);
 }
 static void serial_arm(unsigned source) {
-    uart_write(14,source);
+    uart_write(14,source==RX_IRQ ? source|RX_TIMEOUT : source);
     asm volatile("dsb sy" ::: "memory");
     invoke(K_REARM,0,0);
 }

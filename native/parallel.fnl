@@ -24,15 +24,25 @@
   t)
 (fn receive [ref sponsor ms]
   (local r (cadet.collect ref))
+  (var ticks 0)
+  (each [_ s (ipairs r.slices)]
+    (set ticks (+ ticks (- s.finished s.started))))
   (assert (and (= ref r.request) (= sponsor r.sponsor) (= guest.frequency r.frequency)
                (= (+ r.spent r.returned) (// (* ms guest.frequency) 1000))
-               (= r.spent (math.min (- r.finished r.started) (+ r.spent r.returned)))))
+               (<= ticks (- r.finished r.started))
+               (= r.spent (math.min ticks (+ r.spent r.returned)))))
   (print ref "cpu" r.cpu "ASID" r.asid "start" r.started "end" r.finished
          "charged ns" r.charge_ns r.status r.value)
   r)
 (fn overlap [x y]
-  (assert (and (= x.boot y.boot) (not= x.cpu y.cpu) (not= x.asid y.asid)))
-  (local ticks (- (math.min x.finished y.finished) (math.max x.started y.started)))
+  (assert (and (= x.boot y.boot) (not= x.asid y.asid)))
+  (var ticks 0)
+  (each [_ a (ipairs x.slices)]
+    (each [_ b (ipairs y.slices)]
+      (local dt (- (math.min a.finished b.finished) (math.max a.started b.started)))
+      (when (> dt 0)
+        (assert (not= a.cpu b.cpu))
+        (set ticks (+ ticks dt)))))
   (assert (> ticks 0) "guest execution intervals did not overlap")
   (print "overlap (ms)" (/ (* 1000 ticks) guest.frequency)))
 (fn check [name amount]
@@ -62,7 +72,9 @@
 (assert (and (= :exhausted tiny.status) (= 5000000 tiny.charge_ns)
              (= 0 tiny.returned) (= 56 (cadet.get :estimate :total))
              (= 42 longer.value)))
-(local cpus {x.cpu true y.cpu true tiny.cpu true longer.cpu true})
+(local cpus {})
+(each [_ r (ipairs [x y tiny longer])]
+  (each [_ s (ipairs r.slices)] (tset cpus s.cpu true)))
 (for [i 0 3] (assert (. cpus i)))
 (check :red (+ longer.charge_ns x.charge_ns))
 (check :blue (+ tiny.charge_ns y.charge_ns))

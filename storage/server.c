@@ -13,6 +13,7 @@
 #include <unistd.h>
 #include <sqlite3.h>
 #include "protocol.h"
+#include "../net/stack.h"
 #include "../native/route.h"
 #include "../kernel/layout.h"
 

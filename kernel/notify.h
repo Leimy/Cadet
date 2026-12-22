@@ -4,7 +4,7 @@
 // Cold-boot capabilities. Zero is unbound, n+1 names slot n. Only
 // this board's one-shot contexts use these links. No dynamic rebinding.
 typedef struct {
-    unsigned long peer[2],pending;
+    unsigned long peer[2],pending,listener;
 } Bell;
 // The actor line has a one-based owner. The issuer has a separate
 // line with no actor target. Both are immutable after boot.

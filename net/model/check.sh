@@ -5,7 +5,7 @@ out=$PWD/build/net/model
 java=${JAVA:-$PWD/build/caps/tools/jre/Contents/Home/bin/java}
 jar=${TLA_JAR:-$PWD/build/caps/tools/tla2tools.jar}
 mkdir -p "$out"
-cp net/model/Dma.* net/model/Channel.* net/model/Sleep.* net/model/Wake.* net/model/Idle.* "$out/"
+cp net/model/Dma.* net/model/Channel.* net/model/Sleep.* net/model/Wake.* net/model/Idle.* net/model/Session.* "$out/"
 cd "$out"
 model=Dma
 run_model() {
@@ -62,3 +62,10 @@ run_model LoseVisit 'Temporal property Settled was violated'
 run_model SkipSerialArm 'Temporal property Settled was violated'
 run_model EdgeOnly 'Temporal property Settled was violated'
 run_model EarlyReceipt 'Invariant Earned is violated'
+
+model=Session
+run_model Session
+run_model Untagged 'Invariant Reconciled is violated'
+run_model FreezeIdle 'Temporal property Progress was violated'
+run_model ReuseRoot 'Invariant Separate is violated'
+run_model DropOnEOF 'Invariant Reconciled is violated'

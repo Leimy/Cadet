@@ -12,11 +12,13 @@
 #ifdef KEEL_NOTIFICATIONS
 // Short, independently charged wakeups can outnumber timer preemptions.
 #define MAX_SLICES 160
-#define SCHEDULE_PAGES 26
+#define SCHEDULE_PAGES 39
+#define RUN_SLOTS (LIVE_SLOTS+4)
 #else
 // The EL0 policy uses at least 10 ms turns and admits at most 250 ms.
 #define MAX_SLICES 32
 #define SCHEDULE_PAGES 6
+#define RUN_SLOTS LIVE_SLOTS
 #endif
 #define BATCH_PREFIX '+'
 #define RELEASE_PREFIX '='
@@ -40,6 +42,9 @@ typedef struct {
 #define POLICY_BILL (~4UL)
 #define CAPACITY_TICKET (~6UL)
 #define NO_SLOT (~7UL)
+#define NETWORK_TICKET (~8UL)
+#define NETWORK_PREFIX ':'
+#define UDP_PREFIX '~'
 enum { INSTALLED=1, BUILTIN, NO_CREDIT, BAD_IMAGE, STANDBY, DISARMED, RETIRED, DEPLETED, FAILED, DEADLINE };
 typedef struct { unsigned long id,status,previous,at,live; } Switch;
 typedef struct { unsigned long id,status,spent,left,calls,failed_at,successor,last_ticks,last_start; } Bill;

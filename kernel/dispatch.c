@@ -26,7 +26,7 @@ extern word open_grant(word,word,word),close_grant(word,word),debit_slice(word,w
 extern _Noreturn void report_failure(word line);
 #define check(p) do { if (!(p)) report_failure(__LINE__); } while (0)
 _Static_assert(sizeof(frame)==272 && sizeof(context)%16==0,"aligned exception frames");
-_Static_assert(CONTEXTS==19 && CORES==4,"update the boot mappings for this configuration");
+_Static_assert(CONTEXTS==23 && CORES==4,"update the boot mappings for this configuration");
 
 static word read_word(word *p) { return __atomic_load_n(p,__ATOMIC_ACQUIRE); }
 static void publish(word *p,word v) { __atomic_store_n(p,v,__ATOMIC_RELEASE); }
@@ -89,7 +89,7 @@ static resume dispatch(word cpu,frame *f) {
     f->r[0]=0;
 #ifdef KEEL_NOTIFICATIONS
     if (op==K_IDLE) {
-        idle(cpu,i);
+        f->r[0]=idle(cpu,i);
         return start_cpu(cpu);
     }
 #endif
@@ -116,6 +116,10 @@ static resume dispatch(word cpu,frame *f) {
         if (sleeping(i)) f->r[0]=0;
     }
     if (op==K_LOAD && claim(&s->phase,POSTED,LOADING)) {
+#ifdef KEEL_NOTIFICATIONS
+        // Optional one-based CPU to notify on an in-flight event.
+        notices.bell[i].listener=token<=CORES ? token : 0;
+#endif
         init(&s->loader,(word)load_actor,LOADER_STACK+4096,s->size);
         return enter(&s->loader,ACTOR_ID(i)-1);
     }
@@ -211,6 +215,10 @@ static resume actor_call(word cpu,word i,frame *f,word now,word irq,word svc) {
         if (s->conditional && f->r[8]==K_BEGIN && !s->begun) {
             s->begun=1;
             publish(&s->event,s->ticket);
+#ifdef KEEL_NOTIFICATIONS
+            word listener=notices.bell[i].listener;
+            if (listener) wake_cpu(listener-1);
+#endif
             return resume_actor(s,f);
         }
         if (!s->conditional && f->r[8]==K_READ && (f->r[1]==1 || f->r[1]==2)) {
@@ -232,7 +240,7 @@ static resume actor_call(word cpu,word i,frame *f,word now,word irq,word svc) {
             mask_line(notices.lines[K_ACTOR_LINE].id,1);
             return resume_actor(s,f);
         }
-        if (f->r[8]==K_WAIT) {
+        if (f->r[8]==K_WAIT && (notices.bell[i].peer[0] || notices.bell[i].peer[1])) {
             if (!park(i)) return resume_actor(s,f);
             waiting=1;
         }

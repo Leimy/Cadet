@@ -42,8 +42,10 @@ void map_policy(word *actor,word base) {
     report[1]=1;
 }
 #else
+_Static_assert(FIRST_STACK+CONTEXTS*PAGE<=BANK_ROOT(0) && BANK_ROOT(BANKS)<=0x40200000UL &&
+               ACTOR_ID(CONTEXTS-1)<BANK_ASID(0),"native root pool overlap");
 static void pool(word *root) {
-    map(root,0x40140000,0x40140000,4*PAGE,PRIV);
+    map(root,0x40140000,0x40140000,5*PAGE,PRIV);
 }
 void map_policy(word *first,word base) {
     word *policy=tables+3*PAGES;

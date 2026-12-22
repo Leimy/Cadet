@@ -1,6 +1,6 @@
 # Run a native clerk from a program Space
 
-A clerk multiplies `units` by `rate`. You can change **which clerk** runs and **whose quote** it sees independently, without rebuilding or rebooting the guest. The four-CPU guest starts with an ELF loader. The application arrives later over its serial link.
+A clerk multiplies `units` by `rate`. You can change **which clerk** runs and **whose quote** it sees independently, without rebuilding or rebooting the guest. The four-CPU guest loads [four network actors](net/STACK.md#use-the-repl-and-the-nic-together) first. The same ELF loader protocol then admits clerks over the serial link.
 
 ## Build once
 
@@ -127,7 +127,7 @@ The short clerk reports `exhausted` and leaves its previous answer alone. The lo
 
 ## Eight clerks on four CPUs
 
-Use `spawn-all` to make a group ready together. Ordinary `spawn` admits one program immediately and requests one turn up to its grant. With an explicit group the guest finishes loading the images first. That gives even the last clerk a chance to run before the earlier ones finish.
+Use `spawn-all` to make a group ready together. Ordinary `spawn` admits a program immediately. The resident scheduler gives it 10 ms turns on its assigned CPU so a long grant can coexist with device interrupts. With an explicit group the guest finishes loading the images first. That gives even the last clerk a chance to run before the earlier ones finish.
 
 The [eight-clerk experiment](native/eight.fnl) starts from an empty collection. Each worker gets its own fork, sponsor and request ID. They share the same program Space. Each clerk reads the units, spends about 190 ms by the guest clock in a timing loop, reads the rate through the same handle and multiplies. The private rates are 11 through 18, so the answers are 77 through 126.
 
@@ -166,7 +166,7 @@ Each row contains the actor, sponsor, cap in milliseconds and optional request I
 
 ### Reading the bill
 
-A **grant** is the maximum this job may spend across all CPUs. A **slice** is one uninterrupted turn. The default [user-space scheduler](native/scheduler.c) asks for 10 ms turns for a group. Keel arms a local timer for the lesser of the request and the job's remaining credit. After a timer stop the scheduler rotates to the next CPU, which resumes the same register frame. The credit stays with the ticket.
+A **grant** is the maximum this job may spend across all CPUs. A **slice** is one uninterrupted turn. The default [user-space scheduler](native/scheduler.c) asks for 10 ms turns. For a group it rotates the placement. Keel arms a local timer for the lesser of the request and the job's remaining credit. After a timer stop the selected CPU resumes the same register frame. The credit stays with the ticket.
 
 - `slices` lists the CPU, start, finish and charged ticks of each turn. `cpu` on the receipt is the final CPU. `migrations` counts changes between consecutive turns.
 - `spent` is the sum of charged ticks. `returned` is whatever remains. The ledger rounds the aggregate debit up to nanoseconds once. Timer overshoot can lengthen a turn, but the grant remains a hard cap on the total bill.
@@ -642,8 +642,8 @@ Resolution tries the bound environment's `arch`, the program's `arch`, then the 
 ## What runs where
 
 - **Mac.** The REPL saves bindings in namespace Spaces and stages a snapshot of each launch in SQLite. A [storage worker](storage/live.inc) sends the executable over a private serial connection. The collection keeps immutable files named `.elf-XXXXXX` beside the Space directories. Forks and selective merges share them by reference. Keep these files with the collection when copying it. Old objects are retained.
-- **Guest user mode (EL0).** Each CPU runs the same [scheduling loop](native/scheduler.c). The [serial endpoint](native/transport.c) receives requests, translates a destination name into a numbered choice and sends replies. The nineteen [ELF loaders](native/loader.c) each have write access to one destination.
-- **[Keel (EL1)](kernel/README.md).** Keel claims ready work atomically, switches address spaces, records reads of numbered input slots, enforces the timer and checks a conditional choice against the permitted range. Up to four of the nineteen loaded contexts can execute at once.
+- **Guest user mode (EL0).** Each CPU runs the same [scheduling loop](native/scheduler.c). The [serial endpoint](native/transport.c) receives requests, translates a destination name into a numbered choice and sends replies. The twenty-three [ELF loaders](native/loader.c) each have write access to one destination.
+- **[Keel (EL1)](kernel/README.md).** Keel claims ready work atomically, switches address spaces, records reads of numbered input slots, enforces the timer and checks a conditional choice against the permitted range. Up to four of the twenty-three loaded contexts can execute at once.
 - **Runtime.** [The startup stub](native/crt0.c) receives a versioned [startup record](native/actor.h) in `x0` and calls `actor`. [libcadet.a](native/runtime.c) provides `cadet_get`, `cadet_reply` and `cadet_yield` for resumable services. Keel tracks actual input reads on calls through the launch's `work` handle. Returning a signed integer replies to the caller. The current interface supports integer `units` and `rate` and a single `total` result.
 - **Time.** Keel meters each clerk and its reads against one grant across all slices. Loading and transport are outside this grant. An invalid image returns `invalid-elf` with zero clerk ticks. Exhaustion or a fault publishes nothing. Both live native dispatch and [staged jobs](storage/NATIVE.md) use the persistent ledger. A machine failure before a receipt is durable can leave a hold. Optional running-turn checkpoints live only in guest RAM.
 - **Format.** The [link script](native/actor.ld.S) emits a static little-endian AArch64 ELF64 `ET_EXEC` with exactly two [loadable segments](https://gabi.xinuos.com/elf/07-pheader.html). The loader checks bounds, permissions and the entry point, copies initialized bytes and clears the rest of both windows and the stack. [Fixed mappings](kernel/native-pages.c) give the clerk 32 KiB of executable read-only code, 32 KiB of writable data and a 16 KiB stack. Images can be up to 64 KiB. Use trusted, integer-only actors linked with this runtime. Dynamic libraries, general OS binaries and persistent process state are outside this prototype.

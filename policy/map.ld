@@ -34,6 +34,8 @@ SECTIONS {
     ASSERT(SIZEOF(.dispatcher) <= 4096 && ADDR(.dispatcher) == 0x400a1000, "bad EL0 dispatcher page")
     /* Optional board setup executes before the MMU comes on. */
     .board ALIGN(4096) : { *bootmap.o(.text* .rodata*) *platform.o(.text* .rodata*) *lease.o(.text* .rodata*) }
+    .issuer ALIGN(4096) : { issuer_text = .; *bootstrap.o(.text* .rodata*) }
+    ASSERT(SIZEOF(.issuer) <= 4096, "issuer extension overflow")
     .vmtext : { *(.text* .rodata* .eh_frame*) }
     ASSERT(. <= _start + 128*4096, "policy code overflow")
     . = _start + 128*4096;
@@ -53,9 +55,9 @@ SECTIONS {
         replacement_top = .;
     }
     /* The native guest maps the context pool into every privileged root.
-       After four pages come 34 table triples, 19 loader stacks and 19 images, plus the backup roots and banks. */
+       After five pages come 42 table triples, 23 loader stacks and 23 images, plus the backup roots and banks. */
     .contexts 0x40140000 (NOLOAD) : { *(.keel.contexts) }
-    ASSERT(SIZEOF(.contexts) <= 16384, "context pool overflow")
+    ASSERT(SIZEOF(.contexts) <= 20480, "context pool overflow")
     image_size = DEFINED(board_end) ? board_end - _start :
-                 SIZEOF(.contexts) ? 0x403e0000 - _start : replacement_top - _start;
+                 SIZEOF(.contexts) ? 0x404a0000 - _start : replacement_top - _start;
 }

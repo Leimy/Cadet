@@ -2,7 +2,7 @@
 # Reject application headers in the live EL1 C units, and check the
 # actual link map, including the side of the boundary each object landed on.
 set -eu
-image=${1:-build/native/guest}
+image=${1:-build/net/stack}
 for file in "$image"/*.d; do
     for dep in $(cat "$file"); do
         case "$dep" in
@@ -13,12 +13,13 @@ for file in "$image"/*.d; do
 done
 awk '
 /^\./ { section=$1 }
-(section==".kernel" || section==".user" || section==".dispatcher" || section==".board") && $NF ~ /[.]o$/ {
+(section==".kernel" || section==".user" || section==".dispatcher" || section==".board" || section==".issuer") && $NF ~ /[.]o$/ {
     obj=$NF
     sub(/^.*\//,"",obj)
     if (section==".kernel" && obj !~ /^(entry|enable|pages|mapping|dispatch|service|credit|fuel)[.]o$/ ||
         section==".user" && obj !~ /^(loader|transport)[.]o$/ ||
         section==".dispatcher" && obj!="scheduler.o" ||
+        section==".issuer" && obj!="bootstrap.o" ||
         section==".board" && obj !~ /^(bootmap|platform|lease)[.]o$/) {
         print "Unexpected",obj,"in",section > "/dev/stderr"
         bad=1
@@ -28,5 +29,6 @@ awk '
 END {
     if (bad || found["dispatch.o"]!=".kernel" || found["transport.o"]!=".user" ||
         found["loader.o"]!=".user" || found["scheduler.o"]!=".dispatcher") exit 1
+    if (found["platform.o"] && found["bootstrap.o"]!=".issuer") exit 1
     print "PASS native guest link map and privileged C dependencies"
 }' "$image.map"

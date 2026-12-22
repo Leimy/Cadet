@@ -4,7 +4,7 @@
 set -eu
 cd "$(dirname "$0")/.."
 . ./env.sh
-./native/build.sh
+if [ "${1:-}" != --link ]; then exec ./native/build.sh; fi
 ./net/build.sh
 n=build/native
 d=build/net
@@ -18,11 +18,12 @@ set -- -mno-outline-atomics -Os -ffreestanding -fno-stack-protector -fno-pie \
 "$cc" "$@" -c native/scheduler.c -o "$d/stack/scheduler.o"
 "$cc" "$@" -DNATIVE -MMD -c kernel/native-pages.c -o "$d/stack/bootmap.o"
 "$cc" "$@" -c net/platform.c -o "$d/stack/platform.o"
-"$cc" "$@" -c net/launch.c -o "$d/stack/transport.o"
-aarch64-elf-ld -z max-page-size=4096 --defsym=board_end=0x4042a000 -T policy/map.ld --gc-sections \
+"$cc" "$@" -c native/transport.c -o "$d/stack/transport.o"
+"$cc" "$@" -c net/launch.c -o "$d/stack/bootstrap.o"
+aarch64-elf-ld -z max-page-size=4096 --defsym=board_end=0x404a0000 -T policy/map.ld --gc-sections \
     --wrap=map_policy -Map="$d/stack.map" \
     "$d/stack/entry.o" "$n/enable.o" "$n/pages.o" "$n/mapping.o" "$d/stack/bootmap.o" \
-    "$n/guest/loader.o" "$d/stack/transport.o" "$d/stack/scheduler.o" \
+    "$n/fixture/loader.o" "$d/stack/bootstrap.o" "$d/stack/transport.o" "$d/stack/scheduler.o" \
     "$d/stack/dispatch.o" "$n/credit.o" "$n/fuel.o" "$d/stack/platform.o" "$d/lease.o" \
     -o "$d/stack.elf"
 sh kernel/check-layout.sh "$d/stack"
@@ -34,5 +35,9 @@ fi
 aarch64-elf-objcopy -O binary "$d/stack.elf" "$d/stack.img"
 for actor in nic ipv4 udp service; do
     ./native/link.sh "$d/stack/$actor.elf" "net/$actor.c"
+done
+# Keep the old entry points pointing to the same native image.
+for suffix in img elf map; do
+    ln -sf "../net/stack.$suffix" "$n/guest.$suffix"
 done
 echo "Built $d/stack.img and four independent actor ELFs"

@@ -69,7 +69,7 @@ static word quiet_since(word now) {
 // The dispatcher enters with interrupts masked. Open the external
 // priority band only here, outside every actor's measured interval.
 __attribute__((section(".text.idle"),noinline))
-static void idle(word cpu,word ticks) {
+static word idle(word cpu,word ticks) {
     word id;
     asm volatile("msr icc_pmr_el1,%0; isb"::"r"(255UL):"memory");
     if (ticks && claim(&notices.cpu[cpu].state,ACTIVE_CPU,IN_WAIT)) {
@@ -103,6 +103,6 @@ static void idle(word cpu,word ticks) {
     if (source) {
         __atomic_add_fetch(&source->count,1,__ATOMIC_RELEASE);
         if (source->owner) ring(source->owner);
-        // The dispatcher visits the issuer on return to its loop.
     }
+    return source && !source->owner;
 }

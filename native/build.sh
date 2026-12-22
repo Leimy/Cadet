@@ -20,7 +20,7 @@ done
 set -- -mno-outline-atomics -Os -ffreestanding -fno-stack-protector -fno-pie -fno-unwind-tables \
     -fno-asynchronous-unwind-tables -mgeneral-regs-only -fno-jump-tables \
     -Wall -Wextra -Werror -Inative -Icoalesce -Iformula
-for name in guest race outage storage; do
+for name in fixture race outage storage; do
     obj=$d/$name
     mkdir -p "$obj"
     flags=
@@ -50,12 +50,12 @@ for name in guest race outage storage; do
         "$obj/loader.o" $transport "$obj/dispatch.o" "$d/credit.o" "$d/fuel.o" -o "$d/$name.elf"
     aarch64-elf-objcopy -O binary "$d/$name.elf" "$d/$name.img"
 done
-sh kernel/check-layout.sh
+sh kernel/check-layout.sh "$d/fixture"
 # Only EL0 changes to synchronize contenders. Check the linked privileged bytes.
-for name in guest race; do
+for name in fixture race; do
     aarch64-elf-objcopy -j .kernel -O binary "$d/$name.elf" "$d/$name/kernel.bin"
 done
-cmp "$d/guest/kernel.bin" "$d/race/kernel.bin"
+cmp "$d/fixture/kernel.bin" "$d/race/kernel.bin"
 "$cc" "$@" -c native/crt0.c -o "$d/crt0.o"
 "$cc" "$@" -c native/runtime.c -o "$d/runtime.o"
 aarch64-elf-ar rcs "$d/libcadet.a" "$d/runtime.o"
@@ -70,4 +70,5 @@ aarch64-elf-ar rcs "$d/libcadet.a" "$d/runtime.o"
 ./native/link.sh "$d/stall.elf" native/choose.c -DSTALL_AFTER=0
 ./native/link.sh "$d/visible.elf" native/choose.c -DTHINK_MS=4
 ./native/link.sh "$d/late.elf" native/choose.c -DSTALL_AFTER=16
+./net/stack-build.sh --link
 echo "Built $d/guest.img, storage.img, crt0.o, libcadet.a, clerk.elf, router.elf and timing and scheduler examples"

@@ -2,7 +2,7 @@
 
 Run [check-models.sh](check-models.sh) from keel-spark to check the Lean sources and run the TLA+ suites under each experiment's model directory. The script uses the cached JRE, TLC and Lean under build/caps/tools. Set JAVA, TLA_JAR and LEAN to absolute paths to use external tools.
 
-All **32 TLA+ models** completed their configured runs. The suites also observed **121 expected counterexamples** in intentionally broken variants. All eight Lean files checked. The twenty-three named results queried with `#print axioms` reported no axiom dependencies. See the [run summary](build/verification/summary.log). The models have different scopes and assumptions. A passing earlier model remains a statement about that particular design.
+All **33 TLA+ models** completed their configured runs. The suites also observed **125 expected counterexamples** in intentionally broken variants. All eight Lean files checked. The twenty-three named results queried with `#print axioms` reported no axiom dependencies. See the [run summary](build/verification/summary.log). The models have different scopes and assumptions. A passing earlier model remains a statement about that particular design.
 
 ## Losing a CPU during a turn
 
@@ -82,6 +82,12 @@ The [scheduler experiment](policy/README.md) adds a sixth address space and an i
 ## External recovery
 
 [External supervision](relief/README.md) joins a replacement template and its grant in a single conditional store. The [Relief model](relief/model/Relief.tla) checks 72 states and finds [four expected counterexamples](build/verification/relief.log). [GNATprove](build/relief/proof.log) discharged 93 checks including shared service and page code. The [hosted TCP test](spaces/README.md) exercises event delivery separately. It uses a single log authority and makes no distributed election claim.
+
+## Shared REPL and network guest
+
+[Session.tla](net/model/Session.tla) interleaves a clerk with one packet, a status request and a disconnect. The clerk has attempt ID 8. Its complemented completion tag is also the network status marker. The issuer prefixes a control frame with zero to distinguish the two. [TLC](build/net/model/Session.log) checked 26 distinct states. Four [negative variants](build/verification/net.log) confuse the two tags, freeze the guest when clerk work runs out, reuse a device root or stop at disconnect before settlement. The model assumes whole frames, one healthy device and weak fairness of the next step.
+
+The [live test](net/repl.fnl) checks the boot identifier, PID, packet count, grant balances and guest timestamps over one connection per accelerator. The worker handles Ethernet independently of the serial stream. A UDP request and its reply fit between two counter readings inside the lifetime of a sponsored clerk. The test fills all eight clerk slots and checks that another UDP exchange completes while clerk work remains live. It also installs a clerk scheduler with no clerk work and verifies that packets incur zero scheduler calls and zero charge. [Clean build results](build/net/combined-check.log) include the regular native regressions. The separate [disconnect test](native/detach.sh) compares charges with the sum of dispatched intervals after the REPL process exits.
 
 ## Serial input without an idle timer
 

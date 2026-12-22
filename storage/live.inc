@@ -23,6 +23,8 @@ static int send_image(const char *elf,word size) {
     return transfer(guest_fd,wire,n,1);
 }
 
+#include "link.inc"
+
 // Recheck quarantined memory only on an otherwise idle serial stream.
 // During a group, a slot can retire early, but never becomes less available
 // than the conservative host count. Admission cannot reuse a pinned slot.
@@ -30,7 +32,7 @@ static word pinned_slots;
 static void refresh_capacity(void) {
     if (!pinned_slots) return;
     word msg[5]={CAPACITY_TICKET},mask;
-    kill(guest_pid,SIGCONT);
+    if (wire<0) kill(guest_pid,SIGCONT);
     if (!transfer(guest_fd,msg,sizeof msg,1) || !transfer(guest_fd,&mask,sizeof mask,0) ||
         (mask&~pinned_slots)) die("invalid quarantine reply");
     pinned_slots=mask;
@@ -63,7 +65,7 @@ static int live_route(word hz) {
     job[0]=ROUTE_TICKET;
     job[2]=attempt;
     guest_idle=0;
-    kill(guest_pid,SIGCONT);
+    if (wire<0) kill(guest_pid,SIGCONT);
     if (!transfer(guest_fd,job,sizeof job,1) || !transfer(guest_fd,&names,sizeof names,1) ||
         !send_image(elf,job[4]) || !transfer(guest_fd,&ack,sizeof ack,0) ||
         (ack && ack!=attempt)) die("supervisor dispatch interrupted, grant held");
@@ -130,6 +132,7 @@ static Switch transition;
 static int policy_message(word hz) {
     word marker;
     if (!transfer(guest_fd,&marker,sizeof marker,0)) die("missing policy frame");
+    if (marker==NETWORK_TICKET && wire>=0) return 3;
     if (marker==POLICY_ACK) {
         if (!transfer(guest_fd,&transition,sizeof transition,0))
             die("missing scheduler acknowledgement");
@@ -304,7 +307,7 @@ static Switch activate(const char *key,word hz,int backup,word scope) {
         msg[3]=(scope<<8)|msg[2];
         msg[2]=id;
     }
-    if (!active) kill(guest_pid,SIGCONT);
+    if (!active && wire<0) kill(guest_pid,SIGCONT);
     guest_idle=0;
     if (!transfer(guest_fd,msg,sizeof msg,1) || !send_image(elf,msg[4]))
         die("scheduler transfer interrupted, grants held");
@@ -356,7 +359,7 @@ static word submit(const char *key,word hz,int deferred) {
     a->ms=job[1];
     if (deferred) job[1]|=DEFER;
     job[0]=id;
-    if (!active) kill(guest_pid,SIGCONT);
+    if (!active && wire<0) kill(guest_pid,SIGCONT);
     guest_idle=0;
     active++;
     if (!transfer(guest_fd,job,sizeof job,1) || !send_image(elf,job[4]))
@@ -374,15 +377,32 @@ static void release_group(word delay_ms,word grace_ms,word hz) {
         die("group release interrupted, grants held");
 }
 
+static int network_report(word hz) {
+    NetworkReport r={.boot=boot_id,.pid=guest_pid,.frequency=hz};
+    word msg[5]={NETWORK_TICKET,packets};
+    if (!transfer(guest_fd,msg,sizeof msg,1)) die("missing network session");
+    // Completions that precede the sample still belong to their sponsors.
+    while (progress(hz,0)!=3) {}
+    if (!transfer(guest_fd,&r.sample,sizeof r.sample,0) || r.sample.frames!=packets)
+        die("invalid network sample");
+    for (unsigned i=0;i<MEMBERS;i++)
+        if (!r.sample.left[i] || r.sample.left[i]>grant_ticks(i,hz)) die("network grant mismatch");
+    return io(0,&r,sizeof r,1);
+}
+
 static void live(const char *mode) {
     if (strcmp(mode,"hvf") && strcmp(mode,"tcg")) die("choose hvf or tcg");
     if (setsid()<0) die("cannot detach storage worker");
     int yes=1;
     if (setsockopt(0,SOL_SOCKET,SO_NOSIGPIPE,&yes,sizeof yes))
         die("missing REPL control socket");
-    if (start_qemu(!strcmp(mode,"hvf"),"build/native/guest.img",&guest_pid,&guest_fd))
-        die("cannot start native guest");
+    int hvf=!strcmp(mode,"hvf");
+    // Only the deterministic race and CPU-loss fixtures lack a NIC.
+    int err=getenv("CADET_NO_NIC_FIXTURE") ?
+        start_qemu(hvf,"build/native/guest.img",&guest_pid,&guest_fd) : start_network(hvf);
+    if (err) die("cannot start native guest");
     atexit(stop_live);
+    if (wire>=0) start_actors();
     word hello[3];
     if (!transfer(guest_fd,hello,sizeof hello,0) || hello[0]!=NATIVE_HELLO ||
         hello[1]<1000 || hello[1]>10000000000ULL || hello[2]!=183)
@@ -390,7 +410,7 @@ static void live(const char *mode) {
     word hz=hello[1];
     hello[2]=guest_pid;
     guest_idle=1;
-    kill(guest_pid,SIGSTOP);
+    if (wire<0) kill(guest_pid,SIGSTOP);
     if (!io(0,hello,sizeof hello,1)) return;
 
     arc4random_buf(&boot_id,sizeof boot_id);
@@ -403,7 +423,7 @@ static void live(const char *mode) {
             do { ready=poll(streams,2,5000); } while (ready<0 && errno==EINTR);
             if (ready<=0) die("native guest timed out, grants held");
             if (streams[1].revents) { progress(hz,0); continue; }
-        } else kill(guest_pid,SIGSTOP);
+        } else if (wire<0) kill(guest_pid,SIGSTOP);
 
         char key[43]="@";
         if (!io(0,key+1,41,0)) break;
@@ -419,7 +439,12 @@ static void live(const char *mode) {
             word done=DONE;
             if (!io(0,&done,sizeof done,1)) break;
         } else if (batch) die("missing group release");
-        else if (key[1]==POLICY_PREFIX || key[1]==BACKUP_PREFIX) {
+        else if (wire>=0 && key[1]==NETWORK_PREFIX) {
+            if (!network_report(hz)) break;
+        } else if (wire>=0 && key[1]==UDP_PREFIX) {
+            if (!datagram(7000+(unsigned char)key[2],
+                          (unsigned char)key[3]+256u*(unsigned char)key[4])) break;
+        } else if (key[1]==POLICY_PREFIX || key[1]==BACKUP_PREFIX) {
             word scope=(unsigned char)key[41];
             key[41]=0;
             if (scope>=POLICY_SCOPES || key[40]) die("invalid scheduler request");
@@ -446,6 +471,7 @@ static void live(const char *mode) {
     while (active) progress(hz,0);
     for (word scope=0;scope<POLICY_SCOPES;scope++)
         if (pairs[scope].installed || pairs[scope].standby) activate("%",hz,0,scope);
+    if (wire>=0) finish_actors(hz);
 }
 
 // The first two length-prefixed manifest fields are collection and work.

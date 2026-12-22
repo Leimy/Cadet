@@ -4,7 +4,7 @@
 #include "../kernel/layout.h"
 #include "../kernel/ipc.h"
 typedef struct {
-    word turn,first,quantum,count,conditional;
+    word turn,first,quantum,count,conditional,fixed;
     word gate,readers,generation,queued_at,delay,grace;
     Loss loss;
     Slice log[MAX_SLICES];
@@ -17,10 +17,10 @@ typedef struct __attribute__((aligned(64))) {
     word id,calls,limit,failed_at,successor,last_start;
 } Service;
 typedef struct {
-    Plan jobs[LIVE_SLOTS];
+    Plan jobs[RUN_SLOTS];
     word hz,offline;
 #ifdef KEEL_NOTIFICATIONS
-    word idle_ticks,ipi,visits;
+    word idle_ticks,ipi,visits,delay_ms,grace_ms,continuous;
 #endif
     Pair pair[POLICY_SCOPES];
     Service service[SERVICE_SLOTS];

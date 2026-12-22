@@ -14,15 +14,15 @@
 // are reserved by the linker. Executable and loader IDs form pairs.
 #define POLICY_PAGE  0x400e4000UL
 #define LOADER_STACK 0x400f0000UL
-#define FIRST_ROOT   0x40144000UL
-#define FIRST_STACK  (FIRST_ROOT + 34*0x3000UL)
+#define FIRST_ROOT   0x40145000UL
+#define FIRST_STACK  (FIRST_ROOT + 42*0x3000UL)
 #define FIRST_IMAGE  0x40200000UL
 #define ACTOR_ID(i) ((i)==0 ? 6UL : (i)==1 ? 4UL : 4UL+2*(i))
 #define EXTRA_ROOT(id) (FIRST_ROOT+((id)-7)*0x3000UL)
 
 // A second writable bank for restartable endpoints. Code stays read-only.
 #define BANKS        8
-#define BANK_ASID(i) (41UL+(i))
-#define BANK_ROOT(i) (0x401c0000UL+(i)*0x3000UL)
-#define BANK_PA(i)   (0x40380000UL+(i)*(WINDOW+STACK_SIZE))
+#define BANK_ASID(i) (49UL+(i))
+#define BANK_ROOT(i) (0x401e0000UL+(i)*0x3000UL)
+#define BANK_PA(i)   (0x40440000UL+(i)*(WINDOW+STACK_SIZE))
 #define BANK_ALIAS   0x400b0000UL

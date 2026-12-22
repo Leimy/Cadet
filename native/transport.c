@@ -3,6 +3,17 @@
 #include "port.h"
 #include "schedule.h"
 #include "serial.h"
+#ifdef KEEL_NOTIFICATIONS
+extern void network_start(word),network_sample(word,word);
+extern _Noreturn void network_stop(int);
+#endif
+static void load_slot(word i) {
+#ifdef KEEL_NOTIFICATIONS
+    invoke(K_YIELD,i+1,0);
+#else
+    (void)i;
+#endif
+}
 
 // Resolve the name at the trusted ingress endpoint. The conditional
 // capability in EL1 accepts only indices in the issued range 1..count.
@@ -41,7 +52,7 @@ static void decision(word *r) {
 }
 // Keep both services usable while their replacement loads in a spare slot.
 static void retire(word i,word why) {
-    word n=i-LIVE_SLOTS,id=state->service[n].id;
+    word n=i-RUN_SLOTS,id=state->service[n].id;
     invoke(K_RETIRE,i,id);
     if (invoke(K_FETCH,i,0)!=id) __builtin_trap();
     word outcome=invoke(K_FETCH,i,1);
@@ -59,7 +70,7 @@ static void retire(word i,word why) {
 static void failures(void) {
     for (word n=0;n<SERVICE_SLOTS;n++)
         if (__atomic_load_n(&state->service[n].failed_at,__ATOMIC_ACQUIRE))
-            retire(n+LIVE_SLOTS,FAILED);
+            retire(n+RUN_SLOTS,FAILED);
 }
 static void install(word *msg,const unsigned char *occupied) {
     word incoming=msg[2],i=0,backup=msg[0]==BACKUP_TICKET;
@@ -74,7 +85,7 @@ static void install(word *msg,const unsigned char *occupied) {
         word n=0;
         while (n<SERVICE_SLOTS && state->service[n].id) n++;
         if (n==SERVICE_SLOTS || !msg[3] || msg[3]>250) __builtin_trap();
-        i=n+LIVE_SLOTS;
+        i=n+RUN_SLOTS;
         state->service[n].limit=state->hz*msg[3]/1000;
         state->service[n].id=incoming;
         state->service[n].calls=0;
@@ -82,13 +93,14 @@ static void install(word *msg,const unsigned char *occupied) {
         msg[1]=state->hz*msg[1]/1000;
         msg[2]=msg[3]=0;
         if (!post(msg,K_SERVICE,i)) __builtin_trap();
+        load_slot(i);
         while (!invoke(K_EVENT,i,0)) invoke(K_YIELD,0,0);
     }
     while (!acquire(pair)) invoke(K_YIELD,0,0);
     failures();
     word *target=backup ? &pair->backup : &pair->current;
     word old=*target;
-    word previous=old ? state->service[old-LIVE_SLOTS].id : 0;
+    word previous=old ? state->service[old-RUN_SLOTS].id : 0;
     word status=backup ? (incoming ? STANDBY : DISARMED) : (incoming ? INSTALLED : BUILTIN);
     if (i && invoke(K_FETCH,i,0)) {
         retire(i,BAD_IMAGE);
@@ -112,9 +124,15 @@ static void install(word *msg,const unsigned char *occupied) {
 }
 void transport(void) {
     _Static_assert(POLICY_SCOPES==CORES+1,"one local pair per CPU");
-    _Static_assert(LIVE_SLOTS+SERVICE_SLOTS==CONTEXTS,"host and transport capacity");
+    _Static_assert(RUN_SLOTS+SERVICE_SLOTS<=CONTEXTS,"host and transport capacity");
     word hz=invoke(K_CLOCK,0,0);
+#ifdef KEEL_NOTIFICATIONS
+    network_start(hz);
+    word seen=serial_count();
+    serial_arm(RX_IRQ);
+#else
     state->hz=hz;
+#endif
     word hello[]={NATIVE_HELLO,hz,183};
     send_words(hello,3);
     unsigned char occupied[LIVE_SLOTS]={0},ack[LIVE_SLOTS]={0},conditional[LIVE_SLOTS]={0};
@@ -165,32 +183,59 @@ void transport(void) {
             }
             occupied[i]=retired ? 0 : 2;
         }
-        if (!(uart[6]&16)) {
-            if (control) {
-                unsigned char withdraw;
-                receive(&withdraw,1);
-                if (withdraw) invoke(K_WITHDRAW,1,control);
-                control=0;
+#ifdef KEEL_NOTIFICATIONS
+        if (serial_count()==seen) {
+            invoke(K_YIELD,0,0);
+            continue;
+        }
+        // Later bytes may also interrupt. Attribute the preceding
+        // idle interval to the start of this command.
+        word quiet=invoke(K_INTERRUPTS,K_QUIET,K_ISSUER_LINE);
+        if (uart[6]&16) {
+            seen=serial_count();
+            serial_arm(RX_IRQ);
+            continue;
+        }
+#else
+        if (uart[6]&16) {
+            invoke(K_YIELD,0,0);
+            continue;
+        }
+#endif
+        if (control) {
+            unsigned char withdraw;
+            receive(&withdraw,1);
+            if (withdraw) invoke(K_WITHDRAW,1,control);
+            control=0;
+        } else {
+            word msg[5];
+            receive(msg,sizeof msg);
+            if (msg[0]==POLICY_TICKET || msg[0]==BACKUP_TICKET) {
+                install(msg,occupied);
+            } else if (msg[0]==CAPACITY_TICKET) {
+                word pinned=0;
+                for (word k=0;k<LIVE_SLOTS;k++)
+                    if (occupied[k]==2) pinned|=1UL<<k;
+                send_words(&pinned,1);
+#ifdef KEEL_NOTIFICATIONS
+            } else if (msg[0]==NETWORK_TICKET) {
+                network_sample(msg[1],quiet);
+#endif
+            } else if (msg[0]==RELEASE_TICKET) {
+#ifdef KEEL_NOTIFICATIONS
+                state->delay_ms=msg[1];
+                state->grace_ms=msg[2];
+                invoke(K_YIELD,RELEASE_TICKET,0);
+#else
+                release_group(msg[1],msg[2]);
+#endif
+            } else if (!msg[0] || !msg[4] || msg[4]>FILE_LIMIT) {
+#ifdef KEEL_NOTIFICATIONS
+                network_stop(0);
+#else
+                for (;;) invoke(K_STOP,0,0);
+#endif
             } else {
-                word msg[5];
-                receive(msg,sizeof msg);
-                if (msg[0]==POLICY_TICKET || msg[0]==BACKUP_TICKET) {
-                    install(msg,occupied);
-                    continue;
-                }
-                if (msg[0]==CAPACITY_TICKET) {
-                    word pinned=0;
-                    for (word k=0;k<LIVE_SLOTS;k++)
-                        if (occupied[k]==2) pinned|=1UL<<k;
-                    send_words(&pinned,1);
-                    continue;
-                }
-                if (msg[0]==RELEASE_TICKET) {
-                    release_group(msg[1],msg[2]);
-                    continue;
-                }
-                if (!msg[0] || !msg[4] || msg[4]>FILE_LIMIT)
-                    for (;;) invoke(K_STOP,0,0);
                 word route=msg[0]==ROUTE_TICKET;
                 word i=route ? 1 : 0;
                 while (i<LIVE_SLOTS && occupied[i]) i++;
@@ -200,14 +245,27 @@ void transport(void) {
                     control=msg[0];
                 }
                 receive_image(msg[4]);
-                place(i,++cursor,hz,msg[1]&DEFER,route);
+                cursor++;
+                // Leave the board's serial interrupt destination free to
+                // handle withdrawal during a one-turn supervisor call.
+                word target=route ? 1+(cursor-1)%(CORES-1) : cursor;
+                place(i,target,hz,msg[1]&DEFER,route);
                 msg[1]=hz*(msg[1]&~DEFER)/1000;
                 occupied[i]=1;
                 ack[i]=0;
                 conditional[i]=route;
                 if (!post(msg,route ? K_CONDITIONAL : K_ONCE,i)) __builtin_trap();
+                load_slot(i);
+#ifndef KEEL_NOTIFICATIONS
+                invoke(K_YIELD,0,0);
+#endif
             }
         }
-        invoke(K_YIELD,0,0);
+#ifdef KEEL_NOTIFICATIONS
+        // Ignore any interrupts used to fill this frame. A queued next
+        // command reasserts the level once the controller is rearmed.
+        seen=serial_count();
+        serial_arm(RX_IRQ);
+#endif
     }
 }

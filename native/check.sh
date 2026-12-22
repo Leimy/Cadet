@@ -23,6 +23,9 @@ mv "$d/price.elf" "$d/original"
 mv "$d/fee.elf" "$d/replacement"
 build/spaces/cadet "$(cat "$d/root")" native/reopen.fnl
 build/spaces/cadet "$(mktemp -d build/spaces/routes.XXXXXX)" native/routes.fnl
+mkdir "$d/network"
+test build/native/guest.img -ef build/net/stack.img
+build/spaces/cadet "$d/network" net/repl.fnl
 mkdir "$d/pair"
 CADET_REOPEN_PAIR=yes build/spaces/cadet "$d/pair" native/parallel.fnl
 db="$d/pair/sponsors.sqlite"

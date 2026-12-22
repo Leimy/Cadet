@@ -30,7 +30,7 @@ static void assign(Plan *p,word cpu) {
 }
 
 // Called by the serial service before posting the image. A group starts
-// together, in rotating order. Ordinary calls retain their full grant.
+// together, in rotating order. A conditional proposal gets one turn.
 void place(word i,word cursor,word hz,word deferred,word conditional) {
     Plan *p=&plans[i];
     lock_plan(p);
@@ -44,12 +44,18 @@ void place(word i,word cursor,word hz,word deferred,word conditional) {
     p->count=0;
     p->conditional=conditional;
     p->first=cursor%CORES;
-    p->quantum=deferred ? hz/100 : ~0UL; // 10 ms turns
+    p->fixed=!deferred;
+#ifdef KEEL_NOTIFICATIONS
+    // Keep returning to device dispatch while long clerks run.
+    p->quantum=conditional ? ~0UL : hz/100;
+#else
+    p->quantum=deferred ? hz/100 : ~0UL;
+#endif
     assign(p,deferred ? HELD_BACK : p->first);
     unlock_plan(p);
 }
 void release_group(word delay_ms,word grace_ms) {
-    for (word i=0;i<LIVE_SLOTS;i++) {
+    for (word i=0;i<RUN_SLOTS;i++) {
         Plan *p=&plans[i];
         if (__atomic_load_n(&p->turn,__ATOMIC_ACQUIRE)!=HELD_BACK) continue;
         lock_plan(p);
@@ -60,6 +66,7 @@ void release_group(word delay_ms,word grace_ms) {
 #ifdef KEEL_NOTIFICATIONS
         // Even a timer-control run starts with all peers asleep.
         invoke(K_ROUTE,i,p->first);
+        if (delay_ms || grace_ms) invoke(K_ROUTE,i,(p->first+1)%CORES);
 #endif
         unlock_plan(p);
     }
@@ -127,7 +134,7 @@ done:
 }
 
 static void discard(word mask,word cpu) {
-    for (word i=0;i<LIVE_SLOTS;i++)
+    for (word i=0;i<RUN_SLOTS;i++)
         if (mask&(1UL<<i)) drop(&plans[i],cpu);
 }
 
@@ -144,10 +151,45 @@ static word choose(word service,word mask,word pos,word limit,Slice *trace) {
     return x0==K_PAUSED ? x1 : 0;
 }
 
+#ifdef KEEL_NOTIFICATIONS
+// A pending steal or fence has a real deadline. Arm once for the
+// earliest outstanding decision, never merely to check the serial port.
+static word next_wait(word cpu) {
+    word wait=__atomic_load_n(&state->idle_ticks,__ATOMIC_ACQUIRE);
+    if (!wait) wait=K_INDEFINITE;
+    for (word i=0;i<LIVE_SLOTS;i++) {
+        Plan *p=&plans[i];
+        if (!__atomic_load_n(&p->delay,__ATOMIC_RELAXED) &&
+            !__atomic_load_n(&p->grace,__ATOMIC_RELAXED)) continue;
+        lock_plan(p);
+        if (p->turn<CORES && p->turn!=cpu) {
+            word age=now()-p->queued_at;
+            if (p->delay && invoke(K_PEEK,i,0)) {
+                word left=p->delay>age ? p->delay-age : 0;
+                if (left<wait) wait=left;
+            }
+            if (p->grace && !p->loss.generation) {
+                // The fence is relative to the actual start and limit.
+                // A late start can make our queue-based estimate early.
+                word due=p->quantum+p->grace;
+                word left=age<due ? due-age : p->grace;
+                if (left<wait) wait=left;
+            }
+        }
+        unlock_plan(p);
+    }
+    return wait;
+}
+#endif
+
 static void run(word cpu,word *cursor) {
-    Offer offers[LIVE_SLOTS];
+    Offer offers[RUN_SLOTS];
     word mask=0;
-    for (word j=0;j<LIVE_SLOTS;j++)
+    // Resident actors use the built-in policy. A clerk's installed
+    // scheduler never sees their mask or pays for their decisions.
+    for (word j=LIVE_SLOTS;j<RUN_SLOTS;j++)
+        if (capture(j,cpu,0,&offers[j])) mask|=1UL<<j;
+    if (!mask) for (word j=0;j<LIVE_SLOTS;j++)
         if (capture(j,cpu,0,&offers[j])) mask|=1UL<<j;
     // An idle dispatcher can offer one aged turn to its own policy.
     for (word j=0;!mask && j<LIVE_SLOTS;j++) {
@@ -156,29 +198,36 @@ static void run(word cpu,word *cursor) {
     }
     Pair *local=&state->pair[cpu+1],*pair=local;
 #ifdef KEEL_NOTIFICATIONS
-    // Zero-initialized policy has no deadline, including during bootstrap.
-    word timeout=__atomic_load_n(&state->idle_ticks,__ATOMIC_ACQUIRE);
-    invoke(K_IDLE,mask ? 0 : timeout ? timeout : K_INDEFINITE,0);
+    if (invoke(K_IDLE,mask ? 0 : next_wait(cpu),0)) {
+        // Visit the issuer before starting another full turn. In
+        // particular a multi-byte command must not pay a turn per byte.
+        discard(mask,cpu);
+        return;
+    }
 #endif
     if (!mask) return;
-    if (!acquire(local)) { discard(mask,cpu); return; }
-    // Only CPUs explicitly using a shared installation contend on pair 0.
-    if (!local->enabled && __atomic_load_n(&state->pair[0].enabled,__ATOMIC_ACQUIRE)) {
-        pair=&state->pair[0];
-        if (!acquire(pair)) { unlock(local); discard(mask,cpu); return; }
+    // The masks are disjoint. A program deciding a clerk placement
+    // on another CPU cannot hold a network actor behind its pair lock.
+    int clerks=mask<(1UL<<LIVE_SLOTS);
+    if (clerks) {
+        if (!acquire(local)) { discard(mask,cpu); return; }
+        if (!local->enabled && __atomic_load_n(&state->pair[0].enabled,__ATOMIC_ACQUIRE)) {
+            pair=&state->pair[0];
+            if (!acquire(pair)) { unlock(local); discard(mask,cpu); return; }
+        }
     }
     Slice trace={.cpu=cpu};
 
     // Rescue policy also covers the interval before first installation.
     word i=*cursor;
-    while (!(mask&(1UL<<i))) i=(i+1)%LIVE_SLOTS;
-    word next=(cpu+1)%CORES,quantum=plans[i].quantum;
+    while (!(mask&(1UL<<i))) i=(i+1)%RUN_SLOTS;
+    word next=plans[i].fixed ? cpu : (cpu+1)%CORES,quantum=plans[i].quantum;
     // The failed call never reserved a turn. Offer the same mask and
     // cursor once to the standby, then use resident dispatch if needed.
-    while (pair->current && !plans[i].conditional) {
+    while (clerks && pair->current && !plans[i].conditional) {
         word service=pair->current;
-        word n=service-LIVE_SLOTS;
-        word answer=choose(service,mask,cpu|(*cursor<<8),state->service[n].limit,&trace);
+        word n=service-RUN_SLOTS;
+        word answer=choose(service,mask,cpu|((*cursor%LIVE_SLOTS)<<8),state->service[n].limit,&trace);
         state->service[n].calls++;
         word slot=answer&255,target=(answer>>8)&255,ms=answer>>16;
         if (slot<LIVE_SLOTS && (mask&(1UL<<slot)) && target<CORES && ms>=10 && ms<=250) {
@@ -193,7 +242,7 @@ static void run(word cpu,word *cursor) {
         trace.call_start=trace.call_end=0;
         pair->current=pair->backup;
         pair->backup=0;
-        state->service[n].successor=pair->current ? state->service[pair->current-LIVE_SLOTS].id : 0;
+        state->service[n].successor=pair->current ? state->service[pair->current-RUN_SLOTS].id : 0;
         if (!pair->current && pair!=local) __atomic_store_n(&pair->enabled,0,__ATOMIC_RELEASE);
         // This publication hands the old service to the serial endpoint.
         // Do not touch it again. A local failure stays local even if a
@@ -201,8 +250,10 @@ static void run(word cpu,word *cursor) {
         __atomic_store_n(&state->service[n].failed_at,at,__ATOMIC_RELEASE);
     }
     Plan *p=&plans[i];
-    if (pair!=local) unlock(pair);
-    unlock(local);
+    if (clerks) {
+        if (pair!=local) unlock(pair);
+        unlock(local);
+    }
     discard(mask&~(1UL<<i),cpu);
     Offer o=offers[i];
     // Never refresh the token after a slow decision. Even a standby
@@ -210,7 +261,7 @@ static void run(word cpu,word *cursor) {
 #ifdef CLAIM_RACE
     if (p->delay && o.seq==1) rendezvous(cpu,o.source);
 #endif
-    *cursor=(i+1)%LIVE_SLOTS;
+    *cursor=(i+1)%RUN_SLOTS;
     register word x0 asm("x0")=i,x1 asm("x1")=o.generation,x2 asm("x2")=quantum;
     register word x8 asm("x8")=o.saved ? K_RUN_SAVED : K_RUN;
     asm volatile("svc #0" : "+r"(x0),"+r"(x1),"+r"(x2) : "r"(x8) : "memory");
@@ -241,6 +292,11 @@ static void run(word cpu,word *cursor) {
         *entry=trace;
         p->count++;
         if (outcome==K_PAUSED) {
+#ifdef KEEL_NOTIFICATIONS
+            // The interactive session collects only final grant receipts
+            // for resident actors. Their private trace may wrap.
+            if (i>=LIVE_SLOTS && state->continuous && p->count==MAX_SLICES) p->count=0;
+#endif
             if (p->count>=MAX_SLICES) __builtin_trap();
             p->log[p->count].miss_mask=0;
             p->queued_at=now();
@@ -271,8 +327,19 @@ static void pump(void) {
         word request=invoke(K_PUMP,0,0);
         // Bootstrap replies request a synchronous handoff. Only this
         // dispatcher invokes the loader and publishes initial routes.
-        if (request==RELEASE_TICKET) release_group(0,0);
-        else if (request) invoke(K_LOAD,request-1,0);
+        if (request==RELEASE_TICKET) release_group(state->delay_ms,state->grace_ms);
+        else if (request) {
+            word i=request-1;
+            // A conditional actor publishes its start while still running.
+            // Arrange an independent dispatcher to deliver that notice.
+            invoke(K_LOAD,i,i<LIVE_SLOTS && plans[i].conditional ? 1 : 0);
+            if (i<LIVE_SLOTS) {
+                Plan *p=&plans[i];
+                lock_plan(p);
+                if (!p->count && p->turn<CORES) invoke(K_ROUTE,i,p->turn);
+                unlock_plan(p);
+            }
+        }
         else {
             word expected=VISITING;
             if (__atomic_compare_exchange_n(gate,&expected,VACANT,0,

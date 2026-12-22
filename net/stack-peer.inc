@@ -48,25 +48,9 @@ static void load_actor(int fd,unsigned index,const char *name) {
     check(serial_word(fd)==index+1,"load acknowledgement");
 }
 
-static unsigned udp_checksum(const byte *frame,unsigned n) {
-    byte pseudo[1492];
-    memcpy(pseudo,frame+26,8);
-    pseudo[8]=0; pseudo[9]=17;
-    set16(pseudo+10,n);
-    memcpy(pseudo+12,frame+34,n);
-    return checksum(pseudo,12+n);
-}
-
 static unsigned make_datagram(byte *p,unsigned seq,unsigned len) {
     unsigned n=8+len;
-    memset(p,0,1514);
-    memcpy(p,guest,6); memcpy(p+6,host,6);
-    set16(p+12,0x800); p[14]=0x45; set16(p+16,20+n);
-    set16(p+18,seq); p[22]=55; p[23]=17;
-    memcpy(p+26,src,4); memcpy(p+30,dst,4);
-    set16(p+24,checksum(p+14,20));
-    set16(p+34,40000+seq); set16(p+36,7000+seq%2);
-    set16(p+38,n);
+    begin_datagram(p,seq,len);
     for (unsigned k=0;k<len;k++) p[42+k]=(k*31+seq*17+97)&255;
     // Exercise both meanings of zero in the IPv4 UDP checksum field.
     if (seq==2) {
@@ -334,7 +318,7 @@ static void stack_session(int fd,const char *text,unsigned port,int sleeping,
     byte stop=STOP_STACK;
     transfer(fd,&stop,1,1);
     unsigned long spent[2]={0,0},left[2]={0,0};
-    const unsigned asid[]={6,4,8,10};
+    const unsigned asid[]={20,22,24,26};
     unsigned seen=0,cpu_mask=0;
     Slice log[MEMBERS*MAX_SLICES];
     unsigned entries=0;

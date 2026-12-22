@@ -8,6 +8,7 @@
 #include "process.h"
 #include "../storage/protocol.h"
 #include "../native/route.h"
+#include "../net/stack.h"
 
 static int serial=-1;
 static pid_t child;
@@ -113,7 +114,7 @@ static int send_job(lua_State *L) {
         uint64_t disposition;
         int batch=lua_toboolean(L,2);
         if (size>=sizeof ref || (!size && !batch) ||
-            (size && strchr("!?+=%&",packet[0]))) return luaL_error(L,"invalid request ID");
+            (size && strchr("!?+=%&:~",packet[0]))) return luaL_error(L,"invalid request ID");
         if (batch) ref[0]=size ? BATCH_PREFIX : RELEASE_PREFIX;
         if (!size) {
             ref[1]=(unsigned char)luaL_checkinteger(L,3);
@@ -209,8 +210,56 @@ static int collect(lua_State *L) {
     lua_pushlstring(L,reply,sizeof reply);
     return 1;
 }
+// Requests to the current owner only. A UDP exchange never writes the UART.
+static int udp_guest(lua_State *L) {
+    if (serial<0 || !native || routing) return luaL_error(L,"native guest unavailable");
+    lua_Integer port=luaL_checkinteger(L,1);
+    size_t len;
+    const char *text=luaL_checklstring(L,2,&len);
+    if ((port!=7000 && port!=7001) || len>1472)
+        return luaL_error(L,"choose port 7000 or 7001 and up to 1472 bytes");
+    unsigned char cmd[41]={UDP_PREFIX,port-7000,len&255,len>>8};
+    char reply[1472];
+    uint64_t count;
+    if (!transfer(serial,cmd,sizeof cmd,1) || !transfer(serial,(void *)text,len,1) ||
+        !transfer(serial,&count,8,0) || count!=len || !transfer(serial,reply,len,0))
+        return lost(L);
+    lua_pushlstring(L,reply,len);
+    return 1;
+}
+static void field(lua_State *L,const char *name,unsigned long value) {
+    lua_pushinteger(L,value);
+    lua_setfield(L,-2,name);
+}
+static int network_guest(lua_State *L) {
+    if (serial<0 || !native || routing) return luaL_error(L,"native guest unavailable");
+    char cmd[41]={NETWORK_PREFIX};
+    NetworkReport r;
+    if (!transfer(serial,cmd,sizeof cmd,1) || !transfer(serial,&r,sizeof r,0)) return lost(L);
+    Sample *s=&r.sample;
+    lua_newtable(L);
+    field(L,"pid",r.pid);
+    field(L,"boot",r.boot);
+    field(L,"frequency",r.frequency);
+    field(L,"at",s->at);
+    field(L,"frames",s->frames);
+    field(L,"nic_irqs",s->interrupts);
+    field(L,"uart_irqs",s->serial);
+    field(L,"timed_waits",s->timed);
+    field(L,"quiet_us",s->serial_quiet*1000000/r.frequency);
+    const char *names[]={"nic","ipv4","udp","application"};
+    lua_newtable(L);
+    for (unsigned i=0;i<MEMBERS;i++) field(L,names[i],s->left[i]);
+    lua_setfield(L,-2,"remaining_ticks");
+    lua_newtable(L);
+    for (unsigned i=0;i<4;i++) { lua_pushinteger(L,s->ipi[i]); lua_rawseti(L,-2,i+1); }
+    lua_setfield(L,-2,"ipis");
+    return 1;
+}
 void guest_api(lua_State *L) {
     atexit(shutdown_guest);
+    lua_register(L,"network_guest",network_guest);
+    lua_register(L,"udp_guest",udp_guest);
     lua_register(L,"connect_guest",connect_guest);
     lua_register(L,"send_job",send_job);
     lua_register(L,"policy_guest",policy_guest);

@@ -2,6 +2,7 @@
 # Boot the test image from a disposable collection, isolated from guest.img.
 set -eu
 cd "$(dirname "$0")/.."
+export CADET_NO_NIC_FIXTURE=1
 export CADET_ACCEL=${1:-tcg}
 base=$PWD
 d=$(mktemp -d build/native/check.XXXXXX)

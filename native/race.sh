@@ -3,6 +3,7 @@
 # and the user's collection alone, even when a check fails.
 set -eu
 cd "$(dirname "$0")/.."
+export CADET_NO_NIC_FIXTURE=1
 export CADET_ACCEL=${1:-tcg}
 base=$PWD
 d=$(mktemp -d build/native/check.XXXXXX)

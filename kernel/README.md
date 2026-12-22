@@ -2,7 +2,7 @@
 
 **Start with [handle in dispatch.c](dispatch.c).** It receives an exception frame, CPU number, timestamp and interrupt flag. It returns the next frame and translation root to resume. [entry.S](entry.S) is the AArch64 side of that interface.
 
-This directory is the starting point for the four-CPU native image used by `(cadet.connect :hvf :native)`. The [original SPARK model](../src/keel.adb) and the other bootable experiments have their own entry points. The native build links only the units listed in [native/build.sh](../native/build.sh).
+This directory is the starting point for the four-CPU native image used by `(cadet.connect :hvf :native)`. The [original SPARK model](../src/keel.adb) and the other bootable experiments have their own entry points. The [native build](../native/build.sh) invokes the [shared image link step](../net/stack-build.sh).
 
 ## What belongs in Keel?
 
@@ -19,13 +19,15 @@ This directory is the starting point for the four-CPU native image used by `(cad
 
 ## Where is the network stack?
 
-The [network guest](../net/STACK.md) builds the same dispatch source with optional [generic notifications](notify.inc). The normal REPL image omits those operations. Before enabling the MMU, [board setup](../net/platform.c) configures PCI and the SMMU, grants one actor the registers and DMA pool, binds separate peripheral interrupts to the driver and the issuer, and maps one-way pages and matching signal selectors between neighbors. Boot code in `.board` includes the initial page builder. Both images run the [link and dependency check](check-layout.sh).
+The [native REPL and network test peer](../net/STACK.md#use-the-repl-and-the-nic-together) boot the same image with [generic notifications](notify.inc). Before enabling the MMU, [board setup](../net/platform.c) configures PCI and the SMMU, grants one actor the registers and DMA pool, binds separate peripheral interrupts to the driver and the issuer, and maps one-way pages and matching signal selectors between neighbors. Boot code in `.board` includes the initial page builder. The [link and dependency check](check-layout.sh) separates the issuer extension from the kernel and board code.
 
 The notification state is a single latch per actor. `K_WAIT` atomically parks only if the latch is empty. Keel debits the ending interval and saves the continuation as for a timer pause. Both token lookup and the final claim check the latch. `K_SIGNAL` can post to a preassigned neighbor, and the issuer can wake the device owner for shutdown. A post makes the actor eligible again. It grants no CPU time. The issuer can read the remaining credit of a parked generation with `K_BALANCE` and count device interrupts with `K_INTERRUPTS`.
 
 Only a dispatcher can call `K_IDLE`. Zero checks pending interrupts without waiting. A positive tick count requests a timeout. `K_INDEFINITE` disables the local timer before `WFI`. The dispatcher normally chooses this last option when its queue is empty. Every actor launch still arms the higher-priority preemption timer against its remaining grant.
 
 Keel admits external interrupts between turns, masks and acknowledges the asserted line, and publishes a count. For an actor line it also posts to the bound actor. For the issuer line the dispatcher visits the issuer when it returns to its loop. Each owner can rearm only its own line with `K_REARM`. Interrupt numbers live in [board setup](../net/platform.c). The [PL011 code](../native/serial.h) runs in the issuer's user address space.
+
+When `K_IDLE` reports an issuer interrupt, EL0 visits the issuer before launching a new turn. A serial frame can otherwise cost one full turn per byte. For conditional calls, the dispatcher can pass a one-based CPU number to `K_LOAD` to notify when the actor publishes its in-flight event. This lets a supervisor keep running while the issuer acknowledges its start and accepts a withdrawal. The scheduling choices stay in EL0.
 
 The issuer returns one opaque word through `K_YIELD` to the dispatcher that called `K_PUMP`. The [EL0 dispatcher](../native/scheduler.c) interprets load and release requests, publishes initial routes and coalesces concurrent visits to the issuer. A visit racing a yield forces another check or takes ownership after release. This lets a pending receipt make progress without a periodic wakeup. See [the quiet guest](../net/STACK.md#what-wakes-a-quiet-guest).
 
@@ -43,18 +45,19 @@ An interrupt carries no dispatch token. Even a delayed interrupt only causes the
 
 **[EL0 code](../native/scheduler.c) picks the CPU.** CPU 0 boots the machine and starts its peers. Each of the four CPUs enters the same loop with its own saved frame, stack and local timer. Each can run a loaded program, a loader or the serial endpoint. No CPU number confers authority over a service. Keel identifies a caller by the exception frame it owns.
 
-In the REPL guest the transport and dispatcher share [six user pages](../native/schedule.h) for placement, service selection and slice histories. The network image reserves 20 extra pages for frequent short turns. The transport picks the first preferred CPU. By default, each dispatcher scans local candidates in circular order. For a group it requests 10 ms turns and sends each interrupted clerk to the next CPU. A [separately loaded policy](../native/choose.c) can choose an eligible candidate, migration target and turn length. Keel limits the requested interval to available credit.
+The transport and dispatcher share [39 user pages](../native/schedule.h) for placement, service selection and slice histories. The transport picks the first preferred CPU. The resident dispatcher checks the four network queues ahead of the eight clerk queues. It uses disjoint candidate masks and bypasses the clerk scheduler’s locks for network work. Its default 10 ms turns keep ordinary clerks on the chosen CPU and rotate grouped clerks. A [separately loaded policy](../native/choose.c) can choose an eligible candidate, migration target and turn length. Keel limits the requested interval to available credit.
 
 | Actor or service | Address space ID | User mappings |
 |---|---|---|
 | [Serial transport](../native/transport.c) | 1 | Device page, writable staging area, shared scheduling pages, private stack |
 | [Scheduler threads](../native/scheduler.c) | 2 | Four stacks and shared scheduling pages |
-| [ELF loaders](../native/loader.c) | Odd IDs 3 through 39 | Shared read-only staging area and separate writable, non-executable destinations |
+| [ELF loaders](../native/loader.c) | Odd IDs 3 through 47 | Shared read-only staging area and separate writable, non-executable destinations |
 | [Clerks or supervisor](../native/actor.h) | Even IDs 4 through 18 | Identical virtual layout backed by separate code, data and stack pages |
-| Checkpoint continuations | 41 through 48 | Same immutable instructions, separate writable data and stack. Only the slot's own loader can write both banks |
-| [Replaceable policy](../native/choose.c), standby and candidate | Even IDs 20 through 40 | Same private ELF layout, no shared scheduling pages |
+| [Network actors](../net/STACK.md) | Even IDs 20 through 26 | The driver has the NIC and DMA pool. Each neighbor pair has directional message pages |
+| Checkpoint continuations | 49 through 56 | Same immutable instructions, separate writable data and stack. Only the slot's own loader can write both banks |
+| [Replaceable policy](../native/choose.c), standby and candidate | Even IDs 28 through 48 | Same private ELF layout, no shared scheduling pages |
 
-The two resident services share read-only code. The [linker](../policy/map.ld) places the dispatcher on its own EL0 text page. In the loaded roots the same virtual address maps to private image backing. No loaded program has access to the resident code or the serial device. The boot-time [mapping check](native-pages.c) inspects the actual page descriptors.
+The two resident services share read-only code. The issuer alone maps the additional read-only bootstrap and status code in `.issuer`. The [linker](../policy/map.ld) places the dispatcher on its own EL0 text page. In the loaded roots the same virtual address maps to private image backing. No loaded program has access to the resident code or the serial device. The boot-time [mapping check](native-pages.c) inspects the actual page descriptors.
 
 ### Follow a migrating clerk
 
@@ -91,7 +94,7 @@ The transport loads a candidate into the spare address space before changing the
 
 ### Limits of the prototype
 
-Four CPUs and nineteen execution contexts are provisioned at boot. Eight can host clerks. The remaining eleven cover [four local pairs](../LOADER.md#one-scheduler-per-cpu), the optional shared pair and a single replacement in transit. Keel returns the raw start and stop samples for a service call in registers x3 and x2. EL0 selects services and associates the samples with each turn. The message layout and memory windows are fixed. The trusted EL0 dispatcher, transport and loaders run outside program grants. The resident policy gives an ordinary `spawn` one turn and time-slices `spawn-all`. An installed policy serves both. Supervisor control uses the resident dispatcher and needs the connection exclusively. Running frames cannot be recovered after guest failure.
+Four CPUs and twenty-three execution contexts are provisioned at boot. Eight can host clerks and four are reserved for the network. The remaining eleven cover [four local pairs](../LOADER.md#one-scheduler-per-cpu), the optional shared pair and a single replacement in transit. Keel returns the raw start and stop samples for a service call in registers x3 and x2. EL0 selects services and associates the samples with each turn. The message layout and memory windows are fixed. The trusted EL0 dispatcher, transport and loaders run outside program grants. The resident policy time-slices both `spawn` and `spawn-all`. An installed policy serves both clerk paths. Supervisor control uses the resident dispatcher and needs the connection exclusively. Running frames cannot be recovered after guest failure.
 
 The standalone formula and storage test images still use [their own dispatcher](../formula/live.c) with privileged test transport. The link check below applies to the interactive native image only. See [verification scope](../VERIFICATION.md) for the individual SPARK and model-checking results. The C and assembly in this image have no whole-kernel proof.
 

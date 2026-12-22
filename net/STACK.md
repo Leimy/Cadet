@@ -2,6 +2,50 @@
 
 Send a message to the guest and watch four independent AArch64 programs handle it. Each is an **actor** with its own address space and CPU grant. Only one needs to know how a VirtIO network card works. An application can offer a service without knowing the machine's Ethernet address, choosing a source port or touching a device register.
 
+## Use the REPL and the NIC together
+
+The old native guest spoke the clerk protocol, and its Mac worker stopped QEMU between jobs. The network test had its own boot protocol and needed the VM to stay available for incoming packets. The native guest now starts the four network actors first. The worker then keeps both its serial connection and a private Ethernet link open until disconnect. The guest decides when its CPUs can sleep.
+
+Build once with `./native/build.sh` or `./net/stack-build.sh`. Both produce the same image. `build/native/guest.img` points to `build/net/stack.img`. Run `./spaces/repl.sh --fresh` for an empty collection. The Fennel evaluator, Space journals and SQLite worker run on the Mac. This command boots **one** four-CPU VM and loads the network actors as separate ELF programs.
+
+```fennel
+(cadet.connect :hvf :native)
+(cadet.network)
+```
+
+Pause for a moment, then read the counters again. The serial command itself wakes the guest. `quiet_us` measures how long all four CPUs had been in untimed waits when the first byte arrived. `timed_waits` counts idle alarms armed since boot. It should stay zero here. The per-actor balances in `remaining_ticks` should be unchanged.
+
+```fennel
+(cadet.network)
+(cadet.udp 7000 "Hello, Keel!")
+(cadet.udp 7001 "Hello, Keel!")
+(cadet.network)
+```
+
+Expect `"Hello, Keel!"` and `"HELLO, KEEL!"`. The worker sends each message as an Ethernet frame to the guest NIC. It returns the bytes from the reply after checking the addresses, lengths and checksums. The two calls raise `frames` by two. `nic_irqs` also includes transmit completions. Several completions may share an interrupt.
+
+Now use that same connection for a clerk. The program binding selects the executable. The work binding points its inputs and output at a private fork. Deposit 100 ms into the clerk sponsor’s SQLite account and reserve up to 50 ms for this run.
+
+```fennel
+(cadet.clerk)
+(cadet.put :main :units 7)
+(cadet.put :main :rate 6)
+(cadet.fork :main :quote)
+(cadet.bind :worker :program :clerk)
+(cadet.bind :worker :work :quote)
+(cadet.deposit :billing 100 :initial)
+(cadet.spawn :worker :billing 50 :invoice)
+(cadet.udp 7001 "same guest")
+(cadet.collect :invoice)
+(cadet.show :quote)
+(cadet.network)
+(cadet.disconnect)
+```
+
+Look for `"SAME GUEST"` and `:total 42`. Compare `boot` on the receipt and the status samples. They identify one worker session and its single QEMU process. The clerk may finish while you type. For a measured overlap, run `./spaces/repl.sh --fresh net/repl.fnl` from the shell. The [test](repl.fnl) brackets a UDP request with two guest timestamps during a long job, repeats with eight migrating clerks and checks that a scheduler installed for clerk work receives no calls for packets alone.
+
+**Limits.** The wire is private to this session. Supported ports are 7000 and 7001, with 0–1,472 payload bytes. A supervisor operation owns the REPL connection until collected. Network grants are fixed for one boot. They are separate from SQLite clerk accounts and have no automatic refuel. Disconnect lets the worker settle admitted jobs, collect network receipts and shut the VM down. A new connection starts a new VM. The separate Lua bytecode experiment selected by omitting `:native` retains its own image.
+
 ## Send a message
 
 From `cadet/keel-spark`, use the [native toolchain](../README.md#reproduce-on-apple-silicon) and QEMU with the Arm virt machine, SMMUv3 and VirtIO PCI. Run `./tools.sh` once if you have no `KEEL_TOOLS` cache. After building, you can run the peer directly.
@@ -52,13 +96,13 @@ For each row the peer asks the issuer for parked balances after the driver has r
 ```text
 Mac peer  ⇄  QEMU virtio-net-pci
                        ⇅  device queues and packet buffers
-                 NIC driver       (address space 6)
+                 NIC driver       (address space 20)
                        ⇅  Ethernet frame
-                 IPv4 actor       (address space 4)
+                 IPv4 actor       (address space 22)
                        ⇅  addresses and UDP datagram up, UDP reply down
-                 UDP actor        (address space 8)
+                 UDP actor        (address space 24)
                        ⇅  local operation and payload up, payload down
-                 application      (address space 10)
+                 application      (address space 26)
 ```
 
 1. The [driver](nic.c) negotiates the device and posts four receive buffers. The card writes a frame into one of them. An interrupt wakes the driver, which copies the frame into a message for the IPv4 actor.
@@ -70,7 +114,7 @@ To change the application, edit [service.c](service.c) and run `./native/link.sh
 
 ## Where Keel stops
 
-The [network image](stack-build.sh) enables [generic notifications](../kernel/notify.inc) in Keel's dispatcher and uses the ordinary timer and credit book. [Board setup](platform.c) runs once at boot. It assigns the NIC registers and eight pinned DMA pages to the driver. The SMMU limits the device to those eight pages. The [user-space launcher](launch.c) assigns the four slots in a fixed order and loads one ELF per slot through the [native loader](../native/loader.c). The ordinary REPL guest has no such device grant.
+The [network image](stack-build.sh) enables [generic notifications](../kernel/notify.inc) in Keel's dispatcher and uses the ordinary timer and credit book. [Board setup](platform.c) runs once at boot. It assigns the NIC registers and eight pinned DMA pages to the driver. The SMMU limits the device to those eight pages. The [user-space launcher](launch.c) assigns the four slots in a fixed order and loads one ELF per slot through the [native loader](../native/loader.c). Only the network driver receives that device grant. The REPL can load clerks only in the eight separate clerk slots.
 
 Adjacent actors share a [pair of message pages](channel.h). Each page has one writer and a read-only receiver. The writer fills a cell before publishing its sequence number. The reader copies it into private memory. The driver can have two frames outstanding. Even a discarded frame gets a local acknowledgement so its cell can be used again. A notification wakes the neighbor after publication. The bytes stay in user space. The [single-CPU experiment](README.md#follow-one-packet) separately explores lending a packet page in place.
 
@@ -81,11 +125,11 @@ Adjacent actors share a [pair of message pages](channel.h). Each page has one wr
 3. A reader that finds no work calls `cadet_wait`. A pending signal makes the wait return immediately. Otherwise Keel parks the saved continuation, charges that turn and withholds the ready token until a notification arrives. On wake the reader rechecks its queues. Notifications can coalesce. The queues hold the actual data.
 4. The [EL0 scheduler](../native/scheduler.c) chooses the CPU for the next turn. If the actor goes to sleep, the dispatcher registers that CPU with Keel. If the selected CPU is already waiting for an interrupt (`WFI`), a post sends a targeted interprocessor interrupt (IPI). An earlier post tells the CPU to check its queue again before sleeping.
 
-**Zero idle ticks applies to the four actor grants.** The resident scheduler, serial pump and interrupt delivery use system CPU time outside those grants. Keel handles the peripheral interrupt between turns. A busy CPU 0 can therefore delay delivery until it returns to dispatch. There is no promised latency bound. The test image records up to 160 turns per actor and is intended for bounded runs.
+**Zero idle ticks applies to the four actor grants.** The resident scheduler, serial pump and interrupt delivery use system CPU time outside those grants. Keel handles the peripheral interrupt between turns. A busy CPU 0 can therefore delay delivery until it returns to dispatch. There is no promised latency bound. The standalone peer records up to 160 turns per actor. The interactive session wraps the network trace and uses cumulative grant receipts.
 
 ## What wakes a quiet guest?
 
-The old 500 µs timeout gave the serial service repeated chances to check for a byte, retry a loader handoff or finish a pending balance request. With no deadline and no input, all four dispatchers can now wait indefinitely. The timer still preempts a **running** actor when its turn or grant expires. The change applies to this four-CPU network image. The separate native REPL image retains its original transport.
+The old 500 µs timeout gave the serial service repeated chances to check for a byte, retry a loader handoff or finish a pending balance request. With no deadline and no input, all four dispatchers can now wait indefinitely. The timer still preempts a **running** actor when its turn or grant expires. The native REPL uses this same wait path. Explicit steal and recovery deadlines can request one-shot alarms while work remains outstanding.
 
 | Source of work | How it reaches user space |
 |---|---|
@@ -93,7 +137,7 @@ The old 500 µs timeout gave the serial service repeated chances to check for a 
 | Packet or transmit completion | Interrupt 36 reaches CPU 0. The NIC actor wakes on its assigned CPU and drains the rings. |
 | Newly eligible turn | The dispatcher asks Keel to wake the CPU it selected. An IPI is needed only if that CPU has committed to waiting. |
 
-The [serial service](../native/serial.h) enables single-byte receive interrupts. It drains available bytes when loading an ELF. If input runs out or the transmitter is full it requests the corresponding interrupt and yields. A byte arriving while its line is masked keeps the receive level asserted. Rearming exposes it again. QEMU normally drains output immediately, so the test exercises receive backpressure and leaves the transmit-full branch unforced.
+The [serial service](../native/serial.h) enables the receive FIFO and requests receive and timeout interrupts for short messages. It drains available bytes when loading an ELF. If input runs out or the transmitter is full it requests the corresponding interrupt and yields. A byte arriving while its line is masked keeps the receive level asserted. Rearming exposes it again. QEMU normally drains output immediately, so the test exercises receive backpressure and leaves the transmit-full branch unforced.
 
 A balance request can name a frame that has yet to arrive. The issuer leaves the next command queued while it waits. Each dispatcher finishing work asks to revisit the issuer. If a different CPU already owns that service, the dispatcher leaves a recheck pending and continues. The owner must check again before releasing it. At boot, the dispatcher runs the requested loader and resumes the issuer directly, then wakes the queues chosen for the initial four turns.
 
@@ -116,7 +160,9 @@ python3 net/bench.py hvf 8
 
 The [benchmark](bench.py) runs four settings in the **same guest image**. All four use serial and NIC interrupts. The first two controls rely on timer waits of 500 µs or 50 µs to discover work queued by another CPU after startup. The other two use IPIs. Compare `ipi500` with the default `ipi` to isolate the cost of arming an idle timer while keeping the same user-space scheduler.
 
-On this Mac with QEMU 11.1.3 and HVF, the [128 fresh boots](../build/net/hvf/bench.csv) gave these results. Round trips include host transport, guest scheduling and the full UDP echo. Times are medians unless indicated.
+After integration, a [two-round check](../build/net/hvf/combined-bench.csv) on this Mac ran 32 fresh HVF boots across all four settings. Both default idle trials recorded 902 ms with all four CPUs waiting, zero timed waits and under 4 µs of QEMU CPU time. The first echoes after the pause took 0.273 and 0.392 ms. These are standalone peer measurements. In a separate [interactive walkthrough](../build/net/hvf/interactive.log), the same boot reported 845 ms of common wait, three UDP replies and a clerk result of 42.
+
+Before the REPL integration, on this Mac with QEMU 11.1.3 and HVF, the [128 fresh boots](../build/net/hvf/bench.csv) gave these results. Round trips include host transport, guest scheduling and the full UDP echo. Times are medians unless indicated.
 
 | Measurement | 500 µs timer | 50 µs timer | IPIs + 500 µs | IPIs, untimed |
 |---|---:|---:|---:|---:|

@@ -18,7 +18,21 @@ For a hosted session on the Mac, run `./policy/host.sh` once, then `./spaces/rep
 
 ## Try native networking
 
-The [four-CPU network guest](net/STACK.md) runs the VirtIO driver, IPv4, UDP and application in separate user address spaces. With the toolchain below, try
+The Fennel REPL and the Ethernet test peer use **one native guest image**. Build it with the toolchain below, then try the [interactive walkthrough](net/STACK.md#use-the-repl-and-the-nic-together).
+
+```sh
+./native/build.sh
+./spaces/repl.sh --fresh
+```
+
+```fennel
+(cadet.connect :hvf :native)
+(cadet.udp 7001 "Hello, Keel!")
+(cadet.network)
+(cadet.disconnect)
+```
+
+The four network actors and up to eight clerks share the same four CPUs. To run the Ethernet tests from the shell in a fresh VM, use
 
 ```sh
 ./net/stack-build.sh

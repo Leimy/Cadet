@@ -238,9 +238,11 @@ The worker gets 7 and 8. `local` names the product for the duration of the funct
 | `(cadet.inputs :trial :total)` | Same as `reads`. Which inputs produced this value? |
 | `(cadet.history :trial :total)` | What values and deletions survive in the snapshot and subsequent journal entries? |
 | `(cadet.connect :hvf)` | Boot the [live guest](../formula/LIVE.md) once. Use `:tcg` for emulation. |
-| `(cadet.connect :hvf :native)` | Boot the four-CPU [native loader guest](../LOADER.md). The storage worker opens `sponsors.sqlite` in this collection. Append a path to use another database. |
+| `(cadet.connect :hvf :native)` | Boot the four-CPU [native loader guest](../LOADER.md) with its four network actors. The storage worker opens `sponsors.sqlite` in this collection. Append a path to use another database. |
 | `(cadet.clerk)` | Installs the [native example](../LOADER.md) in the current collection after `./native/build.sh`. Preserves an installed executable. |
 | `(cadet.executable :clerk :aarch64 "build/native/clerk.elf")` | Save a copy of the file and publish its object name under `:elf-aarch64` in the clerk Space. |
+| `(cadet.network)` | Read this VM’s boot ID, PID, guest timestamp, interrupt counts, frames and remaining network grants. `quiet_us` is the preceding common idle interval. [Try it](../net/STACK.md#use-the-repl-and-the-nic-together). |
+| `(cadet.udp 7001 "Hello, Keel!")` | Send 0–1,472 bytes over the private Ethernet link and return the guest’s reply. Port 7000 echoes. Port 7001 uppercases ASCII. |
 | `(cadet.spawn :worker :billing 50 :invoice)` | Reserve 50 ms from billing's persistent account and dispatch the bound actor. Omit the request ID to generate one. [Two clerks can run concurrently](../LOADER.md#run-two-clerks-concurrently) with separate sponsors. An unfunded request runs nothing. |
 | `(cadet.spawn-all [[:a :red 250 :first] [:b :blue 125 :second]])` | [Time-slice up to eight clerks](../LOADER.md#eight-clerks-on-four-cpus). Each row supplies actor, sponsor, grant in ms and optional ID. Each receipt records its own slices and migrations. |
 | `(cadet.spawn-all [[:worker :billing 250 :invoice]] {:steal-ms 3})` | [Allow idle CPUs to take queued turns](../LOADER.md#work-stealing) after 3 ms. Accepts 1–250 whole ms. Omit the option to keep the original assignments. Collect by ID and inspect `steals`, `claim_misses` and each slice's `source`, `cpu`, `generation` and `miss_mask`. |

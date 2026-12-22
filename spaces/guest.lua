@@ -2,6 +2,8 @@
 -- Only the hosted writer can publish a reply, after rechecking the fork.
 local api,open,write,value,keyname,label,inputs,formulas,slotVersion=...
 local boot,send,receive,stop=connect_guest,send_job,collect_guest,disconnect_guest
+local network,udp=network_guest,udp_guest
+network_guest,udp_guest=nil,nil
 local route,policyControl=route_guest,policy_guest
 route_guest,policy_guest=nil,nil
 connect_guest,send_job,collect_guest,disconnect_guest=nil,nil,nil,nil
@@ -38,6 +40,16 @@ local function exchange(operation,...)
     local r=table.pack(pcall(operation,...))
     if not r[1] then api.disconnect(); error(r[2]) end
     return table.unpack(r,2,r.n)
+end
+function api.network()
+    assert(arch and not job,"connect a native guest and finish any supervisor first")
+    return exchange(network)
+end
+function api.udp(port,text)
+    assert(arch and not job,"connect a native guest and finish any supervisor first")
+    assert(math.type(port)=="integer" and (port==7000 or port==7001),"choose port 7000 or 7001")
+    assert(type(text)=="string" and #text<=1472,"expected up to 1472 bytes")
+    return exchange(udp,port,text)
 end
 local keys={"units","rate"}
 local function compile(text)
