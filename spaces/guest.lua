@@ -57,6 +57,7 @@ function api.refuel(actor,sponsor,ms,ref)
 end
 function api.udp(port,text)
     assert(arch and not job,"connect a native guest and finish any supervisor first")
+    assert(os.getenv("CADET_PAIR_ROLE")~="server","paired server answers incoming datagrams")
     if port==nil and text==nil then return exchange(udp) end
     assert(math.type(port)=="integer" and (port==7000 or port==7001),"choose port 7000 or 7001")
     assert(type(text)=="string" and #text<=1472,"expected up to 1472 bytes")

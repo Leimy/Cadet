@@ -35,9 +35,11 @@ fi
 aarch64-elf-objcopy -O binary "$d/stack.elf" "$d/stack.img"
 for actor in nic ipv4 udp service; do
     ./native/link.sh "$d/stack/$actor.elf" "net/$actor.c"
+    ./native/link.sh "$d/stack/client-$actor.elf" "net/client-$actor.c"
 done
+./native/link.sh "$d/stack/busy.elf" net/service.c -DPAIR_WORK
 # Keep the old entry points pointing to the same native image.
 for suffix in img elf map; do
     ln -sf "../net/stack.$suffix" "$n/guest.$suffix"
 done
-echo "Built $d/stack.img and four independent actor ELFs"
+echo "Built $d/stack.img and client and server actor ELFs"

@@ -288,6 +288,7 @@ static int network_guest(lua_State *L) {
     field(L,"frequency",r.frequency);
     field(L,"at",s->at);
     field(L,"frames",s->frames);
+    field(L,"received",s->received);
     field(L,"nic_irqs",s->interrupts);
     field(L,"uart_irqs",s->serial);
     field(L,"timed_waits",s->timed);

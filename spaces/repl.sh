@@ -15,6 +15,7 @@ mv "$bin.$$" "$bin"
 case "$#" in
     0) exec "$bin" .cadet ;;
     1) case "$1" in
+        --build) exit 0 ;;
         --archive)
             if [ ! -d .cadet/main ]; then echo "No saved Spaces to archive."; exit 0; fi
             exec "$bin" .cadet --archive ;;
@@ -57,5 +58,5 @@ case "$#" in
            case "$2" in *.fnl) exec "$bin" "$(mktemp -d build/spaces/fresh.XXXXXX)" "$2" ;; esac
        fi ;;
 esac
-echo "Usage: ./spaces/repl.sh [--fresh [file.fnl]|--demo|--archive|--check|file.fnl]" >&2
+echo "Usage: ./spaces/repl.sh [--fresh [file.fnl]|--demo|--archive|--check|--build|file.fnl]" >&2
 exit 2

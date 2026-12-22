@@ -1,0 +1,123 @@
+;; Commands arrive on the host control pipe. Only the client has the
+;; request text. The server answers using the ELF actors on the guest.
+(io.stdout:setvbuf :no)
+(local client (= (os.getenv :CADET_PAIR_ROLE) :client))
+(local vm (cadet.connect (os.getenv :CADET_ACCEL) :native))
+(local boot (. (cadet.network) :boot))
+(fn sample []
+  (local n (cadet.network))
+  (assert (and (= boot n.boot) (= vm.pid n.pid) (= 0 n.timed_waits)))
+  n)
+(local payer (if client :caller :web))
+(local initial (if client 150 1))
+(cadet.deposit :interface 600 :first)
+(each [_ k (ipairs [:nic :ipv4 :udp])]
+  (assert (= :funded (. (cadet.refuel k :interface 200 k) :status))))
+(cadet.deposit payer initial :first)
+(assert (= :funded (. (cadet.refuel :application payer initial :first) :status)))
+(local first (sample))
+(assert (and (= 4 vm.cpus) (= 0 first.received first.frames)))
+(each [_ g (pairs first.actors)] (assert (= :active g.status)))
+(print :ready boot vm.pid vm.cpus vm.frequency)
+
+(fn wait-for [test]
+  (var n (sample))
+  (for [i 1 150 1 &until (test n)]
+    (os.execute "sleep 0.02")
+    (set n (sample)))
+  (assert (test n) "timed out waiting for guest progress")
+  n)
+(fn quiet []
+  (local a (sample))
+  (assert (os.execute "sleep 0.30"))
+  (local b (sample))
+  (assert (and (> b.quiet_us 200000) (= a.nic_irqs b.nic_irqs)
+               (= a.frames b.frames) (= a.received b.received)))
+  (each [k ticks (pairs a.remaining_ticks)] (assert (= ticks (. b.remaining_ticks k))))
+  (each [i total (ipairs a.ipis)] (assert (= total (. b.ipis i))))
+  (print :quiet b.quiet_us b.timed_waits b.frames b.pending))
+(fn clerk []
+  (cadet.clerk)
+  (cadet.put :main :units 7)
+  (cadet.put :main :rate 6)
+  (cadet.fork :main :quote)
+  (cadet.bind :worker :program :clerk)
+  (cadet.bind :worker :work :quote)
+  (cadet.deposit :billing 50 :first)
+  (assert (= :admitted (. (cadet.spawn :worker :billing 50 :invoice) :status)))
+  (local receipt (cadet.collect :invoice))
+  (assert (and (= boot receipt.boot) (= 42 receipt.value)
+               (= receipt.charge_ns (. (cadet.balance :billing) :spent))))
+  (print :clerk receipt.value receipt.charge_ns))
+
+(var expected nil)
+(fn send [port body]
+  (assert (and client (= expected nil)))
+  (local r (cadet.udp port body))
+  (assert (and (= :pending r.status) r.pending))
+  (set expected (if (= port 7001) (string.upper body) body))
+  (print :sent port (length body)))
+(fn stalled []
+  (assert (not client))
+  (local n (wait-for (fn [s] (= :exhausted s.actors.application.status))))
+  (local b (cadet.balance :web))
+  (assert (and (= 1 n.received) (= 0 n.frames) n.pending
+               (= b.spent b.funded 1000000) (= 0 b.held b.available)))
+  (assert (= :unfunded (. (cadet.refuel :application :web 150 :second) :status)))
+  (assert (= :duplicate (. (cadet.refuel :application :web 1 :first) :status)))
+  (print :exhausted n.received n.frames b.spent))
+(fn waiting [completed]
+  (local r (cadet.udp))
+  (local s (sample))
+  (assert (and client expected (= :pending r.status) r.pending
+               (= completed s.frames s.received) (= :active s.actors.application.status)))
+  (assert (= :pending (. (cadet.udp 7000 "cannot replace a pending request") :status)))
+  (print :pending s.received s.frames))
+(fn discarded []
+  (local s (sample))
+  (assert (and (not client) (= 2 s.frames s.received) (not s.pending)
+               (= :active s.actors.application.status)))
+  (print :discarded s.received s.frames))
+(fn renew []
+  (assert (not client))
+  (cadet.deposit :web 150 :again)
+  (local r (cadet.refuel :application :web 150 :second))
+  (assert (and (= :funded r.status) (= boot r.boot) (= :active r.current.status)))
+  (local n (wait-for (fn [s] (= 1 s.frames))))
+  (assert (and (= 1 n.received) (not n.pending)))
+  (print :refueled n.received n.frames r.attempt))
+(fn check-reply [count]
+  (assert (and client expected))
+  (local n (wait-for (fn [s] (= count s.frames))))
+  (local r (cadet.udp))
+  (assert (and (= count n.received) (= expected r) (= nil (cadet.udp))))
+  (set expected nil)
+  (print :collected count (length r) (if (= count 1) r :binary)))
+(fn finish []
+  (local s (wait-for (fn [n] (= n.frames 2))))
+  (assert (and (= s.received 2) (= s.pending (not= nil expected)) (> s.nic_irqs 0)))
+  (each [k g (pairs s.actors)]
+    (assert (and (= :active g.status) (> g.spent_ticks 0)))
+    (when (or client (not= k :application))
+      (assert (< g.remaining_ticks (. first.remaining_ticks k)))))
+  (cadet.disconnect)
+  (each [_ k (ipairs [:interface payer :billing])]
+    (local b (cadet.balance k))
+    (assert (and (= b.funded (+ b.spent b.available)) (= 0 b.forfeited b.held) (> b.spent 0))))
+  (print :closed boot s.frames s.nic_irqs (. (cadet.balance payer) :spent)))
+(each [cmd (io.lines)]
+  (match cmd
+    :send (send 7001 (assert (os.getenv :CADET_PAIR_TEXT)))
+    :echo (send 7000 (string.rep "a\0Z" 399))
+    :stalled (stalled)
+    :waiting (waiting 0)
+    :drop (send 7000 "deliberately discarded")
+    :discarded (discarded)
+    :unanswered (waiting 2)
+    :quiet (quiet)
+    :clerk (clerk)
+    :renew (renew)
+    :collect (check-reply 1)
+    :collect-echo (check-reply 2)
+    :finish (finish)
+    _ (error "unknown pair command")))

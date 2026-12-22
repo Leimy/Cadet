@@ -2,6 +2,8 @@
 
 Send a message to the guest and watch four independent AArch64 programs handle it. Each is an **actor** with its own address space and CPU grant. Only one needs to know how a VirtIO network card works. An application can offer a service without knowing the machine's Ethernet address, choosing a source port or touching a device register.
 
+To have a second guest originate the request, see [Send UDP between two Keel guests](PAIR.md). The walkthrough below uses the Mac as the Ethernet peer.
+
 ## Use the REPL and the NIC together
 
 The old native guest spoke the clerk protocol, and its Mac worker stopped QEMU between jobs. The network test had its own boot protocol and needed the VM to stay available for incoming packets. The native guest now starts the four network actors first. The worker then keeps both its serial connection and a private Ethernet link open until disconnect. The guest decides when its CPUs can sleep.
@@ -33,7 +35,7 @@ Pause for a moment, then read the counters again. The serial command itself wake
 (cadet.network)
 ```
 
-Expect `"Hello, Keel!"` and `"HELLO, KEEL!"`. The worker sends each message as an Ethernet frame to the guest NIC. After each send it requests a serial balance sample so it can tell you if the packet needs more CPU time. It returns the bytes from the reply after checking the addresses, lengths and checksums. The two calls raise `frames` by two. `nic_irqs` also includes transmit completions. Several completions may share an interrupt.
+Expect `"Hello, Keel!"` and `"HELLO, KEEL!"`. The worker sends each message as an Ethernet frame to the guest NIC. After each send it requests a serial balance sample so it can tell you if the packet needs more CPU time. It returns the bytes from the reply after checking the addresses, lengths and checksums. The two calls raise both `received` and `frames` by two. The driver increments `received` on accepting a frame, and `frames` when it retires one. `nic_irqs` also includes transmit completions. Several completions may share an interrupt.
 
 Now use that same connection for a clerk. The program binding selects the executable. The work binding points its inputs and output at a private fork. Deposit 100 ms into the clerk sponsor’s SQLite account and reserve up to 50 ms for this run.
 

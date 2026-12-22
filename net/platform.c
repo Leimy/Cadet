@@ -73,9 +73,9 @@ void __wrap_map_policy(u64 *first,u64 base) {
         grant(actors[0],NIC_POOL+p*STRIDE,pa,0);
     }
     for (unsigned p=0;p<4;p++) grant(actors[0],NIC_BAR+p*STRIDE,BAR+p*STRIDE,MMIO);
-    *(u64 *)STATUS=0;
-    *((u64 *)STATUS+1)=0;
-    *(u64 *)(STATUS+STRIDE)=0;
+    ReplyPage *reply=(ReplyPage *)STATUS;
+    reply->up=reply->frames=reply->received=reply->len=0;
+    ((RequestPage *)(STATUS+STRIDE))->seq=0;
     grant(tables,LINK_STOP,STATUS+STRIDE,0);
     grant(actors[0],LINK_STOP,STATUS+STRIDE,READ_ONLY);
     grant(actors[0],LINK_UP,STATUS,0);

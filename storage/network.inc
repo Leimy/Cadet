@@ -85,12 +85,17 @@ static unsigned blocked_actor(void) {
 
 // The serial barrier returns even if the packet is stuck mid-stack.
 // progress() can settle concurrent clerk and policy receipts first.
-static void sample_network(word hz,word target,word ticks) {
-    word msg[5]={NETWORK_TICKET,packets+net.pending,target,ticks};
-    if (!transfer(guest_fd,msg,sizeof msg,1)) die("missing network session");
+static void network_command(word hz,word target,word ticks,word command,byte *data,unsigned len) {
+    // A remote peer can be offline or unfunded indefinitely. A paired
+    // sample must never hold the serial endpoint waiting for a response.
+    word msg[5]={NETWORK_TICKET,paired ? packets : packets+net.pending,target,ticks,command};
+    if (!transfer(guest_fd,msg,sizeof msg,1) || !transfer(guest_fd,data,len,1))
+        die("missing network session");
     while (progress(hz,0)!=3) {}
     Sample s;
-    if (!transfer(guest_fd,&s,sizeof s,0) || s.frames<packets || s.frames>msg[1])
+    if (!transfer(guest_fd,&s,sizeof s,0) || s.frames<net.sample.frames ||
+        s.received<net.sample.received || s.frames>s.received ||
+        ((!paired || initiator) && s.frames>packets+net.pending))
         die("invalid network sample");
     for (unsigned i=0;i<MEMBERS;i++) {
         word limit=i+1==target ? ticks : net.sample.left[i];
@@ -98,7 +103,12 @@ static void sample_network(word hz,word target,word ticks) {
         if (limit && !s.left[i]) settle_network(i,0,hz);
     }
     net.sample=s;
+    if (paired && !initiator) net.pending=s.received>s.frames;
     if (s.frames<msg[1] && blocked_actor()==MEMBERS) die("incomplete network sample");
+}
+
+static void sample_network(word hz,word target,word ticks) {
+    network_command(hz,target,ticks,0,NULL,0);
 }
 
 static int network_report(word hz,int renew) {

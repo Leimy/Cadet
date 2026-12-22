@@ -39,6 +39,8 @@ The issuer returns one opaque word through `K_YIELD` to the dispatcher that call
 
 The [EL0 launcher](../net/launch.c) loads [VirtIO](../net/nic.c), [IPv4](../net/ipv4.c), [UDP](../net/udp.c) and [the application](../net/service.c) as four independent ELF files. They handle queues, packets and port selection in user space. No network system calls were added.
 
+The [two-guest test](../net/PAIR.md) uses the same image and a second set of client ELFs. The issuer publishes an application request in the driver's existing control page and signals the device owner. The driver publishes completed replies on its status page. UDP, IPv4, delivery checks and resuming the remote application after a deposit require no new kernel operation.
+
 ## How does one CPU wake another?
 
 In the notification-enabled image the EL0 dispatcher publishes its next queue under the plan lock. Only a dispatcher can call `K_ROUTE`. The arguments name the actor slot and the CPU whose queue should be checked. Keel stores that CPU in the actor's parked latch. If a signal arrived first, the latch is already posted and Keel requests a check immediately. If it arrives later, the signal finds the selected CPU in the latch. An actor can only signal a boot-bound neighbor.
@@ -100,7 +102,7 @@ The transport loads a candidate into the spare address space before changing the
 
 ### Limits of the prototype
 
-Four CPUs and twenty-three execution contexts are provisioned at boot. Eight can host clerks and four are reserved for the network. The remaining eleven cover [four local pairs](../LOADER.md#one-scheduler-per-cpu), the optional shared pair and a single replacement in transit. Keel returns the raw start and stop samples for a service call in registers x3 and x2. EL0 selects services and associates the samples with each turn. The message layout and memory windows are fixed. The trusted EL0 dispatcher, transport and loaders run outside program grants. The resident policy time-slices both `spawn` and `spawn-all`. An installed policy serves both clerk paths. Supervisor control uses the resident dispatcher and needs the connection exclusively. Running frames cannot be recovered after guest failure.
+Four CPUs and twenty-three execution contexts are provisioned at boot. Increasing the QEMU CPU count alone cannot expand the guest. The [boot loop and stacks](entry.S), [per-CPU frames](dispatch.c), [scheduler pairs](../native/route.h) and their memory layout are sized for four. Eight can host clerks and four are reserved for the network. The remaining eleven cover [four local pairs](../LOADER.md#one-scheduler-per-cpu), the optional shared pair and a single replacement in transit. Keel returns the raw start and stop samples for a service call in registers x3 and x2. EL0 selects services and associates the samples with each turn. The message layout and memory windows are fixed. The trusted EL0 dispatcher, transport and loaders run outside program grants. The resident policy time-slices both `spawn` and `spawn-all`. An installed policy serves both clerk paths. Supervisor control uses the resident dispatcher and needs the connection exclusively. Running frames cannot be recovered after guest failure.
 
 The standalone formula and storage test images still use [their own dispatcher](../formula/live.c) with privileged test transport. The link check below applies to the interactive native image only. See [verification scope](../VERIFICATION.md) for the individual SPARK and model-checking results. The C and assembly in this image have no whole-kernel proof.
 

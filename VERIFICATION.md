@@ -2,7 +2,7 @@
 
 Run [check-models.sh](check-models.sh) from keel-spark to check the Lean sources and run the TLA+ suites under each experiment's model directory. The script uses the cached JRE, TLC and Lean under build/caps/tools. Set JAVA, TLA_JAR and LEAN to absolute paths to use external tools.
 
-All **34 TLA+ models** completed their configured runs. The suites also observed **130 expected counterexamples** in intentionally broken variants. All eight Lean files checked. The twenty-four named results queried with `#print axioms` reported no axiom dependencies. See the [run summary](build/verification/summary.log). The models have different scopes and assumptions. A passing earlier model remains a statement about that particular design.
+All **35 TLA+ models** completed their configured runs. The suites also observed **135 expected counterexamples** in intentionally broken variants. All eight Lean files checked. The twenty-four named results queried with `#print axioms` reported no axiom dependencies. See the [run summary](build/verification/summary.log). The models have different scopes and assumptions. A passing earlier model remains a statement about that particular design.
 
 ## Losing a CPU during a turn
 
@@ -82,6 +82,12 @@ The [scheduler experiment](policy/README.md) adds a sixth address space and an i
 ## External recovery
 
 [External supervision](relief/README.md) joins a replacement template and its grant in a single conditional store. The [Relief model](relief/model/Relief.tla) checks 72 states and finds [four expected counterexamples](build/verification/relief.log). [GNATprove](build/relief/proof.log) discharged 93 checks including shared service and page code. The [hosted TCP test](spaces/README.md) exercises event delivery separately. It uses a single log authority and makes no distributed election claim.
+
+## UDP between guests
+
+[Pair.tla](net/model/Pair.tla) follows one datagram through delivery or loss on either leg, receiver suspension, renewal, a possible stale reply and up to two caller polls. [TLC](build/net/model/Pair.log) checked **54 distinct states**. Five [negative variants](build/verification/net.log) infer remote exhaustion from silence, repeat a send on a poll, permit an unfunded reply, lose a frozen request or accept a late response to a previous request. Progress assumes weak fairness, eventual renewal for a retained request and a single outstanding call. Loss permits the caller to stay pending.
+
+The [two-guest test](net/PAIR.md) ran with local HVF and TCG, and with HVF across two Apple Silicon Macs. The [two-Mac run](build/net/stud1-pair-final.log) checked one retained request, a binary echo, a dropped request, independent clerk receipts, both guests' untimed waits and all sponsor refunds. [Two](build/net/stud1-parallel-1.log) [pairs](build/net/stud1-parallel-2.log) also overlapped on the same machines. This assigned eight virtual CPUs per Mac across two VMs. It does not measure simultaneous physical core use. The linked 12,049-byte `.kernel` section matched the preceding native build at `ea97b58`. The issuer and actor programs changed.
 
 ## Renewing a live network actor
 

@@ -64,6 +64,9 @@ static void negotiate(void) {
     wr32(BAR+12,3);          // VERSION_1 and ACCESS_PLATFORM
     wr8(BAR+20,11);
     require(REG8(BAR+20)==11,8);
-    for (unsigned i=0;i<6;i++) require(REG8(BAR+0x2000+i)==(u8)(0x525400cade01UL>>(40-8*i)),9);
+#ifndef DEVICE_MAC
+#define DEVICE_MAC 0x525400cade01UL
+#endif
+    for (unsigned i=0;i<6;i++) require(REG8(BAR+0x2000+i)==(u8)(DEVICE_MAC>>(40-8*i)),9);
     for (unsigned i=0;i<8*4096;i++) pool[i]=0;
 }

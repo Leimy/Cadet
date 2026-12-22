@@ -1,9 +1,10 @@
-// The live worker owns one private Ethernet socket alongside the UART.
-// No host interface, forwarding rule or externally reachable listener.
+// Default to the worker's private Ethernet peer. The two-guest harness
+// can instead pass one end of an already connected local socket to QEMU.
 #include <arpa/inet.h>
 typedef uint8_t byte;
 #include "../net/datagram.h"
 static int wire=-1;
+static int paired,initiator;
 static word packets;
 static const char *actor_names[]={"nic","ipv4","udp","application"};
 static struct { word size; char elf[FILE_LIMIT]; } images[MEMBERS];
@@ -11,16 +12,32 @@ static NetworkReport net;
 
 static int start_network(int hvf) {
     int link[2],yes=1;
-    if (socketpair(AF_UNIX,SOCK_STREAM,0,link)) return errno;
+    const char *role=getenv("CADET_PAIR_ROLE"),*fd=getenv("CADET_PAIR_FD");
+    if (role || fd) {
+        if (!role || !fd || (strcmp(role,"client") && strcmp(role,"server")))
+            die("invalid pair endpoint");
+        paired=1;
+        initiator=!strcmp(role,"client");
+        word n=integer(fd);
+        struct sockaddr_un peer;
+        socklen_t size=sizeof peer;
+        if (n<3 || n>INT32_MAX || getpeername(n,(struct sockaddr *)&peer,&size) ||
+            peer.sun_family!=AF_UNIX) die("expected a connected local Ethernet relay");
+        link[0]=(int)n;
+        link[1]=dup(link[0]);
+        if (link[1]<0) return errno;
+    } else if (socketpair(AF_UNIX,SOCK_STREAM,0,link)) return errno;
     if (fcntl(link[0],F_SETFD,FD_CLOEXEC) ||
         setsockopt(link[0],SOL_SOCKET,SO_NOSIGPIPE,&yes,sizeof yes)) die("private Ethernet socket");
-    char net[64];
-    snprintf(net,sizeof net,"socket,id=link,fd=%d",link[1]);
+    char backend[64],device[160];
+    snprintf(backend,sizeof backend,"socket,id=link,fd=%d",link[1]);
+    snprintf(device,sizeof device,"virtio-net-pci,addr=1.0,netdev=link,mac=%s,"
+             "iommu_platform=on,disable-legacy=on,vectors=0",
+             initiator ? "02:00:00:00:00:01" : "52:54:00:ca:de:01");
     char *args[]={"qemu-system-aarch64","-machine","virt,gic-version=3,highmem=off,iommu=smmuv3",
         "-smp","4","-m","1G","-nodefaults","-display","none","-no-reboot",
         "-serial","stdio","-cpu",hvf?"host":"cortex-a53","-accel",hvf?"hvf":"tcg",
-        "-netdev",net,"-device","virtio-net-pci,addr=1.0,netdev=link,mac=52:54:00:ca:de:01,"
-        "iommu_platform=on,disable-legacy=on,vectors=0","-kernel","build/native/guest.img",NULL};
+        "-netdev",backend,"-device",device,"-kernel","build/native/guest.img",NULL};
     int err=start_child(args,0,&guest_pid,&guest_fd);
     close(link[1]);
     if (err) close(link[0]);
@@ -30,13 +47,14 @@ static int start_network(int hvf) {
 
 static void start_actors(void) {
     const char *names[]={"nic","ipv4","udp","service"};
+    if (paired && !initiator) names[APPLICATION_SLOT]="busy";
     word hello[3],option=REPL_STACK,ack;
     if (!transfer(guest_fd,hello,sizeof hello,0) || hello[0]!=STACK_HELLO ||
         hello[1]!=4 || !hello[2] || !transfer(guest_fd,&option,sizeof option,1))
         die("expected four-CPU network bootstrap");
     for (unsigned i=0;i<MEMBERS;i++) {
         char path[128];
-        snprintf(path,sizeof path,"build/net/stack/%s.elf",names[i]);
+        snprintf(path,sizeof path,"build/net/stack/%s%s.elf",initiator ? "client-" : "",names[i]);
         FILE *f=fopen(path,"rb");
         if (!f) die("missing network actor, run ./native/build.sh");
         word size=images[i].size=fread(images[i].elf,1,FILE_LIMIT,f);
@@ -50,10 +68,36 @@ static void start_actors(void) {
 
 #include "network.inc"
 
+// In paired mode the worker can only submit application bytes over
+// the UART. It neither reads nor writes QEMU's Ethernet stream.
+static int client_request(word hz,int collect,unsigned port,unsigned len) {
+    byte payload[1472];
+    if (!collect && !io(0,payload,len,0)) return 0;
+    if (!initiator || (collect && !net.pending)) {
+        word empty=NO_PACKET;
+        return io(0,&empty,sizeof empty,1);
+    }
+    if (!collect) {
+        if (net.pending || blocked_actor()<MEMBERS) return blocked_reply();
+        net.pending=1;
+        network_command(hz,0,0,(len+1)|(port==7001 ? CLIENT_UPPER : 0),payload,len);
+        return blocked_reply();
+    }
+    network_command(hz,0,0,CLIENT_READ,NULL,0);
+    if (net.sample.frames==packets) return blocked_reply();
+    word n;
+    if (!transfer(guest_fd,&n,sizeof n,0) || n>sizeof payload ||
+        !transfer(guest_fd,payload,(n+7)&~7UL,0)) die("missing guest application reply");
+    packets++;
+    net.pending=0;
+    return io(0,&n,sizeof n,1) && io(0,payload,n,1);
+}
+
 // Only these bytes travel over Ethernet. Validate the envelope and return
 // exactly the application payload received, including any embedded zeros.
 static int datagram(word hz,int resume,unsigned port,unsigned len) {
     if ((port!=7000 && port!=7001) || len>1472) die("bad UDP request");
+    if (paired) return client_request(hz,resume,port,len);
     byte p[1514],r[1514];
     static unsigned previous_port,previous_len;
     if (resume) {

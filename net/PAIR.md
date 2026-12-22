@@ -1,0 +1,78 @@
+# Send UDP between two Keel guests
+
+What can the sender learn when the receiver runs out of CPU time? **It knows only that it is still waiting.** In this experiment one guest receives a request, spends its last tick and keeps the partial computation. Renewing its grant lets the reply reach the original caller. We can then deliberately lose another packet and compare the two observations.
+
+## Try it
+
+Build from the Keel directory with the [native toolchain](../README.md#reproduce-on-apple-silicon). Run both four-CPU guests on one Mac first if you like.
+
+```sh
+./native/build.sh
+python3 net/pair.py --drop
+```
+
+For two Apple Silicon Macs with Python 3 and an existing IPv4 SSH connection, put the receiving guest on the second machine.
+
+```sh
+python3 net/pair.py stud1.local --portable --pause --drop --message 'Hello from the M5!'
+```
+
+* `--portable` includes a temporary copy of the local Homebrew QEMU, its device ROMs and libraries. Omit this flag when the remote Mac already has a suitable QEMU. The [bundle](pair_bundle.py) contains the test runtime, guest image, receiver programs and test scripts. Each session creates its own temporary Space collection and SQLite ledger. Saved Spaces stay on their original machines. The remote process removes its temporary directory on normal exit.
+* `--pause` lets you decide when to renew the frozen application. Press Return after seeing both quiet readings. Omit it for an unattended run.
+* `--drop` discards a third request at the receiving Mac before delivery to the guest NIC. Without it the test ends after the two successful exchanges.
+* `--message` supplies the first request. Use up to 1,200 printable ASCII characters. A second request always exercises binary data, including embedded zeros. Both guests use HVF by default. Add `--accel tcg` for software emulation.
+
+The Macs need to be able to exchange unicast IPv4 UDP on ephemeral ports. Use a trusted test network and non-sensitive messages. The **data path is unencrypted**. SSH carries setup, commands and observations. Each relay connects its UDP socket to the other endpoint and uses a fresh session identifier to separate runs. There is no permanent service, host interface or forwarding rule.
+
+## Read the result
+
+The [Fennel program](pair.fnl) runs separately on each Mac. Each `ready` line gives the local boot ID, QEMU PID, vCPU count and guest clock frequency. The following observations come from [a two-Mac run](../build/net/stud1-pair-final.log).
+
+| Observation | Meaning |
+|---|---|
+| `server exhausted 1 0 1000000` | The NIC accepted one frame. Zero frames finished. SQLite charged exactly 1,000,000 ns to the receiving application’s sponsor. |
+| `client pending 0 0` | The sender has received zero frames and completed zero requests. Asking again leaves the original request in place. |
+| `client clerk 42` and `server clerk 42` | Independent clerks computed a quote on each machine while the receiver was out of credit. Each clerk used its own sponsor. |
+| `client quiet 308553 0 0 true` | All four client CPUs spent 308,553 µs waiting together. There were zero timed waits, zero completed requests and one pending request. The receiver reported 321,095 µs. |
+| `server refueled 1 1 6` | After the new grant, one received frame had completed. The final number is the new ledger attempt ID. |
+| `client collected 1 18 HELLO FROM THE M5!` | The original 18-byte request completed on the first boot. Each relay counted exactly one request and one reply. |
+| `client collected 2 1197 binary` | A 1,197-byte echo also passed on a different UDP port. |
+| `server discarded 2 2` and `client pending 2 2` | The third datagram reached the receiving Mac. The harness discarded it. Both guests still show two received and two completed, and the sender is waiting. |
+
+The receiver has a local explanation for the first delay. Its `(cadet.network)` shows `received` ahead of `frames` and an exhausted application. In the second delay its actor is funded and the NIC never saw a third frame. Only the test controller can correlate these observations across the two machines. No budget receipt is sent to the remote caller.
+
+## Who pays when a packet stalls?
+
+Each Mac has its own persistent sponsor accounts for the lifetime of the test directory. On each side `interface` reserves 200 ms apiece for the NIC, IPv4 and UDP. The sender's application gets 150 ms from `caller`. The receiver's application starts with 1 ms from `web`. Its [test ELF](service.c) performs a fixed loop on the first uppercase operation to make the timer fire inside the handler. The ordinary REPL service omits that loop.
+
+The sender's paired `(cadet.udp 7001 text)` starts one exchange and returns `pending`. Calling `(cadet.udp)` checks for a reply without sending again. While the request is pending a second send cannot replace it. During the quiet interval both guests' actor balances stay unchanged. The Mac relay, serial endpoint and resident dispatcher remain outside these grants.
+
+The receiver first tries to renew with insufficient credit and then repeats the initial grant ID. Both attempts leave the application frozen. These are the operations that finally let the handler continue, executed in the **receiving** Fennel session.
+
+```fennel
+(cadet.deposit :web 150 :again)
+(cadet.refuel :application :web 150 :second)
+```
+
+Keel resumes the interrupted instructions. No guest restarts and no incoming frame is reinjected. Disconnect releases unspent allowances and drops any outstanding exchange. The [ordinary single-guest REPL](STACK.md#use-the-repl-and-the-nic-together) still uses the hosted Ethernet peer and returns a reply synchronously when possible.
+
+## Follow the bytes
+
+```text
+sender guest         192.0.2.1                       192.0.2.2       receiver guest
+application → UDP → IPv4 → VirtIO ─── Ethernet frame ───→ VirtIO → IPv4 → UDP → application
+application ← UDP ← IPv4 ← VirtIO ←── Ethernet frame ──── VirtIO ← IPv4 ← UDP ← application
+```
+
+1. The sender’s serial issuer places an operation and the message in the driver's existing read-only command mapping. The [driver](client-nic.c) passes it up the actor chain. The [client application](client-service.c) records the expected answer in private memory and submits its request.
+2. The [UDP actor](client-udp.c) selects a source port and builds the segment and checksum. The [IPv4 actor](client-ipv4.c) supplies the Ethernet and IP headers. The driver submits a VirtIO transmit descriptor.
+3. Each [host relay](pair.py) moves whole Ethernet frames between a private QEMU socket and the point-to-point UDP link. It checks addresses, lengths, ports and checksums. It compares frame CRCs and counts across machines. The guest UDP payload is carried inside that frame.
+4. The receiving [driver](nic.c), [IPv4](ipv4.c), [UDP](udp.c) and [application](service.c) handle the request and produce the reply. The sender's guest validates the return addresses, ports, checksum and application bytes before exposing the result through the serial issuer.
+
+Both sides boot the same image with different EL0 programs. Keel supplies notifications, saved continuations and CPU accounting. The privileged section remained byte-identical to the prior build.
+
+## Limits
+
+This is a single outstanding request over a fixed point-to-point link. The sender has no timeout or automatic retry. A lost datagram can leave it waiting until disconnect. A delayed reply with the previous destination port cannot complete the next request. Ports eventually wrap. General duplicate suppression, reliable delivery and authenticated peer identity would need additional protocol work. A real sender with retries would need to consider whether repeating an operation could repeat its effects.
+
+The [pair model](../VERIFICATION.md#udp-between-guests) checks the distinction between a suspended receiver and loss. The test exercises one retained packet. It makes no promise that a stalled receiver could retain an arbitrary burst.

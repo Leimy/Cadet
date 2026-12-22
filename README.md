@@ -50,6 +50,16 @@ build/net/peer hvf sleep
 
 The guest replies `HELLO, KEEL!` on a private Ethernet link. The [sleep test](net/STACK.md#what-wakes-a-quiet-guest) checks that all four CPUs wait without an alarm, wakes them with serial and Ethernet input separately, and shows who pays for an unbound port and a valid request. Use port 7000 for echo or run `build/net/peer hvf stack` to see ARP, ping, UDP and four CPU receipts. Run `python3 net/bench.py hvf 8` to [compare untimed waits against three timer controls](net/STACK.md#measure-a-remote-wakeup). The [earlier two-actor guest](net/README.md) explores lending a packet page.
 
+## Two guests over UDP
+
+Run `python3 net/pair.py --drop` after the native build for a local pair. To send from this guest to a second Apple Silicon Mac with existing SSH access, run
+
+```sh
+python3 net/pair.py stud1.local --portable --pause --drop
+```
+
+[Follow the two-guest experiment](net/PAIR.md). Both guests build and validate their own UDP packets. The receiver runs out of CPU credit mid-request. Press Return to refuel it, collect the original reply and compare that delay with a deliberate packet loss. The harness uses temporary collections and a direct UDP link on the test network.
+
 ## Reproduce on Apple silicon
 
 The [Alire GNAT FSF releases](https://github.com/alire-project/GNAT-FSF-builds/releases) supply GNAT and GNATprove 16.1.0 and GPRbuild 26. The bare-metal compiler needs a System declaration. This subset needs only the [Light profile's system.ads](https://github.com/AdaCore/bb-runtimes/blob/854b50ec30e7abb1874e56e0a1c5b32b76d40137/aarch64/__init__.py#L71-L76). Using additional Ada facilities may require more runtime units. [GCC's general-registers-only flag](https://gcc.gnu.org/onlinedocs/gcc/AArch64-Options.html) applies to compiler output. Inspect hand assembly separately.

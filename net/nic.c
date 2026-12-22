@@ -18,7 +18,8 @@ long actor(const Startup *start) {
     for (unsigned i=0;i<DATA_PAGES;i++) post(in,i,dma(buffer(i)),BUFFER,1);
     wr8(BAR+20,15);
     kick(rx,0);
-    __atomic_store_n((u64 *)LINK_UP,1,__ATOMIC_RELEASE);
+    ReplyPage *reply=(ReplyPage *)LINK_UP;
+    __atomic_store_n(&reply->up,1,__ATOMIC_RELEASE);
     unsigned received=0,completed=0,sent=0;
     unsigned pending[CAPACITY];
     Message m;
@@ -48,6 +49,7 @@ long actor(const Startup *start) {
             m.len=item.len-HEADER;
             if (m.len>MAX_FRAME) drop_msg(&m);
             for (unsigned k=0;k<m.len;k++) m.bytes[k]=buffer(item.id)[HEADER+k];
+            __atomic_store_n(&reply->received,received+1,__ATOMIC_RELEASE);
             send_msg(ABOVE_OUT,++received,&m);
         }
         if (!transmitting && completed<received && try_msg(ABOVE_IN,completed+1,&m)) {
@@ -66,7 +68,7 @@ long actor(const Startup *start) {
             }
             continue;
         }
-        __atomic_store_n((u64 *)LINK_UP+1,completed,__ATOMIC_RELEASE);
+        __atomic_store_n(&reply->frames,completed,__ATOMIC_RELEASE);
         if (completed==received && __atomic_load_n((u64 *)LINK_STOP,__ATOMIC_ACQUIRE)) break;
         cadet_wait();
     }

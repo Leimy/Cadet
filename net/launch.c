@@ -5,14 +5,15 @@
 #include "serial.h"
 #include "stack.h"
 
-// The issuer waits for parked actors and either a retired frame or a
-// depleted grant. Never leave the control path waiting for a refuel.
-static int sample(word want,int tagged,word quiet) {
+// The issuer waits for parked actors. The private peer can wait for a
+// specific completion. Paired guests only ask for local progress.
+static int sample(word want,int tagged,word quiet,int collect) {
     Sample s;
+    const ReplyPage *reply=(const ReplyPage *)LINK_UP;
     int empty;
 rescan:
     empty=0;
-    s.frames=__atomic_load_n((word *)LINK_UP+1,__ATOMIC_ACQUIRE);
+    s.frames=__atomic_load_n(&reply->frames,__ATOMIC_ACQUIRE);
     for (word i=0;i<MEMBERS;i++) {
         s.left[i]=invoke(K_BALANCE,STACK_SLOT(i),0);
         if (!s.left[i]) return 0;
@@ -23,7 +24,8 @@ rescan:
     }
     // A frame may retire during the scan. Its completion can be the
     // very last wakeup, so re-read here before ever yielding again.
-    if (s.frames!=__atomic_load_n((word *)LINK_UP+1,__ATOMIC_ACQUIRE))
+    s.received=__atomic_load_n(&reply->received,__ATOMIC_ACQUIRE);
+    if (s.frames!=__atomic_load_n(&reply->frames,__ATOMIC_ACQUIRE))
         goto rescan;
     if (!empty && s.frames<want) return 0;
     s.interrupts=invoke(K_INTERRUPTS,K_IRQS,K_ACTOR_LINE);
@@ -38,16 +40,31 @@ rescan:
         send_words(tag,2);
     }
     send_words((const word *)&s,sizeof s/sizeof(word));
+    if (collect && s.frames>want) {
+        word n=reply->len;
+        if (n>sizeof reply->bytes) __builtin_trap();
+        send_words(&n,1);
+        send_words((const word *)reply->bytes,(n+7)/8);
+    }
     return 1;
 }
 
 void network_sample(const word *msg,word quiet) {
+    if (msg[4] && msg[4]!=CLIENT_READ) {
+        RequestPage *request=(RequestPage *)LINK_STOP;
+        word len=(msg[4]&~CLIENT_UPPER)-1;
+        if (len>sizeof request->bytes) __builtin_trap();
+        receive(request->bytes,len);
+        request->command=msg[4];
+        __atomic_store_n(&request->seq,msg[1]+1,__ATOMIC_RELEASE);
+        invoke(K_SIGNAL,0,0);
+    }
     if (msg[2]) {
         word slot=STACK_SLOT(msg[2]-1);
         if (msg[2]>MEMBERS || !invoke(K_RENEW,slot,msg[3])) __builtin_trap();
         invoke(K_YIELD,slot+1,0);
     }
-    while (!sample(msg[1],1,quiet)) invoke(K_YIELD,0,0);
+    while (!sample(msg[1],1,quiet,msg[4]==CLIENT_READ)) invoke(K_YIELD,0,0);
 }
 
 // Network roots remain reserved for the entire boot. Return their
@@ -130,7 +147,7 @@ void network_start(word hz) {
             if (!request) serial_arm(RX_IRQ);
         }
         if (request==STOP_STACK) network_stop(1);
-        if (request>=SAMPLE_STACK && sample(request-SAMPLE_STACK,0,0)) {
+        if (request>=SAMPLE_STACK && sample(request-SAMPLE_STACK,0,0,0)) {
             request=0;
             serial_arm(RX_IRQ);
         }

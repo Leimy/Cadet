@@ -10,7 +10,7 @@
 #define LINK_UP   0x400c4000UL
 #define LINK_STOP 0x400c5000UL
 #define MEMBERS   4
-#define STACK_HELLO 0x43414445544e06UL
+#define STACK_HELLO 0x43414445544e07UL
 #define STACK_READY 0x43414445544e02UL
 // Standalone benchmark only. The interactive image starts with zero credit.
 #define INTERFACE_MS 240UL
@@ -25,9 +25,22 @@ static inline unsigned long grant_ticks(unsigned slot,unsigned long hz) {
 #define STACK_SLOT(i) (LIVE_SLOTS+(i))
 #define STOP_STACK 1
 #define SAMPLE_STACK 2
+// The client issuer and driver reuse their existing directional pages.
+// seq publishes a command. frames publishes a validated reply.
+#define CLIENT_READ (~0UL)
+#define CLIENT_UPPER (1UL<<16)
+typedef struct {
+    unsigned long seq,command;
+    unsigned char bytes[1472];
+} RequestPage;
+typedef struct {
+    unsigned long up,frames,received,len;
+    unsigned char bytes[1472];
+} ReplyPage;
+_Static_assert(sizeof(RequestPage)<=4096 && sizeof(ReplyPage)<=4096,"control pages");
 typedef struct {
     unsigned long at,interrupts,left[MEMBERS],ipi[4];
-    unsigned long serial,timed,serial_quiet,nic_quiet,frames;
+    unsigned long serial,timed,serial_quiet,nic_quiet,frames,received;
 } Sample;
 
 typedef struct {
