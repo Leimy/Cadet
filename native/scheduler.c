@@ -57,6 +57,10 @@ void release_group(word delay_ms,word grace_ms) {
         __atomic_store_n(&p->delay,state->hz*delay_ms/1000,__ATOMIC_RELAXED);
         p->queued_at=now();
         assign(p,p->first);
+#ifdef KEEL_NOTIFICATIONS
+        // Even a timer-control run starts with all peers asleep.
+        invoke(K_ROUTE,i,p->first);
+#endif
         unlock_plan(p);
     }
 }
@@ -152,9 +156,9 @@ static void run(word cpu,word *cursor) {
     }
     Pair *local=&state->pair[cpu+1],*pair=local;
 #ifdef KEEL_NOTIFICATIONS
-    // A maintenance tick serves the serial pump. An IPI can interrupt
-    // this wait as soon as a peer posts to a locally queued actor.
-    invoke(K_IDLE,mask ? 0 : __atomic_load_n(&state->idle_ticks,__ATOMIC_ACQUIRE),0);
+    // Zero-initialized policy has no deadline, including during bootstrap.
+    word timeout=__atomic_load_n(&state->idle_ticks,__ATOMIC_ACQUIRE);
+    invoke(K_IDLE,mask ? 0 : timeout ? timeout : K_INDEFINITE,0);
 #endif
     if (!mask) return;
     if (!acquire(local)) { discard(mask,cpu); return; }
@@ -254,12 +258,43 @@ static void run(word cpu,word *cursor) {
     unlock_plan(p);
 }
 
+#ifdef KEEL_NOTIFICATIONS
+// An interrupt or actor completion can race the issuer's last check
+// before yield. Coalesce visits here, outside Keel. No CPU waits for
+// the owner. Either its final CAS fails or a new caller takes over.
+enum { VACANT, VISITING, RECHECK };
+static void pump(void) {
+    word *gate=&state->visits;
+    if (__atomic_exchange_n(gate,RECHECK,__ATOMIC_ACQ_REL)!=VACANT) return;
+    for (;;) {
+        __atomic_exchange_n(gate,VISITING,__ATOMIC_ACQ_REL);
+        word request=invoke(K_PUMP,0,0);
+        // Bootstrap replies request a synchronous handoff. Only this
+        // dispatcher invokes the loader and publishes initial routes.
+        if (request==RELEASE_TICKET) release_group(0,0);
+        else if (request) invoke(K_LOAD,request-1,0);
+        else {
+            word expected=VISITING;
+            if (__atomic_compare_exchange_n(gate,&expected,VACANT,0,
+                                            __ATOMIC_ACQ_REL,__ATOMIC_ACQUIRE)) return;
+        }
+    }
+}
+#endif
+
 __attribute__((section(".text.scheduler"))) void scheduler(word cpu) {
     word cursor=0;
+#ifdef KEEL_NOTIFICATIONS
+    if (!cpu) pump(); // start the issuer before the first wait
+#endif
     for (;;) {
         for (word i=0;i<LIVE_SLOTS;i++) watch(i,cpu);
         run(cpu,&cursor);
+#ifdef KEEL_NOTIFICATIONS
+        pump();
+#else
         for (word i=0;i<CONTEXTS;i++) invoke(K_LOAD,i,0);
         invoke(K_PUMP,0,0);
+#endif
     }
 }

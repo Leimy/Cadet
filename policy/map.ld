@@ -3,7 +3,9 @@ ENTRY(_start)
 SECTIONS {
     . = 0x40080000;
     .kernel : {
-        KEEP(*(.text.boot)) *(.text.vectors)
+        KEEP(*(.text.boot))
+        *dispatch.o(.text.idle) /* use the alignment gap before VBAR */
+        *(.text.vectors)
         *entry.o(.text .text.* .rodata*)
         *enable.o(.text .text.* .rodata*)
         *pages.o(.text* .rodata*) *mapping.o(.text* .rodata*)

@@ -4,6 +4,21 @@
 #define KEEL_NOTIFICATIONS
 #include "../native/route.h"
 
+#ifdef __APPLE__
+#include <libproc.h>
+#include <sys/resource.h>
+#include <mach/mach_time.h>
+// Measure only the QEMU child during the quiet interval. Darwin reports
+// task CPU in Mach absolute time units, including all its vCPU threads.
+static uint64_t qemu_cpu_ns(void) {
+    struct rusage_info_v0 usage;
+    mach_timebase_info_data_t scale;
+    check(!mach_timebase_info(&scale),"Mach timebase");
+    check(!proc_pid_rusage(child,RUSAGE_INFO_V0,(rusage_info_t *)&usage),"QEMU CPU time");
+    return (usage.ri_user_time+usage.ri_system_time)*scale.numer/scale.denom;
+}
+#endif
+
 static uint64_t serial_word(int fd) {
     uint64_t value;
     transfer(fd,&value,sizeof value,0);
@@ -185,7 +200,10 @@ static void sleep_test(int fd,uint64_t hz,Sample start) {
     Sample idle=sample_accounts(fd,0);
     check(idle.at-start.at>hz*INTERFACE_MS/1000,"guest idle longer than grant");
     charge("quiet link",start,idle,0);
-    printf("All four parked for %.1f ms of guest time\n",1000.*(idle.at-start.at)/hz);
+    check(idle.serial==start.serial+1 && !idle.timed && idle.serial_quiet>hz/4,
+          "one UART IRQ after four untimed waits");
+    printf("All four parked for %.1f ms of guest time, common WFI %.1f ms, UART %lu, timed waits %lu\n",
+           1000.*(idle.at-start.at)/hz,1000.*idle.serial_quiet/hz,idle.serial-start.serial,idle.timed);
 
     // The very first input is an unsolicited, checksummed datagram.
     // The peer already knows the destination MAC on this private wire.
@@ -195,21 +213,39 @@ static void sleep_test(int fd,uint64_t hz,Sample start) {
     set16(p+40,0);
     unsigned sum=udp_checksum(p,19);
     set16(p+40,sum?sum:65535);
+    check(!poll(NULL,0,120),"quiet before standalone NIC wake");
     send_frame(p,n);
+    check(!poll(NULL,0,30),"let NIC wake the guest without serial input");
     Sample drop=sample_accounts(fd,1);
+    check(drop.nic_quiet>hz/12 && drop.serial==idle.serial+1,"NIC woke four idle CPUs");
+    printf("NIC woke guest after %.1f ms of common WFI\n",1000.*drop.nic_quiet/hz);
     charge("unbound UDP 9999",idle,drop,7);
+    // The first request cannot complete until another frame retires.
+    // Queue the second byte while the level is masked, with no timer
+    // or further serial input to rescue a missed wake.
+    byte queued[]={SAMPLE_STACK+2,SAMPLE_STACK+2};
+    transfer(fd,queued,sizeof queued,1);
+    struct pollfd pending={fd,POLLIN,0};
+    check(!poll(&pending,1,80),"premature balance reply");
     arp_test(0);
-    Sample arp=sample_accounts(fd,2);
+    Sample pair[2];
+    transfer(fd,pair,sizeof pair,0);
+    Sample arp=pair[1];
+    check(pair[0].serial==drop.serial+1 && arp.serial==pair[0].serial+1 &&
+          pair[0].at<arp.at,"two serial commands across a pending sample");
     charge("ARP",drop,arp,3);
+    check(!poll(NULL,0,100),"quiet before UDP echo");
     verify_datagram(101,12,"hello, Keel!");
     Sample app=settled(fd,3);
     charge("bound UDP 7001",arp,app,15);
     check(poll(NULL,0,100)==0,"return to idle");
-    charge("quiet again",app,sample_accounts(fd,3),0);
+    Sample end=sample_accounts(fd,3);
+    charge("quiet again",app,end,0);
+    check(end.serial_quiet>hz/20 && !end.timed,"return to four untimed waits");
 }
 
 enum { WARM=3, BURST=32 };
-static void benchmark(int fd,const char *test,uint64_t hz,int use_ipi) {
+static void benchmark(int fd,const char *test,uint64_t hz,uint64_t period) {
     int large=!strcmp(test,"large"),spaced=!strcmp(test,"spaced");
     unsigned len=large ? 1472 : 64, depth=large ? 2 : 1;
     unsigned size[BURST],issued=0;
@@ -223,10 +259,19 @@ static void benchmark(int fd,const char *test,uint64_t hz,int use_ipi) {
     }
     Sample before=settled(fd,1+WARM);
     if (!strcmp(test,"idle")) {
+#ifdef __APPLE__
+        uint64_t cpu=qemu_cpu_ns();
+#endif
         check(!poll(NULL,0,900),"idle pause");
+#ifdef __APPLE__
+        printf("IDLE_CPU_NS %llu\n",(unsigned long long)(qemu_cpu_ns()-cpu));
+#endif
         Sample rested=sample_accounts(fd,1+WARM);
         charge("quiet link",before,rested,0);
         check(rested.at-before.at>=hz*8/10,"guest idle interval");
+        check(period ? rested.timed>before.timed : !rested.timed && rested.serial_quiet>=hz*8/10,
+              "maintenance timer control");
+        printf("IDLE_WAITS %lu %lu\n",rested.timed-before.timed,(unsigned long)(rested.serial_quiet*1000000/hz));
         before=rested;
     }
     // Time from send through the complete Ethernet reply. Keep setup,
@@ -247,7 +292,7 @@ static void benchmark(int fd,const char *test,uint64_t hz,int use_ipi) {
         check(after.ipi[i]>=before.ipi[i],"IPI counter order");
         ipis+=after.ipi[i]-before.ipi[i];
     }
-    check(!!ipis==use_ipi,"IPI delivery during burst");
+    check(!!ipis==(period<=IPI_TIMED),"IPI delivery during burst");
     printf("BURST %llu %lu\n",(unsigned long long)(received[BURST-1]-sent[0]),ipis);
     for (unsigned i=0;i<BURST;i++)
         printf("RTT %llu\n",(unsigned long long)(received[i]-sent[i]));
@@ -264,7 +309,7 @@ static void stack_session(int fd,const char *text,unsigned port,int sleeping,
     check(serial_word(fd)==STACK_READY,"NIC ready");
     puts("Four network actors running");
     Sample start=sample_accounts(fd,0);
-    if (test) benchmark(fd,test,hz,!period);
+    if (test) benchmark(fd,test,hz,period);
     else if (sleeping) sleep_test(fd,hz,start);
     else if (text) {
         arp_test(0);
@@ -282,6 +327,7 @@ static void stack_session(int fd,const char *text,unsigned port,int sleeping,
     const unsigned tx[]={replies,replies,good,good};
     Sample drained=sample_accounts(fd,total);
     check(drained.interrupts>start.interrupts,"hardware wake");
+    check(drained.serial>start.serial && (!!drained.timed==!!period),"serial wake and wait mode");
     if (suite) for (unsigned i=0;i<4;i++) check(drained.ipi[i]>start.ipi[i],"IPI on every CPU");
     printf("SGI 1 received by CPU 0..3: %lu %lu %lu %lu\n",
            drained.ipi[0],drained.ipi[1],drained.ipi[2],drained.ipi[3]);

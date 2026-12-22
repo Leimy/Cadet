@@ -42,36 +42,67 @@ static int park(word i) {
     return 0;
 }
 
-static void mask_line(int enable) {
-    word id=notices.line;
+static void mask_line(word id,int enable) {
     volatile unsigned *reg=(volatile unsigned *)(notices.distributor+(enable ? 0x100 : 0x180));
     reg[id/32]=1u<<(id%32);
     asm volatile("dsb sy" ::: "memory");
 }
 
+static word counter(void) {
+    word t;
+    asm volatile("isb; mrs %0,cntvct_el0":"=r"(t)::"memory");
+    return t;
+}
+
+// Diagnostic only. Sample before leaving our own wait. A missing,
+// timed or newer wait cannot be credited to the whole machine.
+static word quiet_since(word now) {
+    word last=0;
+    for (word i=0;i<CORES;i++) {
+        word at=read_word(&notices.cpu[i].since);
+        if (!at || at>now || read_word(&notices.cpu[i].state)!=IN_WAIT) return 0;
+        if (at>last) last=at;
+    }
+    return now-last;
+}
+
 // The dispatcher enters with interrupts masked. Open the external
 // priority band only here, outside every actor's measured interval.
-// The timer bounds the sleep requested by EL0 (e.g. for serial input).
+__attribute__((section(".text.idle"),noinline))
 static void idle(word cpu,word ticks) {
     word id;
     asm volatile("msr icc_pmr_el1,%0; isb"::"r"(255UL):"memory");
     if (ticks && claim(&notices.cpu[cpu].state,ACTIVE_CPU,IN_WAIT)) {
-        asm volatile("msr cntv_tval_el0,%0; msr cntv_ctl_el0,%1; isb; wfi"
-                     ::"r"(ticks),"r"(1UL):"memory");
+        if (ticks==K_INDEFINITE) {
+            publish(&notices.cpu[cpu].since,counter());
+            asm volatile("msr cntv_ctl_el0,xzr; dsb sy; isb; wfi" ::: "memory");
+        } else {
+            __atomic_add_fetch(&notices.timed,1,__ATOMIC_RELAXED);
+            asm volatile("msr cntv_tval_el0,%0; msr cntv_ctl_el0,%1; isb; wfi"
+                         ::"r"(ticks),"r"(1UL):"memory");
+        }
     }
     asm volatile("mrs %0,icc_iar1_el1; msr cntv_ctl_el0,xzr; isb":"=r"(id)::"memory");
-    if (id==notices.line) mask_line(0);
+    Irq *source=0;
+    for (word k=0;k<K_LINES;k++)
+        if (id==notices.lines[k].id) source=&notices.lines[k];
+    if (source) {
+        mask_line(id,0);
+        publish(&source->quiet,quiet_since(counter()));
+    }
     if (id!=1023) {
-        check(id==27 || id==notices.line || id==WAKE_SGI);
+        check(id==27 || source || id==WAKE_SGI);
         asm volatile("msr icc_eoir1_el1,%0; isb"::"r"(id):"memory");
     }
     asm volatile("msr icc_pmr_el1,%0; isb"::"r"(0xa0UL):"memory");
     // A scan always follows this call. Acquire even a racing post
     // whose interrupt has not yet reached the redistributor.
+    publish(&notices.cpu[cpu].since,0);
     __atomic_exchange_n(&notices.cpu[cpu].state,ACTIVE_CPU,__ATOMIC_ACQ_REL);
     if (id==WAKE_SGI) __atomic_add_fetch(&notices.cpu[cpu].received,1,__ATOMIC_RELAXED);
-    if (id==notices.line) {
-        __atomic_add_fetch(&notices.interrupts,1,__ATOMIC_RELAXED);
-        ring(notices.owner);
+    if (source) {
+        __atomic_add_fetch(&source->count,1,__ATOMIC_RELEASE);
+        if (source->owner) ring(source->owner);
+        // The dispatcher visits the issuer on return to its loop.
     }
 }

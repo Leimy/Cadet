@@ -228,8 +228,8 @@ static resume actor_call(word cpu,word i,frame *f,word now,word irq,word svc) {
             ring(notices.bell[i].peer[sel]);
             return resume_actor(s,f);
         }
-        if (f->r[8]==K_REARM && notices.owner==i+1) {
-            mask_line(1);
+        if (f->r[8]==K_REARM && notices.lines[K_ACTOR_LINE].owner==i+1) {
+            mask_line(notices.lines[K_ACTOR_LINE].id,1);
             return resume_actor(s,f);
         }
         if (f->r[8]==K_WAIT) {
@@ -290,14 +290,21 @@ static resume message(word cpu,frame *f,word now) {
     word op=f->r[8],arg=f->r[0],i=op==K_POST ? f->r[6] : arg;
     f->r[0]=0;
     if (op==K_YIELD) {
+        sched[cpu].r[0]=arg; // one opaque reply to K_PUMP
         publish(&busy,0); // no access to this saved frame after handing it off
         return start_cpu(cpu);
     }
     if (op==K_CLOCK) f->r[0]=report[0];
 #ifdef KEEL_NOTIFICATIONS
-    if (op==K_INTERRUPTS && arg<=CORES)
-        f->r[0]=arg ? read_word(&notices.cpu[arg-1].received) : read_word(&notices.interrupts);
-    if (op==K_SIGNAL && notices.owner) ring(notices.owner);
+    if (op==K_INTERRUPTS) {
+        word n=f->r[1];
+        if (arg==K_IPIS && n<CORES) f->r[0]=read_word(&notices.cpu[n].received);
+        if (arg==K_TIMED_WAITS) f->r[0]=read_word(&notices.timed);
+        if (arg==K_IRQS && n<K_LINES) f->r[0]=read_word(&notices.lines[n].count);
+        if (arg==K_QUIET && n<K_LINES) f->r[0]=read_word(&notices.lines[n].quiet);
+    }
+    if (op==K_REARM) mask_line(notices.lines[K_ISSUER_LINE].id,1);
+    if (op==K_SIGNAL) ring(notices.lines[K_ACTOR_LINE].owner);
 #endif
     if (op==K_STOP) {
         for (word k=0;k<CONTEXTS;k++) check(read_word(&slots[k].phase)==IDLE ||

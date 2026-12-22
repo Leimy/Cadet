@@ -26,7 +26,7 @@ build/net/peer hvf udp 7001 "Hello, Keel!"
 build/net/peer hvf sleep
 ```
 
-The guest replies `HELLO, KEEL!` on a private Ethernet link. The [sleep test](net/STACK.md#who-pays-for-an-unsolicited-packet) waits longer than either sponsor’s CPU allocation, then shows who pays for an unbound port and a valid request. Use port 7000 for echo or run `build/net/peer hvf stack` to see ARP, ping, UDP and four CPU receipts. Run `python3 net/bench.py hvf 8` to [compare targeted CPU wakeups with two timer intervals](net/STACK.md#measure-a-remote-wakeup). The [earlier two-actor guest](net/README.md) explores lending a packet page.
+The guest replies `HELLO, KEEL!` on a private Ethernet link. The [sleep test](net/STACK.md#what-wakes-a-quiet-guest) checks that all four CPUs wait without an alarm, wakes them with serial and Ethernet input separately, and shows who pays for an unbound port and a valid request. Use port 7000 for echo or run `build/net/peer hvf stack` to see ARP, ping, UDP and four CPU receipts. Run `python3 net/bench.py hvf 8` to [compare untimed waits against three timer controls](net/STACK.md#measure-a-remote-wakeup). The [earlier two-actor guest](net/README.md) explores lending a packet page.
 
 ## Reproduce on Apple silicon
 

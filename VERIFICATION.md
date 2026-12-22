@@ -2,7 +2,7 @@
 
 Run [check-models.sh](check-models.sh) from keel-spark to check the Lean sources and run the TLA+ suites under each experiment's model directory. The script uses the cached JRE, TLC and Lean under build/caps/tools. Set JAVA, TLA_JAR and LEAN to absolute paths to use external tools.
 
-All **31 TLA+ models** completed their configured runs. The suites also observed **117 expected counterexamples** in intentionally broken variants. All seven Lean files checked. The twenty-two named results queried with `#print axioms` reported no axiom dependencies. See the [run summary](build/verification/summary.log). The models have different scopes and assumptions. A passing earlier model remains a statement about that particular design.
+All **32 TLA+ models** completed their configured runs. The suites also observed **121 expected counterexamples** in intentionally broken variants. All eight Lean files checked. The twenty-three named results queried with `#print axioms` reported no axiom dependencies. See the [run summary](build/verification/summary.log). The models have different scopes and assumptions. A passing earlier model remains a statement about that particular design.
 
 ## Losing a CPU during a turn
 
@@ -83,6 +83,14 @@ The [scheduler experiment](policy/README.md) adds a sixth address space and an i
 
 [External supervision](relief/README.md) joins a replacement template and its grant in a single conditional store. The [Relief model](relief/model/Relief.tla) checks 72 states and finds [four expected counterexamples](build/verification/relief.log). [GNATprove](build/relief/proof.log) discharged 93 checks including shared service and page code. The [hosted TCP test](spaces/README.md) exercises event delivery separately. It uses a single log authority and makes no distributed election claim.
 
+## Serial input without an idle timer
+
+[Idle.tla](net/model/Idle.tla) starts with no work. Two commands request receipts for a frame, which can finish at any point. An interrupt or completion can race the serial service as it yields. With weak fairness of the next step, both requests receive replies after the frame retires and the issuer can go idle with its line armed. [TLC](build/net/model/Idle.log) explored **73 distinct states**. Four [negative runs](build/verification/net.log) lose a concurrent visit, forget to rearm, miss a byte queued under the mask or return an unearned receipt.
+
+[Idle.lean](net/model/Idle.lean) checks any finite number of visit requests arriving before and after one release attempt. With no requests there is no further visit. Otherwise exactly one CPU has the obligation to revisit the issuer. These checks assume ordered atomic operations, eventual interrupt delivery and a working owner. They abstract device registers, the time to drain a FIFO, and processor failure.
+
+The [live test](net/stack-peer.inc) separately checks that the UART and NIC each find all four CPUs in untimed waits. It queues two commands before sending an ARP frame and requires both replies in order. The guest counts the number of timed waits requested and reports the overlap of its four untimed waits at interrupt delivery. These are guest-side observations. The [host CPU measurements](net/STACK.md#measure-a-remote-wakeup) use macOS process accounting.
+
 ## Interprocessor wakeups
 
 [Wake.tla](net/model/Wake.tla) follows one parked actor moving to a new queue, two posts and a possible stale interrupt. TLC explored **60 distinct states**. With weak fairness of the next step and no fallback timer, the CPU reaches a ready turn and sends at most one new interrupt. [Four mutations](build/verification/net.log) miss the post before placement, sleep through an early post, omit the required IPI or run solely on a stale interrupt.
@@ -115,6 +123,7 @@ GNATprove discharged 64 checks in the [network project](net/lease.ads), includin
 
 ## What Lean adds
 
+- [Idle.lean](net/model/Idle.lean) checks responsibility for the next visit when a service yields.
 - [Wake.lean](net/model/Wake.lean) checks how notifications coalesce at the transition to idle.
 - [Sleep.lean](net/model/Sleep.lean) checks idle intervals and independent application accounting.
 - [Channel.lean](net/model/Channel.lean) checks the cell reuse rule for the native message channels.

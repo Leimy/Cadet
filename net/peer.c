@@ -119,7 +119,8 @@ int main(int argc,char **argv) {
     int request=argc==5 && !strcmp(argv[2],"udp") &&
         (!strcmp(argv[3],"7000") || !strcmp(argv[3],"7001")) && strlen(argv[4])<=1472;
     int bench=argc==5 && !strcmp(argv[2],"bench") &&
-        (!strcmp(argv[3],"ipi") || !strcmp(argv[3],"500") || !strcmp(argv[3],"50")) &&
+        (!strcmp(argv[3],"ipi") || !strcmp(argv[3],"ipi500") ||
+         !strcmp(argv[3],"500") || !strcmp(argv[3],"50")) &&
         (!strcmp(argv[4],"small") || !strcmp(argv[4],"large") ||
          !strcmp(argv[4],"idle") || !strcmp(argv[4],"spaced"));
     int suite=argc==3 && (!strcmp(argv[2],"fence") || !strcmp(argv[2],"echo") ||
@@ -127,7 +128,7 @@ int main(int argc,char **argv) {
         !strcmp(argv[2],"tamper") || !strcmp(argv[2],"stack") || !strcmp(argv[2],"sleep"));
     check((request || suite || bench) && (!strcmp(argv[1],"hvf") || !strcmp(argv[1],"tcg")),
           "use hvf|tcg stack|sleep, udp 7000|7001 MESSAGE (max 1472 bytes), "
-          "or bench ipi|500|50 small|large|idle|spaced");
+          "or bench ipi|ipi500|500|50 small|large|idle|spaced");
     int negative=!strcmp(argv[2],"fence"), unbound=!strcmp(argv[2],"unbound");
     int tamper=!strcmp(argv[2],"tamper");
     int yielding=!strcmp(argv[2],"yield");
@@ -161,8 +162,11 @@ int main(int argc,char **argv) {
     atexit(cleanup);
     close(link[1]); close(uart[1]); wire=link[0];
     if (stack) {
+        unsigned period=0;
+        if (bench && strcmp(argv[3],"ipi"))
+            period=!strcmp(argv[3],"ipi500") ? IPI_TIMED : atoi(argv[3]);
         stack_session(uart[0],request ? argv[4] : NULL,request ? atoi(argv[3]) : 0,sleeping,
-                      bench ? argv[4] : NULL,bench && strcmp(argv[3],"ipi") ? atoi(argv[3]) : 0);
+                      bench ? argv[4] : NULL,period);
         int status;
         check(waitpid(child,&status,0)==child,"stack waitpid");
         child=0;

@@ -20,7 +20,7 @@ typedef struct {
     Plan jobs[LIVE_SLOTS];
     word hz,offline;
 #ifdef KEEL_NOTIFICATIONS
-    word idle_ticks,ipi;
+    word idle_ticks,ipi,visits;
 #endif
     Pair pair[POLICY_SCOPES];
     Service service[SERVICE_SLOTS];

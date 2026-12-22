@@ -8,3 +8,10 @@ enum { K_CLOCK=1, K_LOAD, K_POST, K_WITHDRAW, K_RUN, K_FETCH, K_EVENT,
 enum { K_ONCE, K_CONDITIONAL, K_SERVICE };
 enum { K_MISSED, K_PAUSED, K_FINISHED, K_FENCED };
 enum { K_OK, K_TIMEOUT, K_FAULT, K_REJECTED, K_ALLOW, K_DENY, K_REVOKED, K_DEADLINE };
+
+// K_IDLE accepts a nonblocking scan (0), a relative timeout, or no alarm.
+#define K_INDEFINITE (~0UL)
+// K_INTERRUPTS counters for the issuer. K_QUIET is the common untimed
+// wait in counter ticks just before the selected device interrupted.
+enum { K_IPIS, K_IRQS, K_QUIET, K_TIMED_WAITS };
+enum { K_ACTOR_LINE, K_ISSUER_LINE, K_LINES };

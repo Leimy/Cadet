@@ -1,17 +1,58 @@
 #pragma once
 // Transport and one-shot boot programs use the same serial ELF staging ABI.
 static volatile unsigned *const uart=(volatile unsigned *)SERIAL_PAGE;
+#ifdef KEEL_NOTIFICATIONS
+// QEMU virt PL011. The issuer is the sole owner of this mapping.
+// With FIFO off, a single byte asserts the level until DR is read.
+enum { RX_IRQ=16, TX_IRQ=32 };
+// HVF requires single-register MMIO stores without base writeback.
+static void uart_write(unsigned index,unsigned value) {
+    asm volatile("str %w0,[%1]" :: "r"(value),"r"(uart+index) : "memory");
+}
+static void serial_start(void) {
+    uart_write(14,0);      // IMSC
+    uart_write(11,0x60);   // LCR_H, eight data bits
+    uart_write(12,0x301);  // CR, UART + RX + TX
+    asm volatile("dsb sy" ::: "memory");
+}
+static word serial_count(void) {
+    return invoke(K_INTERRUPTS,K_IRQS,K_ISSUER_LINE);
+}
+static void serial_arm(unsigned source) {
+    uart_write(14,source);
+    asm volatile("dsb sy" ::: "memory");
+    invoke(K_REARM,0,0);
+}
+static void serial_wait(unsigned source) {
+    unsigned saved=uart[14];
+    word seen=serial_count();
+    serial_arm(source);
+    // Other completions can revisit this frame. Only a device event
+    // warrants another status check. The level covers enable races.
+    do invoke(K_YIELD,0,0); while (serial_count()==seen);
+    uart_write(14,saved);
+    asm volatile("dsb sy" ::: "memory");
+}
+#endif
 static void send_words(const word *data,word count) {
     const unsigned char *p=(const unsigned char *)data;
     for (word i=0;i<count*8;i++) {
+#ifdef KEEL_NOTIFICATIONS
+        while (uart[6]&32) serial_wait(TX_IRQ);
+#else
         while (uart[6]&32) {}
+#endif
         uart[0]=p[i];
     }
 }
 static void receive(void *data,word count) {
     unsigned char *p=data;
     for (word i=0;i<count;i++) {
+#ifdef KEEL_NOTIFICATIONS
+        while (uart[6]&16) serial_wait(RX_IRQ);
+#else
         while (uart[6]&16) {}
+#endif
         p[i]=uart[0];
     }
 }

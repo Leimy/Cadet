@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Compare three EL0 wake policies in a single four-CPU image."""
+"""Compare four EL0 wake policies in a single four-CPU image."""
 import csv
 import math
 from pathlib import Path
@@ -9,7 +9,7 @@ import subprocess
 import sys
 
 ROOT = Path(__file__).resolve().parents[1]
-MODES = ("500", "50", "ipi")
+MODES = ("500", "50", "ipi500", "ipi")
 CASES = ("small", "idle", "large", "spaced")
 
 
@@ -31,7 +31,14 @@ def run(accel, mode, case):
     rtts = [int(line.split()[1]) for line in lines if line.startswith("RTT ")]
     if len(rtts) != 32 or min(rtts) <= 0:
         raise ValueError("incomplete burst")
-    return cpu, int(duration), int(ipis), rtts
+    idle = [None, None, None]
+    if case == "idle":
+        _, waits, quiet = next(line for line in lines if line.startswith("IDLE_WAITS ")).split()
+        used = next((int(line.split()[1]) for line in lines if line.startswith("IDLE_CPU_NS ")), None)
+        if sys.platform == "darwin" and used is None:
+            raise ValueError("missing QEMU CPU measurement")
+        idle = [used, int(waits), int(quiet)]
+    return cpu, int(duration), int(ipis), rtts, idle
 
 
 def main():
@@ -45,19 +52,20 @@ def main():
     with path.open("w", newline="") as f:
         writer = csv.writer(f)
         writer.writerow(["round", "mode", "case", "host_cpu_s", "burst_ns", "ipis"] +
-                        [f"rtt_ns_{i}" for i in range(32)])
+                        [f"rtt_ns_{i}" for i in range(32)] +
+                        ["idle_qemu_ns", "timed_waits", "common_wfi_us"])
         for i in range(rounds):
-            # Rotate modes and alternate the order of paired idle tests.
+            # Rotate modes and alternate workload order between rounds.
             j = i % len(MODES)
             for mode in MODES[j:] + MODES[:j]:
                 for case in (CASES if i % 2 == 0 else CASES[::-1]):
-                    cpu, duration, ipis, rtts = run(accel, mode, case)
-                    data[mode, case].append((cpu, duration, ipis, rtts))
-                    writer.writerow([i, mode, case, cpu, duration, ipis, *rtts])
+                    cpu, duration, ipis, rtts, idle = run(accel, mode, case)
+                    data[mode, case].append((cpu, duration, ipis, rtts, idle))
+                    writer.writerow([i, mode, case, cpu, duration, ipis, *rtts, *idle])
                     f.flush()
             print(f"{accel} round {i+1}/{rounds}", flush=True)
 
-    print("mode   workload    n   median ms   p95 ms   payload Mbit/s   received IPIs")
+    print("mode    workload    n   median ms   p95 ms   payload Mbit/s   received IPIs")
     for mode in MODES:
         for case in CASES:
             rows = data[mode, case]
@@ -65,13 +73,16 @@ def main():
             p95 = times[math.ceil(len(times) * 0.95) - 1]
             size = 1472 if case == "large" else 64
             rate = size * 8000 * len(times) / sum(row[1] for row in rows)
-            print(f"{mode:5}  {case:7} {len(times):5} {statistics.median(times):11.3f}"
+            print(f"{mode:6}  {case:7} {len(times):5} {statistics.median(times):11.3f}"
                   f"{p95:9.3f}{rate:17.2f}{sum(row[2] for row in rows):16}")
         first = [row[3][0] / 1e6 for row in data[mode, "idle"]]
         print(f"{mode} median first echo after 900 ms idle = {statistics.median(first):.3f} ms")
-        extra = [(idle[0] - busy[0]) * 1000 for idle, busy in
-                 zip(data[mode, "idle"], data[mode, "small"])]
-        print(f"{mode} median added host CPU for 900 ms idle = {statistics.median(extra):.1f} ms")
+        idle = [row[4] for row in data[mode, "idle"]]
+        print(f"{mode} median timed waits during pause = {statistics.median(r[1] for r in idle)}")
+        if idle[0][0] is not None:
+            cpu = statistics.median(r[0] for r in idle) / 1e6
+            value = "<0.001" if cpu < 0.001 else f"{cpu:.3f}"
+            print(f"{mode} median QEMU CPU for 900 ms idle = {value} ms")
     print(path)
 
 

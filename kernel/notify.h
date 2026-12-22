@@ -6,9 +6,15 @@
 typedef struct {
     unsigned long peer[2],pending;
 } Bell;
+// The actor line has a one-based owner. The issuer has a separate
+// line with no actor target. Both are immutable after boot.
+typedef struct {
+    unsigned long id,owner,count,quiet;
+} Irq;
 typedef struct {
     Bell bell[CONTEXTS];
-    struct { unsigned long state,received; } cpu[CORES];
-    unsigned long distributor,line,owner,interrupts;
+    struct { unsigned long state,received,since; } cpu[CORES];
+    Irq lines[K_LINES];
+    unsigned long distributor,timed;
 } Notifications;
 extern Notifications notices;

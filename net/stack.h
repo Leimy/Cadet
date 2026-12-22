@@ -10,7 +10,7 @@
 #define LINK_UP   0x400c4000UL
 #define LINK_STOP 0x400c5000UL
 #define MEMBERS   4
-#define STACK_HELLO 0x43414445544e04UL
+#define STACK_HELLO 0x43414445544e05UL
 #define STACK_READY 0x43414445544e02UL
 // Cold-boot funding policy. The interface prepays three separate reserves.
 // A port binding never carries permission to move money between owners.
@@ -20,8 +20,11 @@
 static inline unsigned long grant_ticks(unsigned slot,unsigned long hz) {
     return hz*(slot==APPLICATION_SLOT ? APPLICATION_MS : INTERFACE_MS/3)/1000;
 }
+// Benchmark controls. Zero selects the normal untimed IPI policy.
+#define IPI_TIMED 1
 #define STOP_STACK 1
 #define SAMPLE_STACK 2
 typedef struct {
     unsigned long at,interrupts,left[MEMBERS],ipi[4];
+    unsigned long serial,timed,serial_quiet,nic_quiet;
 } Sample;

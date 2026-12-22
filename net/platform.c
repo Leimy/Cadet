@@ -7,7 +7,8 @@
 #include "stack.h"
 
 #define GIC 0x08000000UL
-#define SPI 36
+#define NIC_IRQ 36
+#define UART_IRQ 33
 extern u64 uart_l2[];
 #define PCI 0x3f008000UL
 #define SMMU 0x09050000UL
@@ -41,15 +42,19 @@ void __wrap_map_policy(u64 *first,u64 base) {
     _Static_assert(ACTOR_ID(0)==6 && ACTOR_ID(1)==4 && ACTOR_ID(2)==8 &&
                    ACTOR_ID(3)==10 && MEMBERS==4,"boot manifest changed");
     u64 *const actors[]={first,tables+9*512,(u64 *)EXTRA_ROOT(8),(u64 *)EXTRA_ROOT(10)};
-    // EL1 alone can mask and unmask the shared peripheral interrupt.
+    // EL1 alone can mask and unmask the peripheral interrupts.
     check(!uart_l2[GIC>>21],0x705);
     uart_l2[GIC>>21]=GIC|0x0060000000000705UL;
     notices.distributor=GIC;
-    notices.line=SPI;
-    notices.owner=1; // 1-based slot, zero denotes no authority
-    wr32(GIC+0x84,REG32(GIC+0x84)|(1u<<(SPI-32)));
-    wr8(GIC+0x400+SPI,0xc0); // below the virtual timer's priority
-    wr64(GIC+0x6000+SPI*8,0);
+    notices.lines[K_ACTOR_LINE].id=NIC_IRQ;
+    notices.lines[K_ACTOR_LINE].owner=1; // one-based driver slot
+    notices.lines[K_ISSUER_LINE].id=UART_IRQ;
+    for (unsigned k=0;k<K_LINES;k++) {
+        unsigned id=notices.lines[k].id;
+        wr32(GIC+0x84,REG32(GIC+0x84)|(1u<<(id-32)));
+        wr8(GIC+0x400+id,0xc0); // below the virtual timer's priority
+        wr64(GIC+0x6000+id*8,0);
+    }
     pci_prepare();
     protect_dma(1);
     check(dma_tables[0]==(u64)(dma_tables+512)+3 &&
