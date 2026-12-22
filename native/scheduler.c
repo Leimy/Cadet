@@ -333,10 +333,11 @@ static void pump(void) {
             // A conditional actor publishes its start while still running.
             // Arrange an independent dispatcher to deliver that notice.
             invoke(K_LOAD,i,i<LIVE_SLOTS && plans[i].conditional ? 1 : 0);
-            if (i<LIVE_SLOTS) {
+            if (i<RUN_SLOTS) {
                 Plan *p=&plans[i];
                 lock_plan(p);
-                if (!p->count && p->turn<CORES) invoke(K_ROUTE,i,p->turn);
+                // A renewed continuation still belongs to its last queue.
+                if (p->turn<CORES && (i>=LIVE_SLOTS || !p->count)) invoke(K_ROUTE,i,p->turn);
                 unlock_plan(p);
             }
         }

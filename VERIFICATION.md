@@ -2,7 +2,7 @@
 
 Run [check-models.sh](check-models.sh) from keel-spark to check the Lean sources and run the TLA+ suites under each experiment's model directory. The script uses the cached JRE, TLC and Lean under build/caps/tools. Set JAVA, TLA_JAR and LEAN to absolute paths to use external tools.
 
-All **33 TLA+ models** completed their configured runs. The suites also observed **125 expected counterexamples** in intentionally broken variants. All eight Lean files checked. The twenty-three named results queried with `#print axioms` reported no axiom dependencies. See the [run summary](build/verification/summary.log). The models have different scopes and assumptions. A passing earlier model remains a statement about that particular design.
+All **34 TLA+ models** completed their configured runs. The suites also observed **130 expected counterexamples** in intentionally broken variants. All eight Lean files checked. The twenty-four named results queried with `#print axioms` reported no axiom dependencies. See the [run summary](build/verification/summary.log). The models have different scopes and assumptions. A passing earlier model remains a statement about that particular design.
 
 ## Losing a CPU during a turn
 
@@ -82,6 +82,14 @@ The [scheduler experiment](policy/README.md) adds a sixth address space and an i
 ## External recovery
 
 [External supervision](relief/README.md) joins a replacement template and its grant in a single conditional store. The [Relief model](relief/model/Relief.tla) checks 72 states and finds [four expected counterexamples](build/verification/relief.log). [GNATprove](build/relief/proof.log) discharged 93 checks including shared service and page code. The [hosted TCP test](spaces/README.md) exercises event delivery separately. It uses a single log authority and makes no distributed election claim.
+
+## Renewing a live network actor
+
+[Refuel.tla](net/model/Refuel.tla) covers one packet and two grants. The first expires immediately before or after a signal. The model interleaves renewal with a duplicate request, delivery, collection and an independent clerk. [TLC](build/net/model/Refuel.log) explored **82 distinct states**. Five [negative variants](build/verification/net.log) run before reservation, issue a duplicate, skip a pending call, repeat a completed signal or refund a spent tick. Progress assumes eventual funding, functioning transport and weak fairness of the next action.
+
+[Lean’s `renewedGrant`](native/model/Migration.lean) shows that for an exhausted first grant and a second trace, the two capped charges plus the second refund equal the sum of both grants. The theorem assumes independent, accurately attributed traces and counts guest ticks before conversion to nanoseconds.
+
+The [live test](net/refuel.fnl) gives each actor its own 1 ms allowance, drives real UDP requests, checks idle waits and sponsor isolation during depletion, runs a clerk and collects replies after refueling. [A second REPL](net/refuel-reopen.fnl) checks refunds and refuses a duplicate grant on a new boot. It then closes the connection with an actor still exhausted and checks that no balance remains held. These tests passed on [local HVF and TCG](build/net/refuel-suite.log) and a [second Apple Silicon Mac using HVF](build/net/stud1-final.log). [Disconnect tests](native/detach.sh) cover explicit close and abrupt client exit with a clerk and a funded NIC. These results do not establish device recovery after VM failure or prove the C implementation.
 
 ## Shared REPL and network guest
 

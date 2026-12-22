@@ -26,6 +26,8 @@ build/spaces/cadet "$(mktemp -d build/spaces/routes.XXXXXX)" native/routes.fnl
 mkdir "$d/network"
 test build/native/guest.img -ef build/net/stack.img
 build/spaces/cadet "$d/network" net/repl.fnl
+build/spaces/cadet "$d/refuel" net/refuel.fnl
+build/spaces/cadet "$d/refuel" net/refuel-reopen.fnl
 mkdir "$d/pair"
 CADET_REOPEN_PAIR=yes build/spaces/cadet "$d/pair" native/parallel.fnl
 db="$d/pair/sponsors.sqlite"

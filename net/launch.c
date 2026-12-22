@@ -5,16 +5,27 @@
 #include "serial.h"
 #include "stack.h"
 
-// Called only by the issuer. A sample is available when every turn
-// has ended and the driver has retired the requested number of frames.
+// The issuer waits for parked actors and either a retired frame or a
+// depleted grant. Never leave the control path waiting for a refuel.
 static int sample(word want,int tagged,word quiet) {
-    if (__atomic_load_n((word *)LINK_UP+1,__ATOMIC_ACQUIRE)<want) return 0;
     Sample s;
+    int empty;
+rescan:
+    empty=0;
+    s.frames=__atomic_load_n((word *)LINK_UP+1,__ATOMIC_ACQUIRE);
     for (word i=0;i<MEMBERS;i++) {
         s.left[i]=invoke(K_BALANCE,STACK_SLOT(i),0);
         if (!s.left[i]) return 0;
+        if (s.left[i]==K_EMPTY) {
+            s.left[i]=0;
+            empty=1;
+        }
     }
-    s.frames=__atomic_load_n((word *)LINK_UP+1,__ATOMIC_ACQUIRE);
+    // A frame may retire during the scan. Its completion can be the
+    // very last wakeup, so re-read here before ever yielding again.
+    if (s.frames!=__atomic_load_n((word *)LINK_UP+1,__ATOMIC_ACQUIRE))
+        goto rescan;
+    if (!empty && s.frames<want) return 0;
     s.interrupts=invoke(K_INTERRUPTS,K_IRQS,K_ACTOR_LINE);
     s.serial=serial_count();
     s.timed=invoke(K_INTERRUPTS,K_TIMED_WAITS,0);
@@ -30,22 +41,33 @@ static int sample(word want,int tagged,word quiet) {
     return 1;
 }
 
-void network_sample(word want,word quiet) {
-    while (!sample(want,1,quiet)) invoke(K_YIELD,0,0);
+void network_sample(const word *msg,word quiet) {
+    if (msg[2]) {
+        word slot=STACK_SLOT(msg[2]-1);
+        if (msg[2]>MEMBERS || !invoke(K_RENEW,slot,msg[3])) __builtin_trap();
+        invoke(K_YIELD,slot+1,0);
+    }
+    while (!sample(msg[1],1,quiet)) invoke(K_YIELD,0,0);
 }
 
 // Network roots remain reserved for the entire boot. Return their
 // receipts only after shutdown and never recycle them as clerk roots.
 _Noreturn void network_stop(int trace) {
-    __atomic_store_n((word *)LINK_STOP,1,__ATOMIC_RELEASE);
-    invoke(K_SIGNAL,0,0);
+    if (trace) {
+        __atomic_store_n((word *)LINK_STOP,1,__ATOMIC_RELEASE);
+        invoke(K_SIGNAL,0,0);
+    }
     word done=0;
     while (done!=(1UL<<MEMBERS)-1) {
         for (word i=0;i<MEMBERS;i++) {
             word slot=STACK_SLOT(i);
             Plan *p=&plans[slot];
-            if ((done>>i)&1 || !invoke(K_FETCH,slot,0) ||
-                __atomic_load_n(&p->turn,__ATOMIC_ACQUIRE)!=LOG_READY ||
+            if ((done>>i)&1) continue;
+            // A live session can end with an unfunded or half-finished
+            // actor. Retire its frame without paying for a shutdown turn.
+            if (!trace) invoke(K_RETIRE,slot,i+1);
+            if (!invoke(K_FETCH,slot,0) ||
+                (trace && __atomic_load_n(&p->turn,__ATOMIC_ACQUIRE)!=LOG_READY) ||
                 __atomic_load_n(&p->readers,__ATOMIC_ACQUIRE)) continue;
             word receipt[CLERK_WORDS];
             for (word k=0;k<CLERK_WORDS;k++) receipt[k]=invoke(K_FETCH,slot,k);
@@ -83,16 +105,16 @@ void network_start(word hz) {
         receive(&size,sizeof size);
         if (!size || size>FILE_LIMIT) __builtin_trap();
         receive_image(size);
-        word msg[]={i+1,grant_ticks(i,hz),0,0,size};
+        word msg[]={i+1,interactive ? 0 : grant_ticks(i,hz),0,0,size};
         place(STACK_SLOT(i),i,hz,1,0);
-        if (!post(msg,K_ONCE,STACK_SLOT(i))) __builtin_trap();
+        if (!post(msg,interactive ? K_RENEWABLE : K_ONCE,STACK_SLOT(i))) __builtin_trap();
         invoke(K_YIELD,STACK_SLOT(i)+1,0);
         word ack=invoke(K_EVENT,STACK_SLOT(i),0);
         send_words(&ack,1);
         if (ack!=i+1) __builtin_trap();
     }
     invoke(K_YIELD,RELEASE_TICKET,0);
-    while (!__atomic_load_n((word *)LINK_UP,__ATOMIC_ACQUIRE)) invoke(K_YIELD,0,0);
+    while (!interactive && !__atomic_load_n((word *)LINK_UP,__ATOMIC_ACQUIRE)) invoke(K_YIELD,0,0);
     word ready=STACK_READY;
     send_words(&ready,1);
     if (interactive) return;

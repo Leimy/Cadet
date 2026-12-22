@@ -19,6 +19,9 @@ static void ledger_schema(void) {
          " FOREIGN KEY(space,revision) REFERENCES programs(space,revision));"
          "CREATE UNIQUE INDEX IF NOT EXISTS in_flight ON attempts(space,revision)"
          " WHERE state IN ('held','ready','published');"
+         "CREATE TABLE IF NOT EXISTS network_grants("
+         " attempt INTEGER PRIMARY KEY REFERENCES attempts(id),boot INTEGER NOT NULL,"
+         " actor TEXT NOT NULL,ref TEXT NOT NULL);"
          "CREATE TABLE IF NOT EXISTS native_runs("
          " attempt INTEGER PRIMARY KEY REFERENCES attempts(id),boot INTEGER NOT NULL,"
          " cpu INTEGER NOT NULL,asid INTEGER NOT NULL,started INTEGER NOT NULL,finished INTEGER NOT NULL);"
@@ -124,6 +127,7 @@ static void publish_ready(void) {
 // Order competing servers, cached reads, stale receipts and reservations
 // under the same write lock. A second server cannot issue the same job.
 static word begin_attempt(word hz,word snapshot[3],int native) {
+    if (!strncmp(space,":network:",9)) die("network grants belong to the live worker");
     exec("BEGIN IMMEDIATE");
     // Select the runtime under the same lock as admission. An incompatible
     // guest cannot reserve funds, finish publication or receive the image.

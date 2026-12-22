@@ -27,10 +27,18 @@ The Fennel REPL and the Ethernet test peer use **one native guest image**. Build
 
 ```fennel
 (cadet.connect :hvf :native)
+(cadet.deposit :uplink 240 :start)
+(cadet.deposit :web 60 :start)
+(cadet.refuel :nic :uplink 80 :driver)
+(cadet.refuel :ipv4 :uplink 80 :ip)
+(cadet.refuel :udp :uplink 80 :transport)
+(cadet.refuel :application :web 60 :service)
 (cadet.udp 7001 "Hello, Keel!")
 (cadet.network)
 (cadet.disconnect)
 ```
+
+Network actors start with zero credit. Here `uplink` pays for the NIC, IPv4 and UDP, and `web` pays for the application. [Exhaust a grant and resume a packet](net/STACK.md#run-out-of-credit-and-resume-a-packet) with `./spaces/repl.sh --fresh net/refuel.fnl`.
 
 The four network actors and up to eight clerks share the same four CPUs. To run the Ethernet tests from the shell in a fresh VM, use
 

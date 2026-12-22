@@ -32,9 +32,9 @@ function api.connect(mode,kind,path)
     return {mode=mode,pid=pid,frequency=hz,cpus=4,arch=arch,ledger=db}
 end
 function api.disconnect()
-    stop()
     hz,job,arch=nil,nil,nil
     clerks={}
+    stop()
 end
 local function exchange(operation,...)
     local r=table.pack(pcall(operation,...))
@@ -45,8 +45,19 @@ function api.network()
     assert(arch and not job,"connect a native guest and finish any supervisor first")
     return exchange(network)
 end
+function api.refuel(actor,sponsor,ms,ref)
+    assert(arch and not job,"connect a native guest and finish any supervisor first")
+    assert(actor=="nic" or actor=="ipv4" or actor=="udp" or actor=="application",
+           "choose :nic, :ipv4, :udp or :application")
+    assert(math.type(ms)=="integer" and ms>=1 and ms<=250 and ms*hz//1000<=0x7fffffff,
+           "grant 1..250 milliseconds within the guest timer range")
+    local r=exchange(network,actor,label(sponsor),ms,label(ref))
+    return {actor=actor,sponsor=sponsor,ref=ref,status=r.status,attempt=r.attempt,
+            current=r.actors[actor],boot=r.boot,pending=r.pending}
+end
 function api.udp(port,text)
     assert(arch and not job,"connect a native guest and finish any supervisor first")
+    if port==nil and text==nil then return exchange(udp) end
     assert(math.type(port)=="integer" and (port==7000 or port==7001),"choose port 7000 or 7001")
     assert(type(text)=="string" and #text<=1472,"expected up to 1472 bytes")
     return exchange(udp,port,text)

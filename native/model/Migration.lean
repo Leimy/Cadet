@@ -207,6 +207,15 @@ theorem fencedBill (j cap g : Nat) (prefixLog : List Slice)
         bill j (cap - used j prefixLog) (accepted (g+1) (eraseToken g later)) := by
   rw [splitBill, obsolete g (g+1) later (Nat.lt_succ_self g)]
 
+-- The timer can arrive after the last tick. Given an exhausted first
+-- epoch, that overrun cannot reduce the refund for the second epoch.
+theorem renewedGrant (old fresh cap refill : Nat) (before after : List Slice)
+    (empty : cap ≤ used old before) :
+    bill old cap before + bill fresh refill after + (refill - used fresh after)
+      = cap + refill := by
+  rw [oneCap old, Nat.min_def, if_pos empty, Nat.add_assoc, conserved]
+
+#print axioms renewedGrant
 #print axioms fencedBill
 #print axioms noReplay
 #print axioms concurrentBill

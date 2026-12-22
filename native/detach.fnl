@@ -13,6 +13,10 @@
   (assert (and (= 4 boot.cpus) (= :aarch64 boot.arch)))
   (save "guest" boot.pid))
 (fn launch [id]
+  ;; Leave one network grant live across both explicit close and abrupt EOF.
+  (cadet.deposit :uplink 50 id)
+  (assert (= :funded (. (cadet.refuel :nic :uplink 50 id) :status)))
+  (assert (= 50000000 (. (cadet.balance :uplink) :held)))
   (local t (cadet.spawn :worker :billing 250 id))
   (assert (and (= :admitted t.status) (= id t.request)))
   (assert (= 250000000 (. (cadet.balance :billing) :held))))

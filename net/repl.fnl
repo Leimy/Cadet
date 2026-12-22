@@ -10,6 +10,11 @@
 (cadet.bind :worker :work :quote)
 (cadet.deposit :billing 500 :start)
 (local vm (cadet.connect mode :native))
+(cadet.deposit :interface 240 :link)
+(cadet.deposit :web 60 :service)
+(each [_ name (ipairs [:nic :ipv4 :udp])]
+  (assert (= :funded (. (cadet.refuel name :interface 80 name) :status))))
+(assert (= :funded (. (cadet.refuel :application :web 60 :start) :status)))
 (local first (cadet.network))
 (fn status []
   (local s (cadet.network))

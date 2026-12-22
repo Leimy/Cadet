@@ -4,7 +4,7 @@
 #include "schedule.h"
 #include "serial.h"
 #ifdef KEEL_NOTIFICATIONS
-extern void network_start(word),network_sample(word,word);
+extern void network_start(word),network_sample(const word *,word);
 extern _Noreturn void network_stop(int);
 #endif
 static void load_slot(word i) {
@@ -219,7 +219,7 @@ void transport(void) {
                 send_words(&pinned,1);
 #ifdef KEEL_NOTIFICATIONS
             } else if (msg[0]==NETWORK_TICKET) {
-                network_sample(msg[1],quiet);
+                network_sample(msg,quiet);
 #endif
             } else if (msg[0]==RELEASE_TICKET) {
 #ifdef KEEL_NOTIFICATIONS

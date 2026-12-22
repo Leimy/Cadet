@@ -10,10 +10,10 @@ typedef struct __attribute__((aligned(16))) {
     frame loader,actor;
     word phase,epoch,grant,limit,start,ticket,size,args[2],reads;
     word service,conditional,closed,begun,event,version,ready,left;
-    word banked,alternate,lease,pinned,saved_reads;
+    word banked,alternate,lease,pinned,saved_reads,renewable;
     word reply[10];
 } context;
-enum { IDLE, POSTED, LOADING, PREPARED, ACTIVE, COMPLETE };
+enum { IDLE, POSTED, LOADING, PREPARED, ACTIVE, COMPLETE, DRAINED };
 #define DATA __attribute__((section(".data.port"), aligned(16)))
 word report[3] DATA;
 static frame sched[CORES] DATA, endpoint DATA;
@@ -171,8 +171,9 @@ static resume loaded(word cpu,word i,word entry) {
         prepare(&s->actor,entry,s->ticket,s->grant);
         s->actor.status=0x340;
         word notify=s->conditional ? 0 : s->ticket;
-        offer(s);
-        // A load acknowledgement permits immediate use of the offered frame.
+        if (s->renewable) publish(&s->phase,DRAINED);
+        else offer(s);
+        // A renewable frame still needs its first grant after this ack.
         if (notify) publish(&s->event,notify);
     } else {
         s->reply[0]=s->ticket;
@@ -273,6 +274,18 @@ static resume actor_call(word cpu,word i,frame *f,word now,word irq,word svc) {
         offer(s);
         return start_cpu(cpu);
     }
+#ifdef KEEL_NOTIFICATIONS
+    // No operation above took effect at or past expiry. Retry a trapped
+    // SVC at its own PC. An IRQ already saved the next instruction.
+    if (s->renewable && elapsed>=s->left && (irq || svc)) {
+        if (!irq) f->pc-=4;
+        check(!close_grant(i,elapsed));
+        s->left=0; // retain grant size for retirement before any renewal
+        caller->r[0]=K_PAUSED;
+        publish(&s->phase,DRAINED);
+        return start_cpu(cpu);
+    }
+#endif
     caller->r[0]=K_FINISHED;
     word left=close_grant(i,elapsed);
     check(left==(elapsed<s->left ? s->left-elapsed : 0));
@@ -324,6 +337,16 @@ static resume message(word cpu,frame *f,word now) {
     context *s=&slots[i];
     word phase=read_word(&s->phase);
 #ifdef KEEL_NOTIFICATIONS
+    // Only the issuer can fund an empty continuation. No ready token
+    // exists here. A successful renewal publishes one fresh generation.
+    if (phase==DRAINED) {
+        if (op==K_BALANCE) f->r[0]=K_EMPTY;
+        if (op==K_RENEW && f->r[1] && f->r[1]<=0x7fffffff) {
+            s->grant=f->r[1];
+            offer(s);
+            f->r[0]=1;
+        }
+    }
     // The issuer samples a parked grant. A running actor has no such receipt.
     if (op==K_BALANCE && phase==PREPARED) {
         word token=read_word(&s->ready);
@@ -335,8 +358,11 @@ static resume message(word cpu,frame *f,word now) {
     }
 #endif
     if (op==K_POST && phase==IDLE) {
-        check(arg && arg!=~0UL && f->r[1] && f->r[1]<=0x7fffffff &&
-              f->r[4] && f->r[4]<=FILE_LIMIT && f->r[5]<=K_SERVICE);
+#ifdef KEEL_NOTIFICATIONS
+        s->renewable=f->r[5]==K_RENEWABLE;
+#endif
+        check(arg && arg!=~0UL && (s->renewable ? !f->r[1] : f->r[1]>0) && f->r[1]<=0x7fffffff &&
+              f->r[4] && f->r[4]<=FILE_LIMIT && (s->renewable || f->r[5]<=K_SERVICE));
         s->ticket=arg;
         s->grant=f->r[1];
         s->args[0]=f->r[2];
@@ -352,9 +378,11 @@ static resume message(word cpu,frame *f,word now) {
         publish(&s->closed,0);
         publish(&s->phase,POSTED);
         f->r[0]=1;
-    } else if (op==K_RETIRE && phase==PREPARED && s->service &&
-               s->ticket==f->r[1] && claim(&s->ready,s->version,0)) {
-        word left=s->left ? close_grant(i,0) : s->grant;
+    } else if (op==K_RETIRE && (s->service || s->renewable) && s->ticket==f->r[1]) {
+        word token=read_word(&s->ready);
+        if (phase!=DRAINED && (phase!=PREPARED || !token || !claim(&s->ready,token,0)))
+            return enter(f,1);
+        word left=phase==DRAINED ? 0 : s->left ? close_grant(i,0) : s->grant;
         check(left<=s->grant);
         s->reply[0]=s->ticket;
         s->reply[4]=s->grant-left;

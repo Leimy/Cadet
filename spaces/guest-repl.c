@@ -14,7 +14,7 @@ static int serial=-1;
 static pid_t child;
 static pthread_t reader;
 static char reply[48];
-static int pending,received,idle,native;
+static int pending,received,idle,native,funded;
 static unsigned long routing;
 
 static void *reap_worker(void *arg) {
@@ -41,11 +41,19 @@ static void shutdown_guest(void) {
     }
     serial=-1;
     child=0;
-    idle=pending=0;
+    idle=pending=funded=0;
     routing=0;
 }
 static int disconnect_guest(lua_State *L) {
-    (void)L;
+    if (serial>=0 && native && funded && !routing) {
+        char cmd[41]={CLOSE_PREFIX};
+        uint64_t reply;
+        if (!transfer(serial,cmd,sizeof cmd,1) || !transfer(serial,&reply,sizeof reply,0) ||
+            (reply!=HELD && reply!=DONE)) {
+            shutdown_guest();
+            return luaL_error(L,"network settlement unconfirmed, check sponsor balances");
+        }
+    }
     shutdown_guest();
     return 0;
 }
@@ -210,32 +218,69 @@ static int collect(lua_State *L) {
     lua_pushlstring(L,reply,sizeof reply);
     return 1;
 }
-// Requests to the current owner only. A UDP exchange never writes the UART.
-static int udp_guest(lua_State *L) {
-    if (serial<0 || !native || routing) return luaL_error(L,"native guest unavailable");
-    lua_Integer port=luaL_checkinteger(L,1);
-    size_t len;
-    const char *text=luaL_checklstring(L,2,&len);
-    if ((port!=7000 && port!=7001) || len>1472)
-        return luaL_error(L,"choose port 7000 or 7001 and up to 1472 bytes");
-    unsigned char cmd[41]={UDP_PREFIX,port-7000,len&255,len>>8};
-    char reply[1472];
-    uint64_t count;
-    if (!transfer(serial,cmd,sizeof cmd,1) || !transfer(serial,(void *)text,len,1) ||
-        !transfer(serial,&count,8,0) || count!=len || !transfer(serial,reply,len,0))
-        return lost(L);
-    lua_pushlstring(L,reply,len);
-    return 1;
-}
+static const char *names[]={"nic","ipv4","udp","application"};
 static void field(lua_State *L,const char *name,unsigned long value) {
     lua_pushinteger(L,value);
     lua_setfield(L,-2,name);
 }
+static void string_field(lua_State *L,const char *name,const char *value) {
+    lua_pushstring(L,value);
+    lua_setfield(L,-2,name);
+}
+// The worker keeps the one outstanding datagram across a grant boundary.
+static int udp_guest(lua_State *L) {
+    if (serial<0 || !native || routing) return luaL_error(L,"native guest unavailable");
+    int resume=!lua_gettop(L);
+    lua_Integer port=resume ? 7000 : luaL_checkinteger(L,1);
+    size_t len=0;
+    const char *text=resume ? "" : luaL_checklstring(L,2,&len);
+    if ((port!=7000 && port!=7001) || len>1472)
+        return luaL_error(L,"choose port 7000 or 7001 and up to 1472 bytes");
+    unsigned char cmd[41]={resume ? RESUME_PREFIX : UDP_PREFIX,port-7000,len&255,len>>8};
+    char reply[1472];
+    uint64_t count;
+    if (!transfer(serial,cmd,sizeof cmd,1) || !transfer(serial,(void *)text,len,1) ||
+        !transfer(serial,&count,8,0))
+        return lost(L);
+    if (count==NO_PACKET) {
+        lua_pushnil(L);
+        return 1;
+    }
+    if (count==BLOCKED) {
+        uint64_t why[3];
+        if (!transfer(serial,why,sizeof why,0) || why[1]>MEMBERS) return lost(L);
+        lua_newtable(L);
+        lua_pushboolean(L,why[0]);
+        lua_setfield(L,-2,"pending");
+        string_field(L,"status",why[1]==MEMBERS ? "pending" : why[2] ? "exhausted" : "unfunded");
+        if (why[1]<MEMBERS) string_field(L,"actor",names[why[1]]);
+        if (why[2]) field(L,"attempt",why[2]);
+        return 1;
+    }
+    if ((!resume && count!=len) || count>sizeof reply || !transfer(serial,reply,count,0))
+        return lost(L);
+    lua_pushlstring(L,reply,count);
+    return 1;
+}
 static int network_guest(lua_State *L) {
     if (serial<0 || !native || routing) return luaL_error(L,"native guest unavailable");
     char cmd[41]={NETWORK_PREFIX};
+    Refuel request={0};
+    if (lua_gettop(L)) {
+        cmd[0]=REFUEL_PREFIX;
+        const char *name=luaL_checkstring(L,1);
+        while (request.slot<MEMBERS && strcmp(name,names[request.slot])) request.slot++;
+        const char *sponsor=luaL_checkstring(L,2),*ref=luaL_checkstring(L,4);
+        request.ms=luaL_checkinteger(L,3);
+        if (request.slot==MEMBERS || strlen(sponsor)>40 || strlen(ref)>40)
+            return luaL_error(L,"invalid network grant");
+        strcpy(request.sponsor,sponsor);
+        strcpy(request.ref,ref);
+    }
     NetworkReport r;
-    if (!transfer(serial,cmd,sizeof cmd,1) || !transfer(serial,&r,sizeof r,0)) return lost(L);
+    if (!transfer(serial,cmd,sizeof cmd,1) ||
+        (cmd[0]==REFUEL_PREFIX && !transfer(serial,&request,sizeof request,1)) ||
+        !transfer(serial,&r,sizeof r,0) || !r.frequency || r.status>CONFLICT) return lost(L);
     Sample *s=&r.sample;
     lua_newtable(L);
     field(L,"pid",r.pid);
@@ -247,7 +292,30 @@ static int network_guest(lua_State *L) {
     field(L,"uart_irqs",s->serial);
     field(L,"timed_waits",s->timed);
     field(L,"quiet_us",s->serial_quiet*1000000/r.frequency);
-    const char *names[]={"nic","ipv4","udp","application"};
+    lua_pushboolean(L,r.pending);
+    lua_setfield(L,-2,"pending");
+    if (r.status) {
+        if (r.status==FUNDED) funded=1;
+        const char *status[]={"","funded","unfunded","active","duplicate","conflict"};
+        string_field(L,"status",status[r.status]);
+        if (r.attempt) field(L,"attempt",r.attempt);
+    }
+    lua_newtable(L);
+    for (unsigned i=0;i<MEMBERS;i++) {
+        Funding *g=&r.grants[i];
+        lua_newtable(L);
+        string_field(L,"status",s->left[i] ? "active" : g->id ? "exhausted" : "unfunded");
+        if (g->id) {
+            field(L,"attempt",g->id);
+            string_field(L,"sponsor",g->sponsor);
+            string_field(L,"ref",g->ref);
+            field(L,"granted_ticks",g->ticks);
+            field(L,"spent_ticks",g->ticks-s->left[i]);
+        }
+        field(L,"remaining_ticks",s->left[i]);
+        lua_setfield(L,-2,names[i]);
+    }
+    lua_setfield(L,-2,"actors");
     lua_newtable(L);
     for (unsigned i=0;i<MEMBERS;i++) field(L,names[i],s->left[i]);
     lua_setfield(L,-2,"remaining_ticks");

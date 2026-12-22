@@ -71,7 +71,10 @@ reopen edit
 reopen retry
 check_finished replay
 reopen replay
-test "$(sqlite3 "$db" 'SELECT count(*) FROM attempts')" = 3
+test "$(sqlite3 "$db" 'SELECT count(*) FROM attempts')" = 6
+test "$(sqlite3 "$db" "SELECT count(*) FROM attempts a JOIN network_grants n ON n.attempt=a.id
+    WHERE a.sponsor='uplink' AND a.state='published' AND n.actor='nic'
+      AND spent>0 AND returned>0 AND spent+returned=a.hz*50/1000")" = 3
 test "$(sqlite3 "$db" 'SELECT count(*) FROM results')" = 3
-test "$(sqlite3 "$db" 'SELECT held_ns=0 AND available_ns+spent_ns=funded_ns FROM balances')" = 1
-echo "PASS three native receipts and no remaining holds"
+test "$(sqlite3 "$db" 'SELECT count(*) FROM balances WHERE held_ns=0 AND available_ns+spent_ns=funded_ns')" = 2
+echo "PASS three clerk receipts and three NIC refunds after disconnect or EOF"

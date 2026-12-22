@@ -45,6 +45,9 @@ typedef struct {
 #define NETWORK_TICKET (~8UL)
 #define NETWORK_PREFIX ':'
 #define UDP_PREFIX '~'
+#define REFUEL_PREFIX '^'
+#define RESUME_PREFIX '*'
+#define CLOSE_PREFIX '-'
 enum { INSTALLED=1, BUILTIN, NO_CREDIT, BAD_IMAGE, STANDBY, DISARMED, RETIRED, DEPLETED, FAILED, DEADLINE };
 typedef struct { unsigned long id,status,previous,at,live; } Switch;
 typedef struct { unsigned long id,status,spent,left,calls,failed_at,successor,last_ticks,last_start; } Bill;

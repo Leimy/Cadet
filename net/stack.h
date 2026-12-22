@@ -12,8 +12,7 @@
 #define MEMBERS   4
 #define STACK_HELLO 0x43414445544e06UL
 #define STACK_READY 0x43414445544e02UL
-// Cold-boot funding policy. The interface prepays three separate reserves.
-// A port binding never carries permission to move money between owners.
+// Standalone benchmark only. The interactive image starts with zero credit.
 #define INTERFACE_MS 240UL
 #define APPLICATION_MS 60UL
 #define APPLICATION_SLOT 3
@@ -32,6 +31,18 @@ typedef struct {
 } Sample;
 
 typedef struct {
+    unsigned long slot,ms;
+    char sponsor[41],ref[41];
+} Refuel;
+typedef struct {
+    unsigned long id,ticks;
+    char sponsor[41],ref[41];
+} Funding;
+enum { FUNDED=1, NO_FUNDS, STILL_FUNDED, DUPLICATE, CONFLICT };
+typedef struct {
     Sample sample;
-    unsigned long boot,pid,frequency;
+    unsigned long boot,pid,frequency,pending,status,attempt;
+    Funding grants[MEMBERS];
 } NetworkReport;
+#define BLOCKED (~0UL)
+#define NO_PACKET (~1UL)

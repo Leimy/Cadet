@@ -116,6 +116,21 @@ Only after confirming the original worker has stopped, an operator can **give up
 
 The [test script](check.sh) kills real server processes at all three points and reboots the guest. It also checks concurrent reservations across Spaces, superseded receipts, an input change during execution, a fault and a looping program that exhausts 2 ms twice with a refill between boots. These are process-crash tests on one Mac. Disk failure and power loss are outside the test.
 
+## Network grants
+
+The [native network worker](network.inc) uses the same `balances` view and `attempts` table as clerks. A [refuel request](../net/STACK.md#run-out-of-credit-and-resume-a-packet) names the actor, sponsor, whole milliseconds and a sponsor-scoped reference. A short `BEGIN IMMEDIATE` transaction checks for replay and available funds, saves the ELF actually loaded at boot, records the boot and actor in `network_grants` and holds the cap. The worker sends the grant to the guest only after commit. The private `:network:` prefix separates these program records from executable requests. Repeating a successful reference never issues a second grant. A refusal for insufficient funds creates no reservation.
+
+While an actor has credit, the full grant is held. Use `(cadet.network)` for live usage. Exhaustion settles the consumed ticks immediately on observation. On shutdown the worker checks all four retirement receipts and refunds surviving grants together. Each charge is rounded up to whole nanoseconds once per grant. The state `published` here means a normal retirement with the receipt in SQLite. A network packet has no Space result. For a saved collection you can inspect its history with
+
+```sh
+sqlite3 -header -column .cadet/sponsors.sqlite \
+  'SELECT n.boot,n.actor,a.sponsor,n.ref,a.id,a.state,a.grant_ns,a.charge_ns,
+          a.spent AS spent_ticks,a.returned AS returned_ticks
+     FROM network_grants n JOIN attempts a ON n.attempt=a.id ORDER BY a.id'
+```
+
+Disconnecting the REPL leaves the worker responsible for any outstanding clerks and refunds. If the **worker** dies before committing a receipt, the same conservative hold rule applies. The SQLite ledger survives reboot. A packet and its suspended continuation exist only in that VM.
+
 ## Scope
 
 The database holds one account per sponsor name. The host trusts the installer to name the sponsor and the local guest to report Keel's counters. The ledger persists credit and receipts. Guest registers and a running Lua stack do not survive reboot. Earlier databases keep their cached answers. Old executions have no ledger entries, and new work needs an explicit deposit. Rebuild guest and server together for the updated protocol. The [live native launcher](../LOADER.md#disconnect-and-come-back) uses this ledger too. The hosted `cadet.fund` instruction meter and direct Fennel `cadet.submit` still use session grants.

@@ -10,6 +10,17 @@ Build once with `./native/build.sh` or `./net/stack-build.sh`. Both produce the 
 
 ```fennel
 (cadet.connect :hvf :native)
+```
+
+All four actors start suspended. A **deposit** adds CPU time to a sponsor’s persistent account. A **grant** reserves some of that time for exactly one actor on this boot. The last argument names the operation so a retry is safe. Here the owner of the interface pays for three actors, and the application owner pays for the fourth. You can pick a different sponsor for each one.
+
+```fennel
+(cadet.deposit :uplink 240 :start)
+(cadet.deposit :web 60 :start)
+(cadet.refuel :nic :uplink 80 :driver)
+(cadet.refuel :ipv4 :uplink 80 :ip)
+(cadet.refuel :udp :uplink 80 :transport)
+(cadet.refuel :application :web 60 :service)
 (cadet.network)
 ```
 
@@ -22,7 +33,7 @@ Pause for a moment, then read the counters again. The serial command itself wake
 (cadet.network)
 ```
 
-Expect `"Hello, Keel!"` and `"HELLO, KEEL!"`. The worker sends each message as an Ethernet frame to the guest NIC. It returns the bytes from the reply after checking the addresses, lengths and checksums. The two calls raise `frames` by two. `nic_irqs` also includes transmit completions. Several completions may share an interrupt.
+Expect `"Hello, Keel!"` and `"HELLO, KEEL!"`. The worker sends each message as an Ethernet frame to the guest NIC. After each send it requests a serial balance sample so it can tell you if the packet needs more CPU time. It returns the bytes from the reply after checking the addresses, lengths and checksums. The two calls raise `frames` by two. `nic_irqs` also includes transmit completions. Several completions may share an interrupt.
 
 Now use that same connection for a clerk. The program binding selects the executable. The work binding points its inputs and output at a private fork. Deposit 100 ms into the clerk sponsor’s SQLite account and reserve up to 50 ms for this run.
 
@@ -44,7 +55,56 @@ Now use that same connection for a clerk. The program binding selects the execut
 
 Look for `"SAME GUEST"` and `:total 42`. Compare `boot` on the receipt and the status samples. They identify one worker session and its single QEMU process. The clerk may finish while you type. For a measured overlap, run `./spaces/repl.sh --fresh net/repl.fnl` from the shell. The [test](repl.fnl) brackets a UDP request with two guest timestamps during a long job, repeats with eight migrating clerks and checks that a scheduler installed for clerk work receives no calls for packets alone.
 
-**Limits.** The wire is private to this session. Supported ports are 7000 and 7001, with 0–1,472 payload bytes. A supervisor operation owns the REPL connection until collected. Network grants are fixed for one boot. They are separate from SQLite clerk accounts and have no automatic refuel. Disconnect lets the worker settle admitted jobs, collect network receipts and shut the VM down. A new connection starts a new VM. The separate Lua bytecode experiment selected by omitting `:native` retains its own image.
+**Limits.** The wire is private to this session. Supported ports are 7000 and 7001, with 0–1,472 payload bytes. A supervisor operation owns the REPL connection until collected. A clean disconnect returns unused credit before it replies when no clerk is running. With a clerk still running, the worker finishes admitted work and settles the grants in the background. A pending UDP reply belongs to this connection and is discarded on disconnect. A new connection starts a new VM. The separate Lua bytecode experiment selected by omitting `:native` retains its own image.
+
+## Run out of credit and resume a packet
+
+Start a **fresh** REPL with `./spaces/repl.sh --fresh`. Give the application just 1 ms. The loop sends full-sized messages until the first grant runs out. Each request actually goes through VirtIO. The number of replies varies with the machine.
+
+```fennel
+(cadet.connect :hvf :native)
+(cadet.deposit :uplink 600 :start)
+(each [_ actor (ipairs [:nic :ipv4 :udp])]
+  (cadet.refuel actor :uplink 200 actor))
+(cadet.deposit :web 1 :start)
+(cadet.refuel :application :web 1 :small)
+(do
+  (var stopped nil)
+  (for [i 1 5000 1 &until stopped]
+    (local r (cadet.udp 7001 (string.rep "a" 1472)))
+    (when (= (type r) :table) (set stopped r)))
+  stopped)
+(cadet.balance :web)
+(cadet.network)
+```
+
+Look for `{:actor "application" :status "exhausted" ...}` and 1,000,000 ns spent by `web`. A grant in use appears in `held` until exhaustion or retirement. In the meantime `(cadet.network)` shows the live usage under `actors`, measured in guest ticks. The saved registers, private memory, partially processed packet and notification latch stay with the guest. Clerks can run and idle CPUs can sleep while you decide what to do.
+
+Deposit again, then give the application a **new** grant. Compare the boot ID and PID before and after.
+
+```fennel
+(cadet.deposit :web 20 :extra)
+(cadet.refuel :application :web 20 :second)
+(let [reply (cadet.udp)] (when reply (length reply)))
+(cadet.udp 7001 "we're back")
+(cadet.network)
+(cadet.disconnect)
+(cadet.balance :web)
+```
+
+If `pending` was true, the no-argument call collects the original 1,472-byte reply without transmitting a second packet. If it was false, the worker stopped before sending the next frame, so there is no outstanding reply and `(cadet.udp)` returns `nil`. The next request should return `"WE'RE BACK"`. A new send cannot displace a pending request. If a second actor exhausts its own grant while finishing the packet, the result names that actor. Fund it and collect again.
+
+`(cadet.refuel actor sponsor ms ref)` accepts 1–250 whole milliseconds within the guest timer limit. A live grant cannot be replaced. Once it runs out you can choose a different sponsor. The [ledger](../storage/README.md#network-grants) never transfers funds automatically.
+
+| Status | What happened |
+|---|---|
+| `funded` | A fresh hold was committed and the actor was offered a turn. Check `current` for its state after running. |
+| `unfunded` | There was insufficient available credit. You can deposit and retry the same request. |
+| `active` | The actor still has credit. Its existing grant remains in place. |
+| `duplicate` | The sponsor already issued this grant ID. The old attempt number is returned, even across boots. |
+| `conflict` | This sponsor used the ID for a different actor or amount. |
+
+Run `./spaces/repl.sh --fresh net/refuel.fnl` to [exercise all four actors](refuel.fnl), compare individual bills and run a clerk while the network is suspended.
 
 ## Send a message
 
@@ -69,7 +129,7 @@ The [Mac peer](peer.c) at `192.0.2.1` and the guest at `192.0.2.2` share a **pri
 
 ## Who pays for an unsolicited packet?
 
-**The interface owner pays to find out where a packet belongs.** A sender cannot select a payer by putting a port number in a packet. The [launcher](launch.c) starts the NIC, IPv4 and UDP actors with 80 ms each from a 240 ms interface allocation. The application has its own 60 ms grant. [These amounts](stack.h) are test policy. They are fixed for one boot and kept outside the SQLite ledger.
+**The interface owner pays to find out where a packet belongs.** A sender cannot select a payer by putting a port number in a packet. In the REPL you name the sponsor of each actor before it runs. For repeatable measurements the **standalone test peer** still uses [fixed allowances](stack.h) outside SQLite. Its [launcher](launch.c) gives the NIC, IPv4 and UDP actors 80 ms each from a 240 ms interface allocation and the application 60 ms.
 
 Try it on a quiet wire.
 
@@ -87,7 +147,7 @@ The peer reads the parked balances after 350 ms and lets the guest go quiet agai
 | Bound port 7001 | 2 | 6,249 | 696 |
 | Quiet again | 0 | 0 | 0 |
 
-The interface pays for the return path too. The application pays when its own code runs, including processing any request that UDP accepts on a bound port. A stranger who knows a bound port can cause that work. This test has no per-client admission or rate control. If a grant runs out, Keel stops that actor. There is no automatic borrowing or restart here.
+The interface pays for the return path too. The application pays when its own code runs, including processing any request that UDP accepts on a bound port. A stranger who knows a bound port can cause that work. This test has no per-client admission or rate control. The standalone peer uses one-shot grants. In the REPL, exhaustion suspends the actor until you explicitly refuel it.
 
 For each row the peer asks the issuer for parked balances after the driver has retired the expected frames. The final totals also include startup and shutdown. The idle check compares individual grant balances in ticks, so rounding to milliseconds cannot hide a debit. The peer controls the traffic between samples. These observations are separate reads of quiescent actors, with no global snapshot guarantee during concurrent arrivals.
 

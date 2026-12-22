@@ -23,6 +23,8 @@ static int send_image(const char *elf,word size) {
     return transfer(guest_fd,wire,n,1);
 }
 
+static word boot_id;
+static int progress(word hz,word awaiting);
 #include "link.inc"
 
 // Recheck quarantined memory only on an otherwise idle serial stream.
@@ -116,7 +118,6 @@ typedef struct {
     word id,revision,ms,limit,scope,grace;
 } Admission;
 static Admission running[LIVE_SLOTS];
-static word boot_id;
 static unsigned active;
 
 static Admission *find_job(const char *ref) {
@@ -377,19 +378,6 @@ static void release_group(word delay_ms,word grace_ms,word hz) {
         die("group release interrupted, grants held");
 }
 
-static int network_report(word hz) {
-    NetworkReport r={.boot=boot_id,.pid=guest_pid,.frequency=hz};
-    word msg[5]={NETWORK_TICKET,packets};
-    if (!transfer(guest_fd,msg,sizeof msg,1)) die("missing network session");
-    // Completions that precede the sample still belong to their sponsors.
-    while (progress(hz,0)!=3) {}
-    if (!transfer(guest_fd,&r.sample,sizeof r.sample,0) || r.sample.frames!=packets)
-        die("invalid network sample");
-    for (unsigned i=0;i<MEMBERS;i++)
-        if (!r.sample.left[i] || r.sample.left[i]>grant_ticks(i,hz)) die("network grant mismatch");
-    return io(0,&r,sizeof r,1);
-}
-
 static void live(const char *mode) {
     if (strcmp(mode,"hvf") && strcmp(mode,"tcg")) die("choose hvf or tcg");
     if (setsid()<0) die("cannot detach storage worker");
@@ -415,7 +403,7 @@ static void live(const char *mode) {
 
     arc4random_buf(&boot_id,sizeof boot_id);
     boot_id &= INT64_MAX;
-    unsigned batch=0;
+    unsigned batch=0,closing=0;
     for (;;) {
         if (active) {
             struct pollfd streams[]={{0,POLLIN,0},{guest_fd,POLLIN,0}};
@@ -439,10 +427,18 @@ static void live(const char *mode) {
             word done=DONE;
             if (!io(0,&done,sizeof done,1)) break;
         } else if (batch) die("missing group release");
-        else if (wire>=0 && key[1]==NETWORK_PREFIX) {
-            if (!network_report(hz)) break;
-        } else if (wire>=0 && key[1]==UDP_PREFIX) {
-            if (!datagram(7000+(unsigned char)key[2],
+        else if (wire>=0 && key[1]==CLOSE_PREFIX) {
+            // A running clerk survives the REPL. Otherwise acknowledge
+            // disconnect only after the ledger has released the holds.
+            if (active) {
+                word held=HELD;
+                io(0,&held,sizeof held,1);
+            } else closing=1;
+            break;
+        } else if (wire>=0 && (key[1]==NETWORK_PREFIX || key[1]==REFUEL_PREFIX)) {
+            if (!network_report(hz,key[1]==REFUEL_PREFIX)) break;
+        } else if (wire>=0 && (key[1]==UDP_PREFIX || key[1]==RESUME_PREFIX)) {
+            if (!datagram(hz,key[1]==RESUME_PREFIX,7000+(unsigned char)key[2],
                           (unsigned char)key[3]+256u*(unsigned char)key[4])) break;
         } else if (key[1]==POLICY_PREFIX || key[1]==BACKUP_PREFIX) {
             word scope=(unsigned char)key[41];
@@ -472,6 +468,10 @@ static void live(const char *mode) {
     for (word scope=0;scope<POLICY_SCOPES;scope++)
         if (pairs[scope].installed || pairs[scope].standby) activate("%",hz,0,scope);
     if (wire>=0) finish_actors(hz);
+    if (closing) {
+        word done=DONE;
+        io(0,&done,sizeof done,1);
+    }
 }
 
 // The first two length-prefixed manifest fields are collection and work.
