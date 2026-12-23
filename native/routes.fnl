@@ -30,7 +30,7 @@
   (assert (and (= :stored r.status) (= expected r.value (cadet.get name :total)))))
 (delegate)
 (local boot (cadet.connect mode :native))
-(assert (= 4 boot.cpus))
+(assert (= (cadet.cpus) boot.cpus))
 (cadet.deposit :billing 200 :initial)
 (assert (= :unfunded (. (cadet.supervise :boss :desk :estimate :ops 250) :status)))
 (cadet.deposit :ops 4000 :control)

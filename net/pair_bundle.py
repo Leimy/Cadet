@@ -55,7 +55,7 @@ exec "$dir/qemu" -L "$dir/share" "$@"
 
 
 def deploy(host, accel, portable):
-    files = ["net/pair.py", "net/pair.fnl", "build/policy/fennel", "build/spaces/cadet",
+    files = ["net/pair.py", "net/pair.fnl", "disk/api.lua", "sql/api.lua", "build/policy/fennel", "build/spaces/cadet",
              "build/storage/store", "build/native/guest.img", "build/native/clerk.elf"]
     files += ["spaces/" + name + ".lua" for name in
               ("records", "inputs", "space", "desk", "formulas", "guest", "supervision")]

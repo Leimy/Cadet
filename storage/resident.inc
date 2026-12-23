@@ -6,12 +6,30 @@ static void resident_session(word hz) {
     while (io(0,&r,sizeof r,0)) {
         word size=0;
         byte payload[1472];
-        if (display_mode && (r.slot==5 || (r.slot<residents && retired_view[r.slot][0]))) {
-            word i=r.slot==5 ? r.ms : r.slot;
-            if (!i || i>=residents) die("invalid display retirement request");
-            if (!retired_view[i][0]) network_command(hz,0,i,DISPLAY_RETIRE,NULL,0);
-            net.status=6; // retired, including a repeated kill or later grant
-            net.attempt=net.grants[i].id;
+        word expected[3]={0};
+        if (display_mode && !io(0,expected+1,2*sizeof(word),0)) break;
+        word view=display_mode ? (r.slot==5 || r.slot==6 ? r.ms : r.slot<residents ? r.slot : 0) : 0;
+        if (display_mode && (view>=residents || ((r.slot==5 || r.slot==6) && !view)))
+            die("invalid display client");
+        if (view && expected[view]!=view_generation[view]) {
+            net.status=8; // delayed control for an earlier execution
+            net.attempt=0;
+        } else if (display_mode && r.slot==6) {
+            net.attempt=0;
+            if (!retired_view[view][0]) net.status=STILL_FUNDED;
+            else if (!net.sample.left[0] || net.pending || net.blocked ||
+                     view_generation[view]==UINT32_MAX) net.status=9;
+            else {
+                network_command(hz,0,view_id(view),DISPLAY_RESTART,NULL,0);
+                net.status=7;
+            }
+        } else if (view && (r.slot==5 || retired_view[view][0])) {
+            if (!retired_view[view][0]) network_command(hz,0,view_id(view),DISPLAY_RETIRE,NULL,0);
+            net.status=6;
+            net.attempt=net.grants[view].id;
+        } else if (view && view_generation[view] && (!net.sample.left[0] || net.blocked)) {
+            net.status=9;
+            net.attempt=0;
         } else if (sql_mode && (r.slot<2 || r.slot==BOOK_DEPOSIT || r.slot==BOOK_BALANCE || r.slot==BOOK_KILL)) {
             network_command(hz,0,0,BOOK_CONTROL,(byte *)&r,sizeof r);
             if (r.slot==BOOK_KILL) {
@@ -47,7 +65,9 @@ static void resident_session(word hz) {
                 if (r.slot!=4 || r.ms>=4*86400) die("invalid display tick");
                 if (!net.pending && net.sample.left[0] && !net.blocked) {
                     net.pending=1;
-                    network_command(hz,0,0,9,(byte *)&r.ms,8);
+                    // Carry the original destinations all the way to the compositor.
+                    word tick[]={r.ms,expected[1],expected[2]};
+                    network_command(hz,0,0,1+sizeof tick,(byte *)tick,sizeof tick);
                 }
             }
             if (net.pending && !net.status) {
@@ -69,6 +89,7 @@ static void resident_session(word hz) {
                       account_reply.held,account_reply.spent,account_reply.available};
         if (sql_mode) reply[3]=net.sample.left[3];
         if (!io(0,reply,disk_path ? sizeof reply : 8*sizeof(word),1) ||
+            (display_mode && !io(0,view_generation+1,2*sizeof(word),1)) ||
             (sql_mode && !io(0,extra,sizeof extra,1)) ||
             (size && !io(0,payload,size,1))) break;
     }

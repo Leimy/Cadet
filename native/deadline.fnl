@@ -67,7 +67,7 @@
     (when (> n 1)
       (local prev (. r.slices (- n 1)))
       (when (= prev.policy other.epoch) (assert (= s.policy other.epoch)))
-      (assert (= s.cpu (% (+ prev.cpu (if (= prev.policy main.epoch) 1 3)) 4)))))
+      (assert (= s.cpu (% (+ prev.cpu (if (= prev.policy main.epoch) 1 -1)) guest.cpus)))))
   (assert (and (= r.spent sum) (= (. ids (length ids)) other.epoch)))
   (table.insert results r)
   (print ref "policy per turn" (table.concat ids " ") "total" r.value))

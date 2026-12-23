@@ -35,8 +35,10 @@ static int start_child(char **args,int worker,pid_t *pid,int *fd) {
     else *fd=pair[0];
     return err;
 }
-static int start_qemu(int hvf,char *image,pid_t *pid,int *fd) {
-    char *args[]={"qemu-system-aarch64","-machine","virt,gic-version=3","-smp","4",
+static int start_qemu(int hvf,char *image,unsigned cpus,pid_t *pid,int *fd) {
+    char count[16];
+    snprintf(count,sizeof count,"%u",cpus);
+    char *args[]={"qemu-system-aarch64","-machine","virt,gic-version=3","-smp",count,
         "-m","1G","-nodefaults","-display","none","-nic","none","-no-reboot",
         "-serial","stdio","-cpu",hvf?"host":"cortex-a53","-accel",hvf?"hvf":"tcg",
         "-kernel",image,NULL};

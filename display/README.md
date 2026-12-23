@@ -6,17 +6,38 @@
 ./display/terminal.sh --live
 ```
 
-This opens a temporary collection. To use your saved Spaces, run `./display/terminal.sh` with no arguments. That opens the regular Fennel terminal. The resident clock and simulation start only in live mode. The Mac hosts the prompt in both cases.
+This opens a temporary collection on the Mac and boots the native guest with [the default CPU count](../README.md#choose-a-cpu-count). Use `./display/terminal.sh --live --cpus 10` for ten CPUs. To use your saved Spaces, run `./display/terminal.sh` with no arguments. That opens the regular Fennel terminal. The resident clock and simulation start only in live mode. The Mac hosts the prompt in both cases.
 
 ### Stop the physics demo
 
 Press **Escape** to clear the prefilled line, type `(cadet.kill :simulation)` and press **Return**. The simulation disappears. The clock and REPL stay live. Check with `(cadet.display :simulation)` and `(cadet.balance :physics)`.
 
 - **Pause** with `(cadet.hide :simulation)`. One frame may finish, then the actor sleeps. Resume with `(cadet.present :simulation)`.
-- **Terminate** with `(cadet.kill :simulation)` or `(cadet.kill :clock)`. Keel retires the execution context and the controller settles its final receipt. Repeating the command is safe. The namespace survives. A retired actor cannot present or receive another grant this boot. Reopen the live terminal to get fresh actors.
+- **Terminate** with `(cadet.kill :simulation)` or `(cadet.kill :clock)`. Keel retires the execution context and the controller settles its final receipt. Repeating the command is safe. The namespace survives. A retired actor cannot present or receive another grant. Restart creates a fresh execution.
 - **Exit** with **Ctrl-D** at an empty prompt. This closes the whole temporary session.
 
-The controller owns these two specific client slots. It cannot retire the compositor. The guest pins a retired slot and its receipt until shutdown so a late message cannot reach a replacement. The terminal closes the surface route immediately after receiving the receipt.
+### Restart without rebooting
+
+If you already stopped the simulation, enter `(cadet.restart :simulation)`, then `(cadet.refuel :simulation :physics 50 :again)`. The new actor starts from its initial particle positions. The clock keeps running.
+
+To see what happens to a delayed message, start with a running simulation. Save its identity **before** killing it.
+
+```fennel
+(global old (cadet.display :simulation))
+(cadet.kill old)
+(cadet.restart :simulation)
+(cadet.kill old)
+(cadet.display :simulation)
+(cadet.refuel :simulation :physics 50 :replacement)
+```
+
+The second kill returns `"stale"`. The replacement has the same name and a higher `:generation`. It starts at frame zero with no CPU credit. Pick a fresh grant reference each time. The first kill settles the old bill and returns unused credit. Reusing an old grant reference cannot pay the replacement twice.
+
+A **name** such as `:simulation` targets the current occupant. A **saved record** targets one boot and generation. Pass that record to `kill`, `restart`, `present`, `hide` or `refuel` when an operation might arrive late. It identifies the intended recipient. The console still supplies the authority. A name alone cannot distinguish a delayed command from a new one.
+
+Restart resolves the surviving namespace's current `:surface` binding. You can bind a different free surface before restarting. A missing or occupied surface leaves the old execution retired. An active client returns `:active`. If the compositor has exhausted its grant, restart returns `:busy`. Refuel `:display` and retry. Only the clock and simulation support restart here.
+
+The [user-mode issuer](../net/launch.c) keeps the boot copies of both client programs. After retirement it waits for dispatchers to drop their references, releases the old receipt and loads the same program into a fresh execution. Keel provides the existing retire, release, load and notification operations. The [SPARK compositor](live/compositor.adb) clears the prior picture and checks the generation on each request and reply. The clients also check the ticket on the shared page. An old notification may wake a reader, but it cannot authorize an old frame.
 
 ### Frame rate and credit
 
@@ -53,7 +74,7 @@ Hiding withdraws the view immediately. One outstanding request can finish. Furth
 
 The [boot profile](../net/platform.c) gives each client a read-only request page and a writable reply page. The addresses are identical in each actor, backed by different memory. Only the [display actor](live/compositor.adb) can read both replies. It copies and validates each list before publishing, keeps the previous complete image if the next one is pending, and never takes a destination from a client. Each actor parks between turns. Keel's timer can preempt any of them and preserve its continuation for renewal.
 
-The [clock](live/timepiece.adb) and [simulation](live/particles.adb) produce rectangles and discs in SPARK. The trusted [Mac adapter](live.py) supplies local time, requests frames over the private QEMU serial channel and rasterizes those bounded lists for Drawterm. Guest sponsors pay for their own EL0 execution. The machine pays for the dispatcher, transport and host work. This four-CPU profile runs without a NIC. Its three ELFs are fixed at launch.
+The [clock](live/timepiece.adb) and [simulation](live/particles.adb) produce rectangles and discs in SPARK. The trusted [Mac adapter](live.py) supplies local time, requests frames over the private QEMU serial channel and rasterizes those bounded lists for Drawterm. Guest sponsors pay for their own EL0 execution. The machine pays for the dispatcher, transport and host work. This profile runs without a NIC. Its three ELFs are fixed at launch.
 
 ## Edit at the Fennel prompt
 
@@ -149,6 +170,6 @@ python3 -B display/check.py
 ./display/terminal.sh --check
 ```
 
-[Live checks](check-live.py) exhaust each actor, verify independent progress, compare the resumed simulation with an uninterrupted replay and check the SQLite receipts. [Live window](../build/display/live.png).
+[Live checks](check-live.py) exhaust each actor, verify independent progress, compare the resumed simulation with an uninterrupted replay, restart both clients and check the SQLite receipts. The regression sends a stale kill, grant and four frame requests while the new client is funded. Its frame count and credit must stay unchanged until a correctly addressed request arrives. [Live window](../build/display/live.png).
 
 The [landscape tests](check.py) exercise malformed frames, ELF layout, forked namespaces, compaction, removal and reopening. The window test submits actual Fennel forms, checks multiline Return, repaints one destination, compares both rectangles with the guest buffers and reads back the entire screen through `/dev/draw`. See [the last verified frame](../build/display/terminal.png) and [proof scope](../VERIFICATION.md#drawing-over-vsock).

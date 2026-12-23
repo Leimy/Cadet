@@ -11,9 +11,10 @@ static word packets;
 static const char *actor_names[]={"nic","ipv4","udp","application"};
 static struct { word size; char elf[FILE_LIMIT]; } images[MEMBERS];
 static NetworkReport net;
-static word cpus=4;
+static word cpus=MIN_CPUS;
 static int display_mode,sql_mode,sql_retired;
-static word retired_view[MEMBERS][CLERK_WORDS];
+static word retired_view[MEMBERS][CLERK_WORDS],view_generation[MEMBERS];
+static word view_id(unsigned i) { return view_generation[i]<<32 | (i+1); }
 static const char *disk_path;
 static int peripheral(void) { return display_mode || disk_path!=NULL; }
 static unsigned residents=MEMBERS;
@@ -37,11 +38,12 @@ static int start_disk(int hvf) {
             ftruncate(fd,capacity) || fsync(fd)) die("cannot extend Cadet SQLite image");
     } else if (st.st_size!=capacity) die("wrong block image size");
     close(fd);
-    char path[PATH_MAX],drive[PATH_MAX+80];
+    char path[PATH_MAX],drive[PATH_MAX+80],count[16];
+    snprintf(count,sizeof count,"%u",(unsigned)cpus);
     if (!realpath(disk_path,path) || strchr(path,',')) die("invalid block image path");
     snprintf(drive,sizeof drive,"if=none,id=programs,format=raw,cache=writeback,file=%s",path);
     char *args[]={"qemu-system-aarch64","-machine","virt,gic-version=3,highmem=off,iommu=smmuv3",
-        "-smp","4","-m","1G","-nodefaults","-display","none","-no-reboot","-nic","none",
+        "-smp",count,"-m","1G","-nodefaults","-display","none","-no-reboot","-nic","none",
         "-serial","stdio","-cpu",hvf?"host":"cortex-a53","-accel",hvf?"hvf":"tcg",
         "-drive",drive,"-device","virtio-blk-pci,addr=1.0,drive=programs,iommu_platform=on,"
         "disable-legacy=on,vectors=0","-kernel",
@@ -215,9 +217,10 @@ static void finish_actors(word hz) {
                 die("guest ledger did not confirm retirement, check holds");
         }
         word r[CLERK_WORDS];
-        if (!transfer(guest_fd,r,sizeof r,0) || !r[0] || r[0]>residents)
+        if (!transfer(guest_fd,r,sizeof r,0) || !(unsigned)r[0] || (unsigned)r[0]>residents)
             die("missing resident receipt");
-        unsigned i=r[0]-1;
+        unsigned i=(unsigned)r[0]-1;
+        if (r[0]!=view_id(i)) die("stale final receipt");
         if (sql_mode) {
             if (r[1] || (seen&(1UL<<i)) || (k<2)!=(i==1 || i==3))
                 die("invalid SQL retirement receipt");

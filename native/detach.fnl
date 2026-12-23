@@ -10,7 +10,7 @@
   (cadet.bind :worker :work work)
   (cadet.bind :worker :program :clerk)
   (local boot (cadet.connect mode :native))
-  (assert (and (= 4 boot.cpus) (= :aarch64 boot.arch)))
+  (assert (and (= (cadet.cpus) boot.cpus) (= :aarch64 boot.arch)))
   (save "guest" boot.pid))
 (fn launch [id]
   ;; Leave one network grant live across both explicit close and abrupt EOF.

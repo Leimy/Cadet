@@ -1,6 +1,7 @@
-// Independent Ethernet peer for the four-CPU image. Only the host knows
+// Independent Ethernet peer for the scalable image. Only the host knows
 // test counts. The guest runs until the host closes the service over UART.
 #include "stack.h"
+static unsigned stack_cpus;
 #define KEEL_NOTIFICATIONS
 #include "../native/route.h"
 
@@ -138,7 +139,7 @@ static Sample sample_accounts(int fd,unsigned retired) {
     byte request=SAMPLE_STACK+retired;
     Sample s={0};
     transfer(fd,&request,1,1);
-    transfer(fd,&s,SAMPLE_BYTES(4),0);
+    transfer(fd,&s,SAMPLE_BYTES(stack_cpus),0);
     return s;
 }
 
@@ -185,9 +186,9 @@ static void sleep_test(int fd,uint64_t hz,Sample start) {
     check(idle.at-start.at>hz*INTERFACE_MS/1000,"guest idle longer than grant");
     charge("quiet link",start,idle,0);
     check(idle.serial==start.serial+1 && !idle.timed && idle.serial_quiet>hz/4,
-          "one UART IRQ after four untimed waits");
-    printf("All four parked for %.1f ms of guest time, common WFI %.1f ms, UART %lu, timed waits %lu\n",
-           1000.*(idle.at-start.at)/hz,1000.*idle.serial_quiet/hz,idle.serial-start.serial,idle.timed);
+          "one UART IRQ after all CPUs entered untimed waits");
+    printf("All %u CPUs parked for %.1f ms of guest time, common WFI %.1f ms, UART %lu, timed waits %lu\n",
+           stack_cpus,1000.*(idle.at-start.at)/hz,1000.*idle.serial_quiet/hz,idle.serial-start.serial,idle.timed);
 
     // The very first input is an unsolicited, checksummed datagram.
     // The peer already knows the destination MAC on this private wire.
@@ -201,7 +202,7 @@ static void sleep_test(int fd,uint64_t hz,Sample start) {
     send_frame(p,n);
     check(!poll(NULL,0,30),"let NIC wake the guest without serial input");
     Sample drop=sample_accounts(fd,1);
-    check(drop.nic_quiet>hz/12 && drop.serial==idle.serial+1,"NIC woke four idle CPUs");
+    check(drop.nic_quiet>hz/12 && drop.serial==idle.serial+1,"NIC woke an idle guest");
     printf("NIC woke guest after %.1f ms of common WFI\n",1000.*drop.nic_quiet/hz);
     charge("unbound UDP 9999",idle,drop,7);
     // The first request cannot complete until another frame retires.
@@ -213,7 +214,7 @@ static void sleep_test(int fd,uint64_t hz,Sample start) {
     check(!poll(&pending,1,80),"premature balance reply");
     arp_test(0);
     Sample pair[2]={0};
-    for (unsigned i=0;i<2;i++) transfer(fd,&pair[i],SAMPLE_BYTES(4),0);
+    for (unsigned i=0;i<2;i++) transfer(fd,&pair[i],SAMPLE_BYTES(stack_cpus),0);
     Sample arp=pair[1];
     check(pair[0].serial==drop.serial+1 && arp.serial==pair[0].serial+1 &&
           pair[0].at<arp.at,"two serial commands across a pending sample");
@@ -225,7 +226,7 @@ static void sleep_test(int fd,uint64_t hz,Sample start) {
     check(poll(NULL,0,100)==0,"return to idle");
     Sample end=sample_accounts(fd,3);
     charge("quiet again",app,end,0);
-    check(end.serial_quiet>hz/20 && !end.timed,"return to four untimed waits");
+    check(end.serial_quiet>hz/20 && !end.timed,"return to all CPUs entered untimed waits");
 }
 
 enum { WARM=3, BURST=32 };
@@ -272,7 +273,7 @@ static void benchmark(int fd,const char *test,uint64_t hz,uint64_t period) {
     }
     Sample after=sample_accounts(fd,1+WARM+BURST);
     unsigned long ipis=0;
-    for (unsigned i=0;i<4;i++) {
+    for (unsigned i=0;i<stack_cpus;i++) {
         check(after.ipi[i]>=before.ipi[i],"IPI counter order");
         ipis+=after.ipi[i]-before.ipi[i];
     }
@@ -285,7 +286,7 @@ static void benchmark(int fd,const char *test,uint64_t hz,uint64_t period) {
 static void stack_session(int fd,const char *text,unsigned port,int sleeping,
                           const char *test,uint64_t period) {
     const char *names[]={"nic","ipv4","udp","service"};
-    check(serial_word(fd)==STACK_HELLO && serial_word(fd)==4,"four-CPU bootstrap");
+    check(serial_word(fd)==STACK_HELLO && serial_word(fd)==stack_cpus,"online CPU count mismatch");
     uint64_t hz=serial_word(fd);
     check(hz>0,"guest clock");
     transfer(fd,&period,sizeof period,1);
@@ -312,14 +313,16 @@ static void stack_session(int fd,const char *text,unsigned port,int sleeping,
     Sample drained=sample_accounts(fd,total);
     check(drained.interrupts>start.interrupts,"hardware wake");
     check(drained.serial>start.serial && (!!drained.timed==!!period),"serial wake and wait mode");
-    if (suite) for (unsigned i=0;i<4;i++) check(drained.ipi[i]>start.ipi[i],"IPI on every CPU");
-    printf("SGI 1 received by CPU 0..3: %lu %lu %lu %lu\n",
-           drained.ipi[0],drained.ipi[1],drained.ipi[2],drained.ipi[3]);
+    if (suite) for (unsigned i=0;i<stack_cpus;i++) check(drained.ipi[i]>start.ipi[i],"IPI on every CPU");
+    printf("SGI 1 received by CPU 0..%u:",stack_cpus-1);
+    for (unsigned i=0;i<stack_cpus;i++) printf(" %lu",drained.ipi[i]);
+    puts("");
     byte stop=STOP_STACK;
     transfer(fd,&stop,1,1);
     unsigned long spent[2]={0,0},left[2]={0,0};
     const unsigned asid[]={20,22,24,26};
-    unsigned seen=0,cpu_mask=0;
+    unsigned seen=0;
+    uint64_t cpu_mask=0;
     Slice log[MEMBERS*MAX_SLICES];
     unsigned entries=0;
     for (unsigned k=0;k<MEMBERS;k++) {
@@ -335,13 +338,13 @@ static void stack_session(int fd,const char *text,unsigned port,int sleeping,
         for (unsigned j=0;j<count;j++) {
             Slice s;
             transfer(fd,&s,sizeof s,0);
-            check(s.cpu<4 && s.start>=last && s.end>=s.start &&
+            check(s.cpu<stack_cpus && s.start>=last && s.end>=s.start &&
                   (!j ? s.start==r[8] : 1) && (j+1<count || s.cpu==r[6]),"actor interval");
             for (unsigned u=0;u<entries;u++)
                 if (log[u].cpu==s.cpu) check(s.end<=log[u].start || s.start>=log[u].end,
                                               "overlapping turns on one CPU");
             log[entries++]=s;
-            cpu_mask|=1u<<s.cpu;
+            cpu_mask|=1ULL<<s.cpu;
             elapsed+=s.end-s.start;
             last=s.end;
         }
@@ -353,7 +356,9 @@ static void stack_session(int fd,const char *text,unsigned port,int sleeping,
         printf("%-7s ASID %2u  received %2u  replied %2u  turns %2llu  CPU %.3f ms\n",
                names[i],asid[i],rx[i],tx[i],(unsigned long long)count,1000.*elapsed/hz);
     }
-    check(cpu_mask==15,"activity on all four CPUs");
+    // A short request can complete in fewer turns than there are CPUs.
+    if (suite || stack_cpus==MIN_CPUS)
+        check(cpu_mask==(1ULL<<stack_cpus)-1,"activity on every CPU");
     check(spent[0]+left[0]==hz*INTERFACE_MS/1000 &&
           spent[1]+left[1]==hz*APPLICATION_MS/1000,"sponsor conservation");
     printf("INTx %lu  interface %lu spent + %lu returned  application %lu spent + %lu returned (ticks)\n",

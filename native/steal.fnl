@@ -38,7 +38,7 @@
 (print "CPU" saved.cpu "saved clerk. Queue" resumed.source "generation" resumed.generation
        "resumed by CPU" resumed.cpu "loser mask" resumed.miss_mask)
 (print "Stalled decision" hung.last_start stop "stolen turn" resumed.started resumed.finished)
-(assert (and (= guest.cpus 4) (= :deadline hung.status) (= hung.charge_ns 60000000)
+(assert (and (= guest.cpus (cadet.cpus)) (= :deadline hung.status) (= hung.charge_ns 60000000)
              (= hung.successor spare.epoch) (= :retired spare.status) (> spare.calls 0)))
 (assert (and (= 1 saved.cpu saved.source) (= 2 resumed.source) resumed.stolen
              (>= (- resumed.started resumed.queued_at) (// (* 3 hz) 1000))

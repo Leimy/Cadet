@@ -26,7 +26,7 @@ The [Lean theorem `noReplay`](native/model/Migration.lean) covers an arbitrary l
 
 [The Lean theorem `concurrentBill`](native/model/Migration.lean) proves that any interleaving preserving the order of two interval lists bills a ticket the smaller of its cap and its total measured use across both lists. The theorem assumes authentic, unique intervals and immutable ticket identities.
 
-[The guest test](native/percpu.fnl) compares raw call intervals to clerk dispatch times, checks that each of three peers starts new work during a fourth CPU's stalled call, and reconciles successful decision ticks and unused reservations. [The restart test](native/reopen-percpu.fnl) also fills the shared pair and uses the last slot to replace a local scheduler. It checks the detached worker's bills after reopening. Virtual counter overlap is evidence about guest execution. It does not prove physical core affinity, interrupt latency, fair load balancing or the memory ordering of the implementation.
+[The guest test](native/percpu.fnl) runs on 4–36 CPUs with four local scheduler pairs and a shared policy for additional CPUs. It compares raw call intervals to clerk dispatch times, checks that each of three peers starts new work during a fourth CPU's stalled call, and reconciles successful decision ticks and unused reservations. [The restart test](native/reopen-percpu.fnl) also fills the shared pair and uses the last slot to replace a local scheduler. It checks the detached worker's bills after reopening. Virtual counter overlap is evidence about guest execution. It does not prove physical core affinity, interrupt latency, fair load balancing or the memory ordering of the implementation.
 
 ## Decision deadlines and backup promotion
 
@@ -34,7 +34,7 @@ The [Lean theorem `noReplay`](native/model/Migration.lean) covers an arbitrary l
 
 [Migration.lean](native/model/Migration.lean) now also checks two arithmetic properties for arbitrary natural tick counts. After a missed deadline the capped debit plus the unused balance equals the original credit. When the remaining grant is shorter and runs out first, the debit equals that remainder.
 
-[The four-CPU test](native/deadline.fnl) runs a scheduler through 16 successful decisions and then an infinite loop. It checks the actual final interval, returned credit, single-boot handoff, reverse migration, all eight results and a double failure. [Cold reopen](native/reopen-deadline.fnl) reconciles the detached receipts. The model and proofs do not establish an upper bound on interrupt latency or prove implementation correctness.
+[The native test](native/deadline.fnl) runs a scheduler through 16 successful decisions and then an infinite loop. It checks the actual final interval, returned credit, single-boot handoff, reverse migration, all eight results and a double failure. [Cold reopen](native/reopen-deadline.fnl) reconciles the detached receipts. The model and proofs do not establish an upper bound on interrupt latency or prove implementation correctness.
 
 ## Live scheduler replacement
 
@@ -42,7 +42,7 @@ The [Lean theorem `noReplay`](native/model/Migration.lean) covers an arbitrary l
 
 The `separatePolicies` theorem in [Migration.lean](native/model/Migration.lean) shows that deleting every service interval from a finite trace preserves a clerk's charge when its ticket is distinct from all service tickets. It relies on accurate assignment of tickets to intervals. The bounded model checks safety, with a serialized decision and an abstract timer. Neither check proves progress or the physical delivery of a timer interrupt.
 
-[The four-CPU test](native/policy.fnl) checks the live handoff in each of eight clerk traces, sponsor accounting, rejected replacements, actual preemption of an infinite loop and recovery from a service protocol error. [Reopening](native/reopen-policy.fnl) checks that a detached worker settled both grants and that collecting an old clerk cannot overwrite newer work.
+[The native test](native/policy.fnl) checks the live handoff in each of eight clerk traces, sponsor accounting, rejected replacements, actual preemption of an infinite loop and recovery from a service protocol error. [Reopening](native/reopen-policy.fnl) checks that a detached worker settled both grants and that collecting an old clerk cannot overwrite newer work.
 
 ## Time slicing and migration
 
@@ -95,9 +95,9 @@ The [SQL crash test](sql/check.py) passed under HVF and TCG without a hosted led
 
 ## Live surfaces
 
-The [display project](display/display.gpr) discharged **308 GNATprove checks** across both profiles. These cover data flow, initialization, bounds, arithmetic and contracts including the SPARK drawing primitives. Imported memory operations and calls into the native runtime are assumed. The proof leaves concurrent publication, boot mappings, device behavior, visual output, timekeeping and the host outside its scope.
+The [display project](display/display.gpr) discharged **320 GNATprove checks** across both profiles. These cover data flow, initialization, bounds, arithmetic and contracts including the SPARK drawing primitives. Imported memory operations and calls into the native runtime are assumed. The proof leaves concurrent publication, boot mappings, device behavior, visual output, timekeeping and the host outside its scope.
 
-The [live test](display/check-live.py) passed on [HVF and TCG](build/display/live-test.log). It exhausted each actor in turn, checked continued progress or a joint pause as appropriate, compared the resumed particle image byte for byte with an uninterrupted replay at the same step and verified twelve settled grants with no holds. [The window test](display/terminal.py) also checked rejected sharing, withdrawal, Ctrl-K, Return and Drawterm readback. The [build](display/live-build.sh) compares the runtime kernel bytes of the two QEMU profiles.
+The [live test](display/check-live.py) passed on [HVF and TCG](build/display/live-test.log). It exhausted each actor in turn, checked continued progress or a joint pause as appropriate, compared the resumed particle image byte for byte with an uninterrupted replay at the same step and verified fourteen settled grants with no holds. It also restarted both clients, injected stale controls and drawing requests and compared the first new simulation frame with a fresh boot. The restart checks exercise the display protocol. They do not establish delivery guarantees for other actor protocols. [The window test](display/terminal.py) also checked rejected sharing, withdrawal, Ctrl-K, Return and Drawterm readback. The [build](display/live-build.sh) compares the runtime kernel bytes of the two QEMU profiles.
 
 ## Drawing over vsock
 
@@ -143,7 +143,7 @@ The [live test](net/repl.fnl) checks the boot identifier, PID, packet count, gra
 
 [Idle.lean](net/model/Idle.lean) checks any finite number of visit requests arriving before and after one release attempt. With no requests there is no further visit. Otherwise exactly one CPU has the obligation to revisit the issuer. These checks assume ordered atomic operations, eventual interrupt delivery and a working owner. They abstract device registers, the time to drain a FIFO, and processor failure.
 
-The [live test](net/stack-peer.inc) separately checks that the UART and NIC each find all four CPUs in untimed waits. It queues two commands before sending an ARP frame and requires both replies in order. The guest counts the number of timed waits requested and reports the overlap of its four untimed waits at interrupt delivery. These are guest-side observations. The [host CPU measurements](net/STACK.md#measure-a-remote-wakeup) use macOS process accounting.
+The [live test](net/stack-peer.inc) separately checks that the UART and NIC each find all online CPUs in untimed waits. It queues two commands before sending an ARP frame and requires both replies in order. The guest counts the number of timed waits requested and reports the overlap of its four untimed waits at interrupt delivery. These are guest-side observations. The [host CPU measurements](net/STACK.md#measure-a-remote-wakeup) use macOS process accounting.
 
 ## Interprocessor wakeups
 
@@ -151,7 +151,7 @@ The [live test](net/stack-peer.inc) separately checks that the UART and NIC each
 
 [Wake.lean](net/model/Wake.lean) considers arbitrary numbers of queue notifications on either side of a single idle transition. For any nonempty burst, the CPU must rescan. Exactly one interrupt is requested if the first notification follows the decision to sleep, otherwise zero. The proof assumes ordered atomic transitions and abstracts physical delivery and timing.
 
-The [live test](net/stack-peer.inc) checks interrupt reception on all four CPUs in a full stack run. The [benchmark](net/STACK.md#measure-a-remote-wakeup) also counts IPIs during the timed traffic, checks the timer controls receive none, and compares actor charges during quiet intervals. These results do not establish a hard latency bound.
+The [live test](net/stack-peer.inc) checks interrupt reception on every online CPU in a full stack run. The [benchmark](net/STACK.md#measure-a-remote-wakeup) also counts IPIs during the timed traffic, checks the timer controls receive none, and compares actor charges during quiet intervals. These results do not establish a hard latency bound.
 
 ## Network sleep and accounting
 

@@ -1,4 +1,4 @@
-# Native networking on four Keel CPUs
+# Native networking on Keel
 
 Send a message to the guest and watch four independent AArch64 programs handle it. Each is an **actor** with its own address space and CPU grant. Only one needs to know how a VirtIO network card works. An application can offer a service without knowing the machine's Ethernet address, choosing a source port or touching a device register.
 
@@ -8,13 +8,13 @@ To have a second guest originate the request, see [Send UDP between two Keel gue
 
 The old native guest spoke the clerk protocol, and its Mac worker stopped QEMU between jobs. The network test had its own boot protocol and needed the VM to stay available for incoming packets. The native guest now starts the four network actors first. The worker then keeps both its serial connection and a private Ethernet link open until disconnect. The guest decides when its CPUs can sleep.
 
-Build once with `./native/build.sh` or `./net/stack-build.sh`. Both produce the same image. `build/native/guest.img` points to `build/net/stack.img`. Run `./spaces/repl.sh --fresh` for an empty collection. The Fennel evaluator, Space journals and SQLite worker run on the Mac. This command boots **one** four-CPU VM and loads the network actors as separate ELF programs.
+Build once with `./native/build.sh` or `./net/stack-build.sh`. Both produce the same image. `build/native/guest.img` points to `build/net/stack.img`. Run `./spaces/repl.sh --fresh` for an empty collection. The Fennel evaluator, Space journals and SQLite worker run on the Mac. This command boots **one** native VM and loads the network actors as separate ELF programs.
 
 ```fennel
 (cadet.connect :hvf :native)
 ```
 
-For ten CPUs use `(cadet.connect :hvf :native 10)` in place of that call. Any count from 4 through 36 works with the same image. The count is fixed for that boot. [Try two different sizes over UDP](PAIR.md).
+The guest defaults to [four virtual CPUs](../README.md#choose-a-cpu-count). Set `CADET_CPUS=10` for the REPL, `build/net/peer` stack tests and benchmarks. For an explicit per-guest override use `(cadet.connect :hvf :native 10)` in place of that call. Any count from 4 through 36 works with the same image. The count is fixed for that boot. [Try two different sizes over UDP](PAIR.md).
 
 All four actors start suspended. A **deposit** adds CPU time to a sponsor’s persistent account. A **grant** reserves some of that time for exactly one actor on this boot. The last argument names the operation so a retry is safe. Here the owner of the interface pays for three actors, and the application owner pays for the fourth. You can pick a different sponsor for each one. See [who pays for the rest](../BUDGETS.md).
 
@@ -195,7 +195,7 @@ Adjacent actors share a [pair of message pages](channel.h). Each page has one wr
 
 ## What wakes a quiet guest?
 
-The old 500 µs timeout gave the serial service repeated chances to check for a byte, retry a loader handoff or finish a pending balance request. With no deadline and no input, all four dispatchers can now wait indefinitely. The timer still preempts a **running** actor when its turn or grant expires. The native REPL uses this same wait path. Explicit steal and recovery deadlines can request one-shot alarms while work remains outstanding.
+The old 500 µs timeout gave the serial service repeated chances to check for a byte, retry a loader handoff or finish a pending balance request. With no deadline and no input, all online dispatchers can now wait indefinitely. The timer still preempts a **running** actor when its turn or grant expires. The native REPL uses this same wait path. Explicit steal and recovery deadlines can request one-shot alarms while work remains outstanding.
 
 | Source of work | How it reaches user space |
 |---|---|
@@ -210,15 +210,15 @@ A balance request can name a frame that has yet to arrive. The issuer leaves the
 Try `build/net/peer hvf sleep`. Read **common WFI** as the time since the last CPU entered an untimed wait, sampled when the interrupt arrived. It is a guest observation of the wait paths. It cannot tell which physical cores macOS put into a low-power state.
 
 1. After 350 ms of silence, one serial byte requests balances. The peer requires one UART interrupt, no timed waits, no NIC interrupt, no IPI and no actor debit.
-2. The peer lets the guest settle again for 120 ms. An unbound UDP datagram wakes it before any further serial input. The NIC interrupt must also see four CPUs waiting.
+2. The peer lets the guest settle again for 120 ms. An unbound UDP datagram wakes it before any further serial input. The NIC interrupt must also see every online CPU waiting.
 3. Two commands ask for balances after the next frame. The peer checks that neither gets an early reply. An ARP request then unlocks both replies in order without another serial write.
-4. After another quiet interval, UDP must echo the uppercase result before the peer asks for balances. The guest returns to four untimed waits and can shut down on a serial command.
+4. After another quiet interval, UDP must echo the uppercase result before the peer asks for balances. The guest returns to untimed waits on all CPUs and can shut down on a serial command.
 
 ## Measure a remote wakeup
 
 Suppose CPU 1 delivers a message to UDP while UDP is parked on CPU 3. The sender uses the same local channel selector as before. Keel signals CPU 3 with GIC software interrupt 1 if it has committed to waiting. CPU 3's dispatcher checks its queue and chooses a turn. Several signals can share one interrupt. The [kernel notes](../kernel/README.md#how-does-one-cpu-wake-another) explain the races during migration and entry to sleep.
 
-Run `build/net/peer hvf stack` to see the interrupt counts for all four CPUs. For a repeatable comparison after building, run
+Run `build/net/peer hvf stack` to see the interrupt counts for every online CPU. For a repeatable comparison after building, run
 
 ```sh
 python3 net/bench.py hvf 8
@@ -266,6 +266,6 @@ The full test sends 40 frames. The per-actor counts explain where they went.
 | UDP | 22 | 18 | Discarded four with a bad checksum, length or port |
 | Application | 18 | 18 | Handled only accepted payloads |
 
-The [peer checks](stack-peer.inc) cover empty, odd and full-length payloads, padding, both UDP checksum conventions for zero, and pairs of back-to-back requests. The peer verifies the returned bytes independently, checks activity on all four CPUs and reconciles each actor's slice intervals with its grant. See [verification scope](../VERIFICATION.md#network-sleep-and-accounting) for the TLA+, Lean and SPARK checks.
+The [peer checks](stack-peer.inc) cover empty, odd and full-length payloads, padding, both UDP checksum conventions for zero, and pairs of back-to-back requests. The peer verifies the returned bytes independently, checks activity on every online CPU and reconciles each actor's slice intervals with its grant. See [verification scope](../VERIFICATION.md#network-sleep-and-accounting) for the TLA+, Lean and SPARK checks.
 
 This is one interface with a fixed address and two reply services. There is no DHCP, IP forwarding, fragment reassembly, IP options, guest TCP or general sockets API yet. The [hosted Space](../spaces/README.md) continues to use macOS TCP. Its traffic does not pass through this image.

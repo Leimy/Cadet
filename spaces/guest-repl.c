@@ -101,7 +101,7 @@ static int connect_guest(lua_State *L) {
             return lost(L);
         cpus=hello[3];
     } else {
-        err=start_qemu(hvf,image,&child,&serial);
+        err=start_qemu(hvf,image,4,&child,&serial);
         if (err) return luaL_error(L,"QEMU startup failed: %s",strerror(err));
         if (!transfer(serial,hello,16,0) || hello[0]!=0x434144455401 || !hello[1]) return lost(L);
         idle=1;

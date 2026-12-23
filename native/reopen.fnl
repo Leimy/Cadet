@@ -3,7 +3,7 @@
 (assert (. (cadet.reads :trial :total) "@edited:elf-aarch64"))
 (assert (= :stale (. (cadet.diff :trial) :total :status)))
 (local boot (cadet.connect (os.getenv :CADET_ACCEL) :native))
-(assert (= 4 boot.cpus))
+(assert (= (cadet.cpus) boot.cpus))
 (fn check [actor work expected]
   (local ticket (cadet.spawn actor :billing 50))
   (assert (and (= work ticket.space) (= :clerk ticket.program)))
@@ -17,7 +17,7 @@
 (cadet.run :supervisor :desk (fn [n] (n.put :work :quote)))
 (cadet.revoke :supervisor :desk)
 (print "PASS saved supervisor redirected the next launch and preserved the program")
-(print "PASS two saved namespaces launched on four CPUs after restart, quote 42 and other 56")
+(print "PASS two saved namespaces launched on" boot.cpus "CPUs after restart, quote 42 and other 56")
 (cadet.bind :worker :program :edited)
 (cadet.spawn :worker :billing 50)
 (assert (= 46 (. (cadet.collect) :value)))

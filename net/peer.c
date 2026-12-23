@@ -122,6 +122,14 @@ int main(int argc,char **argv) {
     int yielding=!strcmp(argv[2],"yield");
     int sleeping=!strcmp(argv[2],"sleep");
     int stack=request || bench || sleeping || !strcmp(argv[2],"stack");
+    const char *count=stack ? getenv("CADET_CPUS") : "1";
+    if (!count) count="4";
+    if (stack) {
+        char *end;
+        long n=strtol(count,&end,10);
+        check(!*end && n>=MIN_CPUS && n<=MAX_CPUS,"choose 4..36 CPUs");
+        stack_cpus=(unsigned)n;
+    }
     int link[2], uart[2];
     check(socketpair(AF_UNIX,SOCK_STREAM,0,link)==0,"private Ethernet");
     check((stack ? socketpair(AF_UNIX,SOCK_STREAM,0,uart) : pipe(uart))==0,"UART");
@@ -138,7 +146,7 @@ int main(int argc,char **argv) {
         snprintf(image,sizeof image,"build/net/%s.img",stack?"stack":unbound?"echo":argv[2]);
         execlp("qemu-system-aarch64","qemu-system-aarch64",
             "-machine","virt,gic-version=3,highmem=off,iommu=smmuv3",
-            "-smp",stack?"4":"1","-cpu",
+            "-smp",count,"-cpu",
             !strcmp(argv[1],"hvf")?"host":"cortex-a53","-accel",argv[1],
             "-m","1G","-nodefaults","-display","none","-no-reboot",
             "-netdev",net,"-device",unbound ?

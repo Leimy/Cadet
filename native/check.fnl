@@ -23,7 +23,7 @@
 (cadet.deposit :billing 500 :native-check)
 (cadet.deposit :test 2 :loop)
 (local boot (cadet.connect mode :native))
-(assert (and (= 4 boot.cpus) (= :aarch64 boot.arch)))
+(assert (and (= (cadet.cpus) boot.cpus) (= :aarch64 boot.arch)))
 (fn spawn [] (cadet.spawn :worker :billing 50))
 (fn stored [expected]
   (local r (cadet.collect))

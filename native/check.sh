@@ -26,7 +26,7 @@ build/spaces/cadet "$(mktemp -d build/spaces/routes.XXXXXX)" native/routes.fnl
 mkdir "$d/network"
 test build/native/guest.img -ef build/net/stack.img
 build/spaces/cadet "$d/network" net/repl.fnl
-CADET_CPUS=4 build/spaces/cadet "$d/system" native/system.fnl
+build/spaces/cadet "$d/system" native/system.fnl
 build/spaces/cadet "$d/refuel" net/refuel.fnl
 build/spaces/cadet "$d/refuel" net/refuel-reopen.fnl
 mkdir "$d/pair"
@@ -50,8 +50,8 @@ wait_for_receipts() {
 test "$(held)" = 2
 wait_for_receipts
 build/spaces/cadet "$d/pair" native/reopen-pair.fnl
-test "$(read_ledger "$db" 'SELECT count(*) FROM attempts')" = 13
-test "$(read_ledger "$db" 'SELECT count(*) FROM native_runs')" = 13
+test "$(read_ledger "$db" 'SELECT count(*) FROM attempts')" = "$((9+${CADET_CPUS:-4}))"
+test "$(read_ledger "$db" 'SELECT count(*) FROM native_runs')" = "$((9+${CADET_CPUS:-4}))"
 mkdir "$d/eight"
 build/spaces/cadet "$d/eight" native/eight.fnl
 read_ledger "$d/eight/sponsors.sqlite" 'PRAGMA foreign_key_check' >"$d/fk"

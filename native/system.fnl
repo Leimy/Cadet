@@ -1,6 +1,6 @@
 ;; Four independent boots. Only the SQLite actor accounts survive a boot.
 (local mode (or (os.getenv :CADET_ACCEL) :hvf))
-(local cpus (tonumber (or (os.getenv :CADET_CPUS) "10")))
+(local cpus (cadet.cpus))
 (fn start [] (cadet.connect mode :native cpus))
 (fn read [] (cadet.system-budget))
 (fn setup [ms initial reserve]

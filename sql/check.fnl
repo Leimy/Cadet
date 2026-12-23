@@ -2,7 +2,7 @@
 (local s cadet.sql)
 (local phase (os.getenv :SQL_PHASE))
 (local boot (s.open (os.getenv :CADET_ACCEL)))
-(assert (= 4 boot.cpus))
+(assert (= (cadet.cpus) boot.cpus))
 (fn expect [r status]
   (assert (= r.status status) (.. r.status " " (or r.text "")))
   r)

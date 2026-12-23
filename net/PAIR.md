@@ -4,7 +4,7 @@ What can the sender learn when the receiver runs out of CPU time? **It knows onl
 
 ## Try it
 
-Build from the Keel directory with the [native toolchain](../README.md#reproduce-on-apple-silicon). Both guests default to four virtual CPUs. Start on one Mac with loopback if you like.
+Build from the Keel directory with the [native toolchain](../README.md#reproduce-on-apple-silicon). Both guests default to four virtual CPUs. `CADET_CPUS` sets the default for both. `CADET_PEER_CPUS` overrides it for the receiver. Explicit flags take precedence. Start on one Mac with loopback if you like.
 
 ```sh
 ./native/build.sh

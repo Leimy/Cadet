@@ -15,7 +15,7 @@ A fresh REPL uses a disposable collection under `build/spaces`. Use `./spaces/re
 
 ## Choose how many CPUs to boot
 
-Use `(cadet.connect :hvf :native 10)` for ten virtual CPUs. Pick 4–36, subject to host support. Omitting the count keeps the four-CPU examples below unchanged. With a custom ledger use `(cadet.connect :hvf :native "build/storage/orders.sqlite" 10)`. Disconnect before choosing another size. The storage worker records the original CPU count by boot ID, so `cadet.collect` reports the original `cpus` and final `cpu` even after a restart.
+Use `(cadet.connect :hvf :native 10)` for ten virtual CPUs. Pick 4–36, subject to host support. Omitting the count uses [the default](README.md#choose-a-cpu-count) from `CADET_CPUS` or four. With a custom ledger use `(cadet.connect :hvf :native "build/storage/orders.sqlite" 10)`. Disconnect before choosing another size. The storage worker records the original CPU count by boot ID, so `cadet.collect` reports the original `cpus` and final `cpu` even after a restart.
 
 All CPUs get a resident user-space dispatcher. The eight concurrent clerk slots and four network actors stay the same size. [Try two guests over UDP](net/PAIR.md) or read [who pays for CPU time](BUDGETS.md).
 
@@ -131,7 +131,9 @@ Each receipt reports `spent` and `returned` ticks. Their sum equals that job's g
 
 The short clerk reports `exhausted` and leaves its previous answer alone. The long clerk keeps its own deadline. The [EL0 scheduler](native/scheduler.c) assigns CPUs, and [Keel](kernel/README.md#who-picks-a-cpu) enforces isolation and charging. Supervising a redirect still needs the connection to itself. Collect outstanding clerks before starting that exchange.
 
-## Eight clerks on four CPUs
+<a id="eight-clerks-on-four-cpus"></a>
+
+## Eight clerks across CPUs
 
 Use `spawn-all` to make a group ready together. Ordinary `spawn` admits a program immediately. The resident scheduler gives it 10 ms turns on its assigned CPU so a long grant can coexist with device interrupts. With an explicit group the guest finishes loading the images first. That gives even the last clerk a chance to run before the earlier ones finish.
 
@@ -193,7 +195,7 @@ Slice histories and charges survive a REPL restart. A running register frame liv
 
 A clerk and the program deciding its next turn do different jobs. Even with a single shared scheduler, clerks could run together on different CPUs. The bottleneck was deciding **what runs next**. A slow decision held the shared policy's lock. The other CPUs could finish their current turns but had to wait to ask for another one.
 
-Each CPU now has its own resident dispatcher. Install local policies to give each CPU a private scheduler, sponsor, decision deadline and standby. Four instances may use the same program Space. Each has separate memory, saved registers and CPU credit. If CPU 2's scheduler hangs, CPU 2 retries the pending choice with its own backup. CPUs 0, 1 and 3 can keep scheduling.
+Each CPU now has its own resident dispatcher. Install local policies to give each CPU a private scheduler, sponsor, decision deadline and standby. Several instances may use the same program Space. Each has separate memory, saved registers and CPU credit. If CPU 2's scheduler hangs, CPU 2 retries the pending choice with its own backup. The other CPUs can keep scheduling.
 
 On larger guests you can target any online CPU. The loadable policy pool has room for ten active or standby programs in total, including shared ones. An extra slot stays available to stage a replacement. A new installation returns `full` before holding credit if the pool is full. A CPU with no custom policy can always run the resident dispatcher.
 
@@ -206,7 +208,7 @@ Try `CADET_ACCEL=hvf ./spaces/repl.sh --fresh native/smp.fnl` to watch a funded 
 CADET_ACCEL=hvf ./spaces/repl.sh --fresh native/percpu.fnl
 ```
 
-[The example](native/percpu.fnl) starts eight clerks. A test policy deliberately spends about 4 ms making each successful choice to make the overlap easy to see. CPU 2 gets a program that loops forever. Its timer fires after a 60 ms allowance. Only its backup should be billed. All three peers must **start a decision, finish it and start its clerk** during the stalled call. A clerk that was already running at the beginning of the stall does not count. Try `CADET_STUCK_CPU=0` in front of the command to change which scheduler hangs.
+[The example](native/percpu.fnl) starts eight clerks. A test policy deliberately spends about 4 ms making each successful choice to make the overlap easy to see. CPU 2 gets a program that loops forever. Its timer fires after a 60 ms allowance. Only its backup should be billed. All three peers must **start a decision, finish it and start its clerk** during the stalled call. A clerk that was already running at the beginning of the stall does not count. The demo installs four local pairs. Other CPUs use one shared forward policy. Choose an initial clerk CPU with `CADET_STUCK_CPU` (0 through the last CPU on guests up to eight, 1 through 8 on larger guests). With more CPUs than clerks, some CPUs may sleep through the entire run.
 
 Use the ledger path printed at the end to draw the timeline.
 
@@ -218,7 +220,7 @@ Open the HTML locally. Stripes mark scheduler calls, including the red stalled c
 
 ### Set up the four policies yourself
 
-In `./spaces/repl.sh --fresh`, save the programs first. The next loop creates two accounts for each CPU and installs both programs. The arguments after the CPU number are the program Space, sponsor, total grant in milliseconds and decision deadline in milliseconds.
+In `./spaces/repl.sh --fresh`, save the programs first. This example targets CPUs 0–3 on any supported guest. The loop creates two accounts for each of those CPUs and installs both programs. Other CPUs retain the resident policy. The arguments after the CPU number are the program Space, sponsor, total grant in milliseconds and decision deadline in milliseconds.
 
 ```fennel
 (cadet.connect :hvf :native)
@@ -234,7 +236,7 @@ In `./spaces/repl.sh --fresh`, save the programs first. The next loop creates tw
   (cadet.backup-on cpu :forward spare 100 20))
 ```
 
-Run the worker setup and group from [Eight clerks on four CPUs](#eight-clerks-on-four-cpus), omitting its `cadet.connect`. Collect all jobs and inspect the local receipts.
+Run the worker setup and group from [Eight clerks across CPUs](#eight-clerks-across-cpus), omitting its `cadet.connect`. Collect all jobs and inspect the local receipts.
 
 ```fennel
 (for [i 1 8] (print (. (cadet.collect (.. :job i)) :value)))
@@ -265,7 +267,7 @@ A **queue** here is a set of slots marked with a preferred CPU. A **steal** mean
 
 ### Try it
 
-From the checkout, build and run the [complete example](native/steal.fnl) on four virtual CPUs. Use `tcg` in place of `hvf` for emulation.
+From the checkout, build and run the [complete example](native/steal.fnl) at the [configured CPU count](README.md#choose-a-cpu-count). Use `tcg` in place of `hvf` for emulation.
 
 ```sh
 ./native/build.sh
@@ -342,7 +344,7 @@ python3 native/outage.py PATH/data/sponsors.sqlite > build/native/outage.html
 
 ### Protect your own clerk
 
-In a connected native session, use [a funded worker with a program and a work fork](#eight-clerks-on-four-cpus). The option applies to the whole group. You can combine it with `:steal-ms` or use it on its own.
+In a connected native session, use [a funded worker with a program and a work fork](#eight-clerks-across-cpus). The option applies to the whole group. You can combine it with `:steal-ms` or use it on its own.
 
 ```fennel
 (do
@@ -390,7 +392,7 @@ The test prints the path to its SQLite ledger. Use the [timeline command above](
 
 ### Try the commands yourself
 
-In a fresh native session, use the worker setup from [Eight clerks on four CPUs](#eight-clerks-on-four-cpus). Insert these commands after `cadet.connect` and before the `do` block. The first two commands save the original policy. The next two create a separately editable version. The deposits give each version a different payer.
+In a fresh native session, use the worker setup from [Eight clerks across CPUs](#eight-clerks-across-cpus). Insert these commands after `cadet.connect` and before the `do` block. The first two commands save the original policy. The next two create a separately editable version. The deposits give each version a different payer.
 
 ```fennel
 (cadet.new :forward)
@@ -463,7 +465,7 @@ For an interactive run, open `./spaces/repl.sh --fresh` and enter the following.
 (cadet.backup :reserve :backup 100 5)
 ```
 
-Now create the eight workers and run the group from [the earlier example](#eight-clerks-on-four-cpus), omitting its second `cadet.connect`. After collecting the jobs, inspect the receipts.
+Now create the eight workers and run the group from [the earlier example](#eight-clerks-across-cpus), omitting its second `cadet.connect`. After collecting the jobs, inspect the receipts.
 
 ```fennel
 (cadet.schedulers)

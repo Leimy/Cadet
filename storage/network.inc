@@ -91,11 +91,20 @@ static void network_command(word hz,word target,word ticks,word command,byte *da
     word msg[5]={NETWORK_TICKET,(paired || peripheral()) ? packets : packets+net.pending,target,ticks,command};
     if (!transfer(guest_fd,msg,sizeof msg,1) || !transfer(guest_fd,data,len,1))
         die("missing network session");
+    if (display_mode && command==DISPLAY_RESTART) {
+        word next;
+        unsigned i=(unsigned)ticks-1;
+        if (!i || i>=residents || !transfer(guest_fd,&next,8,0) ||
+            next!=view_id(i)+(1UL<<32)) die("display restart failed");
+        view_generation[i]++;
+        memset(retired_view[i],0,sizeof retired_view[i]);
+        memset(&net.grants[i],0,sizeof net.grants[i]);
+    }
     if (display_mode && command==DISPLAY_RETIRE) {
-        unsigned i=ticks;
+        unsigned i=(unsigned)ticks-1;
         if (i<1 || i>=residents) die("invalid display client");
         word *r=retired_view[i],left=net.sample.left[i];
-        if (!transfer(guest_fd,r,sizeof retired_view[i],0) || r[0]!=i+1 || r[1] ||
+        if (!transfer(guest_fd,r,sizeof retired_view[i],0) || r[0]!=view_id(i) || r[1] ||
             r[5]>left || (left && r[7]!=ACTOR_ID(STACK_SLOT(i))) ||
             r[4]!=net.grants[i].ticks-r[5]) die("invalid display retirement");
         if (left) settle_network(i,r[5],hz);

@@ -368,7 +368,9 @@ def desktop(t, check):
         if len(t.surfaces)!=2:
             raise RuntimeError("both views must be visible")
         verify_views(t)
-        t.enter("(cadet.kill :simulation)")
+        pid = d.pid
+        t.enter("(global old (cadet.display :simulation))")
+        t.enter("(cadet.kill old)")
         if '"retired"' not in t.text[-40:] or "lab" in t.surfaces:
             raise RuntimeError("simulation did not retire: "+t.text[-200:])
         before = d.sequences[1]
@@ -377,6 +379,17 @@ def desktop(t, check):
         if not t.text.endswith("0\n>> "):
             raise RuntimeError(t.text[-200:])
         print("PASS Fennel kill, physics credit settled, clock and shell remain live")
+        t.enter("(cadet.surface :bench)")
+        t.enter("(cadet.bind :simulation :surface :bench)")
+        t.enter("(. (cadet.restart :simulation) :status)")
+        t.enter("(cadet.kill old)")
+        if '"stale"' not in t.text[-40:] or d.state(2) != "unfunded":
+            raise RuntimeError(t.text[-500:])
+        t.enter("(. (cadet.refuel :simulation :physics 30 :replacement) :status)")
+        wait_for(lambda: "bench" in t.surfaces and d.sequences[2]>0)
+        if "lab" in t.surfaces or d.generation[2]!=1 or d.pid!=pid:
+            raise RuntimeError("bad restart")
+        print(f"PASS new surface, stale kill refused, same {d.cpus}-CPU guest")
 
 
 def main():
@@ -384,7 +397,12 @@ def main():
     options = parser.add_mutually_exclusive_group()
     for mode in ("demo","check","fresh","live","check-live"):
         options.add_argument("--"+mode, action="store_true")
+    parser.add_argument("--cpus", type=int, metavar="N", help="4..36 vCPUs for native guests (default CADET_CPUS or 4)")
     args = parser.parse_args()
+    if args.cpus is not None:
+        if not 4 <= args.cpus <= 36:
+            parser.error("choose 4..36 CPUs")
+        os.environ["CADET_CPUS"] = str(args.cpus)
     live = args.live or args.check_live
     saved = not (args.demo or args.check or args.fresh or live)
     os.chdir(HERE.parent)

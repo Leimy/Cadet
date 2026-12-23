@@ -281,16 +281,25 @@ static void serve(const char *path) {
 int main(int argc,char **argv) {
     umask(0077);
     setvbuf(stdout,NULL,_IOLBF,0);
-    display_mode=argc==4 && !strcmp(argv[1],"display");
-    sql_mode=argc==4 && !strcmp(argv[1],"sql");
+    display_mode=(argc==4 || argc==5) && !strcmp(argv[1],"display");
+    sql_mode=(argc==4 || argc==5) && !strcmp(argv[1],"sql");
+    int disk_mode=(argc==5 || argc==6) && !strcmp(argv[1],"disk");
+    int worker=display_mode || disk_mode || sql_mode || ((argc==4 || argc==5) && !strcmp(argv[1],"live"));
+    if (worker) {
+        int arg=disk_mode ? 5 : 4;
+        const char *count=argc>arg ? argv[arg] : getenv("CADET_CPUS");
+        if (count) cpus=integer(count);
+        if (cpus<MIN_CPUS || cpus>MAX_CPUS ||
+            (!disk_mode && !sql_mode && !display_mode && getenv("CADET_NO_NIC_FIXTURE") && cpus!=4))
+            die("unsupported guest CPU count");
+    }
     if (sql_mode) {
         // Guest-funded board. Never open or initialize a hosted ledger.
         disk_path=argv[2];
         live(argv[3]);
         return 0;
     }
-    if (argc==5 && !strcmp(argv[1],"disk")) disk_path=argv[4];
-    int worker=peripheral() || ((argc==4 || argc==5) && !strcmp(argv[1],"live"));
+    if (disk_mode) disk_path=argv[4];
     int policies=argc==4 && !strcmp(argv[1],"schedulers");
     int listing=argc==4 && !strcmp(argv[1],"jobs");
     int installing=argc==8 && !strcmp(argv[1],"install");
@@ -301,15 +310,10 @@ int main(int argc,char **argv) {
     int closing=argc==5 && !strcmp(argv[1],"forfeit");
     if (!(worker || policies || listing || installing || staging || fetching || funding || showing || closing ||
           ((argc==5 || argc==6) && !strcmp(argv[1],"serve"))))
-        die("store live DB MODE [CPUS] | display DB MODE | disk DB MODE IMAGE | sql IMAGE MODE | jobs DB COLLECTION | schedulers DB COLLECTION\n"
+        die("store live DB MODE [CPUS] | display DB MODE [CPUS] | disk DB MODE IMAGE [CPUS] | sql IMAGE MODE [CPUS] | jobs DB COLLECTION | schedulers DB COLLECTION\n"
             "store stage DB SPACE UNITS RATE SPONSOR MS ID < packet | fetch DB SPACE ID\n"
             "store fund DB SPONSOR MS ID | balance DB SPONSOR | forfeit DB SPONSOR ATTEMPT\n"
             "store install DB SPACE UNITS RATE SPONSOR MS < packet | serve DB SPACE SOCKET [before|after|lost|pause]");
-    if (worker && !disk_path && argc==5) {
-        cpus=integer(argv[4]);
-        if (cpus<MIN_CPUS || cpus>MAX_CPUS || (getenv("CADET_NO_NIC_FIXTURE") && cpus!=4))
-            die("unsupported guest CPU count");
-    }
     space=argv[3];
     if (!*space) die("empty Space name");
     sql(sqlite3_open_v2(argv[2],&db,SQLITE_OPEN_READWRITE|((worker||installing||staging||funding) ? SQLITE_OPEN_CREATE : 0),NULL));

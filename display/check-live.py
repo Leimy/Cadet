@@ -36,7 +36,9 @@ def test(db, mode):
         grant(2, 1, status="duplicate")
         grant(2, 2, status="conflict")
         grant(2, 2, "next", "active")
-        ticks(6)
+        ticks(2)
+        first_frame = d.frames[2]
+        ticks(4)
         assert all(d.frames[1:]) and d.frames[1]!=d.frames[2]
         assert all(len(b)==384*240*4 for b in d.frames[1:])
         exhaust(2)
@@ -111,14 +113,44 @@ def test(db, mode):
                                           "where sponsor='simulation' order by id desc limit 1").fetchone()
             assert held==0 and returned>0
         print("PASS retired simulation, immediate refund, no resurrection, clock still running")
+        old, pid = d.generation[1:], d.pid
+        assert d.control("restart simulation watch") == "occupied"
+        assert d.control("restart simulation bench").startswith("restarted ")
+        assert d.control("restart simulation bench").startswith("active ")
+        assert d.state(2) == "unfunded" and d.generation[2] == 1
+        assert d.control(f"kill simulation {d.boot} g1").startswith("stale ")
+        assert d.control("kill simulation bdeadbeef g2").startswith("stale ")
+        for slot in (5, 6):
+            assert d.exchange(slot, 2, generations=old)[0] == "stale"
+        assert d.exchange(2, 50, "simulation", "late", generations=old)[0] == "stale"
+        grant(2, 100, "third", "duplicate")
+        grant(2, 50, "reborn")
+        credit, clock = d.remaining[2], d.sequences[1]
+        # Send the old generation with real drawing requests to the guest.
+        for n in range(4):
+            d.exchange(4, 42+n+3*86400, generations=old)
+        assert d.sequences[1] > clock and d.remaining[2] == credit
+        assert d.sequences[2] == 0 and d.frames[2] is None
+        ticks(2)
+        assert d.sequences[2] == 1 and d.frames[2] == first_frame and first_frame
+        assert "lab" not in d.views() and "bench" in d.views() and d.pid == pid
+        assert d.control("kill simulation").startswith("retired ")
+        assert d.control("restart simulation lab").startswith("restarted ")
+        assert d.generation[2] == 2 and d.control("kill simulation").startswith("retired ")
+        assert d.control("kill clock").startswith("retired ")
+        assert d.control("restart clock watch").startswith("restarted ")
+        grant(1, 20, "reborn")
+        ticks(3)
+        assert d.generation[1] == 1 and d.sequences[1] > 0
+        print("PASS restart, stale controls and frames rejected, fresh state, same guest", pid, d.cpus, "CPUs")
     with sqlite3.connect(db) as conn:
         rows = conn.execute("select sponsor,funded_ns,held_ns,available_ns,spent_ns from balances").fetchall()
         assert len(rows)==3 and all(held==0 and paid>0 and total==free+paid
                                     for _,total,held,free,paid in rows), rows
-        assert conn.execute("select count(*) from attempts").fetchone()==(12,)
+        assert conn.execute("select count(*) from attempts").fetchone()==(14,)
         exhausted = conn.execute("select sponsor,charge_ns from attempts where state='exhausted' order by id").fetchall()
         assert exhausted==[("simulation",1000000),("display",1000000),("clock",1000000)], exhausted
-        print("PASS twelve settled grants and no outstanding holds", rows)
+        print("PASS fourteen settled grants and no outstanding holds", rows)
 
 
 if __name__ == "__main__":

@@ -16,7 +16,7 @@
   (cadet.bind worker :program :metered)
   (cadet.deposit sponsor 500 :initial)
   (table.insert batch [worker sponsor (+ 210 (* i 5)) (.. :job i)]))
-(local cpus (assert (tonumber (or (os.getenv :CADET_CPUS) "4"))))
+(local cpus (cadet.cpus))
 (local guest (cadet.connect mode :native cpus))
 (local hz guest.frequency)
 (assert (= cpus guest.cpus))

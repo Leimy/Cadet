@@ -15,6 +15,11 @@ package Canvas with SPARK_Mode is
      with Pre => R in 1 .. 20 and then X in R .. 384 - R and then Y in R .. 240 - R;
    function Valid (V : Word) return Boolean;
 
+   -- The loader gives each client a startup ticket at Startup.ticket.
+   -- For each client its high half never repeats within a guest session.
+   Startup_Ticket : constant Word := 16#4012_0010#;
+   Span : constant Word := 2**32;
+
    -- Each producer sees the same local addresses, backed by different pages.
    Input  : constant Word := 16#400B_0000#;
    Output : constant Word := 16#400B_1000#;

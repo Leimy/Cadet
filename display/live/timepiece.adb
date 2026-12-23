@@ -3,7 +3,7 @@ procedure Timepiece with SPARK_Mode, No_Return, Global => (In_Out => Memory) is
    type Masks is array (0 .. 9) of Word;
    Segments : constant Masks := (63, 6, 91, 79, 102, 109, 125, 7, 127, 111);
    P : Picture;
-   Last : Word := 0;
+   Last, Generation : Word;
    Ticket, Stamp : Word;
    T : Integer range 0 .. 86_399;
 
@@ -22,9 +22,12 @@ procedure Timepiece with SPARK_Mode, No_Return, Global => (In_Out => Memory) is
       Box (P, X+6, 113, 32,  7, Ink (64));
    end Digit;
 begin
+   Generation := Load (Startup_Ticket);
+   Generation := Generation / Span;
+   Last := Generation * Span;
    loop
       Ticket := Load (Input);
-      if Ticket = Last then
+      if Ticket / Span /= Generation or else Ticket <= Last then
          Sleep;
       else
          Stamp := Load (Input + 8);

@@ -20,22 +20,27 @@ static int disk_close(lua_State *L) {
 static int disk_open(lua_State *L) {
     if (disk_fd>=0) return luaL_error(L,"disk guest already open");
     sql_guest=lua_toboolean(L,4);
+    lua_Integer requested=luaL_checkinteger(L,5);
+    if (requested<MIN_CPUS || requested>MAX_CPUS) return luaL_error(L,"unsupported CPU count");
+    char count[16];
+    snprintf(count,sizeof count,"%u",(unsigned)requested);
     char *args[]={"build/storage/store",sql_guest ? "sql" : "disk",(char *)luaL_checkstring(L,1),
-                  (char *)luaL_checkstring(L,2),(char *)luaL_checkstring(L,3),NULL};
-    if (sql_guest) args[4]=NULL;  // The SQL profile needs only an image and acceleration mode.
+                  (char *)luaL_checkstring(L,2),(char *)luaL_checkstring(L,3),count,NULL};
+    if (sql_guest) { args[4]=count; args[5]=NULL; }
     if (sql_guest && access("build/sql/engine.elf",R_OK)) return luaL_error(L,"run ./sql/build.sh first");
     if (!sql_guest && access("build/disk/volume.elf",R_OK)) return luaL_error(L,"run ./disk/build.sh first");
     int err=start_child(args,1,&disk_child,&disk_fd);
     if (err) return luaL_error(L,"disk worker startup failed: %s",strerror(err));
     uint64_t hello[4];
     if (!transfer(disk_fd,hello,sizeof hello,0) || hello[0]!=NATIVE_HELLO ||
-        !hello[1] || hello[3]!=4) {
+        !hello[1] || hello[3]!=(uint64_t)requested) {
         disk_exit();
         return luaL_error(L,"disk guest did not start");
     }
     lua_pushinteger(L,hello[1]);
     lua_pushinteger(L,hello[2]);
-    return 2;
+    lua_pushinteger(L,hello[3]);
+    return 3;
 }
 static int disk_exchange(lua_State *L) {
     if (disk_fd<0) return luaL_error(L,"open the disk guest first");

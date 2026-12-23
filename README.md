@@ -16,9 +16,26 @@ The repository contains many independently bootable experiments. [The original S
 
 For a hosted session on the Mac, run `./policy/host.sh` once, then `./spaces/repl.sh --demo`. Follow [Why work in a Space?](spaces/SPACES.md) to fork a quote and publish selected changes. Omit `--demo` to use your saved collection.
 
+## Choose a CPU count
+
+Native QEMU guests default to **4 vCPUs**. Choose **4–36** at boot, subject to host support. Set `CADET_CPUS=10` before a command to change its default. An explicit count wins. No kernel rebuild is needed.
+
+| Session | Example |
+|---|---|
+| Live clock and simulation | `./display/terminal.sh --live --cpus 10` |
+| REPL and native demos | `CADET_CPUS=10 ./spaces/repl.sh --fresh native/eight.fnl` |
+| Native clerks and network actors | `(cadet.connect :hvf :native 10)` |
+| Program disk or SQL | `(cadet.disk.open :hvf 10)` or `(cadet.sql.open :hvf 10)` |
+| Network peer | `CADET_CPUS=10 build/net/peer hvf sleep` |
+| [Two UDP guests](net/PAIR.md) | `python3 net/pair.py --cpus 10 --peer-cpus 6` |
+
+`(cadet.cpus)` tells you the launch default. Read `:cpus` on the boot reply or `(cadet.display)` for the actual online count. Close a guest before resizing it. The live display, program disk and SQL examples boot separate guests with the same kernel.
+
+More CPUs give the dispatcher more places to run work. There are still eight clerk slots, ten loaded scheduler programs plus one replacement slot, and four actors in the network stack. The [older Lua guest](formula/LIVE.md) without `:native`, fixed-role experiments and the no-NIC race and CPU-loss fixtures still use four CPUs. The one-shot Apple Virtualization painter uses one. Their boot code and tests rely on those roles.
+
 ## Edit a program on a native disk
 
-Run `./disk/build.sh`, then `./spaces/repl.sh --fresh`. [Grant the editor a fork](disk/README.md), change the program and reopen it after a four-CPU guest reboot. The storage service checks publication rights. The Mac still hosts the CPU ledger.
+Run `./disk/build.sh`, then `./spaces/repl.sh --fresh`. [Grant the editor a fork](disk/README.md), change the program and reopen it after a guest reboot. The storage service checks publication rights. The Mac still hosts the CPU ledger.
 
 ## Run SQLite inside Keel
 
@@ -26,7 +43,7 @@ Build with `./sql/build.sh` and [send SQL from Fennel](sql/README.md). Separate 
 
 ## Draw on Keel
 
-Run `./display/terminal.sh --live` for a clock and particle simulation in [the Drawterm Fennel terminal](display/README.md). Each has one surface and its own sponsor. Wait for the simulation to pause and press **Return** to refuel it. To stop it, press **Escape** and enter `(cadet.kill :simulation)`. The four-CPU QEMU display and networking profiles share the same Keel runtime kernel.
+Run `./display/terminal.sh --live` for a clock and particle simulation in [the Drawterm Fennel terminal](display/README.md). Each has one surface and its own sponsor. Wait for the simulation to pause and press **Return** to refuel it. To stop it, press **Escape** and enter `(cadet.kill :simulation)`. To start fresh, enter `(cadet.restart :simulation)` and `(cadet.refuel :simulation :physics 50 :again)`. [Try sending a late message](display/README.md#restart-without-rebooting).
 
 For the single-CPU Apple Virtualization painter, run `./display/terminal.sh --demo` and press **Return** to repaint the sky over VirtIO vsock.
 
@@ -54,7 +71,7 @@ The Fennel REPL and the Ethernet test peer use **one native guest image**. Build
 
 Network actors start with zero credit. Here `uplink` pays for the NIC, IPv4 and UDP, and `web` pays for the application. [Exhaust a grant and resume a packet](net/STACK.md#run-out-of-credit-and-resume-a-packet) with `./spaces/repl.sh --fresh net/refuel.fnl`.
 
-The default is four CPUs. Use `(cadet.connect :hvf :native 10)` instead for ten. The four network actors and up to eight clerks share the online CPUs. [Who pays for CPU time?](BUDGETS.md) explains deposits, grant limits and what happens when credit runs out.
+[Choose the guest size](#choose-a-cpu-count). Use `(cadet.connect :hvf :native 10)` instead for ten. The four network actors and up to eight clerks share the online CPUs. [Who pays for CPU time?](BUDGETS.md) explains deposits, grant limits and what happens when credit runs out.
 
 To run the Ethernet tests from the shell in a fresh VM, use
 
@@ -64,7 +81,7 @@ build/net/peer hvf udp 7001 "Hello, Keel!"
 build/net/peer hvf sleep
 ```
 
-The guest replies `HELLO, KEEL!` on a private Ethernet link. The [sleep test](net/STACK.md#what-wakes-a-quiet-guest) checks that all four CPUs wait without an alarm, wakes them with serial and Ethernet input separately, and shows who pays for an unbound port and a valid request. Use port 7000 for echo or run `build/net/peer hvf stack` to see ARP, ping, UDP and four CPU receipts. Run `python3 net/bench.py hvf 8` to [compare untimed waits against three timer controls](net/STACK.md#measure-a-remote-wakeup). The [earlier two-actor guest](net/README.md) explores lending a packet page.
+The guest replies `HELLO, KEEL!` on a private Ethernet link. The [sleep test](net/STACK.md#what-wakes-a-quiet-guest) checks that every online CPU can wait without an alarm, wakes them with serial and Ethernet input separately, and shows who pays for an unbound port and a valid request. Use port 7000 for echo or run `build/net/peer hvf stack` to see ARP, ping, UDP and four CPU receipts. Run `python3 net/bench.py hvf 8` to [compare untimed waits against three timer controls](net/STACK.md#measure-a-remote-wakeup). The [earlier two-actor guest](net/README.md) explores lending a packet page.
 
 Try [exhausting the shared dispatch allowance](BUDGETS.md#try-recovery-at-the-repl) with `./spaces/repl.sh --fresh native/system.fnl`. Each CPU can sleep through unused periods. A separate recovery reserve pays for an early refill when work is waiting.
 
@@ -104,7 +121,7 @@ CADET_ACCEL=hvf ./spaces/repl.sh --fresh native/routes.fnl
 
 Each test creates a disposable collection. [Work stealing](LOADER.md#work-stealing) lets an idle CPU resume a queued clerk while another scheduler is stuck. The race test synchronizes two dispatchers on one saved frame and checks for a single debit. [Recovering a running clerk](LOADER.md#recovering-a-running-clerk) powers off a guest CPU, replays from the last checkpoint and separately tests a late reply from a returning CPU.
 
-[One scheduler per CPU](LOADER.md#one-scheduler-per-cpu) hangs CPU 2's policy and checks that the other three CPUs keep scheduling while only CPU 2 promotes a backup. [Decision deadlines](LOADER.md#give-each-decision-a-deadline) interrupt a hung policy and hand the pending decision to a separately sponsored backup while eight clerks run. [Who pays for the scheduler?](LOADER.md#who-pays-for-the-scheduler) switches between two funded policies during a run, then exhausts a third and checks that all eight clerks finish. [Eight clerks on four CPUs](LOADER.md#eight-clerks-on-four-cpus) shows migration and per-sponsor billing. The [parallel example](LOADER.md#run-two-clerks-concurrently) runs two clerks against separate forks, measures overlap and exhausts one grant. The last test loads a sponsored supervisor, revokes its permit during execution and runs a clerk against the worker's selected fork. Use `tcg` for emulation. For interactive use, start `./spaces/repl.sh` and enter `(cadet.connect :hvf :native)`. Follow [the walkthrough](LOADER.md#choose-code-data-and-settings) to create the actors and bindings.
+[One scheduler per CPU](LOADER.md#one-scheduler-per-cpu) hangs CPU 2's policy and checks that three peers keep scheduling while only CPU 2 promotes a backup. [Decision deadlines](LOADER.md#give-each-decision-a-deadline) interrupt a hung policy and hand the pending decision to a separately sponsored backup while eight clerks run. [Who pays for the scheduler?](LOADER.md#who-pays-for-the-scheduler) switches between two funded policies during a run, then exhausts a third and checks that all eight clerks finish. [Eight clerks on four CPUs](LOADER.md#eight-clerks-across-cpus) shows migration and per-sponsor billing. The [parallel example](LOADER.md#run-two-clerks-concurrently) runs two clerks against separate forks, measures overlap and exhausts one grant. The last test loads a sponsored supervisor, revokes its permit during execution and runs a clerk against the worker's selected fork. Use `tcg` for emulation. For interactive use, start `./spaces/repl.sh` and enter `(cadet.connect :hvf :native)`. Follow [the walkthrough](LOADER.md#choose-code-data-and-settings) to create the actors and bindings.
 
 The build [checks the native link map](kernel/check-layout.sh). Run `./prove.sh` separately for the original SPARK model. See [the probe notes](PROBE.md) for the one-CPU build, proof and timings.
 
@@ -153,7 +170,7 @@ Run `./clean.sh` to preview disposable test directories. Stop tests before using
 
 - [What an actor may do](CADET.md#who-can-do-what) covers mapping, sharing, delegating, withdrawing rights and paying for work. [The drawing example](display/README.md) binds the same local name to different surfaces.
 - [Persistent namespaces](spaces/REPL.md#fork-a-namespace) and [offline edits](spaces/COMPACTION.md) explain how to return after compaction and preserve conflicts.
-- [The native loader](LOADER.md) runs separately linked programs. Follow [time slicing](LOADER.md#eight-clerks-on-four-cpus), [work stealing](LOADER.md#work-stealing) and [recovering a clerk](LOADER.md#recovering-a-running-clerk).
+- [The native loader](LOADER.md) runs separately linked programs. Follow [time slicing](LOADER.md#eight-clerks-across-cpus), [work stealing](LOADER.md#work-stealing) and [recovering a clerk](LOADER.md#recovering-a-running-clerk).
 - [The hosted Space](spaces/README.md) replays recovery reports over loopback TCP and exercises cursors, lost replies, duplicate suppression and generation changes.
 - [A Space formula on four CPUs](formula/README.md) exhausts a sponsor's timer grant while the writer continues. Refueling resumes the interrupted Lua call. A newer rate invalidates the old result.
 - [Talk to a running guest](formula/LIVE.md) from Fennel. Use a fork to keep working through disconnection and [reconcile changes at merge](spaces/OFFLINE.md).
@@ -162,5 +179,5 @@ Run `./clean.sh` to preview disposable test directories. Stop tests before using
 - [Revoke a running supervisor](LOADER.md#revoke-a-running-supervisor). Keel checks the delegation on the final system call, with the supervisor and clerk in separate address spaces.
 - [Mount a worker’s namespace](spaces/REPL.md#mount-a-namespace-or-delegate-one-change) and let a supervisor redirect work without handing it a data view.
 - [Restart with two workers](LOADER.md#restart-with-two-workers). Fork a saved actor namespace, redirect its work and run both clerks on separate quotes.
-- [Run a native clerk](LOADER.md). Link an AArch64 ELF with `libcadet.a`. Fork the program or its data, then change the executable while the four-CPU guest stays up.
+- [Run a native clerk](LOADER.md). Link an AArch64 ELF with `libcadet.a`. Fork the program or its data, then change the executable while the native guest stays up.
 - [Recover a paid native clerk](storage/NATIVE.md). Kill the SQLite server during publication, restart it and boot a new guest. Import the paid answer into the original fork without running the clerk twice.

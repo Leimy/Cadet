@@ -416,8 +416,8 @@ static void live(const char *mode) {
     int hvf=!strcmp(mode,"hvf");
     // The display and the deterministic fixtures need only a private UART.
     int err=disk_path ? start_disk(hvf) : display_mode ?
-        start_qemu(hvf,"build/display/live.img",&guest_pid,&guest_fd) : getenv("CADET_NO_NIC_FIXTURE") ?
-        start_qemu(hvf,"build/native/guest.img",&guest_pid,&guest_fd) : start_network(hvf);
+        start_qemu(hvf,"build/display/live.img",cpus,&guest_pid,&guest_fd) : getenv("CADET_NO_NIC_FIXTURE") ?
+        start_qemu(hvf,"build/native/guest.img",cpus,&guest_pid,&guest_fd) : start_network(hvf);
     if (err) die("cannot start native guest");
     atexit(stop_live);
     if (wire>=0 || peripheral()) start_actors();

@@ -133,7 +133,7 @@ The grant survives restart and compaction. It stays with this supervisor when yo
 
 **Where the restriction applies.** On this slot, [the host](supervision.lua) runs a fresh copy of the function with empty globals, no captured locals, and only string, integer or boolean arguments. Cadet commits one proposed change after a successful return. A failed call or the 10,000-instruction limit leaves the journal untouched. This limit is a hosted guard independent of guest CPU billing. The REPL, the Fennel compiler and callbacks on ordinary slots remain trusted. Anyone at the prompt can still read Spaces directly. Keep untrusted code out of this shared Lua process.
 
-For guest enforcement, [revoke a running supervisor](../LOADER.md#revoke-a-running-supervisor) on the four-CPU native guest. Use `cadet.supervise` to start the proposal and `cadet.collect` to finish it. The guest keeps running after `supervise` returns. Use the linked example to revoke within the 120 ms decision interval.
+For guest enforcement, [revoke a running supervisor](../LOADER.md#revoke-a-running-supervisor) on the native guest. Use `cadet.supervise` to start the proposal and `cadet.collect` to finish it. The guest keeps running after `supervise` returns. Use the linked example to revoke within the 120 ms decision interval.
 
 ### Can a binding act like an environment variable?
 
@@ -237,9 +237,14 @@ The worker gets 7 and 8. `local` names the product for the duration of the funct
 | `(cadet.reads :trial :total)` | Returns the input versions saved with the current output. An empty table means no tracked reads. `nil` means no record of the inputs. |
 | `(cadet.inputs :trial :total)` | Same as `reads`. Which inputs produced this value? |
 | `(cadet.history :trial :total)` | What values and deletions survive in the snapshot and subsequent journal entries? |
-| `(cadet.connect :hvf)` | Boot the [live guest](../formula/LIVE.md) once. Use `:tcg` for emulation. |
-| `(cadet.kill :simulation)` | Retire a [live Drawterm client](../display/README.md#stop-the-physics-demo) for this boot. Also accepts `:clock` or the [SQL guest's query actor](../sql/README.md#terminate-just-the-query-actor) `:sqlite`. The trusted console has these specific rights. Use `cadet.hide` to pause a view. |
-| `(cadet.connect :hvf :native 10)` | Boot a ten-CPU [native guest](../LOADER.md) with four network actors suspended until you fund them. Choose 4–36 vCPUs. Omit the count for four. The worker opens `sponsors.sqlite` in this collection. For a different ledger, put its path before the optional count. See [who pays](../BUDGETS.md). |
+| `(cadet.cpus)` | Read the native launch default from `CADET_CPUS` or use 4. An explicit count overrides it. See [guest sizes](../README.md#choose-a-cpu-count). |
+| `(cadet.disk.open :hvf 10)` | Boot the [program disk](../disk/README.md) with ten CPUs. Omit the count for the default. |
+| `(cadet.sql.open :hvf 10)` | Boot the [SQL guest](../sql/README.md) with ten CPUs. Omit the count for the default. |
+| `(cadet.connect :hvf)` | Boot the fixed four-CPU [live guest](../formula/LIVE.md) once. Use `:tcg` for emulation. |
+| `(cadet.kill :simulation)` | Retire a [live Drawterm client](../display/README.md#stop-the-physics-demo). Also accepts `:clock` or the [SQL guest's query actor](../sql/README.md#terminate-just-the-query-actor) `:sqlite`. The trusted console has these specific rights. Use `cadet.hide` to pause a view. |
+| `(cadet.display :simulation)` | Save the returned record to address this boot and generation. The name alone always targets the current actor. |
+| `(cadet.restart :simulation)` | [Reload a retired client](../display/README.md#restart-without-rebooting) on its bound surface. Refuel with a new grant reference. A kill using the old record returns `:stale`. Also accepts `:clock`. |
+| `(cadet.connect :hvf :native 10)` | Boot a ten-CPU [native guest](../LOADER.md) with four network actors suspended until you fund them. Choose 4–36 vCPUs. Omit the count for the launch default. The worker opens `sponsors.sqlite` in this collection. For a different ledger, put its path before the optional count. See [who pays](../BUDGETS.md). |
 | `(cadet.surface :sky)` | Create a named destination for a 384 × 240 frame. Bind it with `(cadet.bind :artist :surface :sky)`. |
 | `(cadet.painter)` | Install the example SPARK program after `./display/build.sh`. Bind it with `(cadet.bind :artist :program :painter)`. |
 | `(cadet.draw :artist :dusk)` | Draw on the bound surface through a single-CPU Apple Virtualization guest. Choose `:dawn`, `:dusk` or `:night`. [Open the graphical Fennel terminal](../display/README.md). |

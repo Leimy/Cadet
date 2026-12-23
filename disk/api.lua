@@ -20,14 +20,15 @@ local active
 local function session(kind,filename,actors,decode)
     local service={}
     local hz,pid
-    function service.open(mode)
+    function service.open(mode,count)
         assert(not active,"close the current disk guest first")
         mode=mode or "hvf"
         assert(mode=="hvf" or mode=="tcg","choose :hvf or :tcg")
         local file=api.where()..filename
-        hz,pid=start(kind=="sql" and file or ledger(),mode,file,kind=="sql")
+        local online
+        hz,pid,online=start(kind=="sql" and file or ledger(),mode,file,kind=="sql",api.cpus(count))
         active=service
-        return {pid=pid,cpus=4,path=file,frequency=hz}
+        return {pid=pid,cpus=online,path=file,frequency=hz}
     end
     function service.close()
         assert(active==service,"guest is closed")

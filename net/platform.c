@@ -42,7 +42,7 @@ __attribute__((section(".text.bootmap")))
 void __wrap_map_policy(u64 *first,u64 base) {
     __real_map_policy(first,base);
     check(report[1]==1,0x702);
-    // The one-shot launcher loads exactly one ELF into each of these roots.
+    // Each resident role has a dedicated root, including across restarts.
     _Static_assert(STACK_SLOT(MEMBERS)==RUN_SLOTS && RUN_SLOTS+SERVICE_SLOTS==CONTEXTS,
                    "boot manifest changed");
     _Static_assert(FIRST_IMAGE+CONTEXTS*(2*WINDOW+STACK_SIZE)<=DMA_POOL,"DMA pool overlap");
@@ -104,6 +104,12 @@ void __wrap_map_policy(u64 *first,u64 base) {
         grant(tables,POLICY_PAGE+i*STRIDE,pa,0);
         grant(tables+3*512,POLICY_PAGE+i*STRIDE,pa,0);
     }
+#ifdef DISPLAY_GUEST
+    // Only the issuer can save or replay the two original display ELFs.
+    // This private scratch block is RW/NX and absent from all client roots.
+    check(!tables[512+4],0x70b);
+    tables[512+4]=DISPLAY_CACHE|(RW&~2UL);
+#endif
 #ifdef FANOUT
 #ifdef EXTENDED_CLIENT
     // Two SQLite instances share code. Copy the ELF's initialized data

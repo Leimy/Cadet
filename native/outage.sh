@@ -2,7 +2,8 @@
 # Boot the test image from a disposable collection, isolated from guest.img.
 set -eu
 cd "$(dirname "$0")/.."
-export CADET_NO_NIC_FIXTURE=1
+# The deterministic no-NIC fixture predates CPU discovery.
+export CADET_NO_NIC_FIXTURE=1 CADET_CPUS=4
 export CADET_ACCEL=${1:-tcg}
 base=$PWD
 d=$(mktemp -d build/native/check.XXXXXX)
@@ -10,6 +11,8 @@ echo "CPU loss on $CADET_ACCEL in $d"
 cd "$d"
 mkdir -p build/native data
 ln -s "$base/spaces" spaces
+ln -s "$base/disk" disk
+ln -s "$base/sql" sql
 ln -s "$base/build/policy" build/policy
 ln -s "$base/build/storage" build/storage
 ln -s "$base/build/native/outage.img" build/native/guest.img

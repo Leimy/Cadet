@@ -28,13 +28,29 @@
 (program :stall)
 (program :forward)
 (local stuck (tonumber (or (os.getenv :CADET_STUCK_CPU) "2")))
-(assert (= 4 guest.cpus))
-(assert (and (= :integer (math.type stuck)) (<= 0 stuck 3)))
+(assert (= (cadet.cpus) guest.cpus))
+;; Four local pairs exercise independent failover. A shared ELF covers
+;; the rest within the ten-policy limit.
+(local extra (> guest.cpus 4))
+(local fleet (when extra
+  (cadet.deposit :fleet 200 :initial)
+  (cadet.scheduler :forward :fleet 200 30)))
+;; Only the first eight queues get a clerk at launch. For a larger
+;; guest choose peers whose next arrival isn't blocked by the stall.
+(assert (and (= :integer (math.type stuck))
+             (if (> guest.cpus 8) (<= 1 stuck 8) (<= 0 stuck (- guest.cpus 1))))
+        "choose an initial clerk CPU")
+(local group [stuck])
+(for [n 1 8]
+  (local cpu (% (+ n 1) guest.cpus))
+  (when (and (< (length group) 4) (not= cpu stuck)
+             (or (<= guest.cpus 6) (and (<= cpu 8) (not= cpu (% (+ stuck 1) guest.cpus)))))
+    (table.insert group cpu)))
 (assert (not (pcall cadet.scheduler-on -1 :stall :ops 50)))
-(assert (not (pcall cadet.backup-on 4 :forward :ops 50)))
+(assert (not (pcall cadet.backup-on guest.cpus :forward :ops 50)))
 (local primary {})
 (local spare {})
-(for [cpu 0 3]
+(each [_ cpu (ipairs group)]
   (local payer (.. :ops cpu))
   (local reserve (.. :reserve cpu))
   (cadet.deposit payer 500 :initial)
@@ -77,10 +93,10 @@
 (local calls {})
 (local ticks {})
 (local lanes {})
-(for [cpu 0 3]
+(for [cpu 0 (- guest.cpus 1)]
   (tset progress cpu 0)
   (tset lanes cpu [])
-  (when (not= cpu stuck)
+  (when (and (. primary cpu) (not= cpu stuck))
     (local active (. live (. primary cpu)))
     (local backup (. live (. spare cpu)))
     (assert (and (= active.status backup.status :held)
@@ -91,10 +107,10 @@
   (var last 0)
   (each [n s (ipairs job.slices)]
     (local cpu s.cpu)
-    (local epoch (if (= cpu stuck) (. spare cpu) (. primary cpu)))
+    (local epoch (if (= cpu stuck) (. spare cpu) (or (. primary cpu) fleet.epoch)))
     (assert (and (= epoch s.policy) (<= last s.decision_start s.decision_end s.started s.finished)))
     (when (= cpu stuck) (assert (>= s.decision_start miss.failed_at)))
-    (when (> n 1) (assert (= cpu (% (+ 1 (. job.slices (- n 1) :cpu)) 4))))
+    (when (> n 1) (assert (= cpu (% (+ 1 (. job.slices (- n 1) :cpu)) guest.cpus))))
     (when (and (> s.decision_start start) (< s.started stop))
       (tset progress cpu (+ 1 (. progress cpu))))
     (table.insert (. lanes cpu) s)
@@ -105,29 +121,30 @@
   (assert (= total job.spent)))
 (var common-start start)
 (var common-end stop)
-(for [cpu 0 3]
+(for [cpu 0 (- guest.cpus 1)]
   (local lane (. lanes cpu))
   (table.sort lane (fn [a b] (< a.started b.started)))
   (for [j 2 (length lane)] (assert (<= (. lane (- j 1) :finished) (. lane j :decision_start))))
-  (when (not= cpu stuck)
+  (when (and (. primary cpu) (not= cpu stuck))
     (set common-start (math.max common-start (. lane 1 :decision_start)))
     (set common-end (math.min common-end (. lane 1 :decision_end))))
   (print "CPU" cpu "new decisions and clerk starts during hang" (. progress cpu) "total turns" (length lane))
   (if (= cpu stuck) (assert (and (= 0 (. progress cpu)) (> (length lane) 0)))
-      (assert (> (. progress cpu) 0) "peer CPU failed to dispatch inside the stalled call")))
+      (when (. primary cpu) (assert (> (. progress cpu) 0) "peer CPU failed to dispatch inside the stalled call"))))
 ;; Overlap depends on virtual CPU delivery. Peer progress above is required.
-(print "simultaneous first decisions on all four CPUs, ticks" (math.max 0 (- common-end common-start)))
+(print "simultaneous first decisions on the four local pairs, ticks" (math.max 0 (- common-end common-start)))
 (print "PASS three peers continued scheduling, only CPU" stuck "promoted its standby")
 
 ;; Local retirement only. Removing one pair cannot release another pair's hold.
-(for [cpu 0 3]
+(each [index cpu (ipairs group)]
   (local out (cadet.scheduler-on cpu))
   (assert (= out.previous (if (= cpu stuck) (. spare cpu) (. primary cpu))))
-  (when (< cpu 3)
-    (local other (+ cpu 1))
+  (when (< index (length group))
+    (local other (. group (+ index 1)))
     (assert (= :held (. (history) (if (= other stuck) (. spare other) (. primary other)) :status)))))
+(when extra (cadet.scheduler))
 (local receipts (cadet.schedulers))
-(assert (= 8 (length receipts)))
+(assert (= (if extra 9 8) (length receipts)))
 (each [_ rec (ipairs receipts)]
   (local balance (cadet.balance rec.sponsor))
   (assert (and (= boot rec.boot) (= 0 balance.held)

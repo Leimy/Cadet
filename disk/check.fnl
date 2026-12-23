@@ -9,7 +9,7 @@
   result)
 (fn ok [result] (expect result :ok))
 (local boot (d.open mode))
-(assert (= 4 boot.cpus))
+(assert (= (cadet.cpus) boot.cpus))
 (print "guest" boot.pid mode phase)
 (if (= phase :create)
     (do

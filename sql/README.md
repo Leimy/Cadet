@@ -1,6 +1,6 @@
 # SQLite inside Keel
 
-The Fennel prompt sends SQL to a four-CPU guest. Two isolated AArch64 actors run SQLite 3.55.0. One executes your SQL. The other owns this guest's sponsor ledger. The Mac relays commands and supplies the raw disk. This guest never opens the Mac's `sponsors.sqlite`.
+The Fennel prompt sends SQL to a native guest. Two isolated AArch64 actors run SQLite 3.55.0. One executes your SQL. The other owns this guest's sponsor ledger. The Mac relays commands and supplies the raw disk. This guest never opens the Mac's `sponsors.sqlite`.
 
 ## Who pays for the first lookup?
 
@@ -15,6 +15,8 @@ The owner can make deposits. SQL text has no account authority. Both engines sha
 After [toolchain setup](../README.md#reproduce-on-apple-silicon), run `./sql/build.sh` once. The [build](build.sh) checks the downloaded [SQLite amalgamation](https://www.sqlite.org/download.html) and LLVM compiler-rt archives against pinned digests. It needs Clang with AArch64 soft-float support. We tested Apple Clang 21.
 
 Start `./spaces/repl.sh --fresh` for a disposable collection, or `./spaces/repl.sh` to keep using your usual collection. Open the SQL guest and give the driver and SQLite 100 ms of CPU time each. The owner console can open one disk guest at a time. Use `:tcg` in place of `:hvf` for emulation.
+
+Use `(cadet.sql.open :hvf 10)` to boot ten CPUs. Omitting the count uses [the native default](../README.md#choose-a-cpu-count), `CADET_CPUS` or four. The boot reply includes `:cpus`.
 
 ```fennel
 (cadet.sql.open :hvf)

@@ -1,4 +1,4 @@
-"""One private control socket to a diskless four-CPU display guest."""
+"""One private control socket to a diskless native display guest."""
 from contextlib import contextmanager
 from math import isqrt
 import os
@@ -10,9 +10,9 @@ import sys
 import time
 
 ACTORS = ("display", "clock", "simulation")
-STATUS = ("ok", "funded", "unfunded", "active", "duplicate", "conflict", "retired")
-COMMAND = struct.Struct("<QQ41s41s6x")
-REPORT = struct.Struct("<8Q")
+STATUS = ("ok", "funded", "unfunded", "active", "duplicate", "conflict", "retired", "restarted", "stale", "busy")
+COMMAND = struct.Struct("<QQ41s41s6x2Q")
+REPORT = struct.Struct("<10Q")
 VIEW = struct.Struct("<73Q")
 
 
@@ -54,14 +54,18 @@ def raster(commands):
 
 
 @contextmanager
-def guest(ledger, mode="hvf"):
+def guest(ledger, mode="hvf", cpus=None):
+    if cpus is None:
+        cpus = int(os.getenv("CADET_CPUS", "4"))
+    if not 4 <= cpus <= 36:
+        raise ValueError("choose 4..36 CPUs")
     host, child = socket.socketpair()
     with host, child:
-        worker = subprocess.Popen(["build/storage/store", "display", ledger, mode], stdin=child)
+        worker = subprocess.Popen(["build/storage/store", "display", ledger, mode, str(cpus)], stdin=child)
         child.close()
         host.settimeout(10)
         try:
-            yield Display(host)
+            yield Display(host, cpus)
         finally:
             host.close()  # EOF retires all actors and settles the SQLite holds.
             if worker.wait(timeout=12):
@@ -69,12 +73,14 @@ def guest(ledger, mode="hvf"):
 
 
 class Display:
-    def __init__(self, link):
+    def __init__(self, link, requested):
         self.link = link
-        magic, self.hz, self.pid, cpus = struct.unpack("<4Q", read(link, 32))
-        if magic != 0x43414445540f or not self.hz or cpus != 4:
+        magic, self.hz, self.pid, self.cpus = struct.unpack("<4Q", read(link, 32))
+        if magic != 0x43414445540f or not self.hz or self.cpus != requested:
             raise ValueError("unexpected display guest")
+        self.boot = "b" + os.urandom(12).hex()
         self.retired = set()
+        self.generation = [0, 0, 0]
         self.sponsors = ["-"]*3
         self.remaining = [0]*3
         self.names = [None]*3
@@ -83,9 +89,17 @@ class Display:
         self.blocked = False
         self.due = None
 
-    def exchange(self, slot, value=0, sponsor="", ref=""):
-        self.link.sendall(COMMAND.pack(slot, value, sponsor.encode(), ref.encode()))
-        status, attempt, blocked, *left, serial, size = REPORT.unpack(read(self.link, REPORT.size))
+    def exchange(self, slot, value=0, sponsor="", ref="", generations=None):
+        target = self.generation[1:] if generations is None else generations
+        self.link.sendall(COMMAND.pack(slot, value, sponsor.encode(), ref.encode(), *target))
+        status, attempt, blocked, *left, serial, size, clock, simulation = REPORT.unpack(read(self.link, REPORT.size))
+        actual = [0, clock, simulation]
+        expected = self.generation.copy()
+        if status == 7:
+            expected[value] += 1
+        if actual != expected:
+            raise ValueError("unexpected display generation")
+        self.generation = actual
         self.blocked = bool(blocked)
         if not self.blocked:
             self.remaining = left
@@ -97,6 +111,9 @@ class Display:
                 raise ValueError("wrong frame length")
             payload = read(self.link, size)
             for i, (seq, *words) in enumerate(VIEW.iter_unpack(payload), 1):
+                if seq >> 32 != self.generation[i]:
+                    continue  # a late frame can never repaint a new execution
+                seq &= 0xffffffff
                 if seq < self.sequences[i]:
                     raise ValueError("old surface")
                 if i not in self.retired and seq > self.sequences[i]:
@@ -133,7 +150,27 @@ class Display:
             status, attempt = self.exchange(3)
         elif len(parts) >= 2 and parts[1] in ACTORS:
             slot = ACTORS.index(parts[1])
-            if slot in self.retired:
+            # A saved display record addresses one execution, even across
+            # socket reconnects. A bare name deliberately follows the slot.
+            arity = {"grant": 5, "kill": 2, "hide": 2, "restart": 3, "present": 3}.get(parts[0])
+            if arity and len(parts) == arity + 2:
+                address, parts = parts[-2:], parts[:-2]
+                if address != [self.boot, f"g{self.generation[slot]+1}"]:
+                    return self.report("stale", 0)
+            if parts[0] == "restart" and len(parts)==3 and slot:
+                if slot not in self.retired:
+                    status = "active"
+                elif parts[2] in self.names:
+                    return "occupied"
+                else:
+                    status, attempt = self.exchange(6,slot)
+                    if status == "restarted":
+                        self.retired.remove(slot)
+                        self.sequences[slot] = 0
+                        self.frames[slot] = None
+                        self.names[slot] = parts[2]
+                        self.sponsors[slot] = "-"
+            elif slot in self.retired:
                 status = "retired"
             elif parts[0] == "kill" and len(parts)==2 and slot:
                 status, attempt = self.exchange(5,slot)
@@ -155,11 +192,14 @@ class Display:
             self.due = time.monotonic()
         else:
             return "invalid"
-        rows = [f"{status} {attempt} {self.pid} {int(self.blocked)}"]
+        return self.report(status, attempt)
+
+    def report(self, status, attempt):
+        rows = [f"{status} {attempt} {self.pid} {int(self.blocked)} {self.cpus} {self.boot}"]
         for i, name in enumerate(ACTORS):
             state = self.state(i)
             us = self.remaining[i]*1000000//self.hz
-            rows.append(f"{name} {state} {self.names[i] or '-'} {self.sponsors[i]} {us} {self.sequences[i]}")
+            rows.append(f"{name} {state} {self.names[i] or '-'} {self.sponsors[i]} {us} {self.sequences[i]} {self.generation[i]+1}")
         return "\n".join(rows)
 
     def state(self, slot):

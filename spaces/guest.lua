@@ -20,6 +20,15 @@ local function account_path(path)
     assert(type(path)=="string" and #path>0 and not path:find("%z"),"expected ledger path")
     return path
 end
+-- One default across native profiles. Explicit per-guest counts win.
+function api.cpus(count)
+    if count==nil then
+        local raw=os.getenv("CADET_CPUS") or "4"
+        count=raw:match("^%d+$") and tonumber(raw)
+    end
+    assert(math.type(count)=="integer" and count>=4 and count<=36,"choose 4..36 CPUs")
+    return count
+end
 local sequence=0
 function api.connect(mode,kind,path,count)
     assert(not hz,"already connected")
@@ -29,7 +38,7 @@ function api.connect(mode,kind,path,count)
     assert((not path and count==nil) or kind=="native","choose :native for a ledger or CPU count")
     if count~=nil then assert(math.type(count)=="integer","expected an integer CPU count") end
     local db=kind=="native" and account_path(path) or nil
-    local frequency,pid,machine,online=boot(mode,kind=="native",db,count or 4)
+    local frequency,pid,machine,online=boot(mode,kind=="native",db,db and api.cpus(count) or 4)
     if db then ledger=db end
     hz=frequency
     arch=machine
@@ -97,13 +106,13 @@ local function desktop(...)
     local rows=pipe:read("a")
     assert(pipe:close() and header,"display controller stopped")
     assert(header~="occupied","surface already in use")
-    local status,id,pid,blocked=header:match("^(%a+) (%d+) (%d+) (%d)$")
+    local status,id,pid,blocked,online,session=header:match("^(%a+) (%d+) (%d+) (%d) (%d+) (b%x+)$")
     assert(status,"invalid display request")
-    local r={status=status,pid=tonumber(pid),actors={}}
+    local r={status=status,pid=tonumber(pid),cpus=tonumber(online),actors={}}
     if id~="0" then r.attempt=tonumber(id) end
     if blocked=="1" then r.waiting=true end
-    for name,state,surface,payer,us,frame in rows:gmatch("(%a+) (%a+) (%S+) (%S+) (%d+) (%d+)") do
-        local a={status=state,frame=tonumber(frame)}
+    for name,state,surface,payer,us,frame,generation in rows:gmatch("(%a+) (%a+) (%S+) (%S+) (%d+) (%d+) (%d+)") do
+        local a={actor=name,boot=session,status=state,frame=tonumber(frame),generation=tonumber(generation)}
         if not r.waiting then a.remaining_us=tonumber(us) end
         if surface~="-" then a.surface=surface end
         if payer~="-" then a.sponsor=payer end
@@ -111,7 +120,17 @@ local function desktop(...)
     end
     return r
 end
+local function addressed(op,actor,...)
+    if type(actor)~="table" then return desktop(op,actor,...) end
+    local generation=actor.generation
+    assert(math.type(generation)=="integer" and generation>0,"invalid display generation")
+    local args={op,label(actor.actor),...}
+    args[#args+1]=label(actor.boot)
+    args[#args+1]="g"..generation
+    return desktop(table.unpack(args))
+end
 local function client(actor)
+    if type(actor)=="table" then actor=actor.actor end
     assert(actor=="clock" or actor=="simulation","choose :clock or :simulation")
     return actor
 end
@@ -123,23 +142,34 @@ end
 function api.present(actor)
     local name=label(assert(api.bindings(client(actor)).surface,"bind a surface first"))
     assert(api.get(name,"kind")=="draw-v1","expected a drawing surface")
-    local reply=desktop("present",actor,name)
-    assert(reply.status~="retired","display client retired for this boot")
-    return reply.actors[actor].surface
+    local reply=addressed("present",actor,name)
+    assert(reply.status~="retired","display client retired. Use cadet.restart")
+    if reply.status=="stale" then return "stale" end
+    return reply.actors[client(actor)].surface
+end
+function api.restart(actor)
+    local name=label(assert(api.bindings(client(actor)).surface,"bind a surface first"))
+    assert(api.get(name,"kind")=="draw-v1","expected a drawing surface")
+    local r=addressed("restart",actor,name)
+    if r.status=="stale" then return {status=r.status} end
+    local a=r.actors[client(actor)]
+    return {status=r.status,actor=a.actor,boot=a.boot,generation=a.generation,surface=a.surface,pid=r.pid,cpus=r.cpus}
 end
 function api.kill(actor)
     if actor=="sqlite" then return api.sql.kill() end
-    assert(actor=="clock" or actor=="simulation","choose :clock, :simulation or :sqlite")
-    return desktop("kill",client(actor)).status
+    client(actor)
+    return addressed("kill",actor).status
 end
 function api.hide(actor)
-    return desktop("hide",client(actor)).status
+    client(actor)
+    return addressed("hide",actor).status
 end
 function api.refuel(actor,sponsor,ms,ref)
-    if actor=="display" or actor=="clock" or actor=="simulation" then
+    local name=type(actor)=="table" and actor.actor or actor
+    if name=="display" or name=="clock" or name=="simulation" then
         assert(math.type(ms)=="integer" and ms>=1 and ms<=250,"grant 1..250 milliseconds")
-        local r=desktop("grant",actor,label(sponsor),tostring(ms),label(ref))
-        return {status=r.status,attempt=r.attempt,actor=actor,waiting=r.waiting}
+        local r=addressed("grant",actor,label(sponsor),tostring(ms),label(ref))
+        return {status=r.status,attempt=r.attempt,actor=name,waiting=r.waiting}
     end
     assert(arch and not job,"connect a native guest and finish any supervisor first")
     assert(actor=="nic" or actor=="ipv4" or actor=="udp" or actor=="application",

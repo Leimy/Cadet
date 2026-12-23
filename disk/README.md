@@ -1,12 +1,14 @@
 # Save a program on a Keel disk
 
-A four-CPU guest owns a VirtIO block device. The native program Space has a name, Fennel source and revision. Its fork has an independent copy, a parent name, a base revision and a revocable edit grant. The current disk holds one such pair, with up to 1,024 source bytes each. Hosted Spaces and the native disk use separate stores.
+A native guest owns a VirtIO block device. The native program Space has a name, Fennel source and revision. Its fork has an independent copy, a parent name, a base revision and a revocable edit grant. The current disk holds one such pair, with up to 1,024 source bytes each. Hosted Spaces and the native disk use separate stores.
 
 ## Try it from Fennel
 
 After [toolchain setup](../README.md#reproduce-on-apple-silicon), run `./disk/build.sh` once. Start `./spaces/repl.sh --fresh` for a separate collection. For an existing collection use `./spaces/repl.sh`. The following example assumes a new disk.
 
 Boot the storage guest. The returned path points to the collection's 1 MiB `programs.raw`. The demo helper deposits and grants 100 ms each to the driver, editor and volume from three separate test accounts in the Mac's SQLite ledger.
+
+Use `(cadet.disk.open :hvf 10)` to boot ten CPUs. Omitting the count uses [the native default](../README.md#choose-a-cpu-count), `CADET_CPUS` or four. The boot reply includes `:cpus`.
 
 ```fennel
 (cadet.disk.open :hvf)

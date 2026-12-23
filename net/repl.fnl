@@ -107,4 +107,4 @@
 (print "PASS eight migrating clerks, four resident network actors, one boot" busy.boot)
 (quiet (status))
 (cadet.disconnect)
-(print "PASS same four-CPU guest, UART wake, UDP during clerk, isolated sponsors and return to idle")
+(print "PASS same guest with" vm.cpus "CPUs, UART wake, UDP during clerk, isolated sponsors and return to idle")

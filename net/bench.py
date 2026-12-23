@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Compare four EL0 wake policies in a single four-CPU image."""
+"""Compare four EL0 wake policies in a single scalable guest image."""
 import csv
 import math
 from pathlib import Path

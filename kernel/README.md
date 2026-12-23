@@ -97,7 +97,7 @@ The two resident services share read-only code. The issuer alone maps the additi
 4. `K_PEEK` returns the current readiness generation. `K_RUN` consumes it with an atomic compare-and-exchange. A failed claim leaves credit untouched. The first successful call opens the slot's [credit book](fuel.adb). Later calls reuse its balance. The CPU arms its own timer and enters the actor.
 5. The actor reads numbered slots via `K_READ`. A timer interrupt saves its frame. Keel charges the elapsed interval, retaining the same ticket, ASID, stack, registers and read mask. If credit remains, it publishes a new generation only after that debit. With release/acquire ordering the next claimant sees the saved state. An old observation cannot start a second copy. There is no debit while waiting for another claim.
 6. The EL0 caller logs the CPU and counter samples, then assigns the next turn. On reply, fault or exhaustion, Keel closes the book once. The transport waits for the final log entry and all outstanding proposals before releasing the slot. It sends the kernel receipt and EL0 trace to the host.
-7. The host [checks the intervals](../storage/live.inc) against the kernel's aggregate charge and records them with the attempt in one SQLite transaction. [Collection](../LOADER.md#eight-clerks-on-four-cpus) separately checks fork and program versions.
+7. The host [checks the intervals](../storage/live.inc) against the kernel's aggregate charge and records them with the attempt in one SQLite transaction. [Collection](../LOADER.md#eight-clerks-across-cpus) separately checks fork and program versions.
 
 ### Revoking a running generation
 

@@ -14,7 +14,7 @@ procedure Particles with SPARK_Mode, No_Return, Global => (In_Out => Memory) is
    Palette : constant Colors := (16#67E6CB#, 16#FC9576#, 16#FFC967#, 16#ACA5FF#);
    Balls : System_State;
    P : Picture;
-   Last : Word := 0;
+   Last, Generation : Word;
    Ticket : Word;
 
    procedure Advance (B : in out Body_State; Id : Particle) is
@@ -39,9 +39,12 @@ begin
       Balls (I) := (22 + 25*I, 30 + (67*I mod 150),
                     (if I mod 2 = 0 then 3 + I mod 5 else -2 - I mod 6), I mod 11 - 5);
    end loop;
+   Generation := Load (Startup_Ticket);
+   Generation := Generation / Span;
+   Last := Generation * Span;
    loop
       Ticket := Load (Input);
-      if Ticket = Last then
+      if Ticket / Span /= Generation or else Ticket <= Last then
          Sleep;
       else
          Clear (P, 16#142442#);

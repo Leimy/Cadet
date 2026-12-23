@@ -28,12 +28,18 @@
   (cadet.deposit sponsor 250 :initial)
   (table.insert batch [worker sponsor 250 fork]))
 (local guest (cadet.connect (os.getenv :CADET_ACCEL) :native))
-(for [cpu 0 3]
+;; Leave one slot for a shared policy when nine local policies leave CPUs uncovered.
+(local dedicated (math.min 9 guest.cpus))
+(when (> guest.cpus dedicated)
+  (cadet.deposit :fleet 250 :initial)
+  (cadet.scheduler :forward :fleet 250 40))
+(for [cpu 0 (- dedicated 1)]
   (local sponsor (.. :policy cpu))
   (cadet.deposit sponsor 250 :initial)
   (cadet.scheduler-on cpu :visible sponsor 250 40))
 (cadet.spawn-all batch {:steal-ms 1})
-(local lanes {0 [] 1 [] 2 [] 3 []})
+(local lanes {})
+(for [cpu 0 (- guest.cpus 1)] (tset lanes cpu []))
 (var boot nil)
 (var steals 0)
 (var misses 0)
@@ -48,8 +54,8 @@
   (set steals (+ r.steals steals))
   (set misses (+ r.claim_misses misses))
   (each [_ s (ipairs r.slices)] (table.insert (. lanes s.cpu) s)))
-(for [cpu 0 3]
-  (cadet.scheduler-on cpu)
+(for [cpu 0 (- guest.cpus 1)]
+  (when (< cpu dedicated) (cadet.scheduler-on cpu))
   (local turns (. lanes cpu))
   (table.sort turns (fn [a b] (< a.started b.started)))
   (for [n 2 (length turns)]
@@ -62,8 +68,11 @@
     (local b (cadet.balance rec.sponsor))
     (assert (and (= b.held 0) (= b.spent rec.charge_ns)))
     (set calls (+ calls rec.calls))
-    (each [_ s (ipairs (. lanes rec.cpu))]
-      (when (= s.policy rec.epoch) (set wins (+ wins 1))))))
+    (each [cpu lane (pairs lanes)]
+      (each [_ s (ipairs lane)]
+        (when (= s.policy rec.epoch)
+          (assert (if rec.cpu (= rec.cpu cpu) (>= cpu dedicated)))
+          (set wins (+ wins 1)))))))
 (assert (= calls (+ wins misses)))
 (print "PASS eight clerks, steals" steals "policy calls" calls "won" wins "lost" misses)
 

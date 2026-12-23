@@ -17,7 +17,7 @@
 (cadet.deposit :red 1500 :start)
 (cadet.deposit :blue 1500 :start)
 (local guest (cadet.connect mode :native))
-(assert (= 4 guest.cpus))
+(assert (= (cadet.cpus) guest.cpus))
 (fn submit [actor sponsor ms ref]
   (local t (cadet.spawn actor sponsor ms ref))
   (assert (= :admitted t.status))
@@ -75,10 +75,12 @@
 (local cpus {})
 (each [_ r (ipairs [x y tiny longer])]
   (each [_ s (ipairs r.slices)] (tset cpus s.cpu true)))
-(for [i 0 3] (assert (. cpus i)))
+;; Four independent submissions. This mode pins each clerk to its
+;; starting CPU. The timer sweep in reopen-pair visits every CPU.
+(for [i 1 4] (assert (. cpus (% i guest.cpus))))
 (check :red (+ longer.charge_ns x.charge_ns))
 (check :blue (+ tiny.charge_ns y.charge_ns))
-(print "PASS clerk placement across all four CPUs, independent timer exhaustion")
+(print "PASS clerk placement across four queues on" guest.cpus "CPUs, independent timer exhaustion")
 
 ;; Admit a third job before collecting the first two. A later edit invalidates
 ;; only the publication whose saved read set includes that record.

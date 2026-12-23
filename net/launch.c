@@ -1,5 +1,5 @@
-// One-shot EL0 network bootstrap for the native guest. Slot order is
-// the authority manifest. Never admit a second image to a device root.
+// EL0 bootstrap for the native guest. Slot order is the authority manifest.
+// Only a display client can restart, always with its original pinned image.
 #include "port.h"
 #include "schedule.h"
 #include "serial.h"
@@ -11,18 +11,53 @@
 _Static_assert(RESIDENTS>=2 && RESIDENTS<=MEMBERS,"invalid resident count");
 
 #if defined(EXTENDED_CLIENT) || defined(DISPLAY_GUEST)
-// Only a profile's owner can retire its permitted slots. A repeated
-// request observes the same immutable receipt until the whole boot ends.
+// Only a profile's owner can retire its permitted slots. The final receipt
+// stays available until an explicit release.
 static void retire_client(word i) {
     word slot=STACK_SLOT(i);
+    word id=invoke(K_EVENT,slot,0);
     while (!invoke(K_FETCH,slot,0)) {
-        if (!invoke(K_RETIRE,slot,i+1)) invoke(K_YIELD,0,0);
+        if (!invoke(K_RETIRE,slot,id)) invoke(K_YIELD,0,0);
     }
 }
 #endif
 
 #ifdef EXTENDED_CLIENT
 #include "../sql/issuer.inc"
+#endif
+
+#ifdef DISPLAY_GUEST
+// High 32 bits identify one execution, low 32 bits the original role.
+// The private UART session scopes these IDs to a single guest boot.
+_Static_assert((RESIDENTS-1)*(FILE_LIMIT+8)<=0x200000,"display cache overflow");
+static word *cache(word i) {
+    return (word *)(DISPLAY_CACHE+(i-1)*(FILE_LIMIT+8));
+}
+static void copy_elf(unsigned char *out,const unsigned char *in,word n) {
+    for (word j=0;j<n;j++) out[j]=in[j];
+}
+static word restart_client(word old) {
+    word i=(unsigned)old-1;
+    if (!i || i>=RESIDENTS || (old>>32)==0xffffffffUL) return 0;
+    word slot=STACK_SLOT(i);
+    if (invoke(K_FETCH,slot,0)!=old || invoke(K_FETCH,slot,1)) return 0;
+    // Retirement closed the grant and removed its ready token. Wait for
+    // all CPU-local offers to drop their pins before reusing the plan.
+    while (__atomic_load_n(&plans[slot].readers,__ATOMIC_ACQUIRE)) invoke(K_YIELD,0,0);
+    if (!invoke(K_RELEASE,slot,0)) __builtin_trap();
+    word id=old+(1UL<<32),n=cache(i)[0];
+    copy_elf((unsigned char *)FILE_BASE,(const unsigned char *)(cache(i)+1),n);
+    word msg[]={id,0,0,0,n};
+    place(slot,i*(CORES-1)/(RESIDENTS-1),state->hz,0,0);
+    if (!post(msg,K_RENEWABLE,slot)) __builtin_trap();
+    invoke(K_YIELD,slot+1,0);
+    if (invoke(K_EVENT,slot,0)!=id || invoke(K_FETCH,slot,0)) __builtin_trap();
+    // This is a control field, outside the frame request. Wake the
+    // compositor even if the restarted client is still unfunded.
+    __atomic_store_n((word *)(LINK_STOP+2048+8*(i-1)),id>>32,__ATOMIC_RELEASE);
+    invoke(K_SIGNAL,0,0);
+    return id;
+}
 #endif
 
 void send_system_report(const SystemReport *r) {
@@ -44,9 +79,9 @@ rescan:
     for (word i=0;i<RESIDENTS;i++) {
         s.left[i]=invoke(K_BALANCE,STACK_SLOT(i),0);
 #if defined(DISPLAY_GUEST) || defined(EXTENDED_CLIENT)
-        // A retired client stays complete and its slot stays pinned until
-        // shutdown. Other actors still sample normally.
-        if (!s.left[i] && i && invoke(K_FETCH,STACK_SLOT(i),0)==i+1 &&
+        // A retired client stays complete until release or shutdown.
+        // Other actors still sample normally.
+        if (!s.left[i] && i && (unsigned)invoke(K_FETCH,STACK_SLOT(i),0)==i+1 &&
             !invoke(K_FETCH,STACK_SLOT(i),1)) s.left[i]=K_EMPTY;
 #endif
         if (!s.left[i]) return 0;
@@ -89,11 +124,15 @@ void network_sample(const word *msg,word quiet) {
     else
 #endif
 #ifdef DISPLAY_GUEST
-    if (msg[4]==DISPLAY_RETIRE) {
-        word i=msg[3];
+    if (msg[4]==DISPLAY_RESTART) {
+        if (msg[2]) __builtin_trap();
+        word id=restart_client(msg[3]);
+        send_words(&id,1);
+    } else if (msg[4]==DISPLAY_RETIRE) {
+        word i=(unsigned)msg[3]-1;
         if (!i || i>=RESIDENTS || msg[2]) __builtin_trap();
         word slot=STACK_SLOT(i),receipt[CLERK_WORDS];
-        retire_client(i);
+        if (invoke(K_EVENT,slot,0)==msg[3]) retire_client(i);
         for (word k=0;k<CLERK_WORDS;k++) receipt[k]=invoke(K_FETCH,slot,k);
         send_words(receipt,CLERK_WORDS);
     } else
@@ -154,7 +193,7 @@ _Noreturn void network_stop(int trace) {
             if ((done>>i)&1) continue;
             // A live session can end with an unfunded or half-finished
             // actor. Retire its frame without paying for a shutdown turn.
-            if (!trace) invoke(K_RETIRE,slot,i+1);
+            if (!trace) invoke(K_RETIRE,slot,invoke(K_EVENT,slot,0));
             if (!invoke(K_FETCH,slot,0) ||
                 (trace && __atomic_load_n(&p->turn,__ATOMIC_ACQUIRE)!=LOG_READY) ||
                 __atomic_load_n(&p->readers,__ATOMIC_ACQUIRE)) continue;
@@ -198,6 +237,12 @@ void network_start(word hz) {
         receive(&size,sizeof size);
         if (!size || size>FILE_LIMIT) __builtin_trap();
         receive_image(size);
+#ifdef DISPLAY_GUEST
+        if (i) {
+            cache(i)[0]=size;
+            copy_elf((unsigned char *)(cache(i)+1),(const unsigned char *)FILE_BASE,size);
+        }
+#endif
         word msg[]={i+1,interactive ? 0 : grant_ticks(i,hz),0,0,size};
         // Spread the initial queues across the machine. Normal dispatch
         // rotates each actor after it blocks or spends its quantum.
