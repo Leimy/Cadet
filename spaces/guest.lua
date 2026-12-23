@@ -120,6 +120,7 @@ local function displayReport(reply)
     for name,state,surface,payer,us,frame,generation in rows:gmatch("([a-z0-9-]+) (%a+) (%S+) (%S+) (%d+) (%d+) (%d+)") do
         local a={actor=name,boot=session,status=state,frame=tonumber(frame),generation=tonumber(generation)}
         if not r.waiting then a.remaining_us=tonumber(us) end
+        if state=="paused" then a["blocked-by"]="display" end
         if surface~="-" then a.surface=surface end
         if payer~="-" then a.sponsor=payer end
         r.actors[name]=a
@@ -129,6 +130,17 @@ local function displayReport(reply)
         end
     end
     return r
+end
+-- Keep the ledger result intact. A funded client can still be waiting
+-- for the shared display, and a busy install may have the same cause.
+local function drawingReply(r,receipt)
+    local display=r.actors.display
+    local recipient=r.actors[receipt.actor]
+    if (recipient and recipient.status=="paused" and (r.status=="funded" or r.status=="active")) or
+       (r.status=="busy" and display and (display.status=="exhausted" or display.status=="unfunded")) then
+        receipt["blocked-by"]="display"
+    end
+    return receipt
 end
 local function desktop(...)
     return displayReport(displayRequest(table.concat({...}," ").."\n"))
@@ -192,7 +204,8 @@ function api.restart(actor)
     local r=addressed("restart",actor,name)
     if r.status=="stale" then return {status=r.status} end
     local a=r.actors[client(actor)]
-    return {status=r.status,actor=a.actor,boot=a.boot,generation=a.generation,surface=a.surface,pid=r.pid,cpus=r.cpus}
+    return drawingReply(r,{status=r.status,actor=a.actor,boot=a.boot,generation=a.generation,
+                           surface=a.surface,pid=r.pid,cpus=r.cpus})
 end
 function api.kill(actor)
     if actor=="sqlite" then return api.sql.kill() end
@@ -237,7 +250,7 @@ function api.give(actor,grant)
     local name=type(actor)=="table" and actor.actor or actor
     assert(name=="display" or clients[name],"choose a display actor")
     local r=addressed("give",actor,g.sponsor,tostring(g.ms),g.ticket,"e"..g.epoch)
-    return {status=r.status,attempt=r.attempt,actor=name,waiting=r.waiting,epoch=g.epoch}
+    return drawingReply(r,{status=r.status,attempt=r.attempt,actor=name,waiting=r.waiting,epoch=g.epoch})
 end
 function api.surrender(grant)
     local g=assert(grants[grant],"expected a reserved CPU grant")
@@ -251,7 +264,7 @@ function api.refuel(actor,sponsor,ms,ref,seen)
         -- As with reserve, omitting the reference means a new request.
         if ref==nil then ref=new_id() end
         local r=addressed("grant",actor,label(sponsor),milliseconds(ms),label(ref),"e"..seen)
-        return {status=r.status,attempt=r.attempt,actor=name,waiting=r.waiting,epoch=seen,ref=ref}
+        return drawingReply(r,{status=r.status,attempt=r.attempt,actor=name,waiting=r.waiting,epoch=seen,ref=ref})
     end
     assert(seen==nil,"epochs require a live display grant")
     assert(arch and not job,"connect a native guest and finish any supervisor first")
@@ -428,7 +441,7 @@ function api.start(actor)
     assert(not input or sources[input],"bind :input to :local-time, :unix-time or :gravity")
     local request=table.concat({"start",actor,surface,input or "none",#bytes}," ").."\n"
     local r=displayReport(displayRequest(request,bytes))
-    if r.status~="restarted" then return {actor=actor,status=r.status} end
+    if r.status~="restarted" then return drawingReply(r,{actor=actor,status=r.status}) end
     local a=r.actors[actor]
     return {status="started",actor=actor,boot=a.boot,generation=a.generation,
             surface=a.surface,program=bindings.program,image=id,input=input,pid=r.pid,cpus=r.cpus}

@@ -197,7 +197,7 @@ class Terminal:
                 if name not in self.surfaces:
                     continue
                 i = d.names.index(name)
-                if d.state(i) == "active":
+                if d.state(i) in ("active", "paused"):
                     ms = d.remaining[i]*1000/d.hz
                     names[j][0] = f":{short(name)}  {short(d.sponsors[i])}  {ms:.3f} ms"
             meter = (f"display  {d.remaining[0]*1000/d.hz:.1f} ms" if d.state(0) == "active"
@@ -207,6 +207,7 @@ class Terminal:
         active = self.visible[cursor_row][0] if 0 <= cursor_row < len(self.visible) else ""
         pos = before % columns
         state = dict(w=w,h=h,mode=self.mode,meter=meter,rows=self.visible,surfaces=names,save=save,
+                     needsDisplay=bool(self.display and self.display.state(0) in ("exhausted","unfunded")),
                      thumb=46+max(0,h-106)*start//max(1,total),
                      before=active[:pos], after=active[pos:], cursorRow=cursor_row)
         blob = json.dumps(state).encode()

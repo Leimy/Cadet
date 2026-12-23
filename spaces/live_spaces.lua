@@ -5,6 +5,10 @@ local live=os.getenv("CADET_LIVE") and {station=true,outputs=true} or {}
 
 local function snapshot(name)
     local header,lines=request("space "..name.."\n"):match("^([^\n]+)\n(.*)$")
+    if header=="refuel display" then
+        error(":"..name.." needs :display CPU time. Check (c.balance :desktop). "..
+              "With 250 ms available, run (c.refuel :display :desktop 250) and retry.",0)
+    end
     local boot,a,first,b,second,c,third,cut,cursor=header:match("^ok (b%x+) (%S+) (%d+) (%S+) (%d+) (%S+) (%d+) (%d+) (%d+)$")
     assert(boot,"guest Space unavailable ("..header..")")
     local result={name=name,source="guest",boot=boot,cut=tonumber(cut),cursor=tonumber(cursor),

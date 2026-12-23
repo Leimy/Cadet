@@ -35,6 +35,8 @@ static int draw(NSDictionary *s) {
     [NSGraphicsContext setCurrentContext:[NSGraphicsContext graphicsContextWithCGContext:ctx flipped:NO]];
     box(0,0,w,h,paper);
     BOOL side = w>=770 && h>=586;
+    BOOL paused = [s[@"needsDisplay"] boolValue];
+    NSString *resume = @"(c.refuel :display :desktop 250)";
     int sep = side ? w-416 : w;
     int panes=(int)[s[@"surfaces"] count];
     if (panes<2 || panes>3) return 1;
@@ -63,10 +65,16 @@ static int draw(NSDictionary *s) {
         } else label(31,y,15,c,row[0]);
     }
     if (side) {
-        box(sep,0,416,46,0x153C40);
-        label(sep+16,15,14,mint,@"Keel   /   SPARK");
-        if ([s[@"meter"] length]) label(w-192,15,13,white,s[@"meter"]);
-        else label(w-108,15,14,white,@"VSOCK 9004");
+        if (paused) {
+            box(sep,0,416,46,0x853D20);
+            label(sep+16,5,13,white,@"Drawing paused. The display needs CPU time.");
+            label(sep+16,23,14,white,resume);
+        } else {
+            box(sep,0,416,46,0x153C40);
+            label(sep+16,15,14,mint,@"Keel   /   SPARK");
+            if ([s[@"meter"] length]) label(w-192,15,13,white,s[@"meter"]);
+            else label(w-108,15,14,white,@"VSOCK 9004");
+        }
         box(sep,46,416,h-46,0xDDEDE5);
         box(sep,46,1,h-46,edge);
         for (int n=0;n<panes;n++) {
@@ -81,8 +89,12 @@ static int draw(NSDictionary *s) {
         }
     }
     box(0,h-34,sep,34,0xDFEDE1);
-    label(17,h-25,13,dim,sep>545 ? @"Return  run     ↑ ↓  history     Click  recall     ^D  exit"
-                                  : @"Return  run    ↑ ↓  history    ^D  exit");
+    if (paused) {
+        label(17,h-25,13,0x853D20,side ? @"Check credit with (c.balance :desktop)" : resume);
+    } else {
+        label(17,h-25,13,dim,sep>545 ? @"Return  run     ↑ ↓  history     Click  recall     ^D  exit"
+                                      : @"Return  run    ↑ ↓  history    ^D  exit");
+    }
     [NSGraphicsContext setCurrentContext:nil];
     unsigned char *data=CGBitmapContextGetData(ctx);
     for (int n=0;n<panes;n++) {

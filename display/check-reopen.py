@@ -1,4 +1,4 @@
-"""Two Drawterm windows and new VMs, one saved desktop. Use a private collection."""
+"""Reopen a saved desktop and recover a paused compositor. Use a private collection."""
 import os
 from pathlib import Path
 import sqlite3
@@ -98,6 +98,9 @@ def test(tmp):
         assert all(f.read_bytes()==data for f,data in journals.items())
         assert not (tmp/"aarch64-elf-gcc.called").exists()
         print("PASS saved source, fork, namespace, ELF and amber Drawterm pixels without compiler")
+        # Suspend automatic host grants for one boot so we can give the
+        # compositor a short grant and exhaust it without waiting hours.
+        enter(t, "(c.bind-ledger :user :sql)")
     assert balance(root)>spent
     with sqlite3.connect(root/"sponsors.sqlite") as db:
         receipts = db.execute("SELECT boot,chunk FROM network_grants JOIN attempts ON attempt=id "
@@ -105,6 +108,53 @@ def test(tmp):
         assert len(receipts)==2 and receipts[0][0]!=receipts[1][0]
         assert receipts[0][1]==receipts[1][1]==(root/("."+image.strip('"'))).read_bytes()
     print("PASS distinct guest boots, no replayed grant, stale handle refused, all holds settled")
+    paused_display(root)
+    balance(root)
+
+
+def paused_display(root):
+    with session(root, True) as t:
+        desktop(t, False)
+        d = t.display
+        assert not any(d.remaining)
+        enter(t, "(c.bind-ledger :user :host)")
+        enter(t, "(. (c.refuel :display :desktop 1) :status)", '"funded"')
+        enter(t, "(. (c.start :utc) :status)", '"started"')
+        for actor in ("clock","utc"):
+            enter(t, f"(. (c.refuel :{actor} :time 50) :status)", '"funded"')
+        for i in range(10000):
+            if d.state(0)=="exhausted":
+                break
+            d.tick(i)
+        assert d.state(0)=="exhausted"
+        stopped = d.sequences[:]
+        # A boot client accepts a grant while the compositor is stopped.
+        # A loaded client can report busy. Neither reply means frames can move.
+        enter(t, "(global paid (c.refuel :simulation :time 50 :tag))")
+        enter(t, "paid.status", '"funded"')
+        enter(t, "paid.blocked-by", '"display"')
+        enter(t, "(global busy (c.refuel :utc :time 50 :tag))")
+        enter(t, "busy.status", '"busy"')
+        enter(t, "busy.blocked-by", '"display"')
+        enter(t, "(. (c.display :clock) :status)", '"paused"')
+        enter(t, "(. (c.display :utc) :blocked-by)", '"display"')
+        enter(t, "(. (c.balance :time) :held)", "150000000")
+        assert "(c.refuel :display :desktop 250)" in enter(t, "(pcall c.get :station :simulation)")
+        assert d.sequences==stopped
+        banner = 4*(t.split+1)
+        assert t.desk.last[banner:banner+4]==bytes.fromhex("203d85ff")
+        t.desk.verify()
+        enter(t, "(. (c.refuel :display :desktop 250) :status)", '"funded"')
+        limit = time.monotonic()+8
+        while not all(a>b for a,b in zip(d.sequences,stopped)) and time.monotonic()<limit:
+            t.step(0.1)
+        assert all(a>b for a,b in zip(d.sequences,stopped))
+        enter(t, "(. (c.refuel :utc :time 50 :tag) :status)", '"conflict"')
+        enter(t, "(. (c.display :clock) :blocked-by)", "nil")
+        enter(t, "(. (c.get :station :simulation) :actor)", '"simulation"')
+        enter(t, "(. (c.balance :time) :held)", "150000000")
+        verify_views(t, ("watch","lab","sky"))
+        print("PASS display exhaustion explained, three surfaces and Station resumed on one grant")
 
 
 if __name__=="__main__":

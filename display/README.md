@@ -268,7 +268,8 @@ Use `(c.display)` to see the actors, their routes and remaining credit. A **surf
 |---|---|
 | `surface already in use` | Another actor draws there. Choose a different surface or hide the existing writer. |
 | `full` from `start` | No eligible channel is free. Hiding keeps the channel. Retire a client you are finished with. A previously used name needs its original channel. |
-| `unfunded` or `exhausted` | Refuel the named actor with a fresh reference. Check `:display` too if every picture is frozen. |
+| `unfunded` or `exhausted` | Refuel the named actor with a fresh reference. |
+| `paused` or `:blocked-by "display"` | [Restore the shared display](#when-every-picture-freezes). The client keeps its own credit. |
 | `failed` in `(c.get :gnat :result)` | Inspect `(c.text :gnat :diagnostics)`. The edited source and last good ELF remain in the program Space. |
 | `source changed` | A program input has a newer version. Rebuild from the Space before calling `start`. |
 | Old artwork after a rebuild | `present` moves a running execution and `restart` replays its old code. Use `kill`, `start` and a fresh grant to activate the new build. |
@@ -320,7 +321,19 @@ The arguments name the actor, the payer, a limit in milliseconds and a receipt r
 - `(c.display :utc)` reports **microseconds** left on the current grant.
 - `(c.deposit :time 500 :topup)` adds 500 ms. Repeating `:topup` retries the same deposit. Choose a new reference to add more. A deposit funds the account. Use `refuel` to give credit to an unfunded or exhausted actor.
 
-If the display itself stops, all views freeze. The prompt stays live on the Mac. Check `(c.balance :desktop)`, deposit if necessary and run `(c.refuel :display :desktop 250)` to resume.
+### When every picture freezes
+
+The Fennel prompt runs on the Mac. It can still list actors, describe a mounted Space and issue CPU grants. The **guest** actor `:display` asks clients for each frame and serves `:station` and `:outputs`. When it runs out of CPU time those operations stop together.
+
+Use `(c.display :display)` to check the shared actor. If it reports `exhausted` or `unfunded`, check `(c.balance :desktop)`. With 250 ms available, run
+
+```fennel
+(c.refuel :display :desktop 250)
+```
+
+Here `:display` is the actor and `:desktop` is its usual payer. Use a smaller whole number if less credit is available. If the account is empty, `(c.deposit :desktop 500 :more)` adds 500 ms once. After refueling, check `(c.display)` for advancing frames and retry the Station read.
+
+A client can have a `funded` receipt and still report `paused`. A newly loaded client can also return `busy` before the ledger considers its request. Look for `:blocked-by "display"` in either case. Clients with credit resume on the same grants. A reference already used for one recipient still belongs to that request.
 
 ### Reuse a reference without replaying a grant
 
@@ -473,7 +486,7 @@ For a clean build, use the [AArch64 toolchain](../README.md#reproduce-on-apple-s
 python3 -B display/check-grants.py hvf  # or tcg
 python3 -B display/check-live.py hvf    # or tcg
 ./display/terminal.sh --check-live
-python3 -Bu display/check-reopen.py    # two boots, compiler blocked on the second
+python3 -Bu display/check-reopen.py    # saved clock, compiler blocked, display recovery
 ./display/terminal.sh --check-live --program display/sketch.adb
 ./display/build.sh          # landscape board
 ./display/prove.sh

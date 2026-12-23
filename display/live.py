@@ -449,6 +449,10 @@ class Display:
         if self.blocked:
             return "waiting"
         if self.remaining[slot]:
+            # A grant pays this client, but only the compositor can ask
+            # it for a frame. Report the same pause to Drawterm and Fennel.
+            if slot and self.names[slot] and not self.remaining[0]:
+                return "paused"
             return "active"
         return "unfunded" if self.sponsors[slot]=="-" else "exhausted"
 
@@ -456,8 +460,5 @@ class Display:
         tiles = {}
         for i in CHANNELS:
             if self.names[i] and self.frames[i]:
-                state = self.state(i)
-                if self.state(0) != "active":
-                    state = "paused"
-                tiles[self.names[i]] = (state, self.frames[i])
+                tiles[self.names[i]] = (self.state(i), self.frames[i])
         return tiles
