@@ -1,0 +1,96 @@
+"""Direct boot with a separate actor ELF and a three-word board grant."""
+import argparse
+from pathlib import Path
+import re
+import subprocess
+
+BUILD = Path(__file__).resolve().parents[2] / "build/native/initial"
+CONSTRUCT, CONSOLE = 1, 2
+
+
+def boot(mode, actor, spare, ms, rights, trace=False):
+    # The one execution chain occupies CPU 0. Other CPUs stay powered off.
+    args = ["qemu-system-aarch64", "-machine", "virt,gic-version=3",
+            "-cpu", "host" if mode == "hvf" else "cortex-a53", "-accel", mode,
+            "-smp", "4", "-m", "1G", "-nodefaults", "-display", "none",
+            "-nic", "none", "-serial", "stdio", "-no-reboot",
+            "-kernel", "kernel.img", "-device", f"loader,file={actor}.elf"]
+    for i, value in enumerate((rights, spare, ms)):
+        addr = 0x400A0000 + 8 * i
+        args += ["-device", f"loader,addr={addr:#x},data={value},data-len=8"]
+    if trace:
+        args += ["-d", "int", "-D", f"{actor}.trace"]
+    output = subprocess.check_output(args, cwd=BUILD, timeout=10, text=True)
+    return output
+
+
+def check(mode):
+    for spare, ms in [(2, 100), (7, 250)]:
+        output = boot(mode, "chain", spare, ms, CONSTRUCT | CONSOLE, mode == "tcg")
+        print(output, end="")
+        lines = output.splitlines()
+        n = spare + 1
+        assert len(lines) == 2 * n and lines[-1] == f"instances={n}"
+        budgets = []
+        for i in range(n):
+            match = re.fullmatch(f"enter depth={i} rights=3 free={spare-i} ticks=([0-9]+)", lines[i])
+            assert match, lines[i]
+            grant = int(match[1])
+            if budgets:
+                assert grant == budgets[-1] - budgets[-1] // 8
+            budgets.append(grant)
+        remaining = budgets[-1]
+        for i in reversed(range(spare)):
+            line = lines[-2-i]
+            m = re.fullmatch(f"resume depth={i} child-returned=([0-9]+) balance=([0-9]+)", line)
+            assert m, line
+            refund, balance = map(int, m.groups())
+            assert 0 < refund <= remaining
+            assert refund <= balance <= budgets[i] - budgets[i+1] + refund
+            remaining = balance
+        if mode == "tcg":
+            trace = (BUILD / "chain.trace").read_text()
+            assert trace.count("to AArch64 EL0 PC 0x400a1000") == n
+            assert trace.count("0x56000001") == spare
+            assert trace.count("0x56000002") == n
+    print("PASS nested launches and refunds on the same kernel")
+
+    # Even the first actor needs the right. An invalid boot grant fails closed.
+    denied = boot(mode, "chain", 2, 100, CONSOLE)
+    assert denied.splitlines()[-1] == "constructor denied" and denied.count("enter ") == 1
+    for free, time, mask in [(8, 100, 3), (2, 0, 3), (2, 100, 4)]:
+        assert not boot(mode, "chain", free, time, mask)
+    print("PASS no root bypass, invalid boot grants refused")
+
+    waiting = boot(mode, "audit", 0, 50, CONSOLE, mode == "tcg")
+    assert waiting == "waiting for initial timer\n"
+    if mode == "tcg":
+        trace = (BUILD / "audit.trace").read_text()
+        assert "[IRQ]" in trace and "[SVC]" not in trace
+    print("PASS the initial actor itself is preemptible")
+
+    output = boot(mode, "audit", 2, 250, CONSTRUCT | CONSOLE, mode == "tcg")
+    print(output, end="")
+    assert len(output.splitlines()) == 4 and output.count("PASS ") == 4
+    if mode == "tcg":
+        trace = (BUILD / "audit.trace").read_text()
+        assert trace.count("[Data Abort]") == 1 and "FAR 0x400d0018" in trace
+        assert "[IRQ]" in trace
+        print("PASS EL0 trap trace, missing device mapping and timer interrupt")
+
+
+if __name__ == "__main__":
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("mode", choices=["hvf", "tcg"], nargs="?", default="hvf")
+    parser.add_argument("--check", action="store_true", help="test both ELFs with different endowments")
+    parser.add_argument("--spare", type=int, choices=range(8), default=2)
+    parser.add_argument("--ms", type=int, default=100)
+    parser.add_argument("--no-create", action="store_true", help="grant only the console to the first actor")
+    args = parser.parse_args()
+    if not 1 <= args.ms <= 1000:
+        parser.error("choose 1..1000 ms")
+    if args.check:
+        check(args.mode)
+    else:
+        rights = CONSOLE if args.no_create else CONSOLE | CONSTRUCT
+        print(boot(args.mode, "chain", args.spare, args.ms, rights), end="")

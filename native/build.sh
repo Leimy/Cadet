@@ -2,6 +2,7 @@
 # Build the loader guest and linkable SDK. No actor object goes into the guest.
 set -eu
 cd "$(dirname "$0")/.."
+if [ "${1:-}" = --initial ]; then exec sh native/initial/build.sh; fi
 . ./env.sh
 ./policy/host.sh
 d=build/native

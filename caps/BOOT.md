@@ -1,5 +1,7 @@
 # Who grants the first capability?
 
+The [single-actor native boot](../kernel/initial/README.md) now exercises recursive construction and attenuated rights with one finite CPU grant. The older experiment below concerns IPC capabilities and revocation.
+
 ## Running experiment
 
 The trusted Keel image supplies the initial table in [Authority.Grants](authority.ads). Its data is present before the first ERET. The [entry code](../ipc/entry.S) sets up two actors. The client runs first. There is no login, init process, universal grant, dynamic actor creation or generic object lookup. The only endpoint is implicit.

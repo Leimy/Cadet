@@ -1,0 +1,31 @@
+#!/bin/sh
+# Freestanding SPARK kernel and independently linked EL0 programs.
+set -eu
+cd "$(dirname "$0")/../.."
+. ./env.sh
+d=build/native/initial
+mkdir -p "$d/proof" build/rts/adainclude build/rts/adalib
+cp "$KEEL_TOOLS/system.ads" build/rts/adainclude/
+cc=aarch64-elf-gcc
+for src in kernel/initial/grants kernel/initial/regions kernel/initial/machine \
+           native/initial/actors native/initial/chain native/initial/audit; do
+    "$cc" --RTS=build/rts -gnat2022 -mgeneral-regs-only -Os -fno-pie \
+        -ffunction-sections -fdata-sections -fno-tree-loop-distribute-patterns \
+        -fstack-usage -Immu -Ikernel/initial -Inative/initial -gnatet="$d/target.atp" \
+        -c "$src.adb" -o "$d/${src##*/}.o"
+done
+"$cc" -c native/memory.S -o "$d/memory.o"
+"$cc" -E -P native/actor.ld.S -o "$d/actor.ld"
+"$cc" -c native/initial/ports.S -o "$d/ports.o"
+for actor in chain audit; do
+    aarch64-elf-ld -z max-page-size=4096 -T "$d/actor.ld" --gc-sections \
+        --defsym=actor=_ada_$actor -Map="$d/$actor.map" \
+        "$d/ports.o" "$d/$actor.o" "$d/actors.o" "$d/memory.o" -o "$d/$actor.elf"
+done
+"$cc" -E -P kernel/initial/map.ld.S -o "$d/kernel.ld"
+"$cc" -DTIMER_TEST -c kernel/initial/entry.S -o "$d/entry.o"
+aarch64-elf-ld -z max-page-size=4096 -T "$d/kernel.ld" --gc-sections \
+    -Map="$d/kernel.map" "$d/entry.o" "$d/machine.o" "$d/grants.o" \
+    "$d/regions.o" "$d/memory.o" -o "$d/kernel.elf"
+aarch64-elf-objcopy -O binary "$d/kernel.elf" "$d/kernel.img"
+aarch64-elf-size "$d/kernel.elf" "$d/chain.elf" "$d/audit.elf"

@@ -1,6 +1,8 @@
 # Keel kernel source
 
-**Start with [handle in dispatch.c](dispatch.c).** It receives an exception frame, CPU number, timestamp and interrupt flag. It returns the next frame and translation root to resume. [entry.S](entry.S) is the AArch64 side of that interface.
+**For the single initial actor**, follow [the SPARK boot path](initial/README.md) through [Machine.Boot and Machine.Trap](initial/machine.adb). Each actor gets the same creation interface.
+
+**For the full Cadet guest, start with [handle in dispatch.c](dispatch.c).** It receives an exception frame, CPU number, timestamp and interrupt flag. It returns the next frame and translation root to resume. [entry.S](entry.S) is the AArch64 side of that interface.
 
 This directory is the starting point for the configurable native image used by `(cadet.connect :hvf :native)`. The [original SPARK model](../src/keel.adb) and the other bootable experiments have their own entry points. The [native build](../native/build.sh) invokes the [shared image link step](../net/stack-build.sh).
 

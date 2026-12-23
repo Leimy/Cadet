@@ -1,0 +1,27 @@
+package body Grants with SPARK_Mode is
+   procedure Split (Parent : in out Grant; R : Request;
+                    Child : out Grant; Reply : out Status) is
+   begin
+      Reply := Check (Parent, R);
+      if Reply = OK then
+         pragma Assert (R.Mask <= Rights'Last);
+         Child := (R.Mask, R.Spare, R.Amount);
+         Parent.Left := Parent.Left - R.Amount;
+         Parent.Free := Parent.Free - R.Spare - 1;
+      else
+         Child := Empty;
+      end if;
+   end Split;
+
+   procedure Charge (G : in out Grant; Elapsed : Word) is
+   begin
+      G.Left := G.Left - Word'Min (Elapsed, G.Left);
+   end Charge;
+
+   procedure Reclaim (Parent, Child : in out Grant) is
+   begin
+      Parent.Left := Parent.Left + Child.Left;
+      Parent.Free := Parent.Free + Child.Free + 1;
+      Child := Empty;
+   end Reclaim;
+end Grants;

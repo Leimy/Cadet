@@ -4,6 +4,8 @@
 
 **[Kernel source and privilege boundary](kernel/README.md)** · Start at [entry.S](kernel/entry.S) for boot and traps or [handle in dispatch.c](kernel/dispatch.c) for system calls and interrupts. The live native guest supports 4–36 virtual CPUs in one image.
 
+**[Boot one actor in SPARK](kernel/initial/README.md)** · The initial actor can create a child and pass it the authority to do the same. This optional boot profile uses a single finite CPU grant. The REPL still boots the resident services described below.
+
 Keel protects address spaces, passes messages, enforces CPU grants and decides whether a permit is still valid. Keep application policy in user space. Changing how a quote is calculated, how a Space merges or how a sponsor pays should require no change to Keel.
 
 | Where it runs | Where to look |

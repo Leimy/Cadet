@@ -1,0 +1,10 @@
+project Initial is
+   for Target use "aarch64-elf";
+   for Runtime ("Ada") use Initial'Project_Dir & "../../build/rts";
+   for Source_Dirs use (".", "../../mmu", "../../native/initial");
+   for Object_Dir use "../../build/native/initial/proof";
+   package Builder is
+      for Global_Compilation_Switches ("Ada") use
+        ("-gnateT=" & Initial'Project_Dir & "../../build/native/initial/target.atp", "-gnat2022");
+   end Builder;
+end Initial;

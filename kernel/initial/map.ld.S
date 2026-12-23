@@ -1,0 +1,28 @@
+#include "../layout.h"
+ENTRY(_start)
+SECTIONS {
+    . = 0x40080000;
+    .kernel : { *(.text.boot) *(.text.vectors) *(.text .text.*) *(.rodata .rodata.*) }
+    ASSERT(. <= 0x40088000, "kernel text exceeds RX pages")
+    . = 0x40088000;
+    .data : { *(.data .data.*) }
+    .bss (NOLOAD) : {
+        . = ALIGN(16);
+        bss_start = .;
+        *(.bss .bss.*) *(COMMON)
+        . = ALIGN(16);
+        bss_end = .;
+        . += 16384;
+        stack_top = .;
+    }
+    ASSERT(. <= 0x400a0000, "kernel state exceeds RW pages")
+    image_size = . - _start;
+    /* See Regions.Descriptor. The data alias is inaccessible from EL0. */
+    boot_grant = 0x400a0000;
+    initial_tables = 0x40200000;
+    first_backing = 0x40220000;
+    data_template = 0x400c0000;
+    ASSERT(CODE_BASE == 0x400a1000 && DATA_BASE == 0x40100000 &&
+           STACK_BASE == 0x40120000 && STACK_SIZE == 0x4000 &&
+           WINDOW == 0x8000 && SERIAL_PAGE == 0x400d0000, "native windows changed")
+}

@@ -2,6 +2,8 @@
 
 **Keel decides whether an execution may run, touch memory or signal a neighbor. Cadet decides what that execution means.** A quote, an invoice and a sponsor account are all Cadet concepts. Take the remote clerk as a test. We changed the machines that agree to pay for a computation, yet both kernels still see a local grant in timer ticks.
 
+**Update for the bootstrap review.** [Boot one actor](kernel/initial/README.md) now demonstrates a SPARK constructor with no dispatcher or issuer role. The rest of this review describes the full Cadet profile, which retains the original bootstrap.
+
 ## What makes Keel a microkernel?
 
 The distinction is the authority required to do a job. Only privileged code can reliably stop a running actor at its deadline or keep it out of another actor's memory. An ordinary isolated program can choose the next job, speak a device protocol or reconcile accounts. Keeping those choices in user space lets us replace and test them independently.

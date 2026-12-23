@@ -4,6 +4,10 @@
 
 Use SPARK for Keel's state transitions and enforcement of dispatch rights. Keep AArch64 assembly for the machine interface. Cadet services can choose their own languages. The [four-CPU experiment](inversion/README.md) puts scheduling policy in userspace.
 
+## What runs today
+
+The live Cadet profile still implements much of [dispatch and enforcement](kernel/dispatch.c) and [initial page setup](kernel/native-pages.c) in C. Those choices diverged from the SPARK goal. ELF imposes no such requirement. The [disk build](disk/build.sh) links Ada actors into AArch64 ELFs, and the [single-actor boot](kernel/initial/README.md) uses GNAT and the AArch64 linker for both the SPARK kernel and its user programs, with assembly at the machine boundary and no C objects.
+
 ## Why we chose SPARK
 
 We wanted to explore a systems language other than Rust and become more familiar with the Wirthian style. We also liked Rust's pattern matching and wanted a fair test of the tradeoffs. We implemented and ran the same Keel transition in both languages before settling on SPARK.

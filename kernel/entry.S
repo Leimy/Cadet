@@ -10,7 +10,6 @@ _start:
     .quad 0, 0, 0
     .ascii "ARM\x64"
     .word 0
-.equ FRAME, 272
 
 boot:
     msr daifset, #15
@@ -154,18 +153,7 @@ local:
     mov sp, x9
     ret
 
-#include "../pairs.inc"
-.macro save kind
-    sub sp, sp, #FRAME
-    pairs stp
-    mrs x0, sp_el0
-    stp x30, x0, [sp, #240]
-    mrs x0, elr_el1
-    mrs x1, spsr_el1
-    stp x0, x1, [sp, #256]
-    mov x3, #\kind
-    b trap
-.endm
+#include "frames.inc"
 lower_sync:
     save 0
 lower_irq:
@@ -179,15 +167,7 @@ trap:
 resume:
     msr ttbr0_el1, x1
     isb
-    mov sp, x0
-    ldp x0, x1, [sp, #256]
-    msr elr_el1, x0
-    msr spsr_el1, x1
-    ldp x30, x0, [sp, #240]
-    msr sp_el0, x0
-    pairs ldp
-    add sp, sp, #FRAME
-    eret
+    restore_frame
 
 .global report_failure
 report_failure:
