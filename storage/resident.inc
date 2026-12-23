@@ -37,14 +37,11 @@ static void resident_session(word hz) {
             net.status=9;
             net.attempt=0;
         } else if (sql_mode && (r.slot<2 || r.slot==BOOK_DEPOSIT || r.slot==BOOK_BALANCE || r.slot==BOOK_KILL ||
-                               loan_command(r.slot))) {
+                               book_suffix(r.slot))) {
             memcpy(payload,&r,sizeof r);
-            unsigned len=sizeof r;
-            if (loan_command(r.slot)) {
-                if (!io(0,payload+len,sizeof(Loan),0)) break;
-                len+=sizeof(Loan);
-            }
-            network_command(hz,0,0,BOOK_CONTROL,payload,len);
+            unsigned suffix=book_suffix(r.slot);
+            if (suffix && !io(0,payload+sizeof r,suffix,0)) break;
+            network_command(hz,0,0,BOOK_CONTROL,payload,sizeof r+suffix);
             if (r.slot==BOOK_KILL) {
                 // A pending command can no longer be collected. An
                 // in-flight device completion may still reach the hub.
@@ -106,6 +103,7 @@ static void resident_session(word hz) {
                               !io(0,&receipt,sizeof receipt,1))) ||
             (sql_mode && !io(0,extra,sizeof extra,1)) ||
             (sql_mode && loan_command(r.slot) && !io(0,&account_reply.loan,sizeof(Loan),1)) ||
+            (sql_mode && grant_command(r.slot) && !io(0,&account_reply.grant,sizeof(GrantMessage),1)) ||
             (size && !io(0,payload,size,1))) break;
     }
 }

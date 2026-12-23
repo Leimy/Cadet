@@ -1,4 +1,4 @@
---  Pure decision procedure for the hosted ledger. SQLite supplies one
+--  Pure decision procedure for both Cadet ledgers. SQLite supplies one
 --  locked snapshot and persists the indicated transition before dispatch.
 package Grants with SPARK_Mode, Pure is
    type Word is mod 2 ** 64 with Convention => C;
@@ -31,6 +31,7 @@ package Grants with SPARK_Mode, Pure is
    Consumed  : constant := 12;
    Compacted : constant := 13;
    Full      : constant := 14;
+   Prepared  : constant := 15;
 
    --  Decode a row from the storage adapter. An assignment survives the
    --  final receipt. Closing a grant can never make it transferable again.
@@ -74,6 +75,27 @@ package Grants with SPARK_Mode, Pure is
                 Op = Compact and Blocked = 0 and Epoch < Last_Epoch)
          and (if Op in Give | Surrender and Phase /= Held then
                 Decide'Result not in Funded | Returned);
+
+   --  Guest handoff. The first commit pins the recipient and the debit.
+   --  Only the issuer may claim that exact pending row in a second
+   --  transaction. The ordinary duplicate check must agree before reuse.
+   function Handoff
+     (Op, Decision, Pending, Matches, Blocked, Claim, Id : Word) return Word
+     with Export, Convention => C, External_Name => "grant_handoff",
+       Global => null,
+       Post =>
+         (if Decision = Stale then Handoff'Result = Stale)
+         and (if Handoff'Result = Funded then
+                Op in Direct | Give and Decision = Duplicate
+                and Pending = 1 and Matches = 1 and Blocked = 0
+                and Claim /= 0 and Claim = Id)
+         and (if Handoff'Result = Prepared then
+                Op in Direct | Give and Claim = 0 and Blocked = 0
+                and ((Decision = Funded and Pending = 0)
+                     or (Decision = Duplicate and Matches = 1 and Pending = 1)))
+         and (if Claim /= 0 then Handoff'Result in Stale | Funded)
+         and (if Decision = Duplicate and Pending = 0 and Claim = 0 then
+                Handoff'Result = Duplicate);
 
    function Advance (Epoch : Word) return Word
      with Export, Convention => C, External_Name => "grant_advance",

@@ -23,7 +23,12 @@ static int install(sqlite3 *db) {
         "CREATE TABLE IF NOT EXISTS loans("
         " grant_id INTEGER PRIMARY KEY REFERENCES grants(id),"
         " peer TEXT NOT NULL,worker TEXT NOT NULL,ticket TEXT NOT NULL UNIQUE,"
-        " spent INTEGER);COMMIT");
+        " spent INTEGER);"
+        "CREATE TABLE IF NOT EXISTS deliveries("
+        " grant_id INTEGER PRIMARY KEY REFERENCES grants(id),ticket TEXT UNIQUE,"
+        " pending INTEGER NOT NULL CHECK(pending IN (0,1)));"
+        "CREATE TABLE IF NOT EXISTS epochs("
+        " payer TEXT PRIMARY KEY,epoch INTEGER NOT NULL CHECK(epoch>0));COMMIT");
 }
 
 // Bind numbers separately from names. All SQL is fixed at build time.
@@ -33,10 +38,12 @@ static int run(sqlite3 *db,const char *sql,const BookRequest *q,uint64_t a,uint6
     if (sqlite3_prepare_v2(db,sql,-1,&s,NULL)) return 0;
     int ok=!sqlite3_bind_int64(s,1,a) && !sqlite3_bind_int64(s,2,b);
     if (ok && q) {
-        ok=!sqlite3_bind_text(s,3,q->command.sponsor,-1,SQLITE_STATIC) &&
-           !sqlite3_bind_text(s,4,q->command.ref,-1,SQLITE_STATIC);
-        if (ok && sqlite3_bind_parameter_count(s)==6)
-            ok=!sqlite3_bind_int64(s,5,q->hz) && !sqlite3_bind_int64(s,6,q->command.slot);
+        int n=sqlite3_bind_parameter_count(s);
+        ok=!sqlite3_bind_text(s,3,q->command.sponsor,-1,SQLITE_STATIC);
+        if (ok && n>=4) ok=!sqlite3_bind_text(s,4,q->command.ref,-1,SQLITE_STATIC);
+        if (ok && n>=5) ok=!sqlite3_bind_int64(s,5,q->hz);
+        if (ok && n>=6) ok=!sqlite3_bind_int64(s,6,q->grant.target);
+        if (ok && n>=7) ok=!sqlite3_bind_text(s,7,q->grant.ticket,-1,SQLITE_STATIC);
     }
     if (ok && columns) {
         ok=sqlite3_step(s)==SQLITE_ROW;
@@ -151,6 +158,8 @@ static int loan(sqlite3 *db,const BookRequest *q,BookReply *r) {
     return 1;
 }
 
+#include "affine.inc"
+
 static int transaction(sqlite3 *db,const BookRequest *q,BookReply *r,uint64_t active[2]) {
     const BookCommand *c=&q->command;
     for (unsigned i=0;i<2;i++) {
@@ -164,13 +173,14 @@ static int transaction(sqlite3 *db,const BookRequest *q,BookReply *r,uint64_t ac
         active[i]=0;
     }
     if (c->slot==BOOK_CLOSE) return 1;
-    if (c->slot==BOOK_KILL || (q->retired && c->slot<2)) {
+    if (c->slot==BOOK_KILL) {
         r->status=B_RETIRED;
         return 1;
     }
     if (!c->sponsor[0] || c->sponsor[40] || c->ref[40]) return 0;
     if (c->slot==BOOK_BALANCE) return balance(db,q,r);
     if (loan_command(c->slot)) return loan(db,q,r);
+    if (c->slot<2 || grant_command(c->slot)) return local_grant(db,q,r,active);
     if (!c->ref[0] || !c->ms || c->ms>1000000000UL) return 0;
     uint64_t ns=c->ms*1000000;
     if (c->slot==BOOK_DEPOSIT) {
@@ -183,27 +193,7 @@ static int transaction(sqlite3 *db,const BookRequest *q,BookReply *r,uint64_t ac
         }
         return balance(db,q,r);
     }
-    unsigned long i=c->slot;
-    if (i>1 || c->ms>250 || !q->hz || q->hz>10000000000UL) return 0;
-    uint64_t prior[3],ticks=q->hz*c->ms/1000;
-    if (!ticks || ticks>0x7fffffff ||
-        !run(db,"SELECT coalesce(max(id),0),actor,ns FROM grants WHERE payer=?3 AND ref=?4",
-             q,0,0,prior,3)) return 0;
-    if (prior[0]) {
-        r->id=prior[0];
-        r->status=prior[1]==i && prior[2]==ns ? B_DUPLICATE : B_CONFLICT;
-    } else if (active[i] || q->left[i]!=UINT64_MAX) r->status=B_ACTIVE;
-    else {
-        if (!balance(db,q,r)) return 0;
-        if (r->available<ns) r->status=B_UNFUNDED;
-        else {
-            if (!run(db,"INSERT INTO grants(payer,ref,actor,ns,ticks,hz)"
-                        " VALUES(?3,?4,?6,?1,?2,?5)",q,ns,ticks,NULL,0)) return 0;
-            active[i]=r->id=sqlite3_last_insert_rowid(db);
-            r->status=B_FUNDED;
-        }
-    }
-    return 1;
+    return 0;
 }
 
 void book(sqlite3 *db,const BookRequest *q,BookReply *r) {

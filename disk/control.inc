@@ -50,12 +50,13 @@ static int disk_exchange(lua_State *L) {
     if (n<sizeof(Refuel)) return luaL_error(L,"short disk command");
     uint64_t slot;
     memcpy(&slot,data,sizeof slot);
-    int loan=sql_guest && loan_command(slot);
-    if (n!=sizeof(Refuel)+(loan ? sizeof(Loan) : slot==4 ? 1144 : 0))
+    size_t suffix=sql_guest ? book_suffix(slot) : 0;
+    if (n!=sizeof(Refuel)+(slot==4 ? 1144 : suffix))
         return luaL_error(L,"bad disk command");
     uint64_t report[16+sizeof(Loan)/8];
     size_t bytes=(sql_guest ? 16 : 10)*sizeof(uint64_t);
-    if (loan) bytes+=sizeof(Loan);
+    _Static_assert(sizeof(GrantMessage)<=sizeof(Loan),"disk reply capacity");
+    bytes+=suffix;
     char reply[1136];
     Refuel collect={.slot=5};
     for (unsigned i=0;;i++) {

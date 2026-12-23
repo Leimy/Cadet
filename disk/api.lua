@@ -1,9 +1,10 @@
 -- Console-side encoding only. All program records, permissions and revision
 -- comparisons live on the guest. The console is the collection owner.
-local api,label=...
+local api,label,new_id=...
 local start,close,exchange=disk_open,disk_close,disk_exchange
 disk_open,disk_close,disk_exchange=nil,nil,nil
-local grants={"ok","funded","unfunded","active","duplicate","conflict","busy","ledger-error","reserve-empty","retired","reserved","settled","missing"}
+local grants={"ok","funded","unfunded","active","duplicate","conflict","busy","ledger-error","reserve-empty","retired","reserved","settled","missing",
+              "stale","returned","consumed","compacted","full","prepared","claimed"}
 local outcomes={"ok","denied","missing","stale","conflict","exists","invalid","io-error","damaged"}
 local fields="<I8I8I8I8I8c32c32c1024I8"
 local function name(s)
@@ -48,7 +49,7 @@ local function session(kind,filename,actors,decode)
             if kind=="sql" then
                 local hub,book,funded,held,spent,available=string.unpack("<I8I8I8I8I8I8",header,81)
                 if blocked==0 then r.machine_us={hub=hub*1000000//hz,ledger=book*1000000//hz} end
-                if slot>=10 then return r,header:sub(129) end
+                if slot>=10 and slot<=12 then return r,header:sub(129) end
                 if slot==6 or slot==7 then
                     r.sponsor,r.unit=payer,"ns"
                     -- An unavailable bookkeeper has supplied no balance.
@@ -63,6 +64,7 @@ local function session(kind,filename,actors,decode)
                 r.remaining_us={}
                 for i,k in ipairs(actors) do r.remaining_us[k]=ticks[i]*1000000//hz end
             else r.waiting=true end
+            if kind=="sql" and slot>=13 then return r,header:sub(129) end
             if slot>=4 and status==0 then r.status=r.pending and "pending" or "idle" end
             return r
         end
@@ -129,4 +131,4 @@ function disk.publish(who,key,rev) return request(who,5,key,rev,"") end
 function disk.grant(key,rev) return request("owner",6,key,rev,"") end
 function disk.revoke(key,rev) return request("owner",7,key,rev,"") end
 function disk.edit(who,key,rev,pos,n,text) return request(who,8,key,rev,text,nil,number(pos),number(n)) end
-return disk,assert(loadfile("sql/api.lua"))(session)
+return disk,assert(loadfile("sql/api.lua"))(session,label,new_id)

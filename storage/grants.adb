@@ -63,6 +63,30 @@ package body Grants with SPARK_Mode is
       return Conflict;
    end Decide;
 
+   function Handoff
+     (Op, Decision, Pending, Matches, Blocked, Claim, Id : Word) return Word
+   is
+      Retry : constant Boolean :=
+        Op in Direct | Give and Decision = Duplicate
+        and Pending = 1 and Matches = 1;
+   begin
+      if Claim /= 0 then
+         return (if Retry and Claim = Id and Blocked = 0 then Funded else Stale);
+      elsif Decision = Funded then
+         return (if Op in Direct | Give and Pending = 0 and Blocked = 0
+                 then Prepared else Conflict);
+      elsif Retry then
+         return (if Blocked = 0 then Prepared else Active);
+      elsif Op = Reserve and Decision = Consumed and Pending = 1 and Matches = 1 then
+         --  The owner lost its handle. Recover the original ticket,
+         --  still bound to the original recipient, never a fresh hold.
+         return Duplicate;
+      elsif Decision = Prepared then
+         return Conflict;
+      end if;
+      return Decision;
+   end Handoff;
+
    function Advance (Epoch : Word) return Word is
      (if Epoch in 1 .. Last_Epoch - 1 then Epoch + 1 else Epoch);
 end Grants;

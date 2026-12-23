@@ -44,6 +44,8 @@ The two deposits are independent. The SQL guest now has 80 ms and the Mac has 10
 
 The selection survives closing the REPL. If you close the SQL guest while it is selected, ordinary deposits fail until you reopen it or explicitly select `:host`. The owner can still use `cadet.sql.deposit` and `cadet.sql.balance` directly or pass an explicit hosted database path to `cadet.deposit` and `cadet.balance`.
 
+To delegate a **single** allowance, use [an affine guest grant](sql/README.md#one-grant-one-recipient) or [a hosted display grant](display/README.md#hand-someone-one-cpu-grant). The recipient can transfer that reservation once or return it unused. The next example gives a worker permission to request new allowances.
+
 ## Give a clerk spending rights
 
 Continue above or use another fresh collection. This example makes `worker` the actor and `clerk` its program Space. The owner authorizes up to 20 ms per request from one hosted account.

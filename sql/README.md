@@ -8,7 +8,7 @@ For [structured state](../REVIEW.md#what-survives-and-where) start with Space op
 
 The machine owner gives the [ledger](book.c) and the [VirtIO driver](hub.adb) **250 ms each per boot**. Keel meters both. Neither runs while waiting for requests. They can process deposits, reservations and settlements with both application grants empty. The driver also pays the physical cost of ordinary device transfers from its allowance. The reserve is finite. If either machine grant runs dry, reboot to restore it. An interrupted settlement can leave credit held. [Reproduce exhaustion and recovery](../REVIEW.md#what-if-the-bookkeeper-stops) in a disposable guest.
 
-The application sponsor pays for the query engine and the [block front end](front.adb) separately. A trusted [user-mode issuer](issuer.inc) waits for the ledger to commit a hold before asking Keel to renew an empty continuation. A deposit or grant reference belongs to one payer. Reusing it cannot issue a second grant. A kernel exhaustion sample settles spent time on the next ledger operation. On close the issuer retires both application actors and has the ledger settle their final receipts before retiring the machine actors.
+The application sponsor pays for the query engine and the [block front end](front.adb) separately. A trusted [user-mode issuer](issuer.inc) waits for the ledger to commit a hold before asking Keel to renew an empty continuation. A grant reference identifies one request for a payer within a ledger epoch. Deposit IDs persist across epoch changes. A kernel exhaustion sample settles spent time on the next ledger operation. On close the issuer retires both application actors and has the ledger settle their final receipts before retiring the machine actors.
 
 The owner can make deposits or [delegate specific ledger rights](../BUDGETS.md#give-a-clerk-spending-rights). SQL text has no account authority. Both engines share read-only code but use separate writable memory, connections and disk regions. The driver derives the region from the channel. Even an uncommitted application write cannot lock the account database.
 
@@ -63,6 +63,57 @@ Boot again in the **same collection** with a new funding reference. Expect 42 an
 The `fund` shortcut deposits and grants 100 ms each from `:sql-sqlite` and `:sql-driver`. Use a fresh reference on each boot. The `:machine_us` field in `status` shows the hub and ledger allowances. The `:remaining_us` field covers application work. Account balances are in nanoseconds.
 
 A `:pending` request retains its place. Inspect `(cadet.sql.status)`. If `:sqlite` reached zero, try `(cadet.sql.deposit :compute 50 :more)` and `(cadet.sql.refuel :sqlite :compute 50 :resume)`. Use `:driver` if that actor ran out. Call `(cadet.sql.collect)` to get the original reply. A second request gets `:busy`. Only one request can be outstanding.
+
+## One grant, one recipient
+
+Start a fresh session with `./spaces/repl.sh --fresh` after running `./sql/build.sh`. A grant holds a fixed amount from one sponsor. Its holder can choose either application actor once, or return it unused with `cadet.surrender`. Handing the grant to a hosted callback gives it no right to make another reservation.
+
+```fennel
+(cadet.sql.open :hvf)
+(cadet.bind-ledger :user :sql)
+(cadet.deposit :compute 50 :initial)
+(cadet.deposit :io 50 :initial)
+(cadet.refuel :driver :io 50 :disk)
+(global e (cadet.ledger-epoch :compute))
+(global g (cadet.reserve :compute 50 :second e))
+(cadet.balance :compute)
+(cadet.give :sqlite g)
+(cadet.give :sqlite g)
+(cadet.give :driver g)
+(cadet.sql.exec "SELECT 6 * 7")
+(cadet.sql.close)
+```
+
+The reservation moves 50,000,000 ns from available to held. The first transfer returns `funded`. The next two return `duplicate` and `consumed`. Only SQLite gets those 50 ms. Its query returns 42. Closing settles the actual usage and returns the remainder. The hidden ticket belongs to this ledger even if the owner changes bindings. Copying printed fields grants no rights. Losing the handle leaves the hold in place. A matching `reserve` recovers an open ticket.
+
+Reopen in the same session to compact the settled receipts.
+
+```fennel
+(cadet.sql.open :hvf)
+(cadet.balance :compute)
+(cadet.compact-ledger :compute e)
+(cadet.refuel :sqlite :compute 1 :second)
+(cadet.give :sqlite g)
+(cadet.refuel :sqlite :compute 1 :second e)
+(cadet.sql.close)
+```
+
+Compaction returns `busy` while this payer has an open local grant. Otherwise it folds settled local charges into one row and advances the epoch atomically. Deposits and remote loans survive unchanged. A new request may reuse `:second`. Both old requests return `stale`. **For a retry, send the original epoch.** Omitting it starts a request in the current epoch. The reference's spelling alone cannot distinguish those intentions.
+
+## A crash between commit and delivery
+
+The [SPARK policy](../storage/grants.adb) is compiled into the guest's SQLite actor. The [SQLite adapter](affine.inc) commits the recipient and hold before the [EL0 issuer](issuer.inc) can claim them. Only a second committed transaction for that same attempt authorizes one `K_RENEW`. The Mac console supplies a random ticket candidate. The guest ledger decides which ticket is valid and stores it on the block device. Keel uses its existing renewal operation.
+
+| Last durable evidence | What a rebooted guest can do |
+|---|---|
+| Reserved, no recipient | Recover the original ticket with the same `reserve` arguments. Give it once or surrender it. |
+| Prepared for one recipient | The issuer has yet to claim the grant. Repeat `reserve` to recover the pinned ticket, then `give` to that same recipient. For `refuel` repeat the original call with its epoch. No new debit occurs. |
+| Claimed, no final receipt | The actor might have run. The retry reports `:delivery "uncertain"`. The allowance stays held and blocks compaction. This prototype cannot safely reissue or refund it. |
+| Settled | The receipt contains the charge. An exact retry cannot fund the actor again. |
+
+The claim and Keel's renewal happen in different systems. Even a crash one instruction before renewal can leave an uncertain hold. The ledger chooses at-most-once delivery. Repeating an application SQL write is a separate decision. This guarantee assumes one authoritative disk history. Booting independent copies of an old disk can duplicate spending rights.
+
+Run `python3 -Bu sql/check-grants.py hvf` or substitute `tcg`. The [harness](check-grants.py) builds a separate test issuer that stops delivery after each commit, checks that the recipient still has zero credit, then kills QEMU. Only `sqlite.raw` crosses into the next collection. Three shutdown warnings are expected. The [Fennel assertions](grants.fnl) cover recovery, a live query, duplicate claims, stale epochs, compaction, remote loans and the uncertain hold. `./storage/prove.sh` checks the SPARK decisions. The SQLite transactions and device behavior are tested separately.
 
 ## Terminate just the query actor
 

@@ -1,5 +1,5 @@
 -- The console only frames SQL for the resident guest and decodes its reply.
-local session=...
+local session,label,new_id=...
 local fields="<"..("I8"):rep(13).."c1024I8"
 local function decode(reply)
     local rc,n,auto,changes,reads,writes,flushes,deletes,db,journal,_,_,_,text=string.unpack(fields,reply)
@@ -35,4 +35,69 @@ local function book(slot,payer,ms,ref,t)
     end
     return r
 end
-return sql,book
+-- The console supplies entropy, not authority. The book stores the first
+-- ticket and returns it again on a matching retry. Keep it off the printed
+-- receipt and never reconstruct a capability from a caller's table fields.
+local direct,reserve,give,surrender,compact,inspect=13,14,15,16,17,18
+local format="<I8I8c41Bxxxxxx"
+local handles=setmetatable({},{__mode="k"})
+local grants={}
+local function target(actor)
+    assert(actor=="driver" or actor=="sqlite","choose :driver or :sqlite")
+    return actor=="driver" and 0 or 1
+end
+local function current(payer)
+    local r,data=command(inspect,0,label(payer),"",string.pack(format,0,0,"",0))
+    if r.status=="ok" then r.epoch=string.unpack("<I8",data) end
+    return r
+end
+grants["ledger-epoch"]=function(payer)
+    local r=current(payer)
+    assert(r.epoch,r.status)
+    return r.epoch
+end
+local function issue(op,payer,ms,ref,seen,actor,ticket)
+    label(payer)
+    if op~=compact then
+        label(ref)
+        assert(math.type(ms)=="integer" and ms>=1 and ms<=250,"grant 1..250 milliseconds")
+    end
+    local slot=(op==give or op==direct) and target(actor) or 0
+    if seen==nil then
+        local r=current(payer)
+        if not r.epoch then return r end
+        seen=r.epoch
+    end
+    assert(math.type(seen)=="integer" and seen>0,"expected a positive ledger epoch")
+    local payload=string.pack(format,seen,slot,ticket or "",0)
+    local r,data=command(op,ms,payer,ref,payload)
+    r.sponsor,r.actor,r.epoch=payer,actor,seen
+    local epoch,_,secret,delivery=string.unpack(format,data)
+    if delivery~=0 then r.delivery=({"prepared","uncertain"})[delivery] end
+    if op==compact then
+        r.previous,r.epoch=seen,epoch>0 and epoch or nil
+    else
+        r.ref,r.ms=ref,ms
+    end
+    if op==reserve and (r.status=="reserved" or r.status=="duplicate") then
+        handles[r]={payer=payer,ms=ms,ref=ref,epoch=seen,ticket=assert(secret:match("^[^%z]+"))}
+    end
+    return r
+end
+function sql.refuel(actor,payer,ms,ref,seen)
+    return issue(direct,payer,ms,ref,seen,actor)
+end
+function grants.reserve(payer,ms,ref,seen)
+    return issue(reserve,payer,ms,ref or new_id(),seen,nil,new_id())
+end
+function grants.owns(g) return handles[g]~=nil end
+function grants.give(actor,g)
+    local h=handles[g]
+    return issue(give,h.payer,h.ms,h.ref,h.epoch,actor,h.ticket)
+end
+function grants.surrender(g)
+    local h=handles[g]
+    return issue(surrender,h.payer,h.ms,h.ref,h.epoch,nil,h.ticket)
+end
+grants["compact-ledger"]=function(payer,seen) return issue(compact,payer,0,"",seen) end
+return sql,book,grants

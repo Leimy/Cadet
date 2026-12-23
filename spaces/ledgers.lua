@@ -186,17 +186,24 @@ function M.install(api,open,write,label,exists,namespaceOf,limited,accountPath,c
         api[name]=function(payer,...)
             owner()
             local b=authorize("user","spend",payer)
-            assert(b.ledger=="host","select the desktop's hosted ledger")
+            if b.ledger=="sql" then return bridge.grants[name](payer,...) end
             return method(payer,...)
         end
+    end
+    -- Possession pins the issuing ledger, even after a namespace rebind.
+    local give,surrender=api.give,api.surrender
+    function api.give(target,g)
+        if bridge.grants.owns(g) then return bridge.grants.give(target,g) end
+        return give(target,g)
+    end
+    function api.surrender(g)
+        if bridge.grants.owns(g) then return bridge.grants.surrender(g) end
+        return surrender(g)
     end
     function api.refuel(target,payer,ms,ref,epoch)
         owner()
         local b=authorize("user","spend",payer)
-        if b.ledger=="sql" then
-            assert(epoch==nil,"epochs require a live display grant")
-            return sql.refuel(target,payer,ms,ref)
-        end
+        if b.ledger=="sql" then return sql.refuel(target,payer,ms,ref,epoch) end
         return host.refuel(target,payer,ms,ref,epoch)
     end
     local function spend(actor,ms,ref)
