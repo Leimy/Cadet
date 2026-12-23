@@ -1,5 +1,20 @@
 package body Actors with SPARK_Mode is
    use type Word;
+   procedure Launch (Handle, Mask, Spare, Amount, Arg : Word; R : out Receipt) is
+      Id : Word;
+   begin
+      Create (Handle, Mask, Spare, Amount, Arg, 0, R);
+      if R.Code /= Status'Pos (OK) then return; end if;
+      Id := R.Value;
+      loop
+         Run (Id, Amount, R);
+         exit when R.Code /= Status'Pos (Paused);
+      end loop;
+      if R.Code in Status'Pos (OK) | Status'Pos (Expired) | Status'Pos (Fault) then
+         Collect (Id, R);
+      end if;
+   end Launch;
+
    procedure Emit (C : Word)
      with Import, Convention => C, External_Name => "emit",
           Global => (In_Out => Port), Always_Terminates;

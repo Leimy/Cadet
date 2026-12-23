@@ -1,5 +1,5 @@
 // Single execution context donated down a tree of ordinary EL0 actors.
-// Uses Keel's native virtual windows and trap frame, with a two-call ABI.
+// Uses Keel's native virtual windows and trap frame, with register-only IPC.
 #include "../layout.h"
 .section .text.boot, "ax"
 .global _start, __gnat_last_chance_handler
@@ -26,12 +26,12 @@ boot:
     msr vbar_el1, x0
     msr cpacr_el1, xzr
 
-    // The board supplies the only initial endowment, in counter ticks.
+    // The board supplies the only initial endowment and count of extra images.
     // No initial actor, credential or account is exempt from preemption.
     mrs x0, cntfrq_el0
     ldr x4,=boot_grant
     ldp x1,x2,[x4]
-    ldr x3,[x4,#16]
+    ldp x3,x4,[x4,#16]
     bl initial_boot
     adr x0, initial_target
     ldr x1, [x0,#8]
@@ -53,6 +53,7 @@ boot:
     msr sctlr_el1,x0
     isb
     ldr x0,=first_backing
+    ldr x1,=data_template
     bl fresh_memory
     b resume
 
@@ -60,7 +61,6 @@ boot:
 // writable memory. Clear the entire stack even on immediate slot reuse.
 .global fresh_memory
 fresh_memory:
-    ldr x1,=data_template
     mov x2,#WINDOW
 1:  ldp x3,x4,[x1],#16
     stp x3,x4,[x0],#16

@@ -16,7 +16,7 @@ begin
    Put (" free="); Put (Spare);
    Put (" ticks="); Put (Budget); Put ((1 => ASCII.LF));
    if Spare > 0 then
-      Create (Construct, Mask, Spare - 1, Amount, Arg + 1, R);
+      Launch (Construct, Mask, Spare - 1, Amount, Arg + 1, R);
       if (Mask and Construct) = 0 and R.Code = Status'Pos (Denied) then
          Put ("constructor denied" & ASCII.LF);
          return 1;

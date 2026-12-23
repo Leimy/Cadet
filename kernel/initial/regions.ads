@@ -11,22 +11,46 @@ package Regions with Pure, SPARK_Mode is
    Stack_Top  : constant Word := Stack_Base + 16#4000#;
    Roots      : constant Word := 16#4020_0000#;
    function Root (I : Slot) return Word is (Roots + I * 16#3000#);
-   function Backing (I : Slot) return Word is (16#4022_0000# + I * 16#C000#);
+   Extent : constant Word := 16#C000#;
+   function Backing (I : Slot) return Word is (16#4022_0000# + I * Extent)
+     with Post =>
+       (for all J in Slot =>
+          (if J /= I then Backing'Result + Extent <= 16#4022_0000# + J * Extent
+           or else 16#4022_0000# + (J + 1) * Extent <= Backing'Result));
+
+   --  Slot zero is the original boot ELF. Two optional ELF images have
+   --  identical virtual windows and their own physical RX and RW templates.
+   subtype Image is Word range 0 .. 2;
+   function Text (Program : Image) return Word is
+     (if Program = 0 then Code_Base else 16#4040_0000# + (Program - 1) * 65536);
+   function Template (Program : Image) return Word is
+     (if Program = 0 then 16#400C_0000# else Text (Program) + 32768);
 
    function Leaf_At (VA : Word) return Pages.Slot is
      (1024 + Natural (VA / Pages.Page_Size mod 512));
 
    --  Exactly these L3 leaves are visible to the current actor. A caller
    --  cannot transfer access to its saved registers or private memory.
-   function Descriptor (I : Slot; Mask : Rights; J : Pages.Slot) return Word
+   function Descriptor (I : Slot; Mask : Rights; Program : Image; J : Pages.Slot) return Word
      with Post =>
-       ((Descriptor'Result and Pages.User) /= 0) =
+       (((Descriptor'Result and Pages.User) /= 0) =
          (J in Leaf_At (Code_Base) .. Leaf_At (Code_Base) + 7
             | Leaf_At (Data_Base) .. Leaf_At (Data_Base) + 7
             | Leaf_At (Stack_Base) .. Leaf_At (Stack_Base) + 3
-          or (J = Leaf_At (Serial) and (Mask and Console) /= 0));
-   procedure Build (T : out Pages.Tables; I : Slot; Mask : Rights)
+          or (J = Leaf_At (Serial) and (Mask and Console) /= 0)))
+       and then
+         (if J in Leaf_At (Code_Base) .. Leaf_At (Code_Base) + 7 then
+             (Descriptor'Result and 16#FFFF_F000#) =
+               Text (Program) + Word (J - Leaf_At (Code_Base)) * 4096
+             and (Descriptor'Result and Pages.Readonly) /= 0
+          elsif J in Leaf_At (Data_Base) .. Leaf_At (Data_Base) + 7 then
+             (Descriptor'Result and 16#FFFF_F000#) =
+               Backing (I) + Word (J - Leaf_At (Data_Base)) * 4096
+          elsif J in Leaf_At (Stack_Base) .. Leaf_At (Stack_Base) + 3 then
+             (Descriptor'Result and 16#FFFF_F000#) =
+               Backing (I) + 32768 + Word (J - Leaf_At (Stack_Base)) * 4096);
+   procedure Build (T : out Pages.Tables; I : Slot; Mask : Rights; Program : Image)
      with Global => null, Relaxed_Initialization => T,
        Post => T'Initialized and then
-         (for all J in Pages.Slot => T (J) = Descriptor (I, Mask, J));
+         (for all J in Pages.Slot => T (J) = Descriptor (I, Mask, Program, J));
 end Regions;

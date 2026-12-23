@@ -1,4 +1,16 @@
 package body Grants with SPARK_Mode is
+   procedure Assign (Rule : in out Access_Rule; Who, Recipient, Recipient_Owner : Word;
+                     Reply : out Status) is
+   begin
+      Reply := Denied;
+      if Who /= 0 and Who = Rule.Owner
+        and (Recipient = 0 or Recipient_Owner = Who)
+      then
+         Rule.Runner := Recipient;
+         Reply := OK;
+      end if;
+   end Assign;
+
    procedure Split (Parent : in out Grant; R : Request;
                     Child : out Grant; Reply : out Status) is
    begin

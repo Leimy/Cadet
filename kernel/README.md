@@ -1,6 +1,6 @@
 # Keel kernel source
 
-**For the single initial actor**, follow [the SPARK boot path](initial/README.md) through [Machine.Boot and Machine.Trap](initial/machine.adb). Each actor gets the same creation interface.
+**For the single initial actor**, follow [the SPARK boot path](initial/README.md) through [Machine.Boot and Machine.Trap](initial/machine.adb). The owner can [delegate a run right](initial/README.md#who-can-run-the-worker) without sharing memory.
 
 **For the full Cadet guest, start with [handle in dispatch.c](dispatch.c).** It receives an exception frame, CPU number, timestamp and interrupt flag. It returns the next frame and translation root to resume. [entry.S](entry.S) is the AArch64 side of that interface.
 

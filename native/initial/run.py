@@ -1,4 +1,4 @@
-"""Direct boot with a separate actor ELF and a three-word board grant."""
+"""Direct boot with a separate actor ELF and a board grant."""
 import argparse
 from pathlib import Path
 import re
@@ -15,13 +15,33 @@ def boot(mode, actor, spare, ms, rights, trace=False):
             "-smp", "4", "-m", "1G", "-nodefaults", "-display", "none",
             "-nic", "none", "-serial", "stdio", "-no-reboot",
             "-kernel", "kernel.img", "-device", f"loader,file={actor}.elf"]
-    for i, value in enumerate((rights, spare, ms)):
+    images = ("worker", "policy") if actor == "director" else ()
+    for image in images:
+        args += ["-device", f"loader,file={image}.elf"]
+    for i, value in enumerate((rights, spare, ms, len(images))):
         addr = 0x400A0000 + 8 * i
         args += ["-device", f"loader,addr={addr:#x},data={value},data-len=8"]
     if trace:
         args += ["-d", "int", "-D", f"{actor}.trace"]
     output = subprocess.check_output(args, cwd=BUILD, timeout=10, text=True)
     return output
+
+
+def schedule(mode, spare, ms):
+    output = boot(mode, "director", spare, ms, CONSTRUCT | CONSOLE, mode == "tcg")
+    print(output, end="")
+    lines = output.splitlines()
+    assert len(lines) == 8 and output.count("PASS ") == 6
+    assert "owner collected 42 after two turns" in lines[3]
+    bill = re.fullmatch(r"scheduler ticks=(\d+) worker ticks=(\d+) owner balance=(\d+)", lines[4])
+    assert bill and all(int(v) > 0 for v in bill.groups())
+    if mode == "tcg":
+        trace = (BUILD / "director.trace").read_text()
+        # Confirm both failures were the intended EL0 memory accesses.
+        assert trace.count("[Data Abort]") == 2
+        assert re.findall(r"FAR (0x[0-9a-f]+)", trace) == ["0x4022c000", "0x40237ff8"]
+        assert trace.count("[IRQ]") >= 2
+        print("PASS EL0 fault addresses and both hardware timer interrupts")
 
 
 def check(mode):
@@ -71,26 +91,34 @@ def check(mode):
 
     output = boot(mode, "audit", 2, 250, CONSTRUCT | CONSOLE, mode == "tcg")
     print(output, end="")
-    assert len(output.splitlines()) == 4 and output.count("PASS ") == 4
+    assert len(output.splitlines()) == 5 and output.count("PASS ") == 5
     if mode == "tcg":
         trace = (BUILD / "audit.trace").read_text()
         assert trace.count("[Data Abort]") == 1 and "FAR 0x400d0018" in trace
         assert "[IRQ]" in trace
         print("PASS EL0 trap trace, missing device mapping and timer interrupt")
 
+    schedule(mode, 2, 100)
+
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("mode", choices=["hvf", "tcg"], nargs="?", default="hvf")
-    parser.add_argument("--check", action="store_true", help="test both ELFs with different endowments")
+    group = parser.add_mutually_exclusive_group()
+    group.add_argument("--check", action="store_true", help="run all boot and delegation tests")
+    group.add_argument("--schedule", action="store_true", help="run the initial actor, scheduler and worker")
     parser.add_argument("--spare", type=int, choices=range(8), default=2)
     parser.add_argument("--ms", type=int, default=100)
-    parser.add_argument("--no-create", action="store_true", help="grant only the console to the first actor")
+    group.add_argument("--no-create", action="store_true", help="grant only the console to the first actor")
     args = parser.parse_args()
     if not 1 <= args.ms <= 1000:
         parser.error("choose 1..1000 ms")
     if args.check:
         check(args.mode)
+    elif args.schedule:
+        if args.spare < 2 or args.ms < 25:
+            parser.error("the scheduling demo needs two spare contexts and time for the 12.5 ms timeout test")
+        schedule(args.mode, args.spare, args.ms)
     else:
         rights = CONSOLE if args.no_create else CONSOLE | CONSTRUCT
         print(boot(args.mode, "chain", args.spare, args.ms, rights), end="")

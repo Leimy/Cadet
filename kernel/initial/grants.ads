@@ -12,7 +12,7 @@ package Grants with Pure, SPARK_Mode is
    subtype Slot is Word range 0 .. 7;
    type Grant is record
       Mask : Rights;
-      Free : Slot;  -- contiguous unused contexts following this one
+      Free : Slot;  -- uncommitted context reservations
       Left : Ticks;
    end record;
    Empty : constant Grant := (0, 0, 0);
@@ -20,7 +20,25 @@ package Grants with Pure, SPARK_Mode is
    type Request is record
       Handle, Mask, Spare, Amount : Word;
    end record;
-   type Status is (OK, Denied, No_Space, No_Time, Expired, Fault);
+   type Status is (OK, Denied, No_Space, No_Time, Expired, Fault, Paused, Busy);
+
+   --  An identity is never reused during a boot. A selector by itself is
+   --  not authority. Only the owner may transfer a turn to another child.
+   type Access_Rule is record
+      Owner, Runner : Word;
+   end record;
+   function May_Run (Rule : Access_Rule; Who : Word) return Boolean is
+     (Who /= 0 and (Who = Rule.Owner or Who = Rule.Runner));
+
+   procedure Assign (Rule : in out Access_Rule; Who, Recipient, Recipient_Owner : Word;
+                     Reply : out Status)
+     with Global => null,
+       Post => (Reply = OK) =
+          (Who /= 0 and Who = Rule'Old.Owner
+           and (Recipient = 0 or Recipient_Owner = Who))
+         and Rule.Owner = Rule'Old.Owner
+         and (if Reply = OK then Rule.Runner = Recipient
+              else Rule = Rule'Old);
 
    function Check (Parent : Grant; R : Request) return Status is
      (if R.Handle /= Construct or (Parent.Mask and Construct) = 0
@@ -29,8 +47,7 @@ package Grants with Pure, SPARK_Mode is
       elsif R.Amount = 0 or R.Amount >= Parent.Left then No_Time
       else OK);
 
-   --  Parent is suspended until the new context has been retired. No two
-   --  live callers can allocate from the same interval.
+   --  Reserve capacity and ticks now. Running the child is independent.
    procedure Split (Parent : in out Grant; R : Request;
                     Child : out Grant; Reply : out Status)
      with Global => null,

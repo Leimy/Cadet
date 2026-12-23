@@ -2,7 +2,7 @@
 
 **Keel decides whether an execution may run, touch memory or signal a neighbor. Cadet decides what that execution means.** A quote, an invoice and a sponsor account are all Cadet concepts. Take the remote clerk as a test. We changed the machines that agree to pay for a computation, yet both kernels still see a local grant in timer ticks.
 
-**Update for the bootstrap review.** [Boot one actor](kernel/initial/README.md) now demonstrates a SPARK constructor with no dispatcher or issuer role. The rest of this review describes the full Cadet profile, which retains the original bootstrap.
+**Update for the bootstrap review.** [Boot one actor](kernel/initial/README.md) now separates creation, delegation, execution and collection. The [SPARK scheduler](native/initial/policy.adb) runs in its own address space and has no special kernel role. The rest of this review describes the full Cadet profile, which retains the original bootstrap.
 
 ## What makes Keel a microkernel?
 

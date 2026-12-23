@@ -6,12 +6,29 @@ _start:
     svc #2
 __gnat_last_chance_handler:
     brk #0
-// AAPCS64 out parameter in x5 belongs to the user runtime. The kernel
-// only passes registers, and never dereferences a user pointer.
+// Keep the receipt pointer in the caller's saved registers. No user
+// pointer is dereferenced by Keel.
+.global delegate, run, collect, yield
 create:
     svc #1
-    stp x0,x1,[x5]
-    stp x2,x3,[x5,#16]
+    b receipt
+delegate:
+    mov x6,x2
+    svc #3
+    b receipt
+run:
+    mov x6,x2
+    svc #4
+    b receipt
+collect:
+    mov x6,x1
+    svc #5
+receipt:
+    stp x0,x1,[x6]
+    stp x2,x3,[x6,#16]
+    ret
+yield:
+    svc #6
     ret
 
 emit:
