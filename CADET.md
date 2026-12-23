@@ -1,4 +1,4 @@
-# Cadet design principles and experiments
+# Cadet design principles
 
 Cadet is a distributed operating system experiment. Keel is its small AArch64 kernel. The guiding question is whether an actor can use the same operations to work with a local or remote service while still knowing when a request might have failed or a reply might have been lost.
 
@@ -14,53 +14,22 @@ Cadet is a distributed operating system experiment. Keel is its small AArch64 ke
 
 The hosted REPL saves [each actor's namespace](spaces/REPL.md#fork-a-namespace) in a Space. Forking it copies ordinary bindings. Supervisor grants stay with the issuing namespace. The referenced Spaces remain shared until a binding changes. The native launcher's `program`, `work` and optional `env` bindings select code, data and settings independently. A program Space holds an executable entry for each available architecture. The guest currently runs AArch64.
 
-## What runs today
+## Who can do what?
 
-These are separate experiments. There is no single image running all of Cadet.
+A name such as `:work` belongs to one actor's namespace. It helps the launcher find a resource. A capability limits the operations a particular actor can perform on that resource. The host currently owns the collection and is trusted to install bindings. An arbitrary Fennel expression at the owner's prompt has that owner's authority.
 
-| Experiment | What to follow |
-|---|---|
-| [Recovering a running clerk](LOADER.md#recovering-a-running-clerk) | Run `./native/outage.sh hvf` to power off a guest CPU and test a delayed reply. Follow the original grant into the replacement address space. |
-| [Work stealing](LOADER.md#work-stealing) | Run `CADET_ACCEL=hvf ./spaces/repl.sh --fresh native/steal.fnl` and `./native/race.sh hvf`. Follow a queued clerk past a stalled scheduler and race two CPUs for one saved frame. |
-| [One scheduler per CPU](LOADER.md#one-scheduler-per-cpu) | Run `CADET_ACCEL=hvf ./spaces/repl.sh --fresh native/percpu.fnl`. Measure decisions and clerk starts on three CPUs during a fourth scheduler's missed deadline. |
-| [Replacing the scheduler](LOADER.md#who-pays-for-the-scheduler) | Run `CADET_ACCEL=hvf ./spaces/repl.sh --fresh native/policy.fnl`. Match the scheduler that issued each turn to its own sponsor bill. |
-| [Time slicing and migration](LOADER.md#eight-clerks-on-four-cpus) | Run `CADET_ACCEL=hvf ./spaces/repl.sh --fresh native/eight.fnl`. Compare the EL0 scheduler's turn history with the sponsor ledger. See the [TLA+ and Lean results](VERIFICATION.md#time-slicing-and-migration). |
-| [Native clerk recovery](storage/NATIVE.md) | Run `./storage/build.sh` and `./storage/check-native.sh hvf`. Stage the bound ELF and fork inputs in SQLite. Restart after settlement, then use `cadet.recover` to import the paid answer once. |
-| [Native actors](LOADER.md) | Run `./native/build.sh` and `./native/check.sh hvf`. The four-CPU guest loads independently linked ELF actors from forkable program Spaces. [Run two clerks concurrently](LOADER.md#run-two-clerks-concurrently) and collect their results in either order. [Revoke a running supervisor](LOADER.md#revoke-a-running-supervisor) to test separate EL0 address spaces and a final Keel authorization check. The storage worker settles persistent credit after disconnect. Run `./native/detach.sh hvf` to test cold collection. Changing the selected executable can block a stale merge. |
-| [SQLite storage server](storage/README.md) | Deposit CPU credit, install a Space revision and run it on a four-CPU guest. Crash the server before or after publication. Reboot to recover the answer and verify the persistent sponsor balance. |
-| [Live guest from Fennel](formula/LIVE.md) | Submit a calculation against a named fork, keep editing while the four-CPU guest runs, then collect a version-checked result. Publication to the parent is a separate decision. |
-| [Why work in a Space?](spaces/SPACES.md) | Run `./spaces/repl.sh --fresh`. Bind a fork, merge a quote and fund a stored Fennel formula. The hosted meter charges Lua instructions to an explicit session grant for one formula in one Space. |
-| [Guest formula](formula/README.md) | Export the stored price function into a four-CPU image. The writer continues while Keel parks the Lua worker at zero credit. Refuel it, then check the rate version before publication. |
-| [Fennel REPL](spaces/REPL.md) | Run `./spaces/repl.sh --demo` on the Mac without a guest. Inspect storage with `(cadet.where)` and dependencies with `(cadet.reads :trial :total)`. A changed parent input blocks the computed result even after compaction. |
-| [IPC](ipc/README.md) and [capabilities](caps/README.md) | A caller lends CPU time to a server. Follow reply and cancellation through the [nested case](nested/README.md). |
-| [External supervision](relief/README.md) | Four CPUs, two sponsors racing to fund one replacement supervisor, one winner charged. |
-| [Hosted Space](spaces/README.md) | Four-CPU guests stream recovery events to a serial bridge. The hosted Lua Space uses macOS TCP and rebuilds its log index after a crash. Independent observer processes resume from saved cursors. |
-| [Native networking](net/STACK.md) | Each guest runs four EL0 actors on 4–36 virtual CPUs. [Connect two guests](net/PAIR.md) over UDP. Interrupts and messages wake parked actors. The [interface owner pays for classification](net/STACK.md#who-pays-for-an-unsolicited-packet) and each application pays for its own execution. Guest TCP remains future work. |
-| [Packet loans](net/README.md) | The earlier single-CPU driver lends a buffer to the IP actor for ARP and ICMP, then takes the same page back for transmission. |
+| Decision | Example | Enforcement |
+|---|---|---|
+| Map | Let a worker read inputs and publish to one destination | The launcher selects objects. Keel restricts the guest's accessible pages and endpoints. |
+| Share | Two workers use the same input, with separate output forks | Bind the same object deliberately. Forking a namespace alone still shares its targets. |
+| Delegate | Let a supervisor redirect a slot without reading its contents | [Limit the targets and check the grant again at commit](LOADER.md#revoke-a-running-supervisor). |
+| Withdraw | Retire a mapping, invalidate an endpoint or refuse a stale receipt | Say when withdrawal takes effect. Removing a hosted name alone cannot unmap a page already in use. |
+| Pay | Let a sponsor fund one worker | A grant buys execution time. It conveys no right to inspect the worker's data. |
 
-## Earlier network and recovery checks
+For every new service, describe the issuer, recipient, object, operations, lifetime and what remains possible after revocation. Check that a peer lacking the right is actually refused. Keep naming, resource ownership and billing separate.
 
-The central distinction is that **running the driver and returning its packet are separate decisions**. A voluntary pause lets the driver poll the rings. Only `DONE` hands the packet back. The new `yield` test checks that distinction against `echo` with the same traffic. Each extra round trip costs two actor switches and leaves the number of mapping changes unchanged.
+## Where to go next
 
-From this directory, use the tool cache described in [the build notes](README.md#reproduce-on-apple-silicon).
+Start with [Spaces](spaces/SPACES.md), [the terminal](display/README.md) or the [experiment index](README.md#experiment-index). The experiments use different boot profiles. [Verification](VERIFICATION.md) records which properties each check covers.
 
-```sh
-./net/build.sh
-./net/check.sh tcg 12 traffic
-./net/check.sh hvf 12 traffic
-./net/prove.sh
-./relief/build.sh
-./spaces/check.sh tcg
-./spaces/check.sh hvf
-./spaces/check.sh compact tcg
-./spaces/check.sh compact hvf
-./spaces/repl.sh --check
-```
-
-The Space check needs the prior [recovery fixtures](relief/README.md#reproduce) and Lua build. On this machine all 48 traffic boots passed, as did the hosted Space check and 64 SPARK checks. The [verification report](VERIFICATION.md) explains the limits of the proofs. The separate HVF timing issue from the previous session remains open. The traffic runs do not settle it.
-
-## Live Space recovery and compaction
-
-The [live test](spaces/live.lua) passed six runs on each accelerator, including a separate cold reopen of each [journal](spaces/journal.c). In each run, two guest boots produced six facts. The supervisor killed the Space worker after syncing event 3 and before replying. Its replacement reconstructed the ID index and returned `seen 3` on retry. A resumed from 2. B returned from 1 for events 2 through 5 and followed 6 alongside A. Every live report agreed with the guest's final accounting.
-
-The [compaction experiment](spaces/COMPACTION.md) passed six runs on each accelerator. A published during incremental copying. B resumed from snapshot 8, applied 9 through 13 and merged one of five offline edits. A stale edit could neither recreate a deleted record nor overwrite a new incarnation. After another compaction, two replicas and a cold reopen agreed at 17. The journal retains immutable facts and current state, with an eight-event tail. Historical changes before the snapshot require separate retention if readers need every transition.
+A useful next milestone is editing a program, saving a revision and reopening it after reboot. Today the [SQLite server](storage/README.md) runs on the Mac. A native storage actor could own a block device, give an editor access to one program fork and require a separate right to publish to its parent. Test crash recovery and stale writes before moving the editor's only copy there. Keep filesystem and merge policy outside Keel.

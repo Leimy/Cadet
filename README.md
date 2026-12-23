@@ -111,6 +111,7 @@ Run `./clean.sh` to preview disposable test directories. Stop tests before using
 - [Nested IPC and cancellation](nested/README.md) donate one budget through a mux to a compiler and interrupt a spinning worker for a timeout or explicit client cancellation.
 - [Two live clients and one persistent mux](mux/README.md) cancel one request, charge bounded cleanup to its caller and compare scheduling the other client before and after cleanup.
 - [Supervisor recovery in userspace](recovery/README.md) tests a finite maintenance fund under repeated cancellation, alias handles, abandoned reservations and a stuck recovery job.
+
 ### CPU grants and call chains
 
 - [Revocable budget capabilities](budget/README.md) interrupt a child or grandchild, reclaim unused ticks once and test a separate sibling grant. A TLA+ model explores remote stop acknowledgement.
@@ -120,6 +121,7 @@ Run `./clean.sh` to preview disposable test directories. Stop tests before using
 - [Interprocess tail calls](tail/README.md) move one reply right to the compiler and race cancellation against direct delivery while the mux serves another client.
 - [Four servers on one donation](pipeline/README.md) follows one affine reply right and budget through three forwards and compares cancellation instruction traces at every depth.
 - [Fork/join with partial completion](forkjoin/README.md) settles finished workers immediately and compares cancellation across group sizes and completion counts.
+
 ### Multicore execution
 
 - [Userspace quorum and two-CPU revocation](quorum/README.md) move voting to EL0 and measure how long a remote stop takes. The [grant specification](quorum/SPEC.md) separates accounting from the machine port.
@@ -130,13 +132,18 @@ Run `./clean.sh` to preview disposable test directories. Stop tests before using
 - [Delayed interrupts across compiler handoff](inversion/EPOCHS.md) use dispatch epochs to preserve the new caller’s timer and continuation while an old notification is acknowledged.
 - [Concurrent cancellations and versioned dispatch](coalesce/README.md) exercise a C scheduler and C++ actor on four CPUs. See the [userspace ABI](coalesce/USERSPACE.md) and [model verification report](VERIFICATION.md).
 - [Helping a stalled sender](coalesce/HELPING.md) lets a second CPU ring the same notification and tests what happens when both send.
+
 ### Policy and supervision
 
 - [Lua and Fennel scheduling policies](policy/README.md) run in a separate EL0 address space with a hardware deadline, a domain reserve and C fallback.
 - [Supervising the supervisor](policy/GUARD.md) uses a small Sextant library in Fennel to bind a separately funded recovery actor. A four-CPU guest forces failures in both actors.
 - [External supervision](relief/README.md) races two recovery capabilities and installs one replacement with its sponsor's credit.
+
 ### Spaces, storage and native actors
 
+- [What an actor may do](CADET.md#who-can-do-what) covers mapping, sharing, delegating, withdrawing rights and paying for work. [The drawing example](display/README.md) binds the same local name to different surfaces.
+- [Persistent namespaces](spaces/REPL.md#fork-a-namespace) and [offline edits](spaces/COMPACTION.md) explain how to return after compaction and preserve conflicts.
+- [The native loader](LOADER.md) runs separately linked programs. Follow [time slicing](LOADER.md#eight-clerks-on-four-cpus), [work stealing](LOADER.md#work-stealing) and [recovering a clerk](LOADER.md#recovering-a-running-clerk).
 - [The hosted Space](spaces/README.md) replays recovery reports over loopback TCP and exercises cursors, lost replies, duplicate suppression and generation changes.
 - [A Space formula on four CPUs](formula/README.md) exhausts a sponsor's timer grant while the writer continues. Refueling resumes the interrupted Lua call. A newer rate invalidates the old result.
 - [Talk to a running guest](formula/LIVE.md) from Fennel. Use a fork to keep working through disconnection and [reconcile changes at merge](spaces/OFFLINE.md).

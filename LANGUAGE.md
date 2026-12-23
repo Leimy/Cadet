@@ -51,6 +51,12 @@ Map model actions to SPARK entry points and replay counterexamples as regression
 
 The [EL0 trap](el0/README.md), [synchronous IPC](ipc/README.md), [memory protection](mmu/README.md) and [multicore experiments](inversion/README.md) extend the original probe. Each reports its own proof and test boundary.
 
+## A language for Cadet programs
+
+Keep Fennel as the interactive shell while exploring an actor language. A useful first test is to express a program that takes a read-only input, writes one surface, suspends on an empty grant and resumes with its state intact. Make authority visible in the interface. Passing a smaller set of rights to a helper should be easy. Guessing another actor's local name must give it nothing.
+
+Try the same example in Nervous before deciding whether to port it or design a language. Compare the generated ELF, runtime footprint, failure reporting and how clearly the source describes ownership, sharing and revocation. This is an open question independent of the choice of SPARK for Keel.
+
 ## Someday · Pre-Scheme and Cmm
 
 Revisit a small language combining Pre-Scheme's partial evaluation with the explicit data layout, calling conventions and control flow of C-- or GHC Cmm. Keep allocation explicit. A good trigger would be a measured IPC cost we cannot remove in SPARK, or a proof we cannot carry across the assembly boundary.
