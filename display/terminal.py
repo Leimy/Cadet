@@ -21,6 +21,8 @@ from host import BUILD, HERE, W, H, drawterm
 sys.path.insert(0, str(HERE.parent/"net"))
 from drawterm import Screen, window
 
+ROUTES = (("clock", "watch"), ("simulation", "lab"))
+
 
 class Desk(Screen):
     """Tags 4 and 5 are always available for mouse and keyboard reads."""
@@ -147,6 +149,19 @@ class Terminal:
                 return True
         return False
 
+    def panes(self):
+        if not self.display:
+            return list(self.surfaces)[-2:]
+        # A named surface keeps its rectangle even when its writer changes.
+        # Offer the remaining rectangles to custom destinations.
+        names = [name for _, name in ROUTES]
+        routes = self.display.names[1:]
+        for i, name in enumerate(routes):
+            if name and name not in names:
+                free = i if names[i] not in routes else 1-i
+                names[free] = name
+        return names
+
     def paint(self, save=False):
         w, h = self.desk.w, self.desk.h
         self.split = w-416 if w>=770 and h>=586 else w
@@ -167,14 +182,16 @@ class Terminal:
         start = total-self.scroll
         self.visible = rows[start:start+height]
         cursor_row = sum(max(1,(len(s)+columns-1)//columns) for s in lines[:-1])+before//columns-start
-        views = list(self.surfaces.items())[-2:]
-        names = [[":"+name, theme] for name,(theme,_) in views]
+        panes = self.panes()
+        names = [[":"+name, self.surfaces[name][0] if name in self.surfaces else ""] for name in panes]
         meter = ""
         if self.display:
             def short(text):
                 return text if len(text)<=10 else text[:9]+"…"
             d = self.display
-            for j,(name,_) in enumerate(views):
+            for j,name in enumerate(panes):
+                if name not in self.surfaces:
+                    continue
                 i = d.names.index(name)
                 if d.state(i) == "active":
                     ms = d.remaining[i]*1000/d.hz
@@ -190,8 +207,9 @@ class Terminal:
                      before=active[:pos], after=active[pos:], cursorRow=cursor_row)
         blob = json.dumps(state).encode()
         self.paper.stdin.write(struct.pack("<I", len(blob))+blob)
-        for _,(_,frame) in views:
-            self.paper.stdin.write(frame)
+        for name in panes:
+            if name in self.surfaces:
+                self.paper.stdin.write(self.surfaces[name][1])
         self.paper.stdin.flush()
         pixels = self.paper.stdout.read(w*h*4)
         try:
@@ -304,12 +322,19 @@ def demo(t, check):
         verify_views(t)
 
 
-def verify_views(t):
+def verify_views(t, expected=None):
     desk = t.desk
     if t.split == desk.w:
         raise RuntimeError("enlarge the window to show both surfaces")
-    for i, (_, frame) in enumerate(t.surfaces.values()):
+    for i, name in enumerate(expected or t.surfaces):
         top = 76+i*((desk.h-46)//2)
+        if name is None:
+            # The empty pane has a caption in the middle, but solid corners.
+            offset = 4*(top*desk.w+t.split+16)
+            if desk.last[offset:offset+4] != bytes.fromhex("d6dfc9ff"):
+                raise RuntimeError("the previous picture was not cleared")
+            continue
+        frame = t.surfaces[name][1]
         for y in range(H):
             offset = 4*((top+y)*desk.w+t.split+16)
             if desk.last[offset:offset+W*4] != frame[y*W*4:(y+1)*W*4]:
@@ -319,7 +344,7 @@ def verify_views(t):
 
 def desktop(t, check, program=None):
     t.wait_prompt()
-    for actor, name in (("clock","watch"), ("simulation","lab")):
+    for actor, name in ROUTES:
         t.enter(f"(cadet.surface :{name})")
         t.enter(f"(cadet.bind :{actor} :surface :{name})")
         t.enter(f"(cadet.present :{actor})")
@@ -396,6 +421,15 @@ def desktop(t, check, program=None):
         if not t.text.endswith("0\n>> "):
             raise RuntimeError(t.text[-200:])
         print("PASS Fennel kill, physics credit settled, clock and shell remain live")
+        t.enter("(c.bind :clock :surface :lab)")
+        t.enter("(c.present :clock)")
+        if set(t.surfaces) != {"lab"} or t.surfaces["lab"][1] != d.frames[1]:
+            raise RuntimeError("clock missed :lab")
+        verify_views(t, (None, "lab"))
+        t.enter("(c.bind :clock :surface :watch)")
+        t.enter("(c.present :clock)")
+        verify_views(t, ("watch", None))
+        print("PASS clock moved to the lower pane and back, previous pane cleared")
         t.enter("(cadet.surface :bench)")
         t.enter("(cadet.bind :simulation :surface :bench)")
         t.enter("(. (cadet.restart :simulation) :status)")
@@ -420,6 +454,20 @@ def desktop(t, check, program=None):
         if not t.text.endswith("2\n>> "):
             raise RuntimeError("no new publication: "+t.text[-240:])
         print(f"PASS new surface, stale service, kill and grant refused, same {d.cpus}-CPU guest")
+        t.enter("(c.kill :simulation)")
+        t.enter("(c.fork-actor :clock :clock2)")
+        t.enter("(c.bind :clock2 :surface :lab)")
+        t.enter("(c.start :clock2)")
+        if d.state(2)!="unfunded" or d.actors[2]!="clock2" or "lab" in t.surfaces:
+            raise RuntimeError("fork inherited a picture or grant: "+t.text[-500:])
+        t.enter("(c.refuel :clock2 :time 50 :second)")
+        wait_for(lambda: "lab" in t.surfaces and d.frames[1]==d.frames[2])
+        verify_views(t, ("watch","lab"))
+        before = d.sequences[1:]
+        wait_for(lambda: all(a>b for a,b in zip(d.sequences[1:],before)))
+        if d.pid!=pid or d.generation[1]!=0:
+            raise RuntimeError("fork replaced the original clock")
+        print("PASS two independently funded clocks, identical time pixels, both ticking in one guest")
 
 
 def main():
@@ -454,6 +502,7 @@ def main():
             display = stack.enter_context(guest(collection/"sponsors.sqlite",os.getenv("CADET_ACCEL","hvf"),
                                                 program=args.program))
             env["CADET_LIVE"] = endpoint
+            env["CADET_IMAGES"] = str(display.images)
         else:
             env["CADET_DISPLAY"] = endpoint
         desk = stack.enter_context(window(drawterm(), Desk))

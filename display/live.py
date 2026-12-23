@@ -86,7 +86,7 @@ def guest(ledger, mode="hvf", cpus=None, program=None):
         child.close()
         host.settimeout(10)
         try:
-            yield Display(host, cpus)
+            yield Display(host, cpus, Path(build))
         finally:
             host.close()  # EOF retires all actors and settles the SQLite holds.
             if worker.wait(timeout=12):
@@ -94,11 +94,25 @@ def guest(ledger, mode="hvf", cpus=None, program=None):
 
 
 class Display:
-    def __init__(self, link, requested):
+    def __init__(self, link, requested, directory):
         self.link = link
         magic, self.hz, self.pid, self.cpus = struct.unpack("<4Q", read(link, 32))
-        if magic != 0x434144455410 or not self.hz or self.cpus != requested:
+        if magic != 0x434144455411 or not self.hz or self.cpus != requested:
             raise ValueError("unexpected display guest, rebuild with ./storage/host.sh")
+        # Seed ordinary program Spaces from the exact bytes the issuer
+        # cached, including the user's temporary --program build.
+        self.images = directory
+        for i in (1, 2):
+            size, = struct.unpack("<Q", read(link, 8))
+            if not 0 < size <= 65536:
+                raise ValueError("invalid display program")
+            (directory/f"{i}.elf").write_bytes(read(link, size))
+        self.programs = [0, 1, 2]
+        self.actors = list(ACTORS)
+        # Guest Space events are keyed by (channel, generation). Decode
+        # old events with their original names, even after a replacement.
+        self.owners = [[name] for name in ACTORS]
+        self.ports = {name:i for i,name in enumerate(ACTORS)}
         self.boot = "b" + os.urandom(12).hex()
         self.retired = set()
         self.generation = [0, 0, 0]
@@ -170,7 +184,7 @@ class Display:
             self.due = None
         else:
             # One extra turn collects the last acknowledged ticket after expiry.
-            fast = self.names[2] and self.remaining[2]
+            fast = any(self.names[i] and self.remaining[i] and self.programs[i] == 2 for i in (1, 2))
             # Count guest + presentation work toward the frame period.
             # A late frame never creates a backlog of missed ticks.
             self.due = started + (1/60 if fast else 0.5)
@@ -196,7 +210,7 @@ class Display:
                 return "waiting"
             for i in (0, slot):
                 if not self.remaining[i]:
-                    return "refuel "+ACTORS[i]
+                    return "refuel "+self.actors[i]
             self.exchange(7, seconds_today(), query=query)
             if self.answer and INSPECT_HEADER.unpack_from(self.answer) == (slot, token):
                 rows = ["ok"]
@@ -239,7 +253,7 @@ class Display:
                 continue
             if not cut <= cursor <= cut + HISTORY:
                 return "invalid"
-            rows = [f"ok {self.boot} {clock} {simulation} {cut} {cursor}"]
+            rows = [f"ok {self.boot} {self.actors[1]} {clock} {self.actors[2]} {simulation} {cut} {cursor}"]
             for index, event in enumerate(EVENT.iter_unpack(self.answer[SNAPSHOT.size:])):
                 slot, kind, version, stamp, label, unit, value, purpose = event
                 if not kind:
@@ -255,7 +269,9 @@ class Display:
                         return "invalid"
                     action = ("", "Create", "Change", "Delete")[kind]
                 generation, seq = (stamp >> 32)+1, stamp & 0xffffffff
-                row = f"{ACTORS[slot]} {action} {version} {generation} {seq}"
+                if generation > len(self.owners[slot]):
+                    return "invalid"
+                row = f"{self.owners[slot][generation-1]} {action} {version} {generation} {seq}"
                 if kind != 3:
                     label, unit, purpose = (s.rstrip(b"\0") for s in (label, unit, purpose))
                     if (not re.fullmatch(rb"[a-z][a-z0-9-]{0,7}", label)
@@ -267,6 +283,24 @@ class Display:
             return "\n".join(rows)
         return "busy"
 
+    def install(self, slot, actor, surface, program):
+        if slot not in self.retired:
+            return "active" if self.actors[slot] == actor else "full", 0
+        if surface in self.names:
+            return "occupied", 0
+        status, attempt = self.exchange(6, slot, actor, str(program))
+        if status == "restarted":
+            self.retired.remove(slot)
+            self.sequences[slot] = 0
+            self.frames[slot] = None
+            self.names[slot] = surface
+            self.sponsors[slot] = "-"
+            self.actors[slot] = actor
+            self.ports[actor] = slot
+            self.owners[slot].append(actor)
+            self.programs[slot] = program
+        return status, attempt
+
     def control(self, text):
         parts = text.split()
         if not all(re.fullmatch("[a-z][a-z0-9-]{0,39}", p) or
@@ -274,8 +308,8 @@ class Display:
             return "invalid"
         if len(parts) == 2 and parts[0] == "space" and parts[1] in SPACES:
             return self.space(parts[1])
-        if len(parts) in (2, 3) and parts[0] == "inspect" and parts[1] in ACTORS[1:]:
-            return self.inspect(ACTORS.index(parts[1]), *parts[2:])
+        if len(parts) in (2, 3) and parts[0] == "inspect" and parts[1] in self.actors[1:]:
+            return self.inspect(self.ports[parts[1]], *parts[2:])
         status, attempt = "ok", 0
         self.epoch, self.ticket = 0, "-"
         # A legacy grant belongs to epoch 1 forever. Never stamp an old
@@ -298,8 +332,23 @@ class Display:
             status, attempt = self.exchange(3, int(parts[2]), parts[1], parts[3], op=op, epoch=epoch)
         elif parts == ["status"]:
             status, attempt = self.exchange(3)
-        elif len(parts) >= 2 and parts[1] in ACTORS:
-            slot = ACTORS.index(parts[1])
+        elif len(parts)==4 and parts[0]=="start" and parts[3] in ("1","2"):
+            _, actor, surface, program = parts
+            if actor in ("display","user","sqlite") or actor.isdigit() or surface.isdigit():
+                return "invalid"
+            # A name keeps its channel for this boot, so generation numbers
+            # for that name can never collide with a saved receipt.
+            slot = self.ports.get(actor, min(self.retired, default=None))
+            if slot is None:
+                return self.report("full", 0)
+            status, attempt = self.install(slot, actor, surface, int(program))
+            if status == "occupied":
+                return status
+            self.due = time.monotonic()
+        elif len(parts) >= 2 and parts[1] in self.ports:
+            slot = self.ports[parts[1]]
+            if parts[1] != self.actors[slot]:
+                return self.report("stale", 0)
             # A saved display record addresses one execution, even across
             # socket reconnects. A bare name deliberately follows the slot.
             arity = {"grant": 5, "give": 5, "kill": 2, "hide": 2, "restart": 3, "present": 3}.get(parts[0])
@@ -308,18 +357,9 @@ class Display:
                 if address != [self.boot, f"g{self.generation[slot]+1}"]:
                     return self.report("stale", 0)
             if parts[0] == "restart" and len(parts)==3 and slot:
-                if slot not in self.retired:
-                    status = "active"
-                elif parts[2] in self.names:
-                    return "occupied"
-                else:
-                    status, attempt = self.exchange(6,slot)
-                    if status == "restarted":
-                        self.retired.remove(slot)
-                        self.sequences[slot] = 0
-                        self.frames[slot] = None
-                        self.names[slot] = parts[2]
-                        self.sponsors[slot] = "-"
+                status, attempt = self.install(slot, parts[1], parts[2], self.programs[slot])
+                if status == "occupied":
+                    return status
             elif slot in self.retired:
                 status = "retired"
             elif parts[0] == "kill" and len(parts)==2 and slot:
@@ -348,7 +388,7 @@ class Display:
 
     def report(self, status, attempt):
         rows = [f"{status} {attempt} {self.pid} {int(self.blocked)} {self.cpus} {self.boot} {self.epoch} {self.ticket}"]
-        for i, name in enumerate(ACTORS):
+        for i, name in enumerate(self.actors):
             state = self.state(i)
             us = self.remaining[i]*1000000//self.hz
             rows.append(f"{name} {state} {self.names[i] or '-'} {self.sponsors[i]} {us} {self.sequences[i]} {self.generation[i]+1}")

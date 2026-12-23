@@ -100,7 +100,10 @@ end
 -- connection. Only validated Cadet labels and whole milliseconds go to
 -- the private control socket. Guest actors cannot invoke these operations.
 local displayRequest=desktop_request
-local retiredViews={}
+local retiredViews={clock=false,simulation=false}
+-- Retain old names for delayed addressed operations. Only current
+-- occupants appear in discovery.
+local clients={clock=true,simulation=true}
 desktop_request=nil
 local function desktop(...)
     local header,rows=displayRequest(table.concat({...}," ").."\n"):match("^([^\n]+)\n(.*)$")
@@ -113,13 +116,17 @@ local function desktop(...)
     if epoch~="0" then r.epoch=tonumber(epoch) end
     if ticket~="-" then r.ticket=ticket end
     if blocked=="1" then r.waiting=true end
-    for name,state,surface,payer,us,frame,generation in rows:gmatch("(%a+) (%a+) (%S+) (%S+) (%d+) (%d+) (%d+)") do
+    for name in pairs(retiredViews) do retiredViews[name]=nil end
+    for name,state,surface,payer,us,frame,generation in rows:gmatch("([a-z0-9-]+) (%a+) (%S+) (%S+) (%d+) (%d+) (%d+)") do
         local a={actor=name,boot=session,status=state,frame=tonumber(frame),generation=tonumber(generation)}
         if not r.waiting then a.remaining_us=tonumber(us) end
         if surface~="-" then a.surface=surface end
         if payer~="-" then a.sponsor=payer end
         r.actors[name]=a
-        retiredViews[name]=state=="retired"
+        if name~="display" then
+            retiredViews[name]=state=="retired"
+            clients[name]=true
+        end
     end
     return r
 end
@@ -134,7 +141,7 @@ local function addressed(op,actor,...)
 end
 local function client(actor)
     if type(actor)=="table" then actor=actor.actor end
-    assert(actor=="clock" or actor=="simulation","choose :clock or :simulation")
+    assert(clients[actor],"unknown display client. Inspect (c.display) or use (c.start :name)")
     return actor
 end
 -- The owner can ask either running client to inspect its own input
@@ -142,7 +149,7 @@ end
 local function inspect(actor,name)
     local request="inspect "..client(actor)..(name and " "..label(name) or "").."\n"
     local status,rows=displayRequest(request):match("^([^\n]+)\n(.*)$")
-    local stopped=status:match("^refuel (%a+)$")
+    local stopped=status:match("^refuel ([a-z0-9-]+)$")
     if stopped then error("guest discovery needs CPU credit for :"..stopped.." (c.help :refuel)",0) end
     assert(status=="ok","guest discovery unavailable ("..status..")")
     local out={}
@@ -165,17 +172,20 @@ function api.display(actor)
     if actor then return (assert(r.actors[actor],"unknown display actor")) end
     return r
 end
-function api.present(actor)
-    local name=label(assert(api.bindings(client(actor)).surface,"bind a surface first"))
+local function destination(bindings)
+    local name=label(assert(bindings.surface,"bind a surface first"))
     assert(api.get(name,"kind")=="draw-v1","expected a drawing surface")
+    return name
+end
+function api.present(actor)
+    local name=destination(api.bindings(client(actor)))
     local reply=addressed("present",actor,name)
     assert(reply.status~="retired","display client retired. Use cadet.restart")
     if reply.status=="stale" then return "stale" end
     return reply.actors[client(actor)].surface
 end
 function api.restart(actor)
-    local name=label(assert(api.bindings(client(actor)).surface,"bind a surface first"))
-    assert(api.get(name,"kind")=="draw-v1","expected a drawing surface")
+    local name=destination(api.bindings(client(actor)))
     local r=addressed("restart",actor,name)
     if r.status=="stale" then return {status=r.status} end
     local a=r.actors[client(actor)]
@@ -222,7 +232,7 @@ end
 function api.give(actor,grant)
     local g=assert(grants[grant],"expected a reserved CPU grant")
     local name=type(actor)=="table" and actor.actor or actor
-    assert(name=="display" or name=="clock" or name=="simulation","choose a display actor")
+    assert(name=="display" or clients[name],"choose a display actor")
     local r=addressed("give",actor,g.sponsor,tostring(g.ms),g.ticket,"e"..g.epoch)
     return {status=r.status,attempt=r.attempt,actor=name,waiting=r.waiting,epoch=g.epoch}
 end
@@ -233,7 +243,7 @@ function api.surrender(grant)
 end
 function api.refuel(actor,sponsor,ms,ref,seen)
     local name=type(actor)=="table" and actor.actor or actor
-    if name=="display" or name=="clock" or name=="simulation" then
+    if name=="display" or clients[name] then
         seen=ledgerEpoch(sponsor,seen)
         local r=addressed("grant",actor,label(sponsor),milliseconds(ms),label(ref),"e"..seen)
         return {status=r.status,attempt=r.attempt,actor=name,waiting=r.waiting,epoch=seen}
@@ -338,6 +348,36 @@ local function resolve(name,env,machine)
     local id=field(name,key)
     assert(type(id)=="string" and id:match("^elf%-%w%w%w%w%w%w$"),"missing "..key)
     return image(api.where().."/."..id),deps,id
+end
+
+-- The live desktop is a temporary collection. Preserve the two programs
+-- already accepted by the guest as ordinary, forkable program Spaces.
+local pinned={}
+local function mountPrograms(directory)
+    for i,name in ipairs({"timepiece","drawing"}) do
+        local path=directory.."/"..i..".elf"
+        pinned[i]=image(path)
+        api.new(name)
+        api.put(name,"arch","aarch64")
+        api.executable(name,"aarch64",path)
+        api.bind(i==1 and "clock" or "simulation","program",name)
+    end
+end
+function api.start(actor)
+    assert(pinned[1],"start ./display/terminal.sh --live")
+    assert(label(actor)~="user" and actor~="display" and actor~="sqlite","choose a drawing actor name")
+    local bindings=api.bindings(actor)
+    local surface=destination(bindings)
+    local bytes=resolve(assert(bindings.program,"bind a program first"),bindings.env,"aarch64")
+    -- A fork may change metadata while sharing the installed executable.
+    -- An arbitrary Space label cannot select an input profile.
+    local program=bytes==pinned[1] and 1 or bytes==pinned[2] and 2
+    assert(program,"program not loaded in this guest. Use --program at launch")
+    local r=desktop("start",actor,surface,tostring(program))
+    if r.status~="restarted" then return {actor=actor,status=r.status} end
+    local a=r.actors[actor]
+    return {status="started",actor=actor,boot=a.boot,generation=a.generation,
+            surface=a.surface,program=bindings.program,pid=r.pid,cpus=r.cpus}
 end
 
 -- Apple Virtualization uses a separate, single-call Keel board. The
@@ -846,4 +886,4 @@ local function connection()
 end
 return withdraw,account_path,{endpoint=endpoint,issue=remote,id=new_id,
                               accounts=accounts,connection=connection,retiredViews=retiredViews,inspect=inspect,
-                              desktop=displayRequest}
+                              desktop=displayRequest,mountPrograms=mountPrograms}

@@ -11,7 +11,9 @@ procedure Compositor with SPARK_Mode, No_Return, Global => (In_Out => Memory) is
    Spaces : Registry.State;
    type Tickets is array (Slot) of Word;
    Sent, Shown, Generation, Asked, Life : Tickets := (others => 0);
-   Last_Time : Word := 86_400;
+   type Profiles is array (Slot) of Boolean;
+   Uses_Time : Profiles := (True, False);
+   Last_Time : Tickets := (others => 86_400);
    Frame : Word := 0;
    Next, Tick, Seconds, Done, V, Current, Requested : Word;
    Good : Boolean;
@@ -33,17 +35,17 @@ procedure Compositor with SPARK_Mode, No_Return, Global => (In_Out => Memory) is
    Clock_Info : constant Summary := Explain ("Local seconds since midnight");
    Gravity_Info : constant Summary := Explain ("Downward acceleration per step");
 
-   -- Only the compositor has both channels. Port comes from the fixed
-   -- page pair, never from a client message. No time sample goes to 1.
-   function Bindings (Port : Slot; Number, Time : Word) return Directory
+   -- The issuer selects the input profile with the pinned program.
+   -- No client can select an input by guessing its name or a port.
+   function Bindings (Clock : Boolean; Number, Time : Word) return Directory
      with Post => Bindings'Result (1) = (Frame_Name, Frames, Number, Frame_Info)
        and then Bindings'Result (2) =
-         (if Port = 0 then (Clock_Name, Seconds_Unit, Time, Clock_Info)
+         (if Clock then (Clock_Name, Seconds_Unit, Time, Clock_Info)
           else (Gravity_Name, Acceleration, 1, Gravity_Info))
    is
    begin
       return ((Frame_Name, Frames, Number, Frame_Info),
-              (if Port = 0 then (Clock_Name, Seconds_Unit, Time, Clock_Info)
+              (if Clock then (Clock_Name, Seconds_Unit, Time, Clock_Info)
                else (Gravity_Name, Acceleration, 1, Gravity_Info)));
    end Bindings;
 
@@ -64,7 +66,7 @@ procedure Compositor with SPARK_Mode, No_Return, Global => (In_Out => Memory) is
          then
             -- A query never advances animation or replaces a drawing.
             Asked (I) := Token;
-            Write (Target + Query + 16, Bindings (I, Sent (I) mod Span, Time));
+            Write (Target + Query + 16, Bindings (Uses_Time (I), Sent (I) mod Span, Time));
             Store (Target + Query + 8, Lookup);
             Store (Target + Query, Token);
             Signal (I);
@@ -78,7 +80,9 @@ begin
       -- restart wakes the new client even if the old one parked its bell.
       for I in Slot loop
          Current := Load (Request + 2048 + Word (I)*8);
-         if Current > Life (I) then
+         if Current / 2 > Life (I) then
+            Uses_Time (I) := Current mod 2 = 1;
+            Current := Current / 2;
             Life (I) := Current;
             Registry.Advance (Spaces, I, Current);
             Generation (I) := Current / 2;
@@ -89,7 +93,7 @@ begin
                Store (Reply + 32 + Word (I)*Stride + Word (K)*8, 0);
             end loop;
             Store (Reply + 32 + Word (I)*Stride, Sent (I));
-            if I = 0 then Last_Time := 86_400; end if;
+            Last_Time (I) := 86_400;
             if Current mod 2 = 0 then Signal (I); end if;
          end if;
          Registry.Collect_Offer (Spaces, I, (if I = 0 then Input else 16#400B_3000#));
@@ -144,13 +148,11 @@ begin
                   -- page and keep the last complete list until it returns.
                   if Requested = Generation (I) and then Sent (I) mod Span < Span - 1
                     and then (Tick / 86_400 and 2**I) /= 0 and then
-                    (I = 1 or else Last_Time /= Seconds)
+                    (not Uses_Time (I) or else Last_Time (I) /= Seconds)
                   then
-                     if I = 0 then
-                        Last_Time := Seconds;
-                     end if;
+                     Last_Time (I) := Seconds;
                      Sent (I) := Sent (I) + 1;
-                     Write (Target + 8, Bindings (I, Sent (I) mod Span, Seconds));
+                     Write (Target + 8, Bindings (Uses_Time (I), Sent (I) mod Span, Seconds));
                      Store (Target, Sent (I));
                      Signal (I);
                   end if;

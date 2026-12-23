@@ -14,7 +14,7 @@ Open [sketch.adb](sketch.adb). Change the sun's color from `16#FFB650#` to `16#7
 
 ### What did the launcher give me?
 
-- **A place to run.** The guest loads your ELF into the `:simulation` slot, in a different address space from the clock. That name identifies the role even when the program changes. This launcher takes one trusted SPARK procedure with the [Canvas](live/canvas.ads) and [Space Station](live/space_station.ads) libraries. The guest still has two drawing slots.
+- **A place to run.** The guest loads your ELF as `:simulation`, in a different address space from the clock. Its `:program` binding names the `:drawing` Space. This launcher takes one trusted SPARK procedure with the [Canvas](live/canvas.ads) and [Space Station](live/space_station.ads) libraries. The guest has two drawing slots.
 - **A place to draw.** The [launcher](terminal.py) runs `(c.surface :lab)`, `(c.bind :simulation :surface :lab)` and `(c.present :simulation)`. They create a drawing destination, give the actor's local name `:surface` that meaning and connect the output. The program draws into a 384 × 240 rectangle. Only the owner chooses its destination.
 - **CPU time.** The launcher deposits 500 milliseconds into the temporary Mac account `:physics` and grants your program 150 ms of guest CPU. Sleeping costs no CPU grant. The clock and display have their own grants. `(c.display :simulation)` shows the remaining microseconds. If it runs out, `(c.refuel :simulation :physics 50 :next)` requests 50 ms. Pick a new reference for each new grant.
 - **An input directory.** `Next_Frame` waits for work and gives you the inputs for one frame and a ticket. `Read (Inputs, "frame")` is this surface's frame number. Draw with `Clear`, `Box` and `Disc`, then `Publish` your picture with that ticket. The compositor checks it and the Mac draws it in the window. Edit between `Next_Frame` and `Publish`.
@@ -112,6 +112,44 @@ Press **Escape** to clear the prefilled line, type `(cadet.kill :simulation)` an
 - **Terminate** with `(cadet.kill :simulation)` or `(cadet.kill :clock)`. Keel retires the execution context and the controller settles its final receipt. Repeating the command is safe. The namespace survives. A retired actor cannot present or receive another grant. Restart creates a fresh execution.
 - **Exit** with **Ctrl-D** at an empty prompt. This closes the whole temporary session.
 
+### Move the clock or run two clocks
+
+The upper pane shows `:watch` and the lower pane shows `:lab`. A **surface** is a destination that survives its writer. An actor calls its destination `:surface`. Binding that local name selects a destination. Presenting connects the running actor to it.
+
+**To move the existing clock**, press Escape to clear the prefilled line and enter each expression with Return.
+
+```fennel
+(c.kill :simulation)
+(c.bind :clock :surface :lab)
+(c.present :clock)
+```
+
+The upper pane clears. The same clock continues below on its existing grant. To move it back, enter `(c.bind :clock :surface :watch)` and `(c.present :clock)`.
+
+**To run two clocks**, start with the original clock on `:watch`. The first line below is safe to repeat if you already stopped the simulation. The clock's namespace is a Space called `:ns_clock`. Forking it gives `:clock2` its own copy of the ordinary bindings, including the reference to the `:timepiece` program Space. Give it a free surface before starting it.
+
+```fennel
+(c.kill :simulation)
+(c.fork-actor :clock :clock2)
+(c.bind :clock2 :surface :lab)
+(c.start :clock2)
+(c.refuel :clock2 :time 50 :second)
+```
+
+`start` loads the bound program into a fresh execution in the guest. It starts with zero credit. The last line grants 50 milliseconds of guest CPU time from the demo's `:time` account under a fresh reference, `:second`. Both clocks sample the same local time. Each has its own memory, frame count, grant and Station entry. Try `(c.bindings :clock2)`, `(c.display :clock2)` and `(c.show :outputs)`.
+
+You can also fork the **program** with `(c.fork :timepiece :my-clock)` and bind it with `(c.bind :clock2 :program :my-clock)` before `start`. This is useful for independent program revisions. Both clocks can simply share `:timepiece` when they run identical code. Neither fork copies registers, CPU credit or a running execution.
+
+**To bring the original drawing back**, reuse its surviving namespace.
+
+```fennel
+(c.kill :clock2)
+(c.start :simulation)
+(c.refuel :simulation :physics 50 :back)
+```
+
+The live desktop has two execution channels. A new name uses a retired channel. That name stays associated with the channel for the boot so a delayed receipt cannot match a different execution. `:full` means there is no eligible channel. Hiding a writer only frees the surface. `start` accepts the two AArch64 images pinned at boot, including forks with identical executable bytes. Use `--program` to supply a different build at launch. The prompt, namespaces and program Spaces live in the temporary Mac collection. Keel runs the actors. The guest compositor supplies each program's input directory and holds the Station and output Spaces.
+
 ### Restart without rebooting
 
 If you already stopped the simulation, enter `(cadet.restart :simulation)`, then `(cadet.refuel :simulation :physics 50 :again)`. The new actor starts from its initial particle positions. The clock keeps running.
@@ -129,11 +167,11 @@ To see what happens to a delayed message, start with a running simulation. Save 
 
 The second kill returns `"stale"`. The replacement has the same name and a higher `:generation`. It starts at frame zero with no CPU credit. Pick a fresh grant reference each time. The first kill settles the old bill and returns unused credit. Reusing an old grant reference cannot pay the replacement twice.
 
-A **name** such as `:simulation` targets the current occupant. A **saved record** targets one boot and generation. Pass that record to `kill`, `restart`, `present`, `hide` or `refuel` when an operation might arrive late. It identifies the intended recipient. The console still supplies the authority. A name alone cannot distinguish a delayed command from a new one.
+A **name** such as `:simulation` targets the current execution of that actor. A **saved record** targets one boot and generation. Pass that record to `kill`, `restart`, `present`, `hide` or `refuel` when an operation might arrive late. It identifies the intended recipient. The console still supplies the authority. A name alone cannot distinguish a delayed command from a new one.
 
-Restart resolves the surviving namespace's current `:surface` binding. You can bind a different free surface before restarting. A missing or occupied surface leaves the old execution retired. An active client returns `:active`. If the compositor has exhausted its grant, restart returns `:busy`. Refuel `:display` and retry. Only the clock and simulation support restart here.
+Restart resolves the surviving namespace's current `:surface` binding. You can bind a different free surface before restarting. A missing or occupied surface leaves the old execution retired. An active client returns `:active`. If the compositor has exhausted its grant, restart returns `:busy`. Refuel `:display` and retry. Use `restart` for the last program on that channel and `start` to resolve a fresh `:program` binding.
 
-The [user-mode issuer](../net/launch.c) keeps the boot copies of both client programs. After retirement it waits for dispatchers to drop their references, releases the old receipt and loads the same program into a fresh execution. Keel provides the existing retire, release, load and notification operations. The [SPARK compositor](live/compositor.adb) clears the prior picture and checks the generation on each request and reply. The clients also check the ticket on the shared page. An old notification may wake a reader, but it cannot authorize an old frame.
+The [user-mode issuer](../net/launch.c) keeps the boot copies of both client programs. After retirement it waits for dispatchers to drop their references, releases the old receipt, clears both shared pages and loads the selected program into a fresh execution. The [boot manifest](../net/platform.c) gives the trusted issuer write access to both page pairs for this clearing step. Keel provides the existing retire, release, load and notification operations. The [SPARK compositor](live/compositor.adb) clears the prior picture, applies the selected input profile and checks the generation on each request and reply. The clients also check the ticket on the shared page. An old notification may wake a reader, but it cannot authorize an old frame.
 
 ### Frame rate and credit
 

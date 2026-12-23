@@ -351,7 +351,8 @@ The worker gets 7 and 8. `local` names the product for the duration of the funct
 | `(cadet.connect :hvf)` | Boot the fixed four-CPU [live guest](../formula/LIVE.md) once. Use `:tcg` for emulation. |
 | `(cadet.kill :simulation)` | Retire a [live Drawterm client](../display/README.md#stop-the-physics-demo). Also accepts `:clock` or the [SQL guest's query actor](../sql/README.md#terminate-just-the-query-actor) `:sqlite`. The trusted console has these specific rights. Use `cadet.hide` to pause a view. |
 | `(cadet.display :simulation)` | Save the returned record to address this boot and generation. The name alone always targets the current actor. |
-| `(cadet.restart :simulation)` | [Reload a retired client](../display/README.md#restart-without-rebooting) on its bound surface. Refuel with a new grant reference. A kill using the old record returns `:stale`. Also accepts `:clock`. |
+| `(c.start :clock2)` | [Start a drawing actor](../display/README.md#move-the-clock-or-run-two-clocks) from its bound program and surface on a free guest channel. The actor needs a separate CPU grant. |
+| `(cadet.restart :simulation)` | [Reload a retired client's last program](../display/README.md#restart-without-rebooting) on its bound surface. Refuel with a new grant reference. A kill using the old record returns `:stale`. |
 | `(cadet.connect :hvf :native 10)` | Boot a ten-CPU [native guest](../LOADER.md) with four network actors suspended until you fund them. Choose 4–36 vCPUs. Omit the count for the launch default. The worker opens `sponsors.sqlite` in this collection. For a different ledger, put its path before the optional count. See [who pays](../BUDGETS.md). |
 | `(cadet.surface :sky)` | Create a named destination for a 384 × 240 frame. Bind it with `(cadet.bind :artist :surface :sky)`. |
 | `(cadet.painter)` | Install the example SPARK program after `./display/build.sh`. Bind it with `(cadet.bind :artist :program :painter)`. |

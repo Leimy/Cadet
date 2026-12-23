@@ -26,6 +26,15 @@ static void resident_session(word hz) {
             else if (!net.sample.left[0] || net.pending || net.blocked ||
                      view_generation[view]==UINT32_MAX) net.status=9;
             else {
+                // A plain restart keeps the pinned image and actor. A new
+                // installation names one of the same two boot images.
+                if (r.sponsor[0]) {
+                    if (r.sponsor[40] || r.ref[1] || (r.ref[0]!='1' && r.ref[0]!='2'))
+                        die("invalid display installation");
+                    strcpy(view_name[view],r.sponsor);
+                    actor_names[view]=view_name[view];
+                    view_image[view]=r.ref[0]-'0';
+                }
                 network_command(hz,0,view_id(view),DISPLAY_RESTART,NULL,0);
                 net.status=7;
             }

@@ -74,10 +74,11 @@ static void hold_grant(word hz,Refuel *r,int bearer) {
 
 static void assign_grant(word hz,Refuel *r) {
     unsigned i=r->slot;
-    // Pin the image actually loaded at boot, even if a build replaced it.
+    // Pin the exact boot image selected for this execution.
+    unsigned image=display_mode ? view_image[i] : i;
     sqlite3_stmt *q=query("UPDATE programs SET source=?2,chunk=?3 WHERE space=?1 AND revision=1");
     sql(sqlite3_bind_blob(q,2,actor_names[i],(int)strlen(actor_names[i]),SQLITE_STATIC));
-    sql(sqlite3_bind_blob(q,3,images[i].elf,(int)images[i].size,SQLITE_STATIC));
+    sql(sqlite3_bind_blob(q,3,images[image].elf,(int)images[image].size,SQLITE_STATIC));
     finish_grant(q);
     q=query("UPDATE attempts SET hz=?3 WHERE space=?1 AND id=?2 AND state='held'");
     number(q,2,net.attempt);

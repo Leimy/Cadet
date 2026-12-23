@@ -8,7 +8,7 @@ case " $* " in
        ! test -f "$d/clock.elf" || ! test -x build/storage/store; then
         ./display/live-build.sh
     else
-        if [ net/launch.c -nt "$d.img" ]; then
+        if [ net/launch.c -nt "$d.img" ] || [ net/platform.c -nt "$d.img" ] || [ net/stack.h -nt "$d.img" ]; then
             ./net/stack-build.sh --fanout
         fi
         for file in display/live/*.ad? display/live-build.sh spaces/guest_spaces.ad?; do

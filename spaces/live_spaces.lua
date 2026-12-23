@@ -5,12 +5,12 @@ local live=os.getenv("CADET_LIVE") and {station=true,outputs=true} or {}
 
 local function snapshot(name)
     local header,lines=request("space "..name.."\n"):match("^([^\n]+)\n(.*)$")
-    local boot,clock,simulation,cut,cursor=header:match("^ok (b%x+) (%d+) (%d+) (%d+) (%d+)$")
+    local boot,a,first,b,second,cut,cursor=header:match("^ok (b%x+) (%S+) (%d+) (%S+) (%d+) (%d+) (%d+)$")
     assert(boot,"guest Space unavailable ("..header..")")
     local result={name=name,source="guest",boot=boot,cut=tonumber(cut),cursor=tonumber(cursor),
                   rows={},events={}}
     for line in lines:gmatch("[^\n]+") do
-        local actor,action,n,g,serial,data=line:match("^(%a+) (%a+) (%d+) (%d+) (%d+) *(.*)$")
+        local actor,action,n,g,serial,data=line:match("^([a-z0-9-]+) (%a+) (%d+) (%d+) (%d+) *(.*)$")
         assert(actor,"invalid Space event")
         local version=boot.."-"..n
         local row
@@ -27,7 +27,7 @@ local function snapshot(name)
         table.insert(result.events,{key=actor,action=action,version=version,cursor=tonumber(n),
                                    generation=tonumber(g),value=row})
     end
-    return result,{clock=tonumber(clock),simulation=tonumber(simulation)}
+    return result,{[a]=tonumber(first),[b]=tonumber(second)}
 end
 
 -- Dispatch reads through the ordinary Space API. No hidden Mac journal

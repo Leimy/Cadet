@@ -21,7 +21,7 @@ def console(folder, d, script):
         listener.listen()
         listener.settimeout(0.1)
         with subprocess.Popen(["build/spaces/cadet", folder, script],
-                              env=dict(os.environ, CADET_LIVE=endpoint)) as shell:
+                              env=dict(os.environ, CADET_LIVE=endpoint, CADET_IMAGES=str(d.images))) as shell:
             while shell.poll() is None:
                 try:
                     link, _ = listener.accept()
@@ -143,6 +143,11 @@ if __name__ == "__main__":
         with guest(folder/"sponsors.sqlite", sys.argv[1] if len(sys.argv)>1 else "hvf",
                    program="display/sketch.adb") as d:
             console(folder, d, "display/discovery.fnl")
+            with sqlite3.connect(folder/"sponsors.sqlite") as ledger:
+                assert ledger.execute(
+                    "select actor,source,chunk from network_grants join attempts on attempt=id "
+                    "join programs using(space) where ref='twin'").fetchall() == [
+                        ("clock-2", b"clock-2", (d.images/"1.elf").read_bytes())]
             for _ in range(4):
                 d.tick(42)
             assert d.frames[2][:4] == bytes.fromhex("492523ff")

@@ -46,12 +46,17 @@ static void network_command(word hz,word target,word ticks,word command,byte *da
     // A remote peer can be offline or unfunded indefinitely. A paired
     // sample must never hold the serial endpoint waiting for a response.
     word msg[5]={NETWORK_TICKET,(paired || peripheral()) ? packets : packets+net.pending,target,ticks,command};
+    if (display_mode && command==DISPLAY_RESTART) {
+        unsigned i=(unsigned)ticks-1;
+        if (!i || i>=residents) die("invalid display channel");
+        msg[2]=view_image[i];
+    }
     if (!transfer(guest_fd,msg,sizeof msg,1) || !transfer(guest_fd,data,len,1))
         die("missing network session");
     if (display_mode && command==DISPLAY_RESTART) {
         word next;
         unsigned i=(unsigned)ticks-1;
-        if (!i || i>=residents || !transfer(guest_fd,&next,8,0) ||
+        if (!transfer(guest_fd,&next,8,0) ||
             next!=view_id(i)+(1UL<<32)) die("display restart failed");
         view_generation[i]++;
         memset(retired_view[i],0,sizeof retired_view[i]);

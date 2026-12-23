@@ -140,6 +140,12 @@ void __wrap_map_policy(u64 *first,u64 base) {
         grant(actors[src],port ? ABOVE_IN : BELOW_IN,in,READ_ONLY);
         grant(actors[dst],BELOW_IN,out,READ_ONLY);
         grant(actors[dst],BELOW_OUT,in,0);
+#ifdef DISPLAY_GUEST
+        // The trusted issuer clears the shared pages between occupants.
+        // Neither client gains any new mapping.
+        grant(tables,DISPLAY_LINKS+2*i*STRIDE,out,0);
+        grant(tables,DISPLAY_LINKS+(2*i+1)*STRIDE,in,0);
+#endif
         // Check the final leaf permissions before enabling translation.
         u64 *leaf=actors[dst]+1024;
         check(leaf[(BELOW_IN>>12)&511]==(out|RW|READ_ONLY) &&

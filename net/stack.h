@@ -30,6 +30,7 @@ static inline unsigned long grant_ticks(unsigned slot,unsigned long hz) {
 // seq publishes a command. frames publishes a validated reply.
 #define DISPLAY_RESTART (1UL<<23)
 #define DISPLAY_CACHE 0x40800000UL
+#define DISPLAY_LINKS 0x400c6000UL
 #define DISPLAY_RETIRE (1UL<<21)
 #define CLIENT_READ (~0UL)
 #define CLIENT_UPPER (1UL<<16)

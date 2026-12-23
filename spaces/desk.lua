@@ -422,7 +422,7 @@ end
 local commands={
     {"station","","Show your environment. On the live desktop (c.show :station) lists published services and (c.show :outputs) reads results."},
     {"actors","","List visible actor names. Saved namespaces can outlive executions. The owner may append an actor to preview its view."},
-    {"services","","List visible services. In the live desktop, append :clock or :simulation to query that guest actor."},
+    {"services","","List visible services. On the live desktop, pass a drawing actor's name to ask that guest actor."},
     {"ask"," :simulation :gravity","Read a guest input. Pass a saved Station row alone to read that execution’s latest output."},
     {"accounts","","List funded sponsor names on the selected ledger. A delegate sees only its own grant's payer, even before a deposit."},
     {"capabilities"," :user","Inspect the named actor's namespace rights. Omit the actor for your own. Results cannot be spent."},
@@ -434,9 +434,10 @@ local commands={
     {"disk.open"," :hvf [cpus]","Boot the program disk. Use (cadet.disk.fund :first) for a demo grant. See disk/README.md."},
     {"disk.edit"," :editor :draft 3 9 1 \"*\"","Replace bytes at a zero-based offset on revision 3 of a granted fork."},
     {"display"," :clock","Inspect a live desktop actor, or omit the name for all three. Use ./display/terminal.sh --live."},
-    {"present"," :clock","Route a live :clock or :simulation to its currently bound :surface. Only one writer per surface."},
-    {"restart"," :simulation","Reload a retired :simulation or :clock on its bound surface. Refuel it with a fresh grant."},
-    {"kill"," :simulation","Retire :simulation, :clock or the :sqlite query actor. Keep the namespace. A saved display record targets one execution."},
+    {"present"," :clock","Route a live actor to its bound :surface. :watch is above :lab. Only one writer per surface."},
+    {"start"," :clock2","Load a drawing actor's bound :program on a free channel and route its :surface. Then refuel it. Try (c.fork-actor :clock :clock2) first."},
+    {"restart"," :simulation","Reload the same program for a retired drawing actor on its bound surface. Refuel it with a fresh grant."},
+    {"kill"," :simulation","Retire a drawing actor or the :sqlite query actor. Keep the namespace. A saved display record targets one execution."},
     {"hide"," :simulation","Withdraw the current display route. The actor keeps its state and grant."},
     {"surface"," :sky","Create a named drawing surface. Bind it with (cadet.bind :artist :surface :sky)."},
     {"painter","","Install the SPARK painter in a program Space. Run ./display/build.sh first."},
@@ -528,6 +529,9 @@ local user=open(api.namespace("user")).state()
 if not user.rows.ledger and not user.removed.ledger then api["bind-ledger"]("user","host") end
 liveSpaces=assert(loadfile("spaces/live_spaces.lua"))(api,bridge.desktop)
 bridge.liveSpaces=liveSpaces
+if os.getenv("CADET_LIVE") and os.getenv("CADET_IMAGES") then
+    bridge.mountPrograms(os.getenv("CADET_IMAGES"))
+end
 cadet=assert(loadfile("spaces/discovery.lua"))(api,caller,bridge,actorOf,exists,commands)
 if arg[#arg]=="--repl" then
     c=cadet  -- interactive shorthand with exactly the same caller checks

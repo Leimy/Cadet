@@ -64,9 +64,7 @@ local profiles={
         editor={"Edits the authorized program fork.","refuel"},
         volume={"Stores program revisions and enforces publication rights.","refuel"}},
     display={
-        display={"Composes drawing surfaces.","refuel"},
-        clock={"Draws the clock.","refuel"},
-        simulation={"Draws on the second surface. Read its current offer with (c.get :station :simulation).","refuel"}},
+        display={"Composes drawing surfaces.","refuel"}},
     network={
         nic={"Drives the virtual network interface.","refuel"},
         ipv4={"Processes IPv4 packets.","refuel"},
@@ -116,8 +114,6 @@ local function directory(actor)
                 local entry=role(who,name,spec[2],spec[1])
                 if retired and who=="sqlite" then
                     entry.state,entry.access="retired","observe"
-                elseif name=="display" and bridge.retiredViews[who] then
-                    entry.state,entry.access="retired","restart"
                 end
             end
         end
@@ -125,7 +121,13 @@ local function directory(actor)
         local connection=bridge.connection()
         profile(connection)
         if connection=="native" and not os.getenv("CADET_NO_NIC_FIXTURE") then profile("network") end
-        if os.getenv("CADET_LIVE") then profile("display") end
+        if os.getenv("CADET_LIVE") then
+            profile("display")
+            for who,retired in pairs(bridge.retiredViews) do
+                local entry=role(who,"display","refuel","Drawing actor. Read its offer with (c.get :station :"..who..").")
+                if retired then entry.state,entry.access="retired","restart" end
+            end
+        end
     else
         role(actor,"namespace","self","Your own saved namespace.")
         for _,cap in pairs(caps) do
@@ -156,7 +158,7 @@ function api.actors(actor) return names(directory(subject(actor)).actors) end
 -- owner can address the live clients. Hosted callbacks stay in their view.
 local function live(actor)
     return caller()=="user" and os.getenv("CADET_LIVE") and
-           (actor=="clock" or actor=="simulation")
+           bridge.retiredViews[actor]~=nil
 end
 function api.services(actor)
     if live(actor) then return names(bridge.inspect(actor)) end

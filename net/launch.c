@@ -1,5 +1,5 @@
 // EL0 bootstrap for the native guest. Slot order is the authority manifest.
-// Only a display client can restart, always with its original pinned image.
+// The owner can install either pinned display image on a retired channel.
 #include "port.h"
 #include "schedule.h"
 #include "serial.h"
@@ -38,10 +38,11 @@ static void copy_elf(unsigned char *out,const unsigned char *in,word n) {
 }
 // An issuer-only word per channel. A final receipt seals the current
 // generation even when a provider exits without an explicit kill.
-static int lifecycle(word i,word value) {
+static int lifecycle(word i,word value,word image) {
     word *field=(word *)(LINK_STOP+2048+8*(i-1));
-    if (__atomic_load_n(field,__ATOMIC_ACQUIRE)>=value) return 0;
-    __atomic_store_n(field,value,__ATOMIC_RELEASE);
+    if (__atomic_load_n(field,__ATOMIC_ACQUIRE)/2>=value) return 0;
+    // Publish the input profile and lifetime in the same release.
+    __atomic_store_n(field,2*value+(image==1),__ATOMIC_RELEASE);
     invoke(K_SIGNAL,0,0);
     return 1;
 }
@@ -51,17 +52,21 @@ static void send_final(word i) {
     for (word k=0;k<CLERK_WORDS;k++) receipt[k]=invoke(K_FETCH,STACK_SLOT(i),k);
     send_words(receipt,CLERK_WORDS);
 }
-static word restart_client(word old) {
+static word restart_client(word old,word image) {
     word i=(unsigned)old-1;
-    if (!i || i>=RESIDENTS || (old>>32)==0xffffffffUL) return 0;
+    if (!i || i>=RESIDENTS || (old>>32)==0xffffffffUL || !image || image>=RESIDENTS) return 0;
     word slot=STACK_SLOT(i);
     if (invoke(K_FETCH,slot,0)!=old) return 0;
     // Retirement closed the grant and removed its ready token. Wait for
     // all CPU-local offers to drop their pins before reusing the plan.
     while (__atomic_load_n(&plans[slot].readers,__ATOMIC_ACQUIRE)) invoke(K_YIELD,0,0);
     if (!invoke(K_RELEASE,slot,0)) __builtin_trap();
-    word id=old+(1UL<<32),n=cache(i)[0];
-    copy_elf((unsigned char *)FILE_BASE,(const unsigned char *)(cache(i)+1),n);
+    // No frame in flight, producer retired. A new address space must
+    // not inherit any previous sample, query, or partial reply.
+    volatile word *pages=(volatile word *)(DISPLAY_LINKS+(i-1)*8192);
+    for (word k=0;k<8192/sizeof(word);k++) pages[k]=0;
+    word id=old+(1UL<<32),n=cache(image)[0];
+    copy_elf((unsigned char *)FILE_BASE,(const unsigned char *)(cache(image)+1),n);
     word msg[]={id,0,0,0,n};
     place(slot,i*(CORES-1)/(RESIDENTS-1),state->hz,0,0);
     if (!post(msg,K_RENEWABLE,slot)) __builtin_trap();
@@ -69,7 +74,7 @@ static word restart_client(word old) {
     if (invoke(K_EVENT,slot,0)!=id || invoke(K_FETCH,slot,0)) __builtin_trap();
     // This is a control field, outside the frame request. Wake the
     // compositor even if the restarted client is still unfunded.
-    lifecycle(i,2*(id>>32));
+    lifecycle(i,2*(id>>32),image);
     return id;
 }
 #endif
@@ -96,7 +101,7 @@ rescan:
         if (!s.left[i] && i) {
             word id=invoke(K_FETCH,STACK_SLOT(i),0);
             if ((unsigned)id==i+1) {
-                if (lifecycle(i,2*(id>>32)+1)) {
+                if (lifecycle(i,2*(id>>32)+1,0)) {
                     *pending_exits()|=1UL<<i;
                     goto rescan;
                 }
@@ -165,8 +170,7 @@ void network_sample(const word *msg,word quiet) {
 #endif
 #ifdef DISPLAY_GUEST
     if (msg[4]==DISPLAY_RESTART) {
-        if (msg[2]) __builtin_trap();
-        word id=restart_client(msg[3]);
+        word id=restart_client(msg[3],msg[2]);
         send_words(&id,1);
     } else if (msg[4]==DISPLAY_RETIRE) {
         word i=(unsigned)msg[3]-1;
@@ -174,7 +178,7 @@ void network_sample(const word *msg,word quiet) {
         word slot=STACK_SLOT(i);
         if (invoke(K_EVENT,slot,0)==msg[3]) retire_client(i);
         if (invoke(K_FETCH,slot,0)!=msg[3]) __builtin_trap();
-        lifecycle(i,2*(msg[3]>>32)+1);
+        lifecycle(i,2*(msg[3]>>32)+1,0);
         *pending_exits()&=~(1UL<<i);
         send_final(i);
     } else
@@ -189,7 +193,7 @@ void network_sample(const word *msg,word quiet) {
         invoke(K_SIGNAL,0,0);
     }
 #ifndef EXTENDED_CLIENT
-    if (msg[2]) {
+    if (msg[2] && msg[4]!=DISPLAY_RESTART) {
         word slot=STACK_SLOT(msg[2]-1);
         if (msg[2]>RESIDENTS || !invoke(K_RENEW,slot,msg[3])) __builtin_trap();
         invoke(K_YIELD,slot+1,0);

@@ -442,8 +442,12 @@ static void live(const char *mode) {
     number(boot,2,cpus);
     row(boot);
     sql(sqlite3_finalize(boot));
-    if (display_mode) hello[0]=0x434144455410UL; // private display protocol with ledger epochs
+    if (display_mode) hello[0]=0x434144455411UL; // includes the pinned program images
     if (!io(0,hello,sizeof hello,1) || !io(0,&cpus,sizeof cpus,1)) return;
+    if (display_mode) {
+        for (unsigned i=1;i<residents;i++)
+            if (!io(0,&images[i].size,8,1) || !io(0,images[i].elf,images[i].size,1)) return;
+    }
     if (peripheral()) {
         resident_session(hz);
         finish_actors(hz);
