@@ -361,7 +361,6 @@ def desktop(t, check, program=None):
         if not t.text.endswith("42\n>> "):
             raise RuntimeError(t.text[-500:])
         print("PASS live guest, exclusive routes, withdrawal and Ctrl-K during animation")
-    t.enter("(c.display :simulation)")
     t.enter("(c.services :clock)")
     t.enter("(c.station :simulation)")
     if check:
@@ -371,8 +370,14 @@ def desktop(t, check, program=None):
         if not t.text.endswith("nil\n>> "):
             raise RuntimeError("guessed service returned data: "+t.text[-200:])
         print("PASS Space Station and hidden guest service through the Fennel prompt")
+    t.enter("(c.get :station :simulation)")
+    if check:
+        t.enter("(global provider (c.get :station :simulation))")
+        t.enter("(= provider.generation (. (c.ask provider) :generation))")
+        if not t.text.endswith("true\n>> "):
+            raise RuntimeError("no live publication: "+t.text[-300:])
     if program:
-        t.replace("(c.ask :simulation :frame)")
+        t.replace("(c.get :outputs :simulation)")
     else:
         t.replace("(c.refuel :simulation :physics 50 :second)")
     t.paint(save=check)
@@ -408,7 +413,13 @@ def desktop(t, check, program=None):
         wait_for(lambda: "bench" in t.surfaces and d.sequences[2]>0)
         if "lab" in t.surfaces or d.generation[2]!=1 or d.pid!=pid:
             raise RuntimeError("bad restart")
-        print(f"PASS new surface, stale kill and grant refused, same {d.cpus}-CPU guest")
+        t.enter("(select 2 (c.ask provider))")
+        if not t.text.endswith('"stale"\n>> '):
+            raise RuntimeError("old publication addressed replacement: "+t.text[-240:])
+        t.enter("(. (c.get :outputs :simulation) :generation)")
+        if not t.text.endswith("2\n>> "):
+            raise RuntimeError("no new publication: "+t.text[-240:])
+        print(f"PASS new surface, stale service, kill and grant refused, same {d.cpus}-CPU guest")
 
 
 def main():

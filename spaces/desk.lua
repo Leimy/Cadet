@@ -11,6 +11,7 @@ local function tracking(name)
     if job and job.name==name then return job.reads end
 end
 local api,formulas={}
+local liveSpaces={}
 local function label(s)
     assert(type(s)=="string" and #s<=40 and s:match("^[a-z][a-z0-9-]*$"),
            "use a lowercase name of up to 40 letters, digits and hyphens")
@@ -25,6 +26,7 @@ local function actorOf(name)
     return type(name)=="string" and name:match("^ns_(.*)$") or nil
 end
 local function spaceName(name)
+    assert(not liveSpaces[name],"read-only guest Space")
     label(actorOf(name) or name)
     return name
 end
@@ -204,7 +206,7 @@ local function write(s,key,v,expected,id,reads,delegating)
         label(key)
         if v~=nil and not delegating then
             assert(key~="ledger","use cadet.bind-ledger or cadet.grant-ledger")
-            open(v)
+            if not liveSpaces[v] then open(v) end
         end
     end
     local state=s.state()
@@ -283,7 +285,7 @@ end
 function api.bind(actor,slot,name)
     local ns=api.namespace(actor)
     label(slot)
-    open(name)
+    if not liveSpaces[name] then open(name) end
     if not exists(ns) then api.new(ns) end
     local state=open(ns).state()
     if value(state.rows[slot])==name then return name end
@@ -316,11 +318,16 @@ function api.run(actor,slot,job,...)
     assert(not running[workers[actor]],"actor already running")
     if slot=="ledger" then return request(actor,job,...) end
     if type(name)=="table" then return supervise(name,job,...) end
-    open(name)
+    if not liveSpaces[name] then open(name) end
     local view={name=name,get=function(k) return api.get(name,k) end,
                 put=function(k,v) return api.put(name,k,v) end,
                 remove=function(k) return api.remove(name,k) end,
-                show=function() return api.show(name) end}
+                show=function() return api.show(name) end,
+                snapshot=function() return api.snapshot(name) end}
+    if liveSpaces[name] then
+        view.history=function(k) return api.history(name,k) end
+        view.info=function() return api.info(name) end
+    end
     local worker=workers[actor] or coroutine.create(loop)
     workers[actor]=worker
     running[worker]={actor=actor,name=name,reads={}}
@@ -413,10 +420,10 @@ function api.painter()
     return "painter"
 end
 local commands={
-    {"station","","Show the Space Station for this actor. On a live desktop try (c.station :clock) or (c.station :simulation)."},
+    {"station","","Show your environment. On the live desktop (c.show :station) lists published services and (c.show :outputs) reads results."},
     {"actors","","List visible actor names. Saved namespaces can outlive executions. The owner may append an actor to preview its view."},
     {"services","","List visible services. In the live desktop, append :clock or :simulation to query that guest actor."},
-    {"ask"," :simulation :gravity","Read a live guest service through that client. Missing or inaccessible names return nil."},
+    {"ask"," :simulation :gravity","Read a guest input. Pass a saved Station row alone to read that execution’s latest output."},
     {"accounts","","List funded sponsor names on the selected ledger. A delegate sees only its own grant's payer, even before a deposit."},
     {"capabilities"," :user","Inspect the named actor's namespace rights. Omit the actor for your own. Results cannot be spent."},
     {"describe"," :driver","Describe a visible name or command. In the live desktop try (c.describe :seconds :clock)."},
@@ -463,6 +470,7 @@ local commands={
     {"run"," :worker :work (fn [s k] (s.get k)) :rate","Resolve work for worker. Call the function with that Space view, then any extra arguments."},
     {"reads"," :trial :total","Which inputs produced total? Returns saved versions, {} for no inputs or nil for unknown."},
     {"inputs"," :trial :total","Alias of reads. Show the inputs to one saved output."},
+    {"snapshot"," :main","Read rows with their cursor. On the live desktop try (c.snapshot :outputs)."},
     {"history"," :trial :rate","Show the retained snapshot and subsequent changes to this name."},
     {"cpus","","Return the native launch default (CADET_CPUS or 4). An explicit count overrides it."},
     {"connect"," :hvf :native 10","Boot a native guest with 4 to 36 CPUs. See (cadet.cpus) for the default. An optional ledger path goes before the count. Use :tcg for emulation or omit :native and its arguments for the four-CPU Lua guest."},
@@ -518,6 +526,8 @@ if not exists(api.namespace("user")) then api.bind("user","work","main") end
 -- Upgrade a pre-ledger collection once. A tombstone is a revocation.
 local user=open(api.namespace("user")).state()
 if not user.rows.ledger and not user.removed.ledger then api["bind-ledger"]("user","host") end
+liveSpaces=assert(loadfile("spaces/live_spaces.lua"))(api,bridge.desktop)
+bridge.liveSpaces=liveSpaces
 cadet=assert(loadfile("spaces/discovery.lua"))(api,caller,bridge,actorOf,exists,commands)
 if arg[#arg]=="--repl" then
     c=cadet  -- interactive shorthand with exactly the same caller checks

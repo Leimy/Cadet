@@ -25,6 +25,7 @@ procedure Timepiece with SPARK_Mode, No_Return, Global => (In_Out => Memory) is
    end Digit;
 begin
    Start (C);
+   Offer (C, "time", "s", "Local seconds since midnight");
    loop
       Next_Frame (C, Inputs, Ticket);
       T := Integer (Read (Inputs, "seconds") mod 86_400);
@@ -45,6 +46,7 @@ begin
          Box (P, 25+28*I, 196, 25, 6,
               (if I <= (T mod 60)/5 then 16#FFBB74# else 16#29565A#));
       end loop;
+      Emit (Ticket, Word (T));
       Publish (P, Ticket);
    end loop;
 end Timepiece;

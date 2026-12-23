@@ -21,6 +21,11 @@ INSPECT_REQUEST = struct.Struct("<3Q")
 INSPECT_HEADER = struct.Struct("<2Q")
 BINDING = struct.Struct("<8s8sQ32s")
 INSPECT_SIZE = INSPECT_HEADER.size + 2*BINDING.size
+SPACES = {"station": 3, "outputs": 4}
+SNAPSHOT = struct.Struct("<6Q")
+EVENT = struct.Struct("<4Q8s8sQ32s")
+HISTORY = 10
+SPACE_SIZE = SNAPSHOT.size + (2+HISTORY)*EVENT.size
 
 
 def seconds_today():
@@ -123,25 +128,31 @@ class Display:
         if actual != expected:
             raise ValueError("unexpected display generation")
         self.generation = actual
-        self.blocked = bool(blocked)
+        self.blocked = bool(blocked & 1)
+        for i in (1, 2):
+            if blocked & (1 << i):
+                self.retired.add(i)
+                self.names[i] = self.frames[i] = None
         if not self.blocked:
             self.remaining = left
         if status == 1:
             self.sponsors[slot] = sponsor
         self.sequences[0] = serial
-        if size:
+        if size == SPACE_SIZE:
+            self.answer = read(self.link, size)
+        elif size:
             if size not in (VIEW.size*2, VIEW.size*2+INSPECT_SIZE):
                 raise ValueError("wrong frame length")
             payload = read(self.link, size)
             if size > VIEW.size*2:
                 self.answer = payload[VIEW.size*2:]
             for i, (seq, *words) in enumerate(VIEW.iter_unpack(payload[:VIEW.size*2]), 1):
-                if seq >> 32 != self.generation[i]:
-                    continue  # a late frame can never repaint a new execution
+                if i in self.retired or seq >> 32 != self.generation[i]:
+                    continue  # retirement clears the guest view to sequence zero
                 seq &= 0xffffffff
                 if seq < self.sequences[i]:
                     raise ValueError("old surface")
-                if i not in self.retired and seq > self.sequences[i]:
+                if seq > self.sequences[i]:
                     self.frames[i] = raster(words)
                     self.sequences[i] = seq
         return STATUS[status], attempt
@@ -203,11 +214,66 @@ class Display:
             time.sleep(0.001)
         return "busy"
 
+    def space(self, name):
+        # Each response contains an entire guest cut and its event suffix.
+        # Never reconstruct a missing answer from display status or the ELF.
+        channel = SPACES[name]
+        self.query_number += 1
+        request = self.query_number
+        if request >= 1 << 32:
+            return "busy"
+        query = INSPECT_REQUEST.pack(channel, request, 0)
+        if self.blocked:
+            self.exchange(3)
+        start = time.monotonic()
+        while time.monotonic()-start < 1:
+            if self.blocked:
+                return "waiting"
+            if not self.remaining[0]:
+                return "refuel display"
+            self.exchange(7, 0, query=query)
+            if not self.answer or len(self.answer) != SPACE_SIZE:
+                continue
+            dest, token, cut, cursor, clock, simulation = SNAPSHOT.unpack_from(self.answer)
+            if (dest, token) != (channel, request):
+                continue
+            if not cut <= cursor <= cut + HISTORY:
+                return "invalid"
+            rows = [f"ok {self.boot} {clock} {simulation} {cut} {cursor}"]
+            for index, event in enumerate(EVENT.iter_unpack(self.answer[SNAPSHOT.size:])):
+                slot, kind, version, stamp, label, unit, value, purpose = event
+                if not kind:
+                    continue
+                if slot not in (1, 2) or kind > 3 or not version or version > cursor:
+                    return "invalid"
+                if index < 2:
+                    if version > cut or kind == 3:
+                        continue
+                    action = "snapshot"
+                else:
+                    if version != cut + index - 1:
+                        return "invalid"
+                    action = ("", "Create", "Change", "Delete")[kind]
+                generation, seq = (stamp >> 32)+1, stamp & 0xffffffff
+                row = f"{ACTORS[slot]} {action} {version} {generation} {seq}"
+                if kind != 3:
+                    label, unit, purpose = (s.rstrip(b"\0") for s in (label, unit, purpose))
+                    if (not re.fullmatch(rb"[a-z][a-z0-9-]{0,7}", label)
+                            or not re.fullmatch(rb"[a-z0-9/]{1,8}", unit)
+                            or not re.fullmatch(rb"[ -~]+", purpose)):
+                        return "invalid"
+                    row += f" {label.decode()} {unit.decode()} {value} {purpose.decode()}"
+                rows.append(row)
+            return "\n".join(rows)
+        return "busy"
+
     def control(self, text):
         parts = text.split()
         if not all(re.fullmatch("[a-z][a-z0-9-]{0,39}", p) or
                    re.fullmatch("[0-9]{1,3}", p) for p in parts):
             return "invalid"
+        if len(parts) == 2 and parts[0] == "space" and parts[1] in SPACES:
+            return self.space(parts[1])
         if len(parts) in (2, 3) and parts[0] == "inspect" and parts[1] in ACTORS[1:]:
             return self.inspect(ACTORS.index(parts[1]), *parts[2:])
         status, attempt = "ok", 0

@@ -25,7 +25,7 @@ local function capabilities(actor)
     for slot,b in pairs(api.bindings(actor)) do
         if type(b)=="string" then
             out[slot]={kind=actorOf(b) and "namespace" or "space",target=b,
-                       rights={read=true,write=true}}
+                       rights={read=true,write=not bridge.liveSpaces[b]}}
         elseif b.kind=="ledger" then
             out[slot]={kind="ledger",ledger=b.ledger,sponsor=b.sponsor,rights=b.rights,
                        max_ms=b.max_ms,recipient=b.recipient=="self" and actor or b.recipient}
@@ -66,7 +66,7 @@ local profiles={
     display={
         display={"Composes drawing surfaces.","refuel"},
         clock={"Draws the clock.","refuel"},
-        simulation={"Draws the particle simulation.","refuel"}},
+        simulation={"Draws on the second surface. Read its current offer with (c.get :station :simulation).","refuel"}},
     network={
         nic={"Drives the virtual network interface.","refuel"},
         ipv4={"Processes IPv4 packets.","refuel"},
@@ -187,7 +187,13 @@ function api.station(actor)
         local first=names(entries)[1]
         if first then view.example=entries[first].example end
     elseif actor=="user" then
-        view.example=os.getenv("CADET_LIVE") and "(c.station :clock)" or "(c.describe :work)"
+        if bridge.liveSpaces.station then
+            local ok,rows=pcall(api.show,"station")
+            if ok then view.publications=rows else view.publications="unavailable" end
+            view.example="(c.show :station)"
+        else
+            view.example="(c.describe :work)"
+        end
     end
     return view
 end
@@ -207,7 +213,14 @@ function api.describe(name,actor)
     for _,source in ipairs(names(roles)) do add(roles[source]) end
     add(d.services[name])
     if d.caps[name] then add({kind="binding",capability=d.caps[name]}) end
-    if d.spaces[name] then add({kind="space"}) end
+    if d.spaces[name] then
+        local r={kind="space"}
+        if bridge.liveSpaces[name] then
+            r.source,r.access,r.example="guest","read","(c.show :"..name..")"
+            r.purpose=name=="station" and "Descriptions from live providers." or "Their latest published results."
+        end
+        add(r)
+    end
     local ledger=d.services.ledger
     if ledger and ledger.state~="closed" then
         -- A stopped bookkeeper cannot answer an account query. Independent
@@ -256,9 +269,16 @@ function scoped.bind(actor,slot,name)
     bound(name)
     return api.bind(actor,slot,name)
 end
-for _,key in ipairs({"show","get","put","remove"}) do
+for _,key in ipairs({"show","get","put","remove","snapshot"}) do
     scoped[key]=function(name,...)
         bound(name)
+        return api[key](name,...)
+    end
+end
+for _,key in ipairs({"history","info"}) do
+    scoped[key]=function(name,...)
+        bound(name)
+        assert(bridge.liveSpaces[name],"collection owner only")
         return api[key](name,...)
     end
 end

@@ -1,6 +1,6 @@
 # Keel · Cadet’s AArch64 microkernel prototype
 
-**[Run your first SPARK program](display/README.md#run-your-own-program)** · `./display/terminal.sh --program display/sketch.adb` opens a clock, your drawing and a Fennel prompt. Try `(c.station :simulation)` to ask your running program what it can see.
+**[Run your first SPARK program](display/README.md#run-your-own-program)** · `./display/terminal.sh --program display/sketch.adb` opens a clock, your drawing and a Fennel prompt. Read [the program's offer and its live result](display/README.md#watch-a-service-through-a-space) with `(c.get :station :simulation)` and `(c.get :outputs :simulation)`.
 
 **[Review Keel and Cadet](REVIEW.md)** · Trace the kernel boundary, create and fund an actor, reopen its saved state and see what happens when the bookkeeper stops. [Run a remote clerk and recover a missing receipt](BUDGETS.md#one-job-on-another-machine).
 

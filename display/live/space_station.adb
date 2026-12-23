@@ -34,41 +34,53 @@ package body Space_Station with SPARK_Mode is
    function Read (D : Directory; Name : String) return Word is
      (Find (D, Key (Name)).Value);
 
-   procedure Write (Address : Word; D : Directory) is
-      A : Word := Address;
+   procedure Write_Item (Address : Word; Item : Binding) is
    begin
-      for Item of D loop
-         Store (A, Item.Name);
-         Store (A + 8, Item.Unit);
-         Store (A + 16, Item.Value);
-         A := A + 24;
-         for Chunk of Item.Purpose loop
-            Store (A, Chunk);
-            A := A + 8;
-         end loop;
+      Store (Address, Item.Name);
+      Store (Address + 8, Item.Unit);
+      Store (Address + 16, Item.Value);
+      for J in Summary'Range loop
+         Store (Address + 16 + Word (J)*8, Item.Purpose (J));
       end loop;
+   end Write_Item;
+
+   procedure Fetch_Item (Address : Word; Item : out Binding) is
+   begin
+      Item.Name := Load (Address);
+      Item.Unit := Load (Address + 8);
+      Item.Value := Load (Address + 16);
+      for J in Summary'Range loop
+         Item.Purpose (J) := Load (Address + 16 + Word (J)*8);
+      end loop;
+   end Fetch_Item;
+
+   procedure Write (Address : Word; D : Directory) is
+   begin
+      Write_Item (Address, D (1));
+      Write_Item (Address + Bytes/2, D (2));
    end Write;
 
    procedure Fetch (Address : Word; D : out Directory)
      with Global => (Input => Memory) is
-      A : Word := Address;
+      First, Second : Binding;
    begin
-      for I in D'Range loop
-         declare
-            Item : Binding;
-         begin
-            Item.Name := Load (A);
-            Item.Unit := Load (A + 8);
-            Item.Value := Load (A + 16);
-            A := A + 24;
-            for J in Summary'Range loop
-               Item.Purpose (J) := Load (A);
-               A := A + 8;
-            end loop;
-            D (I) := Item;
-         end;
-      end loop;
+      Fetch_Item (Address, First);
+      Fetch_Item (Address + Bytes/2, Second);
+      D := (First, Second);
    end Fetch;
+
+   procedure Offer (C : Client; Name, Unit, Purpose : String) is
+   begin
+      Write_Item (Output + Description + 8, (Key (Name), Key (Unit), 0, Explain (Purpose)));
+      Store (Output + Description, C.Generation * Span + 1);
+      Signal (0);
+   end Offer;
+
+   procedure Emit (Ticket, Value : Word) is
+   begin
+      Store (Output + Observation + 8, Value);
+      Store (Output + Observation, Ticket);
+   end Emit;
 
    procedure Start (C : out Client) is
       Stamp : Word;

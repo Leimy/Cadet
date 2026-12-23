@@ -1,3 +1,4 @@
+with Registry;
 with Space_Station; use Space_Station;
 with Canvas; use Canvas;
 procedure Compositor with SPARK_Mode, No_Return, Global => (In_Out => Memory) is
@@ -6,9 +7,10 @@ procedure Compositor with SPARK_Mode, No_Return, Global => (In_Out => Memory) is
    Request : constant Word := 16#400C_5000#;
    Reply   : constant Word := 16#400C_4000#;
    Stride  : constant Word := Word (Index'Last + 1)*8;
-   subtype Slot is Integer range 0 .. 1;
+   subtype Slot is Registry.Slot;
+   Spaces : Registry.State;
    type Tickets is array (Slot) of Word;
-   Sent, Shown, Generation, Asked : Tickets := (others => 0);
+   Sent, Shown, Generation, Asked, Life : Tickets := (others => 0);
    Last_Time : Word := 86_400;
    Frame : Word := 0;
    Next, Tick, Seconds, Done, V, Current, Requested : Word;
@@ -76,9 +78,11 @@ begin
       -- restart wakes the new client even if the old one parked its bell.
       for I in Slot loop
          Current := Load (Request + 2048 + Word (I)*8);
-         if Current > Generation (I) then
-            Generation (I) := Current;
-            Sent (I) := Current * Span;
+         if Current > Life (I) then
+            Life (I) := Current;
+            Registry.Advance (Spaces, I, Current);
+            Generation (I) := Current / 2;
+            Sent (I) := Generation (I) * Span;
             Shown (I) := Sent (I);
             Asked (I) := Sent (I);
             for K in Index loop
@@ -86,8 +90,9 @@ begin
             end loop;
             Store (Reply + 32 + Word (I)*Stride, Sent (I));
             if I = 0 then Last_Time := 86_400; end if;
-            Signal (I);
+            if Current mod 2 = 0 then Signal (I); end if;
          end if;
+         Registry.Collect_Offer (Spaces, I, (if I = 0 then Input else 16#400B_3000#));
       end loop;
       Next := Load (Request);
       if Next = Frame + 1 then
@@ -111,14 +116,14 @@ begin
             begin
                Done := Load (Source);
                Requested := Load (Request + 24 + Word (I)*8);
-               if Destination = Word (I) + 1 and then Requested = Generation (I) then
+               if Life (I) mod 2 = 0 and then Destination = Word (I) + 1 and then Requested = Generation (I) then
                   Id := Load (Request + 48);
                   Name := Load (Request + 56);
                   Inspect (I, Source, Target, Id, Name, Seconds);
                end if;
                -- The first request of a new execution need not wait for
                -- the retired client's final reply. Never copy that reply.
-               if Done = Sent (I) or else Sent (I) mod Span = 0 then
+               if Life (I) mod 2 = 0 and then (Done = Sent (I) or else Sent (I) mod Span = 0) then
                   if Done = Sent (I) and then Done /= Shown (I) then
                      Good := True;
                      for K in Index loop
@@ -130,6 +135,7 @@ begin
                         for K in Index loop
                            Store (View + Word (K)*8, Copy (K));
                         end loop;
+                        Registry.Collect_Result (Spaces, I, Source, Done);
                         Store (View, Done);
                      end if;
                      Shown (I) := Done;
@@ -151,6 +157,17 @@ begin
                end if;
             end;
          end loop;
+         -- The issuer reads the second half of the reply page for a
+         -- Space snapshot, leaving the last complete pictures intact.
+         if Destination in 3 .. 4 then
+            Id := Load (Request + 48);
+            if Destination = 3 then
+               Registry.Snapshot (Spaces.Station, Reply + 2048, Destination, Id);
+            else
+               Registry.Snapshot (Spaces.Outputs, Reply + 2048, Destination, Id);
+            end if;
+            Length := 2**16 + Registry.Snapshot_Bytes;
+         end if;
          Frame := Next;
          Store (Reply + 24, Length);
          Store (Reply + 16, Frame);

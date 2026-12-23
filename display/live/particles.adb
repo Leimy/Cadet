@@ -43,6 +43,7 @@ begin
                     (if I mod 2 = 0 then 3 + I mod 5 else -2 - I mod 6), I mod 11 - 5);
    end loop;
    Start (C);
+   Offer (C, "height", "px", "First ball above the floor");
    loop
       Next_Frame (C, Inputs, Ticket);
       Gravity := Integer (Word'Min (Read (Inputs, "gravity"), 2));
@@ -66,6 +67,7 @@ begin
             Disc (P, B.X-R/3, B.Y-R/3, R/4, 16#FFF8E4#);
          end;
       end loop;
+      Emit (Ticket, Word (207 - Balls (0).Y));
       Publish (P, Ticket);
    end loop;
 end Particles;

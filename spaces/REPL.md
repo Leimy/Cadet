@@ -32,7 +32,9 @@ A fresh session has one saved actor, `:user`, and two services, `:spaces` and `:
 
 **Where did the answer come from?** `:source "host"` means the [Mac console](discovery.lua) assembled the overview from saved bindings, connected profiles and the selected ledger. That includes the role names for SQL, disk and networking. A SQL ledger answers account requests in the guest. `(c.describe :refuel)` also explains a command when no visible resource has that name.
 
-In the [live desktop](../display/README.md#ask-the-space-station), try `(c.station :simulation)`. `:source "guest"` means the running SPARK client supplied the directory. On this desktop the owner's `station`, `services` and `describe` previews for `:clock` and `:simulation` address the guest clients. Use `(c.capabilities :simulation)` for the saved surface binding. A hosted callback with the same name retains only its hosted view.
+**The Station is itself a Space.** On the [live desktop](../display/README.md#watch-a-service-through-a-space), `(c.show :station)` reads published descriptions and `(c.show :outputs)` reads the results. Both are boot-local, versioned guest Spaces with separate read permissions. The host overview includes a copy of the current publications.
+
+For the inputs of one guest actor, try `(c.station :simulation)`. `:source "guest"` means the running SPARK client supplied the directory. On this desktop the owner's `station`, `services` and `describe` previews for `:clock` and `:simulation` address the guest clients. Use `(c.capabilities :simulation)` for the saved surface binding. A hosted callback with the same name retains only its hosted view.
 
 ### Try a worker's view
 
@@ -317,6 +319,8 @@ The worker gets 7 and 8. `local` names the product for the duration of the funct
 | `(cadet.new :clerk)` | Create an independent empty Space with no parent. |
 | `(cadet.where :main)` | Prints the directory and journal path, plus the origin path for a fork. Omit the name for the storage root. |
 | `(cadet.info :trial)` | Reports the current cursor, generation and fork point. |
+| `(c.snapshot :main)` | Read the rows and cursor together. Use `:outputs` for live guest computations. |
+| `(c.get :station :simulation)` | Read the current offer. Pass this record to `c.ask` to read the same execution's result. |
 | `(cadet.show :main)` | Returns the current values. Pending formula results are omitted. |
 | `(cadet.get :main :rate)` | Returns one value or `nil` for a missing name. Raises an error for a pending formula. |
 | `(cadet.put :main :rate 8)` | Immediately creates or replaces the value in the named Space. Explicit writes to the parent take effect without a merge. |

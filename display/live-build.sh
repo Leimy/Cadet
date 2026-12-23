@@ -10,11 +10,13 @@ d=build/display/live
 cc=aarch64-elf-gcc
 compile() {
     "$cc" --RTS=build/rts -gnat2022 -mgeneral-regs-only -Os -fno-pie \
-        -fno-tree-loop-distribute-patterns -fstack-usage -Idisplay/live \
+        -fno-tree-loop-distribute-patterns -fstack-usage -Idisplay/live -Ispaces \
         -gnatet=build/display/target.atp -c "$1" -o "$2"
 }
 link() {
-    ./native/link.sh "$1" "$2" "$d/canvas.o" "$d/space_station.o" \
+    extra=
+    if [ "$3" = compositor ]; then extra="$d/registry.o"; fi
+    ./native/link.sh "$1" "$2" $extra "$d/canvas.o" "$d/space_station.o" \
         "-Wl,--defsym=actor=_ada_$3"
     aarch64-elf-size "$1"
 }
@@ -28,7 +30,7 @@ if [ "${1:-}" = --program ]; then
     link "$3/actor.elf" "$3/$unit.o" "$unit"
     exit 0
 fi
-for unit in canvas space_station compositor timepiece particles; do
+for unit in canvas space_station registry compositor timepiece particles; do
     compile "display/live/$unit.adb" "$d/$unit.o"
 done
 for actor in display clock simulation; do

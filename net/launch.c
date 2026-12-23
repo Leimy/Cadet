@@ -36,11 +36,26 @@ static word *cache(word i) {
 static void copy_elf(unsigned char *out,const unsigned char *in,word n) {
     for (word j=0;j<n;j++) out[j]=in[j];
 }
+// An issuer-only word per channel. A final receipt seals the current
+// generation even when a provider exits without an explicit kill.
+static int lifecycle(word i,word value) {
+    word *field=(word *)(LINK_STOP+2048+8*(i-1));
+    if (__atomic_load_n(field,__ATOMIC_ACQUIRE)>=value) return 0;
+    __atomic_store_n(field,value,__ATOMIC_RELEASE);
+    invoke(K_SIGNAL,0,0);
+    return 1;
+}
+static word *pending_exits(void) { return (word *)(LINK_STOP+2080); }
+static void send_final(word i) {
+    word receipt[CLERK_WORDS];
+    for (word k=0;k<CLERK_WORDS;k++) receipt[k]=invoke(K_FETCH,STACK_SLOT(i),k);
+    send_words(receipt,CLERK_WORDS);
+}
 static word restart_client(word old) {
     word i=(unsigned)old-1;
     if (!i || i>=RESIDENTS || (old>>32)==0xffffffffUL) return 0;
     word slot=STACK_SLOT(i);
-    if (invoke(K_FETCH,slot,0)!=old || invoke(K_FETCH,slot,1)) return 0;
+    if (invoke(K_FETCH,slot,0)!=old) return 0;
     // Retirement closed the grant and removed its ready token. Wait for
     // all CPU-local offers to drop their pins before reusing the plan.
     while (__atomic_load_n(&plans[slot].readers,__ATOMIC_ACQUIRE)) invoke(K_YIELD,0,0);
@@ -54,8 +69,7 @@ static word restart_client(word old) {
     if (invoke(K_EVENT,slot,0)!=id || invoke(K_FETCH,slot,0)) __builtin_trap();
     // This is a control field, outside the frame request. Wake the
     // compositor even if the restarted client is still unfunded.
-    __atomic_store_n((word *)(LINK_STOP+2048+8*(i-1)),id>>32,__ATOMIC_RELEASE);
-    invoke(K_SIGNAL,0,0);
+    lifecycle(i,2*(id>>32));
     return id;
 }
 #endif
@@ -78,7 +92,18 @@ rescan:
     s.frames=__atomic_load_n(&reply->frames,__ATOMIC_ACQUIRE);
     for (word i=0;i<RESIDENTS;i++) {
         s.left[i]=invoke(K_BALANCE,STACK_SLOT(i),0);
-#if defined(DISPLAY_GUEST) || defined(EXTENDED_CLIENT)
+#ifdef DISPLAY_GUEST
+        if (!s.left[i] && i) {
+            word id=invoke(K_FETCH,STACK_SLOT(i),0);
+            if ((unsigned)id==i+1) {
+                if (lifecycle(i,2*(id>>32)+1)) {
+                    *pending_exits()|=1UL<<i;
+                    goto rescan;
+                }
+                s.left[i]=K_EMPTY;
+            }
+        }
+#elif defined(EXTENDED_CLIENT)
         // A retired client stays complete until release or shutdown.
         // Other actors still sample normally.
         if (!s.left[i] && i && (unsigned)invoke(K_FETCH,STACK_SLOT(i),0)==i+1 &&
@@ -107,12 +132,27 @@ rescan:
         word tag[]={0,NETWORK_TICKET};
         send_words(tag,2);
     }
+#ifdef DISPLAY_GUEST
+    // The fourth balance is unused in this three-actor profile.
+    s.left[3]=*pending_exits();
+#endif
     send_words((const word *)&s,SAMPLE_BYTES(CORES)/sizeof(word));
+#ifdef DISPLAY_GUEST
+    for (unsigned i=1;i<RESIDENTS;i++) if (s.left[3]&(1UL<<i)) send_final(i);
+    *pending_exits()=0;
+#endif
     if (collect && s.frames>want) {
         word n=reply->len;
+        const word *body=(const word *)reply->bytes;
+#ifdef DISPLAY_GUEST
+        if (n&CLIENT_UPPER) {
+            n&=~CLIENT_UPPER;
+            body=(const word *)(LINK_UP+2048);
+        }
+#endif
         if (n>sizeof reply->bytes) __builtin_trap();
         send_words(&n,1);
-        send_words((const word *)reply->bytes,(n+7)/8);
+        send_words(body,(n+7)/8);
     }
     return 1;
 }
@@ -131,10 +171,12 @@ void network_sample(const word *msg,word quiet) {
     } else if (msg[4]==DISPLAY_RETIRE) {
         word i=(unsigned)msg[3]-1;
         if (!i || i>=RESIDENTS || msg[2]) __builtin_trap();
-        word slot=STACK_SLOT(i),receipt[CLERK_WORDS];
+        word slot=STACK_SLOT(i);
         if (invoke(K_EVENT,slot,0)==msg[3]) retire_client(i);
-        for (word k=0;k<CLERK_WORDS;k++) receipt[k]=invoke(K_FETCH,slot,k);
-        send_words(receipt,CLERK_WORDS);
+        if (invoke(K_FETCH,slot,0)!=msg[3]) __builtin_trap();
+        lifecycle(i,2*(msg[3]>>32)+1);
+        *pending_exits()&=~(1UL<<i);
+        send_final(i);
     } else
 #endif
     if (msg[4] && msg[4]!=CLIENT_READ) {

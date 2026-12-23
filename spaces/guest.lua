@@ -153,6 +153,9 @@ local function inspect(actor,name)
     return out
 end
 function api.ask(actor,name)
+    if type(actor)=="table" and name==nil and os.getenv("CADET_LIVE") then
+        return api.get("outputs",actor)
+    end
     assert(type(actor)=="string" and type(name)=="string","use (c.ask :clock :seconds)")
     local item=inspect(actor,name)[name]
     return item and item.value
@@ -842,4 +845,5 @@ local function connection()
     if hz then return arch and "native" or "lua" end
 end
 return withdraw,account_path,{endpoint=endpoint,issue=remote,id=new_id,
-                              accounts=accounts,connection=connection,retiredViews=retiredViews,inspect=inspect}
+                              accounts=accounts,connection=connection,retiredViews=retiredViews,inspect=inspect,
+                              desktop=displayRequest}

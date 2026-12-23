@@ -130,7 +130,7 @@ static int desktop_request(lua_State *L) {
     int fd=socket(AF_UNIX,SOCK_STREAM,0),yes=1;
     if (fd<0) return luaL_error(L,"cannot open display socket");
     struct timeval timeout={12,0};
-    char buf[1024];
+    char buf[2048];  // a Station snapshot plus the bounded event suffix
     size_t size=0;
     int ok=!setsockopt(fd,SOL_SOCKET,SO_NOSIGPIPE,&yes,sizeof yes) &&
            !setsockopt(fd,SOL_SOCKET,SO_RCVTIMEO,&timeout,sizeof timeout) &&

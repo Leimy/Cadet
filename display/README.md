@@ -8,7 +8,7 @@ From `keel-spark` on a [prepared Mac](#build-and-check), run
 ./display/terminal.sh --program display/sketch.adb
 ```
 
-A clock appears above a sun moving over water. **The lower view is your program.** Press Return to read its frame number, then try the Space Station commands below. Press Ctrl-D on an empty line to close the session.
+A clock appears above a sun moving over water. **The lower view is your program.** Press Return to read the sun's position from the guest. Then try the Space Station commands below. Press Ctrl-D on an empty line to close the session.
 
 Open [sketch.adb](sketch.adb). Change the sun's color from `16#FFB650#` to `16#76E6CE#`, save and rerun the same command. The number is hexadecimal red, green and blue. To start your own file, copy it to `display/orbit.adb`, change both occurrences of `Sketch` to `Orbit` and pass that file to `--program`. Use one lowercase file name matching the procedure. The launcher compiles your source each time and links a temporary AArch64 ELF. The normal physics program stays intact.
 
@@ -21,9 +21,63 @@ Open [sketch.adb](sketch.adb). Change the sun's color from `16#FFB650#` to `16#7
 
 The [physics program](live/particles.adb) uses this same loop. Each ball keeps a position and a velocity. On each frame `Advance` moves the ball, applies the `gravity` input, bounces it off a wall or relaunches it from the floor. Those records live in the actor's private memory. Pausing preserves them. Killing and restarting the actor initializes them again.
 
+### Watch a service through a Space
+
+At the Fennel prompt, `c` is short for `cadet`. A service publishes **what it offers** in `:station` and **what it computed** in `:outputs`. These two Spaces live in the guest. Use the same commands you use for a quote or a program.
+
+```fennel
+(c.show :station)
+(global sun (c.get :station :simulation))
+(c.get :outputs :simulation)
+(c.ask sun)
+(c.history :outputs :simulation)
+```
+
+With the sketch running, `sun.service` is `"sun-x"`. Its value is the sun's horizontal position in pixels. Read it again while the sun moves. The clock publishes seconds. With the default physics demo, `:simulation` publishes the first ball's height above the floor. The key identifies the publisher's slot. The program chooses the service name, units and description.
+
+The [sketch](sketch.adb) publishes with two SPARK calls. `Offer` runs once after startup. `Emit` runs after computing X and before publishing the picture.
+
+```ada
+Offer (Me, "sun-x", "px", "Sun position from the left");
+-- Inside the drawing loop
+Emit (Ticket, Word (X));
+```
+
+#### Kill and replace the provider
+
+Continue in the same session. Each line below is a separate expression.
+
+```fennel
+(c.kill sun)
+(c.get :station :simulation)    ; nil
+(c.get :outputs :simulation)    ; nil
+(c.restart :simulation)
+(c.get :station :simulation)    ; still nil, no CPU credit yet
+(c.refuel :simulation :physics 50 :again)
+(c.get :station :simulation)    ; generation 2
+(c.ask sun)                     ; nil, "stale"
+(c.history :station :simulation)
+```
+
+The history shows `Create`, `Delete`, `Create`. A bare key follows the current provider. Saving a record pins a particular boot and generation. `(c.ask sun)` is shorthand for `(c.get :outputs sun)`. Before the first result it returns `nil` and `"pending"`. A saved record never grants permission to read the result.
+
+A service that runs out of credit pauses. Its last published result remains readable. A final receipt for a kill or exit withdraws both records. The [user-mode issuer](../net/launch.c) reports the end of the execution on a protected channel. The [SPARK registry](live/registry.adb) derives the key from the endpoint, closes the generation and rejects stale publications. Even after older events are compacted, its record of the closed generation remains.
+
+#### Share the descriptions
+
+```fennel
+(c.bind :observer :work :station)
+(c.run :observer :work (fn [s] (s.show)))
+(c.capabilities :observer)
+```
+
+This hosted observer can read the descriptions. To grant access to results too, bind `:outputs` to another slot. These mounts are read-only. Only the corresponding guest provider publishes to its own key.
+
+Both instances use the same [bounded Space implementation](../spaces/guest_spaces.ads) in the display actor. A read charges the display actor and leaves both providers asleep. `(c.snapshot :outputs)` gives the rows and cursor together. Each Space keeps a snapshot at `:cut` plus the last ten events across both keys. A reader behind the cut can resume from a new snapshot. It cannot recover evicted intermediate samples. These Spaces last one guest boot. The live profile has two publisher slots, one offer per execution and one unsigned value per completed picture. It does not yet support persistent storage, forks or merges of live publications.
+
 ### Ask the Space Station
 
-At the Fennel prompt `c` is short for `cadet`. The prompt belongs to the owner on the Mac. The owner can ask a running client to report its own view.
+The published offer tells you what an actor produces. To see what the actor can **read**, ask the running client for its input directory. The Mac prompt belongs to the owner.
 
 ```fennel
 (c.station)                     ; owner overview, source "host"
@@ -40,7 +94,7 @@ The guest's [SPARK compositor](live/compositor.adb) puts only the permitted **re
 
 The inspection request wakes the chosen client and the compositor on their own budgets. It never requests a new drawing. An exhausted or retired client cannot answer. The console reports that state separately from a missing service. Restart changes the generation so a late query for the old client cannot run on its replacement.
 
-This first guest Station describes two inputs per client with names up to eight bytes. Its bindings are set by the display program. There is no global catalog or independent registry process. [Saved namespaces and other guest profiles](../spaces/REPL.md#what-can-i-see) still have a hosted overview.
+Each client has two inputs set by the display program. Service labels and units fit in eight bytes each, descriptions in 32 bytes. There is no global catalog or independent registry process. [Saved namespaces and other guest profiles](../spaces/REPL.md#what-can-i-see) still have a hosted overview.
 
 ## Run a clock and a simulation
 

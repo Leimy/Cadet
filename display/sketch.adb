@@ -12,6 +12,7 @@ procedure Sketch with SPARK_Mode, No_Return, Global => (In_Out => Memory) is
    Distance : Integer range 0 .. 160;
 begin
    Start (Me);
+   Offer (Me, "sun-x", "px", "Sun position from the left");
    loop
       Next_Frame (Me, Inputs, Ticket);
       X := 32 + Integer (Read (Inputs, "frame") mod 320);
@@ -23,6 +24,7 @@ begin
       for I in 1 .. 8 loop
          Box (Picture, X - 2*I, 146 + 9*I, 4*I, 3, Sun);
       end loop;
+      Emit (Ticket, Word (X));
       Publish (Picture, Ticket);
    end loop;
 end Sketch;

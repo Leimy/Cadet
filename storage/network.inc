@@ -29,6 +29,17 @@ static unsigned blocked_actor(void) {
     return MEMBERS;
 }
 
+// Both explicit retirement and a provider's own exit carry the final
+// kernel receipt. Settle the unused allowance exactly once.
+static void finish_view(unsigned i,word left,word hz) {
+    word *r=retired_view[i];
+    if (r[0] || !transfer(guest_fd,r,sizeof retired_view[i],0) || r[0]!=view_id(i) ||
+        r[5]>left || (left && r[7]!=ACTOR_ID(STACK_SLOT(i))) ||
+        r[4]!=net.grants[i].ticks-r[5]) die("invalid display retirement");
+    if (left) settle_network(i,r[5],hz);
+    net.sample.left[i]=0;
+}
+
 // The serial barrier returns even if the packet is stuck mid-stack.
 // progress() can settle concurrent clerk and policy receipts first.
 static void network_command(word hz,word target,word ticks,word command,byte *data,unsigned len) {
@@ -49,12 +60,7 @@ static void network_command(word hz,word target,word ticks,word command,byte *da
     if (display_mode && command==DISPLAY_RETIRE) {
         unsigned i=(unsigned)ticks-1;
         if (i<1 || i>=residents) die("invalid display client");
-        word *r=retired_view[i],left=net.sample.left[i];
-        if (!transfer(guest_fd,r,sizeof retired_view[i],0) || r[0]!=view_id(i) || r[1] ||
-            r[5]>left || (left && r[7]!=ACTOR_ID(STACK_SLOT(i))) ||
-            r[4]!=net.grants[i].ticks-r[5]) die("invalid display retirement");
-        if (left) settle_network(i,r[5],hz);
-        net.sample.left[i]=0;
+        finish_view(i,net.sample.left[i],hz);
     }
     if (sql_mode && command==BOOK_CONTROL) {
         if (!transfer(guest_fd,&account_reply,sizeof account_reply,0)) die("guest ledger offline");
@@ -80,8 +86,19 @@ static void network_command(word hz,word target,word ticks,word command,byte *da
         net.sample=s;
         return;
     }
+    word exited=0;
+    if (display_mode) {
+        exited=s.left[3];
+        if (exited&~6UL) die("invalid exit mask");
+        s.left[3]=0;
+    }
     for (unsigned i=0;i<MEMBERS;i++) {
         word limit=i+1==target ? ticks : net.sample.left[i];
+        if (exited&(1UL<<i)) {
+            if (s.left[i]) die("exit with live grant");
+            finish_view(i,limit,hz);
+            continue;
+        }
         if (s.left[i]>limit) die("network grant mismatch");
         if (limit && !s.left[i]) settle_network(i,0,hz);
     }

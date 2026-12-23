@@ -8,7 +8,10 @@ case " $* " in
        ! test -f "$d/clock.elf" || ! test -x build/storage/store; then
         ./display/live-build.sh
     else
-        for file in display/live/*.ad? display/live-build.sh; do
+        if [ net/launch.c -nt "$d.img" ]; then
+            ./net/stack-build.sh --fanout
+        fi
+        for file in display/live/*.ad? display/live-build.sh spaces/guest_spaces.ad?; do
             if [ "$file" -nt "$d/simulation.elf" ]; then
                 ./display/live-build.sh --actors
                 break

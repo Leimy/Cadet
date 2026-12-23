@@ -76,7 +76,7 @@ static void resident_session(word hz) {
                 size_t length=3*sizeof(word);
                 if (r.slot==7) {
                     if (!io(0,tick+3,3*sizeof(word),0)) break;
-                    if (r.ms>=86400 || tick[3]<1 || tick[3]>2) die("invalid inspection");
+                    if (r.ms>=86400 || tick[3]<1 || tick[3]>4) die("invalid inspection");
                     length=sizeof tick;
                 } else if (r.slot!=4 || r.ms>=4*86400) die("invalid display tick");
                 if (!net.pending && net.sample.left[0] && !net.blocked) {
@@ -95,7 +95,12 @@ static void resident_session(word hz) {
                 }
             } else if (net.blocked) sample_network(hz,0,0);
         }
-        word reply[]={net.status,net.attempt,net.blocked,net.sample.left[0],
+        word flags=net.blocked;
+        if (display_mode) {
+            for (unsigned i=1;i<residents;i++)
+                if (retired_view[i][0]) flags|=1UL<<i;
+        }
+        word reply[]={net.status,net.attempt,flags,net.sample.left[0],
                       net.sample.left[1],net.sample.left[2],packets,size,
                       net.pending,net.sample.interrupts};
         // The query front end occupies guest slot 3. The application

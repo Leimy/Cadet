@@ -2,6 +2,14 @@
 
 Cadet is a distributed operating system experiment. Keel is its small AArch64 kernel. The guiding question is whether an actor can use the same operations to work with a local or remote service while still knowing when a request might have failed or a reply might have been lost.
 
+## Everything is a Space
+
+Unix gives many resources a common file interface. Cadet's design goal is that **even observable computation is a Space**. Ask what the current records say, what changed since a version, whose execution produced a result and who may see it. The same operations should work for a document, a namespace, a service directory and a calculation in progress.
+
+The [live desktop](display/README.md#watch-a-service-through-a-space) exercises this twice. Programs describe themselves in `:station` and publish measurements in `:outputs`. One clock reading can change every second while its description stays unchanged. Each Space has its own cursor. Publishing a result makes that result observable and leaves the actor's registers and private state private.
+
+This principle also applies to the boundaries. Copying a service description preserves information about a computation. Authority to call it comes from a binding. A record may be historical, an execution may be suspended, and a new execution may have the same local name. A saved reference must distinguish those cases.
+
 ## Design choices to carry forward
 
 - **Keep working through disconnection.** An actor with a local copy should be able to do useful work without holding a distributed lock or asking a remote owner for each edit. A local commit belongs to that fork. On reconnection, validate proposed changes against the parent, preserve unresolved work and explain any refusal. [The cost of working offline](spaces/OFFLINE.md) describes the trade-off and its limits.
@@ -18,7 +26,7 @@ The hosted REPL saves [each actor's namespace](spaces/REPL.md#fork-a-namespace) 
 
 **The Space Station describes an actor's environment.** Ask “what can I use here?” Each answer should explain a local name, operations, units, provider and a small example. The useful shared artifact is a service description. The right to invoke the service stays with the binding. A copied description, a stale answer or a guessed name never conveys that right.
 
-The [live desktop](display/README.md#ask-the-space-station) gives each client a read-only directory through its own channel. Its SPARK client library answers from that directory. The hosted Station also describes saved namespaces. A future registry could publish descriptions as versioned records in a Space. A provider would still check the actual capability on each operation. Listing services should never require a global directory in Keel.
+The [live desktop](display/README.md#ask-the-space-station) gives each client a read-only directory through its own channel. Its SPARK client library answers from that directory. The hosted Station also describes saved namespaces. The [guest registry](display/live/registry.adb) uses the same [Space type](spaces/guest_spaces.ads) for service descriptions and results. The writer's endpoint determines its key. The issuer's final receipt closes the execution. Keel has no global service directory.
 
 **Discovery follows authority.** An actor can discover its own slots, their targets and the names needed to use a grant. A grant to pay one actor reveals the authorized recipient and payer. It confers no general right to list accounts, inspect another namespace or read a balance. Unknown and hidden names give the same answer. [The REPL](spaces/REPL.md#what-can-i-see) labels each Station overview with its source.
 

@@ -25,11 +25,23 @@ package Space_Station with SPARK_Mode is
    -- the ticket last. Do not reuse a page until that ticket returns.
    Query : constant Word := 1024;
    Bytes : constant Word := 112;  -- two bindings, each seven words
+   procedure Write_Item (Address : Word; Item : Binding)
+     with Global => (In_Out => Memory);
+   procedure Fetch_Item (Address : Word; Item : out Binding)
+     with Global => (Input => Memory);
    procedure Write (Address : Word; D : Directory)
      with Global => (In_Out => Memory);
 
    type Client is private;
    procedure Start (C : out Client) with Global => (Input => Memory);
+   -- One service per publisher endpoint. The description is immutable
+   -- for this execution. Emit before publishing the corresponding picture.
+   Description : constant Word := 1536;
+   Observation : constant Word := 1600;
+   procedure Offer (C : Client; Name, Unit, Purpose : String)
+     with Pre => Name'Length in 1 .. 8 and Unit'Length in 1 .. 8
+       and Purpose'Length in 1 .. 32, Global => (In_Out => Memory);
+   procedure Emit (Ticket, Value : Word) with Global => (In_Out => Memory);
    procedure Next_Frame (C : in out Client; D : out Directory; Ticket : out Word)
      with Global => (In_Out => Memory);
 private

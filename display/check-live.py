@@ -53,6 +53,10 @@ def test(db, mode):
         assert all(len(b)==384*240*4 for b in d.frames[1:])
         exhaust(2)
         assert d.control("inspect simulation") == "refuel simulation"
+        # Frozen credit preserves the incarnation and its last result.
+        assert "height px" in d.space("station")
+        last = d.space("outputs")
+        assert "height px" in last and last == d.space("outputs")
         assert d.control("inspect clock frame").startswith("ok\nframe frames ")
         ticks(3)
         frozen = d.sequences[2], d.frames[2]
@@ -171,6 +175,48 @@ def test(db, mode):
         print("PASS fourteen settled grants and no outstanding holds", rows)
 
 
+def check_exit(db, mode):
+    for actor in ACTORS:
+        subprocess.run(["build/storage/store", "fund", db, actor, "500", "initial"], check=True)
+    with guest(db, mode, program="display/fixtures/brief.adb") as d:
+        for actor in ACTORS:
+            assert d.control(f"grant {actor} {actor} 100 begin").startswith("funded ")
+        assert d.control("present clock watch").startswith("ok ")
+        assert d.control("present simulation lab").startswith("ok ")
+        first = d.space("station")
+        assert "first px" in first and first == d.space("station")
+        d.tick(42)
+        assert "first px 1" in d.space("outputs")
+        d.tick(43)  # Brief exits through crt0 without a kill command.
+        assert d.state(2) == "retired" and d.state(1) == "active"
+        assert d.space("station").splitlines()[-1].startswith("simulation Delete ")
+        assert "simulation Delete" in d.space("outputs")
+        with sqlite3.connect(db) as c:
+            assert c.execute("select held_ns from balances where sponsor='simulation'").fetchone()==(0,)
+        assert d.control("restart simulation lab").startswith("restarted ")
+        assert "second px" not in d.space("station")
+        assert d.control("grant simulation simulation 100 new").startswith("funded ")
+        new = d.space("station")
+        assert "second px" in new
+        d.tick(44)  # old offer and value 99 with the old stamp
+        assert d.space("station") == new
+        assert "px 99" not in d.space("outputs")
+        d.tick(45)
+        assert "second px 2" in d.space("outputs")
+        print("PASS independent exit and refund, delayed provider and result cannot revive")
+        for n in range(12):
+            assert d.control("kill simulation").startswith("retired ")
+            assert d.control("restart simulation lab").startswith("restarted ")
+            assert d.control(f"grant simulation simulation 10 run{n}").startswith("funded ")
+        rows = d.space("station").splitlines()
+        cut, cursor = map(int, rows[0].split()[-2:])
+        assert cut > 0 and cursor-cut == 10
+        assert rows[1].startswith("clock snapshot ") and "time s" in rows[1]
+        assert rows[-1].startswith(f"simulation Create {cursor} 14 ")
+        assert [int(row.split()[2]) for row in rows[-10:]] == list(range(cut+1,cursor+1))
+        print("PASS compacted Station keeps the quiet clock and ordered restart history")
+
+
 if __name__ == "__main__":
     os.chdir(Path(__file__).resolve().parents[1])
     for command in (1, 1<<61, 385<<17|20<<26, 20<<17|18<<26|1<<60):
@@ -180,4 +226,6 @@ if __name__ == "__main__":
             continue
         raise AssertionError("malformed drawing command accepted")
     with tempfile.TemporaryDirectory() as root:
-        test(Path(root)/"ledger.sqlite", sys.argv[1] if len(sys.argv)>1 else "hvf")
+        mode = sys.argv[1] if len(sys.argv)>1 else "hvf"
+        check_exit(Path(root)/"exit.sqlite", mode)
+        test(Path(root)/"ledger.sqlite", mode)

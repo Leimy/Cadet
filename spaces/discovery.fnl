@@ -3,6 +3,8 @@
   (assert (= (table.concat actual " ") (table.concat expected " ")) (table.concat actual " ")))
 (fn denied [f ...] (assert (not (pcall f ...)) "expected a restricted operation"))
 (same (cadet.actors) [:user])
+(local initial (cadet.snapshot :main))
+(assert (and (= :host initial.source) (= 0 initial.cursor) (= nil (next initial.rows))))
 (assert (= :host (. (cadet.station) :source)))
 (same (cadet.services) [:ledger :spaces])
 (same (cadet.accounts) [])
