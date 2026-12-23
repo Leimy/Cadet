@@ -56,7 +56,9 @@ class Terminal:
     def __init__(self, desk, shell, paper, listener, mode):
         self.desk, self.shell, self.paper, self.listener = desk, shell, paper, listener
         self.mode = mode
-        self.text = self.line = ""
+        self.text = self.line = self.killed = ""
+        if paper:
+            self.cell, = struct.unpack("<I", paper.stdout.read(4))
         self.history, self.index, self.pos, self.scroll = [], 0, 0, 0
         self.surfaces = {}
         self.decode = codecs.getincrementaldecoder("utf-8")("replace")
@@ -91,6 +93,14 @@ class Terminal:
             self.pos = 0
         elif ch in ("\x05", "\uf018"):
             self.pos = len(self.line)
+        elif ch == "\x0b" and self.pos < len(self.line):
+            self.killed = self.line[self.pos:]
+            self.line = self.line[:self.pos]
+            self.scroll = 0
+        elif ch == "\x19":
+            self.line = self.line[:self.pos] + self.killed + self.line[self.pos:]
+            self.pos += len(self.killed)
+            self.scroll = 0
         elif ch == "\uf011":
             self.pos = max(0, self.pos-1)
         elif ch == "\uf012":
@@ -137,7 +147,7 @@ class Terminal:
     def paint(self, save=False):
         w, h = self.desk.w, self.desk.h
         self.split = w-416 if w>=770 and h>=586 else w
-        columns = max(4, int((self.split-46)/9.04))
+        columns = max(4, (self.split-50)//self.cell)
         height = max(1, (h-94)//21)
         lines = self.text.expandtabs(4).split("\n")
         before = len(lines[-1])+self.pos
@@ -158,9 +168,11 @@ class Terminal:
         names = [[":"+name, theme] for name,(theme,_) in views]
         while len(names)<2:
             names.append(["Surface "+str(len(names)+1),""])
+        active = self.visible[cursor_row][0] if 0 <= cursor_row < len(self.visible) else ""
+        pos = before % columns
         state = dict(w=w,h=h,mode=self.mode,rows=self.visible,surfaces=names,save=save,
                      thumb=46+max(0,h-106)*start//max(1,total),
-                     cursor=before%columns if 0 <= cursor_row < height else -1, cursorRow=cursor_row)
+                     before=active[:pos], after=active[pos:], cursorRow=cursor_row)
         blob = json.dumps(state).encode()
         self.paper.stdin.write(struct.pack("<I", len(blob))+blob)
         for _,(_,frame) in views:

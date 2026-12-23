@@ -14,9 +14,12 @@ static void box(int x,int y,int width,int height,int c) {
     [color(c) setFill];
     NSRectFill(NSMakeRect(x,h-y-height,width,height));
 }
+static NSFont *mono(int pt) {
+    return [NSFont monospacedSystemFontOfSize:pt weight:NSFontWeightMedium];
+}
 static void label(int x,int y,int pt,int c,NSString *str) {
     NSFont *font=pt==22 ? [NSFont systemFontOfSize:pt weight:NSFontWeightBold]
-                        : [NSFont monospacedSystemFontOfSize:pt weight:NSFontWeightMedium];
+                        : mono(pt);
     [str drawAtPoint:NSMakePoint(x,h-y-pt*1.2)
       withAttributes:@{NSFontAttributeName:font,NSForegroundColorAttributeName:color(c)}];
 }
@@ -44,11 +47,17 @@ static int draw(NSDictionary *s) {
         int y=59+21*i++;
         if ([row[1] boolValue]) {
             box(19,y+1,3,17,0x42AA84);
-            label(31,y,15,ink,row[0]);
-        } else label(31,y,15,green,row[0]);
+        }
+        int c=[row[1] boolValue] ? ink : green;
+        if (i-1==[s[@"cursorRow"] intValue]) {
+            NSString *prefix=s[@"before"];
+            CGFloat advance=[prefix sizeWithAttributes:@{NSFontAttributeName:mono(15)}].width;
+            int x=31+(int)ceil(advance);
+            label(31,y,15,c,prefix);
+            box(x+1,y,2,19,green);
+            label(x+4,y,15,c,s[@"after"]);
+        } else label(31,y,15,c,row[0]);
     }
-    if ([s[@"cursor"] intValue]>=0)
-        box(31+[s[@"cursor"] intValue]*9.04,59+21*[s[@"cursorRow"] intValue],2,19,green);
     if (side) {
         box(sep,0,416,46,0x153C40);
         label(sep+16,15,14,mint,@"Keel   /   SPARK");
@@ -95,6 +104,11 @@ static int draw(NSDictionary *s) {
 
 int main(void) {
     uint32_t size;
+    @autoreleasepool {
+        uint32_t cell=ceil([@"M" sizeWithAttributes:@{NSFontAttributeName:mono(15)}].width);
+        fwrite(&cell,sizeof cell,1,stdout);
+        fflush(stdout);
+    }
     while (fread(&size,sizeof size,1,stdin)==1) @autoreleasepool {
         if (size>1024*1024) return 1;
         NSMutableData *json=[NSMutableData dataWithLength:size];

@@ -15,7 +15,8 @@ The left pane is the regular [Cadet Fennel shell](../spaces/REPL.md). Fennel mak
 | Return | Submit the current line. Fennel shows `.. ` for an incomplete expression. |
 | Click a previous prompt line | Recall that line for editing. Press Return to run it. |
 | Up or Down | Step through command history. |
-| Left, Right, Home, End, Backspace | Edit the current line. |
+| Left, Right, Home (Ctrl-A), End (Ctrl-E), Backspace | Edit the current line. |
+| Ctrl-K, Ctrl-Y | Cut from the caret to the end of the line, then paste the last cut at the caret. |
 | Escape or Ctrl-U | Clear the current line. |
 | Page Up, Page Down or wheel | Scroll the transcript. |
 | Ctrl-D on an empty line | Leave the shell and close the window. |

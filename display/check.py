@@ -17,6 +17,19 @@ def rejects(f, *args):
     raise AssertionError("invalid input was accepted")
 
 
+def editing():
+    from terminal import Terminal
+    t = Terminal(None, None, None, None, "test")
+    t.replace("clock λ")
+    t.keyboard("r\uf017\0ra\0R\uf017\0r\uf012\0r\uf017\0rk\0R\uf017\0".encode())
+    assert (t.line, t.pos, t.killed) == ("c", 1, "lock λ")
+    t.keyboard(b"r\x0b\0r\x19\0")
+    assert (t.line, t.pos) == ("clock λ", 7)
+    t.keyboard(b"r\x01\0r\x05\0r\x0b\0")
+    assert t.line == "clock λ" and t.pos == 7
+    print("PASS Ctrl-A/E, kill through end, empty kill and yank")
+
+
 def stream():
     pixels = b'\x33\x44\x55\xff' * W
     raw = b"".join(b"y" + struct.pack("<Iiiii", 0, 0, y, W, y+1) + pixels
@@ -78,6 +91,7 @@ def namespaces():
 if __name__ == "__main__":
     os.chdir(HERE.parent)
     subprocess.run(["./spaces/repl.sh","--build"],check=True)
+    editing()
     stream()
     elf()
     namespaces()
