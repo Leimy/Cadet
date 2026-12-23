@@ -7,7 +7,7 @@ Keel protects address spaces, passes messages, enforces CPU grants and decides w
 | Where it runs | Where to look |
 |---|---|
 | Guest kernel (EL1) | [Kernel source map](kernel/README.md) including shared AArch64 and SPARK code |
-| Guest user mode (EL0) | [Loadable policy](native/choose.c), [dispatcher and fallback](native/scheduler.c), [serial I/O](native/transport.c), [ELF loader](native/loader.c), [supervisor](native/router.c), [clerk](native/clerk.c) and [linkable runtime](native/runtime.c) |
+| Guest user mode (EL0) | [Loadable policy](native/choose.c), [dispatcher and fallback](native/scheduler.c), [serial I/O](native/transport.c), [ELF loader](native/loader.c), [supervisor](native/router.c), [clerk](native/clerk.c), [linkable runtime](native/runtime.c) and [SQLite actor](sql/engine.c) |
 | Mac | [Fennel REPL](spaces/REPL.md), [Spaces](spaces/SPACES.md) and [SQLite storage and sponsor ledger](storage/README.md) |
 
 The repository contains many independently bootable experiments. [The original SPARK probe](PROBE.md) in [src/keel.adb](src/keel.adb) demonstrates budget transfer on one CPU. See [Cadet design principles](CADET.md), [language choices](LANGUAGE.md) and [verification scope](VERIFICATION.md) for how that work fits together.
@@ -19,6 +19,10 @@ For a hosted session on the Mac, run `./policy/host.sh` once, then `./spaces/rep
 ## Edit a program on a native disk
 
 Run `./disk/build.sh`, then `./spaces/repl.sh --fresh`. [Grant the editor a fork](disk/README.md), change the program and reopen it after a four-CPU guest reboot. The storage service checks publication rights. The Mac still hosts the CPU ledger.
+
+## Run SQLite inside Keel
+
+Build with `./sql/build.sh` and [send SQL from Fennel](sql/README.md). The guest runs SQLite on a dedicated VirtIO disk. Run `python3 -Bu sql/check.py hvf` to crash disposable guests before and after commit and check recovery.
 
 ## Draw on Keel
 

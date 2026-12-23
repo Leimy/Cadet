@@ -83,6 +83,10 @@ The [scheduler experiment](policy/README.md) adds a sixth address space and an i
 
 [External supervision](relief/README.md) joins a replacement template and its grant in a single conditional store. The [Relief model](relief/model/Relief.tla) checks 72 states and finds [four expected counterexamples](build/verification/relief.log). [GNATprove](build/relief/proof.log) discharged 93 checks including shared service and page code. The [hosted TCP test](spaces/README.md) exercises event delivery separately. It uses a single log authority and makes no distributed election claim.
 
+## Guest SQLite
+
+The [SQL crash test](sql/check.py) passed under HVF and TCG. It inspects both halves of the virtual disk, kills QEMU with uncommitted pages in the database and verifies rollback in a fresh guest. A second kill checks an acknowledged commit. The suite also checks budget exhaustion and continuation, separate driver credit, full-volume rollback and rejection of damaged journal metadata. [Scope and commands](sql/README.md#kill-a-guest-mid-transaction) describe the sector and host assumptions. The existing SPARK driver proofs do not cover the C VFS or SQLite.
+
 ## Native program disk
 
 [GNATprove](build/disk/checked.log) discharged **113 checks**. The [transition contract](disk/programs.ads) protects parent data, fork ancestry and grant state from editor writes. A refused editor request outside the grant returns no program data. These statements assume the correct endpoint classification. Proofs leave the boot mappings, imported assembly, concurrent device behavior and persistent write ordering outside their scope.

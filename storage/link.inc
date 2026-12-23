@@ -10,7 +10,7 @@ static const char *actor_names[]={"nic","ipv4","udp","application"};
 static struct { word size; char elf[FILE_LIMIT]; } images[MEMBERS];
 static NetworkReport net;
 static word cpus=4;
-static int display_mode;
+static int display_mode,sql_mode;
 static const char *disk_path;
 static int peripheral(void) { return display_mode || disk_path!=NULL; }
 static unsigned residents=MEMBERS;
@@ -20,20 +20,28 @@ static unsigned residents=MEMBERS;
 static int start_disk(int hvf) {
     int fd=open(disk_path,O_RDWR|O_CREAT|O_EXCL|O_NOFOLLOW,0600);
     if (fd>=0) {
-        if (ftruncate(fd,1024*1024) || fsync(fd)) die("cannot allocate program disk");
+        if (ftruncate(fd,1024*1024) || fsync(fd)) die("cannot allocate block image");
     } else if (errno==EEXIST) fd=open(disk_path,O_RDWR|O_NOFOLLOW|O_NONBLOCK);
     struct stat st;
     if (fd<0 || fstat(fd,&st) || !S_ISREG(st.st_mode) || st.st_nlink!=1 ||
-        st.st_size!=1024*1024) die("expected a dedicated 1 MiB program disk");
+        st.st_size!=1024*1024) die("expected a dedicated 1 MiB block image");
     close(fd);
     char path[PATH_MAX],drive[PATH_MAX+80];
-    if (!realpath(disk_path,path) || strchr(path,',')) die("invalid program disk path");
+    if (!realpath(disk_path,path) || strchr(path,',')) die("invalid block image path");
     snprintf(drive,sizeof drive,"if=none,id=programs,format=raw,cache=writeback,file=%s",path);
     char *args[]={"qemu-system-aarch64","-machine","virt,gic-version=3,highmem=off,iommu=smmuv3",
         "-smp","4","-m","1G","-nodefaults","-display","none","-no-reboot","-nic","none",
         "-serial","stdio","-cpu",hvf?"host":"cortex-a53","-accel",hvf?"hvf":"tcg",
         "-drive",drive,"-device","virtio-blk-pci,addr=1.0,drive=programs,iommu_platform=on,"
-        "disable-legacy=on,vectors=0","-kernel","build/disk/board.img",NULL};
+        "disable-legacy=on,vectors=0","-kernel",
+        sql_mode ? "build/sql/board.img" : "build/disk/board.img",
+        NULL,NULL,NULL};
+    if (sql_mode) {
+        // Preload the trusted ELF segments without changing any CPU's PC.
+        unsigned n=sizeof args/sizeof *args;
+        args[n-3]="-device";
+        args[n-2]="loader,file=build/sql/engine.elf";
+    }
     return start_child(args,0,&guest_pid,&guest_fd);
 }
 
@@ -75,7 +83,11 @@ static int start_network(int hvf) {
 
 static void start_actors(void) {
     const char *names[]={"nic","ipv4","udp","service"};
-    if (disk_path) {
+    if (sql_mode) {
+        residents=2;
+        actor_names[0]="driver";
+        actor_names[1]="sqlite";
+    } else if (disk_path) {
         residents=3;
         actor_names[0]="driver";
         actor_names[1]="editor";
@@ -93,7 +105,8 @@ static void start_actors(void) {
         die("network bootstrap or online CPU count mismatch");
     for (unsigned i=0;i<residents;i++) {
         char path[128];
-        if (disk_path) snprintf(path,sizeof path,"build/disk/%s.elf",actor_names[i]);
+        if (sql_mode && i==1) snprintf(path,sizeof path,"build/sql/start.elf");
+        else if (disk_path) snprintf(path,sizeof path,"build/disk/%s.elf",actor_names[i]);
         else if (display_mode) snprintf(path,sizeof path,"build/display/live/%s.elf",actor_names[i]);
         else snprintf(path,sizeof path,"build/net/stack/%s%s.elf",initiator ? "client-" : "",names[i]);
         FILE *f=fopen(path,"rb");
@@ -181,17 +194,17 @@ static int datagram(word hz,int resume,unsigned port,unsigned len) {
 static void finish_actors(word hz) {
     word stop[5]={0},seen=0;
     word returned[MEMBERS]={0};
-    if (!transfer(guest_fd,stop,sizeof stop,1)) die("cannot stop network actors");
+    if (!transfer(guest_fd,stop,sizeof stop,1)) die("guest disconnected before retirement, outstanding grants held");
     for (unsigned k=0;k<residents;k++) {
         word r[CLERK_WORDS];
         if (!transfer(guest_fd,r,sizeof r,0) || !r[0] || r[0]>residents)
-            die("missing network receipt");
+            die("missing resident receipt");
         unsigned i=r[0]-1;
         word left=net.sample.left[i];
         if (seen&(1UL<<i) || r[1] || r[5]>left ||
             (left && r[7]!=ACTOR_ID(STACK_SLOT(i))) ||
             r[4]!=net.grants[i].ticks-r[5])
-            die("invalid network receipt");
+            die("invalid resident receipt");
         returned[i]=r[5];
         seen|=1UL<<i;
     }
@@ -202,7 +215,7 @@ static void finish_actors(word hz) {
     exec("COMMIT");
     int status;
     if (waitpid(guest_pid,&status,0)!=guest_pid || !WIFEXITED(status) || WEXITSTATUS(status))
-        die("network guest exit");
+        die("resident guest exit");
     if (wire>=0) close(wire);
     close(guest_fd);
     guest_pid=0;

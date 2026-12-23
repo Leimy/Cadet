@@ -3,9 +3,6 @@
 local api,label=...
 local start,close,exchange=disk_open,disk_close,disk_exchange
 disk_open,disk_close,disk_exchange=nil,nil,nil
-local disk={}
-local hz,pid
-local actors={"driver","editor","volume"}
 local grants={"ok","funded","unfunded","active","duplicate","conflict","busy"}
 local outcomes={"ok","denied","missing","stale","conflict","exists","invalid","io-error","damaged"}
 local fields="<I8I8I8I8I8c32c32c1024I8"
@@ -19,31 +16,67 @@ local function number(n)
 end
 local function trim(s) return (s:gsub("%z+$","")) end
 local function ledger() return api.where().."/sponsors.sqlite" end
-function disk.open(mode)
-    mode=mode or "hvf"
-    assert(mode=="hvf" or mode=="tcg","choose :hvf or :tcg")
-    local file=api.where().."/programs.raw"
-    hz,pid=start(ledger(),mode,file)
-    return {pid=pid,cpus=4,path=file,frequency=hz}
-end
-function disk.close()
-    hz,pid=nil,nil
-    close()
-    return "closed"
-end
-local function command(slot,ms,payer,ref,body)
-    assert(hz,"use (cadet.disk.open) first")
-    local header,reply=exchange(string.pack("<I8I8c41c41xxxxxx",slot,ms or 0,payer or "",ref or "")..(body or ""))
-    local status,id,blocked,a,b,c,count,_,pending,irqs=string.unpack("<I8I8I8I8I8I8I8I8I8I8",header)
-    if #reply==0 then
-        local r={pid=pid,status=assert(grants[status+1]),pending=pending==1,requests=count,interrupts=irqs}
-        if id~=0 then r.attempt=id end
-        if blocked==0 then
-            r.remaining_us={driver=a*1000000//hz,editor=b*1000000//hz,volume=c*1000000//hz}
-        else r.waiting=true end
-        if slot>=4 and status==0 then r.status=r.pending and "pending" or "idle" end
-        return r
+local active
+local function session(kind,filename,actors,decode)
+    local service={}
+    local hz,pid
+    function service.open(mode)
+        assert(not active,"close the current disk guest first")
+        mode=mode or "hvf"
+        assert(mode=="hvf" or mode=="tcg","choose :hvf or :tcg")
+        local file=api.where()..filename
+        hz,pid=start(ledger(),mode,file,kind=="sql")
+        active=service
+        return {pid=pid,cpus=4,path=file,frequency=hz}
     end
+    function service.close()
+        assert(active==service,"guest is closed")
+        active=nil
+        hz,pid=nil,nil
+        close()
+        return "closed"
+    end
+    local function command(slot,ms,payer,ref,body)
+        assert(active==service,"use (cadet."..kind..".open) first")
+        local ok,header,reply=pcall(exchange,string.pack("<I8I8c41c41xxxxxx",slot,ms or 0,payer or "",ref or "")..(body or ""))
+        if not ok then active=nil; error(header) end
+        local status,id,blocked,a,b,c,count,_,pending,irqs=string.unpack("<I8I8I8I8I8I8I8I8I8I8",header)
+        if #reply==0 then
+            local r={pid=pid,status=assert(grants[status+1]),pending=pending==1,requests=count,interrupts=irqs}
+            if id~=0 then r.attempt=id end
+            if blocked==0 then
+                local ticks={a,b,c}
+                r.remaining_us={}
+                for i,k in ipairs(actors) do r.remaining_us[k]=ticks[i]*1000000//hz end
+            else r.waiting=true end
+            if slot>=4 and status==0 then r.status=r.pending and "pending" or "idle" end
+            return r
+        end
+        return decode(reply)
+    end
+    function service.status() return command(3) end
+    function service.collect() return command(5) end
+    function service.refuel(actor,sponsor,ms,ref)
+        assert(number(ms)>=1 and ms<=250,"grant 1..250 milliseconds")
+        for i,k in ipairs(actors) do
+            if actor==k then return command(i-1,ms,label(sponsor),label(ref)) end
+        end
+        error("choose "..table.concat(actors,", "))
+    end
+    function service.fund(ref)
+        assert(active==service,"open the disk first")
+        local report={}
+        for _,actor in ipairs(actors) do
+            local sponsor=kind.."-"..actor
+            api.deposit(sponsor,100,label(ref),ledger())
+            report[actor]=service.refuel(actor,sponsor,100,ref).status
+        end
+        return report
+    end
+    return service,command
+end
+
+local function program(reply)
     local code,rev,base,commit,size,key,origin,text,grant=string.unpack(fields,reply)
     local r={status=assert(outcomes[code+1],"invalid reply")}
     if code==0 then
@@ -56,25 +89,7 @@ local function command(slot,ms,payer,ref,body)
     end
     return r
 end
-function disk.status() return command(3) end
-function disk.collect() return command(5) end
-function disk.refuel(actor,sponsor,ms,ref)
-    assert(number(ms)>=1 and ms<=250,"grant 1..250 milliseconds")
-    for i,k in ipairs(actors) do
-        if actor==k then return command(i-1,ms,label(sponsor),label(ref)) end
-    end
-    error("choose :driver, :editor or :volume")
-end
-function disk.fund(ref)
-    assert(hz,"open the disk first")
-    local report={}
-    for _,actor in ipairs(actors) do
-        local sponsor="disk-"..actor
-        api.deposit(sponsor,100,label(ref),ledger())
-        report[actor]=disk.refuel(actor,sponsor,100,ref).status
-    end
-    return report
-end
+local disk,command=session("disk","/programs.raw",{"driver","editor","volume"},program)
 local function request(who,op,key,revision,text,other,startAt,remove)
     assert(who=="owner" or who=="editor","choose :editor or :owner")
     assert(type(text)=="string" and #text<=1024,"expected up to 1024 bytes of source")
@@ -91,4 +106,4 @@ function disk.publish(who,key,rev) return request(who,5,key,rev,"") end
 function disk.grant(key,rev) return request("owner",6,key,rev,"") end
 function disk.revoke(key,rev) return request("owner",7,key,rev,"") end
 function disk.edit(who,key,rev,pos,n,text) return request(who,8,key,rev,text,nil,number(pos),number(n)) end
-return disk
+return disk,assert(loadfile("sql/api.lua"))(session)

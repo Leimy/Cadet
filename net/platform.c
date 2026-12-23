@@ -105,15 +105,27 @@ void __wrap_map_policy(u64 *first,u64 base) {
         grant(tables+3*512,POLICY_PAGE+i*STRIDE,pa,0);
     }
 #ifdef FANOUT
-    // Two independent endpoints. The same VAs in the clients name
-    // different physical pages. Neither client has device or DMA mappings.
-    for (unsigned i=0;i<2;i++) {
-        notices.bell[STACK_SLOT(0)].peer[i]=STACK_SLOT(i+1)+1;
+#ifdef EXTENDED_CLIENT
+    // A single service with a boot-loaded extension. Two private 2 MiB
+    // blocks, RX and RW/NX. No other user or loader root maps either.
+    u64 *l2=actors[1]+512;
+    check(!l2[4] && !l2[5],0x70a);
+    l2[4]=0x40800000UL|((RW|READ_ONLY)&~(2UL|(1UL<<54)));
+    l2[5]=0x40a00000UL|(RW&~2UL);
+    enum { first_port=1 };  // Only the driver's upper endpoint issues block requests.
+#else
+    enum { first_port=0 };
+#endif
+    // Each client has its own pages at identical virtual addresses.
+    // No client has device or DMA mappings.
+    for (unsigned i=0;i<2-first_port;i++) {
+        unsigned port=first_port+i;
+        notices.bell[STACK_SLOT(0)].peer[port]=STACK_SLOT(i+1)+1;
         notices.bell[STACK_SLOT(i+1)].peer[0]=STACK_SLOT(0)+1;
         u64 out=LINKS+2*i*STRIDE,in=out+STRIDE;
         for (unsigned j=0;j<2*STRIDE/8;j++) ((u64 *)out)[j]=0;
-        grant(actors[0],i ? ABOVE_OUT : BELOW_OUT,out,0);
-        grant(actors[0],i ? ABOVE_IN : BELOW_IN,in,READ_ONLY);
+        grant(actors[0],port ? ABOVE_OUT : BELOW_OUT,out,0);
+        grant(actors[0],port ? ABOVE_IN : BELOW_IN,in,READ_ONLY);
         grant(actors[i+1],BELOW_IN,out,READ_ONLY);
         grant(actors[i+1],BELOW_OUT,in,0);
         // Check the final leaf permissions before enabling translation.
@@ -125,7 +137,7 @@ void __wrap_map_policy(u64 *first,u64 base) {
         for (unsigned p=NIC_POOL;p<LINK_UP;p+=STRIDE)
             check(!leaf[(p>>12)&511],0x709);
     }
-#ifdef BLOCK_DEVICE
+#if defined(BLOCK_DEVICE) && !defined(EXTENDED_CLIENT)
     // Close the triangle with an independent client-to-service channel.
     // Only root 0 can submit DMA. Only root 1 writes the second input of 2.
     for (unsigned i=0;i<2;i++) {

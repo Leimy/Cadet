@@ -6,7 +6,7 @@ cd "$(dirname "$0")/.."
 . ./env.sh
 case "${1:-}" in
     --link) fanout=no; ./net/build.sh ;;
-    --fanout|--block) fanout=$1 ;;
+    --fanout|--block|--extended) fanout=$1 ;;
     *) exec ./native/build.sh ;;
 esac
 n=build/native
@@ -31,10 +31,16 @@ link_profile() {
 if [ "$fanout" != no ]; then
     # A separate boot manifest and EL0 launcher reuse the exact runtime kernel.
     live=build/display/live
+    residents=3
     if [ "$fanout" = --block ]; then live=build/disk/board; set -- "$@" -DBLOCK_DEVICE; fi
+    if [ "$fanout" = --extended ]; then
+        live=build/sql/board
+        residents=2
+        set -- "$@" -DBLOCK_DEVICE -DEXTENDED_CLIENT
+    fi
     mkdir -p "$live"
     "$cc" "$@" -DFANOUT -c net/platform.c -o "$live/platform.o"
-    "$cc" "$@" -DRESIDENTS=3 -c net/launch.c -o "$live/bootstrap.o"
+    "$cc" "$@" -DRESIDENTS="$residents" -c net/launch.c -o "$live/bootstrap.o"
     cp "$d/stack/"*.d "$live/"
     link_profile "$live" "$live"
     for image in "$live" "$d/stack"; do

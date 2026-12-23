@@ -8,7 +8,7 @@ static void reserve_network(Refuel *r,word hz) {
     unsigned i=r->slot;
     const char *saved=space;
     char key[92];
-    snprintf(key,sizeof key,":%s:%s:%s",disk_path ? "disk" : display_mode ? "display" : "network",r->sponsor,r->ref);
+    snprintf(key,sizeof key,":%s:%s:%s",sql_mode ? "sql" : disk_path ? "disk" : display_mode ? "display" : "network",r->sponsor,r->ref);
     space=key;
     exec("BEGIN IMMEDIATE");
     sqlite3_stmt *q=query("SELECT a.id,n.actor,a.grant_ns FROM attempts a JOIN network_grants n"

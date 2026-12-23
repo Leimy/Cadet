@@ -232,7 +232,7 @@ local function slotVersion(actor,slot)
     return inputs.version(open(api.namespace(actor)).state(),slot)
 end
 local withdraw=assert(loadfile("spaces/guest.lua"))(api,dataSpace,write,value,keyname,label,inputs,formulas,slotVersion)
-api.disk=assert(loadfile("disk/api.lua"))(api,label)
+api.disk,api.sql=assert(loadfile("disk/api.lua"))(api,label)
 -- Install the bundled example once per collection. An existing executable
 -- may be a user's custom build, so never replace it during setup.
 local function sample(name)
@@ -399,6 +399,8 @@ function api.painter()
     return "painter"
 end
 local commands={
+    {"sql.open"," :hvf","Boot SQLite with its own block device. Call (cadet.sql.fund :first) once. See sql/README.md."},
+    {"sql.exec",' "SELECT sqlite_version()"',"Run SQL inside the guest. Results are in :text. Use (cadet.sql.collect) for a pending reply."},
     {"disk.open"," :hvf","Boot the four-CPU program disk. Use (cadet.disk.fund :first) for a demo grant. See disk/README.md."},
     {"disk.edit"," :editor :draft 3 9 1 \"*\"","Replace bytes at a zero-based offset on revision 3 of a granted fork."},
     {"display"," :clock","Inspect a live desktop actor, or omit the name for all three. Use ./display/terminal.sh --live."},

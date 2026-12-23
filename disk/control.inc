@@ -1,6 +1,6 @@
 // The disk guest has its own connection, independent of a calculation
 // guest. Only this trusted console can choose the owner endpoint.
-static int disk_fd=-1;
+static int disk_fd=-1,sql_guest;
 static pid_t disk_child;
 
 static int finish_disk(void) {
@@ -19,9 +19,11 @@ static int disk_close(lua_State *L) {
 }
 static int disk_open(lua_State *L) {
     if (disk_fd>=0) return luaL_error(L,"disk guest already open");
-    char *args[]={"build/storage/store","disk",(char *)luaL_checkstring(L,1),
+    sql_guest=lua_toboolean(L,4);
+    char *args[]={"build/storage/store",sql_guest ? "sql" : "disk",(char *)luaL_checkstring(L,1),
                   (char *)luaL_checkstring(L,2),(char *)luaL_checkstring(L,3),NULL};
-    if (access("build/disk/volume.elf",R_OK)) return luaL_error(L,"run ./disk/build.sh first");
+    if (sql_guest && access("build/sql/engine.elf",R_OK)) return luaL_error(L,"run ./sql/build.sh first");
+    if (!sql_guest && access("build/disk/volume.elf",R_OK)) return luaL_error(L,"run ./disk/build.sh first");
     int err=start_child(args,1,&disk_child,&disk_fd);
     if (err) return luaL_error(L,"disk worker startup failed: %s",strerror(err));
     uint64_t hello[4];
@@ -51,7 +53,7 @@ static int disk_exchange(lua_State *L) {
             return luaL_error(L,"disk disconnected, check committed revision before retry");
         }
         if (report[7] || !report[8] || report[0] || i==100 ||
-            (data[0]!=4 && data[0]!=5) || !report[3] || !report[5]) break;
+            (data[0]!=4 && data[0]!=5) || !report[3] || !report[sql_guest ? 4 : 5]) break;
         // The guest can sleep while the block device finishes. A late
         // completion is collected, never resubmitted.
         poll(NULL,0,1);

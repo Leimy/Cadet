@@ -6,13 +6,18 @@ static void resident_session(word hz) {
     while (io(0,&r,sizeof r,0)) {
         word size=0;
         byte payload[1472];
-        if (r.slot<=residents) {
-            resident_grant(hz,r.slot==residents ? NULL : &r);
+        if (r.slot<residents || r.slot==3) {
+            resident_grant(hz,r.slot==3 ? NULL : &r);
         } else {
             net.status=net.attempt=0;
             if (disk_path) {
                 if (r.slot==4) {
                     if (r.ms!=1144 || !io(0,payload,1144,0)) break;
+                    if (sql_mode) {
+                        word lane;
+                        memcpy(&lane,payload,sizeof lane);
+                        if (lane!=1) die("invalid database endpoint");
+                    }
                     if (net.pending) net.status=6;  // collect the earlier operation
                     else {
                         net.pending=1;

@@ -1,0 +1,64 @@
+#!/bin/sh
+set -eu
+cd "$(dirname "$0")/.."
+. ./env.sh
+d=build/sql
+s=$d/sqlite-amalgamation-3550000
+rt=compiler-rt-21.1.8.src
+mkdir -p "$d"
+fetch() {
+    if [ ! -f "$d/$1" ]; then
+        curl -fL "$2" -o "$d/$1.part"
+        mv "$d/$1.part" "$d/$1"
+    fi
+    python3 - "$d/$1" "$3" "$4" <<'PY'
+import hashlib, sys
+path, algo, expected = sys.argv[1:]
+with open(path,'rb') as f:
+    if hashlib.new(algo, f.read()).hexdigest() != expected:
+        sys.exit("wrong checksum for " + path)
+PY
+}
+fetch sqlite.zip https://www.sqlite.org/2026/sqlite-amalgamation-3550000.zip \
+    sha3_256 d1ae05ff834bde94ce8d795034d3727ea12fae09711b96703539ba580b824214
+fetch compiler-rt.tar.xz "https://github.com/llvm/llvm-project/releases/download/llvmorg-21.1.8/$rt.tar.xz" \
+    sha256 dd54ae21aee1780fac59445b51ebff601ad016b31ac3a7de3b21126fd3ccb229
+if [ "${1:-}" != --engine ]; then
+    ./disk/build.sh
+    ./net/stack-build.sh --extended
+fi
+# Use the target C headers only. All arithmetic stays in general registers.
+set -- -target aarch64-none-elf -mabi=aapcs-soft -mgeneral-regs-only -ffp-contract=off \
+    -ffreestanding -fno-pie -ffunction-sections -fdata-sections -fno-stack-protector -fno-asynchronous-unwind-tables -Os -std=gnu11 \
+    -isystem "$(dirname "$(aarch64-elf-gcc -print-file-name=libc.a)")/../include" \
+    -I"$s" -Inative -fno-builtin -DNDEBUG -DSQLITE_OS_OTHER=1 -DSQLITE_THREADSAFE=0 -DSQLITE_TEMP_STORE=3 \
+    -DSQLITE_OMIT_JSON -DSQLITE_ZERO_MALLOC -DSQLITE_MAX_MMAP_SIZE=0 \
+    -DSQLITE_OMIT_LOAD_EXTENSION -DSQLITE_OMIT_WAL -DSQLITE_ENABLE_MEMSYS5 \
+    -DSQLITE_OMIT_AUTOINIT -DSQLITE_DEFAULT_MEMSTATUS=0 -DSQLITE_DEFAULT_PAGE_SIZE=1024 \
+    -DSQLITE_DEFAULT_CACHE_SIZE=-32 -DSQLITE_OMIT_SHARED_CACHE \
+    -DSQLITE_OMIT_DEPRECATED -DSQLITE_OMIT_TRACE -DSQLITE_OMIT_LOCALTIME \
+    -DSQLITE_OMIT_TCL_VARIABLE \
+    -DSQLITE_MAX_EXPR_DEPTH=48 -DSQLITE_MAX_COMPOUND_SELECT=24 -DSQLITE_MAX_COLUMN=128
+if [ "${1:-}" != --engine ] || [ ! -f "$d/sqlite3.o" ] || [ sql/build.sh -nt "$d/sqlite3.o" ]; then
+    unzip -oq "$d/sqlite.zip" -d "$d"
+    tar -xf "$d/compiler-rt.tar.xz" -C "$d" "$rt/lib/builtins" "$rt/LICENSE.TXT"
+    clang "$@" -c "$s/sqlite3.c" -o "$d/sqlite3.o"
+fi
+objects=""
+for f in adddf3 divdf3 comparedf2 fixdfdi fixdfsi fixunsdfdi floatdidf floatundidf \
+         muldf3 subdf3 fixunsdfsi floatsidf floatunsidf extendsfdf2 fp_mode; do
+    objects="$objects $d/rt-$f.o"
+    clang "$@" -c "$d/$rt/lib/builtins/$f.c" -o "$d/rt-$f.o"
+done
+for f in engine vfs libc; do
+    clang "$@" -Wall -Wextra -Werror -c "sql/$f.c" -o "$d/$f.o"
+done
+aarch64-elf-ld -z max-page-size=4096 --gc-sections -T sql/engine.ld \
+    "$d/engine.o" "$d/vfs.o" "$d/libc.o" "$d/sqlite3.o" $objects \
+    build/native/libcadet.a -o "$d/engine.elf"
+# The sponsor receipt pins this small entry ELF, including the build's
+# engine identity. The large ELF itself is part of the trusted boot profile.
+id=$(shasum -a 256 "$d/engine.elf" | cut -d ' ' -f1)
+test "${#id}" = 64
+./native/link.sh "$d/start.elf" sql/start.S "-DENGINE_ID=\"$id\""
+aarch64-elf-size "$d/engine.elf"
