@@ -50,6 +50,8 @@ case "$#" in
             (cd "$backup" && "$bin" .cadet --archive)
             test ! -d "$backup/.cadet"
             diff -r "$formulas" "$backup"/.cadet-archive/*/.cadet
+            # The source fixture remains available for inspection until clean.sh.
+            rm -rf -- "$backup"
             echo "PASS archive preserved all journals, definitions and fork origins"
             exit 0 ;;
         *.fnl) exec "$bin" .cadet "$1" ;;
