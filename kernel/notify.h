@@ -13,8 +13,8 @@ typedef struct {
 } Irq;
 typedef struct {
     Bell bell[CONTEXTS];
-    struct { unsigned long state,received,since; } cpu[CORES];
+    struct { unsigned long state,received,since; } cpu[MAX_CPUS];
     Irq lines[K_LINES];
-    unsigned long distributor,timed;
+    unsigned long distributor,timed,cpus;
 } Notifications;
 extern Notifications notices;

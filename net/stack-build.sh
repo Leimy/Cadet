@@ -20,7 +20,7 @@ set -- -mno-outline-atomics -Os -ffreestanding -fno-stack-protector -fno-pie \
 "$cc" "$@" -c net/platform.c -o "$d/stack/platform.o"
 "$cc" "$@" -c native/transport.c -o "$d/stack/transport.o"
 "$cc" "$@" -c net/launch.c -o "$d/stack/bootstrap.o"
-aarch64-elf-ld -z max-page-size=4096 --defsym=board_end=0x404a0000 -T policy/map.ld --gc-sections \
+aarch64-elf-ld -z max-page-size=4096 --defsym=board_end=0x40670000 -T policy/map.ld --gc-sections \
     --wrap=map_policy -Map="$d/stack.map" \
     "$d/stack/entry.o" "$n/enable.o" "$n/pages.o" "$n/mapping.o" "$d/stack/bootmap.o" \
     "$n/fixture/loader.o" "$d/stack/bootstrap.o" "$d/stack/transport.o" "$d/stack/scheduler.o" \

@@ -120,10 +120,11 @@ static void fetch(const char *ref) {
         "SELECT CASE WHEN p.revision!=(SELECT max(revision) FROM programs WHERE space=?1)"
         " THEN 'stale' ELSE coalesce(a.state,'pending') END,p.revision,n.operation,"
         " r.total,r.reads,a.charge_ns,p.source,p.sponsor,a.spent,a.returned,a.hz,"
-        " g.boot,g.cpu,g.asid,g.started,g.finished,a.id FROM programs p"
+        " g.boot,g.cpu,g.asid,g.started,g.finished,a.id,coalesce(b.cpus,4) FROM programs p"
         " JOIN native_jobs n USING(space,revision) LEFT JOIN results r USING(space,revision)"
         " LEFT JOIN attempts a USING(space,revision)"
-        " LEFT JOIN native_runs g ON g.attempt=a.id WHERE p.space=?1 AND n.ref=?2"
+        " LEFT JOIN native_runs g ON g.attempt=a.id LEFT JOIN native_boots b ON b.boot=g.boot"
+        " WHERE p.space=?1 AND n.ref=?2"
         " ORDER BY a.id DESC LIMIT 1");
     sql(sqlite3_bind_text(q,2,ref,-1,SQLITE_STATIC));
     if (!row(q)) die("unknown native request");
@@ -134,9 +135,9 @@ static void fetch(const char *ref) {
                sqlite3_column_int64(q,8),sqlite3_column_int64(q,9),
                sqlite3_column_int64(q,10),sqlite3_column_int64(q,5));
         if (sqlite3_column_type(q,11)!=SQLITE_NULL) {
-            printf("run %lld %lld %lld %lld %lld\n",sqlite3_column_int64(q,11),
+            printf("run %lld %lld %lld %lld %lld %lld\n",sqlite3_column_int64(q,11),
                    sqlite3_column_int64(q,12),sqlite3_column_int64(q,13),
-                   sqlite3_column_int64(q,14),sqlite3_column_int64(q,15));
+                   sqlite3_column_int64(q,14),sqlite3_column_int64(q,15),sqlite3_column_int64(q,17));
             sqlite3_stmt *pieces=query("SELECT cpu,s.started,s.finished,coalesce(p.policy,0),"
                 " coalesce(d.started,0),coalesce(d.finished,0),coalesce(c.source,s.cpu),"
                 " coalesce(c.generation,0),coalesce(c.queued_at,0),coalesce(c.miss_mask,0)"
@@ -279,7 +280,7 @@ static void serve(const char *path) {
 int main(int argc,char **argv) {
     umask(0077);
     setvbuf(stdout,NULL,_IOLBF,0);
-    int worker=argc==4 && !strcmp(argv[1],"live");
+    int worker=(argc==4 || argc==5) && !strcmp(argv[1],"live");
     int policies=argc==4 && !strcmp(argv[1],"schedulers");
     int listing=argc==4 && !strcmp(argv[1],"jobs");
     int installing=argc==8 && !strcmp(argv[1],"install");
@@ -290,10 +291,15 @@ int main(int argc,char **argv) {
     int closing=argc==5 && !strcmp(argv[1],"forfeit");
     if (!(worker || policies || listing || installing || staging || fetching || funding || showing || closing ||
           ((argc==5 || argc==6) && !strcmp(argv[1],"serve"))))
-        die("store live DB MODE | jobs DB COLLECTION | schedulers DB COLLECTION\n"
+        die("store live DB MODE [CPUS] | jobs DB COLLECTION | schedulers DB COLLECTION\n"
             "store stage DB SPACE UNITS RATE SPONSOR MS ID < packet | fetch DB SPACE ID\n"
             "store fund DB SPONSOR MS ID | balance DB SPONSOR | forfeit DB SPONSOR ATTEMPT\n"
             "store install DB SPACE UNITS RATE SPONSOR MS < packet | serve DB SPACE SOCKET [before|after|lost|pause]");
+    if (worker && argc==5) {
+        cpus=integer(argv[4]);
+        if (cpus<MIN_CPUS || cpus>MAX_CPUS || (getenv("CADET_NO_NIC_FIXTURE") && cpus!=4))
+            die("unsupported guest CPU count");
+    }
     space=argv[3];
     if (!*space) die("empty Space name");
     sql(sqlite3_open_v2(argv[2],&db,SQLITE_OPEN_READWRITE|((worker||installing||staging||funding) ? SQLITE_OPEN_CREATE : 0),NULL));

@@ -2,7 +2,7 @@
 
 Run [check-models.sh](check-models.sh) from keel-spark to check the Lean sources and run the TLA+ suites under each experiment's model directory. The script uses the cached JRE, TLC and Lean under build/caps/tools. Set JAVA, TLA_JAR and LEAN to absolute paths to use external tools.
 
-All **35 TLA+ models** completed their configured runs. The suites also observed **135 expected counterexamples** in intentionally broken variants. All eight Lean files checked. The twenty-four named results queried with `#print axioms` reported no axiom dependencies. See the [run summary](build/verification/summary.log). The models have different scopes and assumptions. A passing earlier model remains a statement about that particular design.
+All **35 TLA+ models** completed their configured runs. The suites also observed **135 expected counterexamples** in intentionally broken variants. All nine Lean files checked. Of the 25 results queried with `#print axioms`, 24 reported no dependencies and the finite affinity check reported propositional extensionality (`propext`). See the [run summary](build/verification/summary.log). The models have different scopes and assumptions. A passing earlier model remains a statement about that particular design.
 
 ## Losing a CPU during a turn
 
@@ -82,6 +82,12 @@ The [scheduler experiment](policy/README.md) adds a sixth address space and an i
 ## External recovery
 
 [External supervision](relief/README.md) joins a replacement template and its grant in a single conditional store. The [Relief model](relief/model/Relief.tla) checks 72 states and finds [four expected counterexamples](build/verification/relief.log). [GNATprove](build/relief/proof.log) discharged 93 checks including shared service and page code. The [hosted TCP test](spaces/README.md) exercises event delivery separately. It uses a single log authority and makes no distributed election claim.
+
+## Configurable CPUs and interrupt targeting
+
+[Affinity.lean](net/model/Affinity.lean) decodes the SGI group and target bit against the affinity used for PSCI startup. It checks all 1,296 destination and recipient pairs for the 36 slots. Exactly the intended recipient matches, including across CPUs 15/16 and 31/32. Every smaller supported guest uses a prefix of that same mapping. This establishes the encoding property under the QEMU virt topology assumption. It does not verify the assembly, GIC hardware or delivery timing.
+
+The [SMP test](native/smp.fnl) passed on HVF and TCG. It checks a sponsored migration from CPU 1 to 0 to 35 to 0, the loaded policy limit, replacement while full and reading that bill on a five-CPU boot. With `CADET_SWEEP=1`, [HVF](build/net/smp-sweep-hvf.log) and [TCG](build/net/smp-sweep-tcg.log) both observed all 33 sizes from 4 to 36 in untimed waits. The [eight-clerk test](native/eight.fnl) checked migration and charges on 4, 10 and 36 vCPUs under both backends. The [two-Mac run](build/net/stud1-smp-final.log) checked every dispatcher's clerk receipt, an IPI on every secondary, and zero timed waits on both guests. The [17-to-33 TCG run](build/net/smp-tcg.log) also crossed both group boundaries.
 
 ## UDP between guests
 

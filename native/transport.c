@@ -75,7 +75,7 @@ static void failures(void) {
 static void install(word *msg,const unsigned char *occupied) {
     word incoming=msg[2],i=0,backup=msg[0]==BACKUP_TICKET;
     word scope=msg[3]>>8;
-    if (scope>=POLICY_SCOPES) __builtin_trap();
+    if (scope>CORES) __builtin_trap();
     Pair *pair=&state->pair[scope];
     msg[3]&=255;
     if (incoming) {
@@ -122,15 +122,16 @@ static void install(word *msg,const unsigned char *occupied) {
     word ack[]={0,POLICY_ACK,incoming,status,previous,at,live};
     send_words(ack,7);
 }
-void transport(void) {
-    _Static_assert(POLICY_SCOPES==CORES+1,"one local pair per CPU");
+void transport(word cpus) {
     _Static_assert(RUN_SLOTS+SERVICE_SLOTS<=CONTEXTS,"host and transport capacity");
     word hz=invoke(K_CLOCK,0,0);
 #ifdef KEEL_NOTIFICATIONS
+    __atomic_store_n(&state->cpus,cpus,__ATOMIC_RELEASE);
     network_start(hz);
     word seen=serial_count();
     serial_arm(RX_IRQ);
 #else
+    (void)cpus;
     state->hz=hz;
 #endif
     word hello[]={NATIVE_HELLO,hz,183};

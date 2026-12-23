@@ -11,14 +11,15 @@ enum { ACTIVE_CPU, RESCAN, IN_WAIT };
 static void wake_cpu(word cpu) {
     word old=__atomic_exchange_n(&notices.cpu[cpu].state,RESCAN,__ATOMIC_ACQ_REL);
     if (old!=IN_WAIT) return;
-    word dest=(WAKE_SGI<<24)|(1UL<<cpu);
+    // Aff1 selects the group. TargetList addresses only its 16 members.
+    word dest=(WAKE_SGI<<24)|((cpu>>4)<<16)|(1UL<<(cpu&15));
     asm volatile("dsb ishst; msr icc_sgi1r_el1,%0; isb"::"r"(dest):"memory");
 }
 
 // Called under the EL0 queue lock after placement. A concurrent post
 // either sees the route or wins the CAS race and is covered here.
 static word route(word i,word cpu) {
-    if (cpu>=CORES) return 0;
+    if (cpu>=notices.cpus) return 0;
     word token=read_word(&slots[i].ready);
     if (!token || claim(&notices.bell[i].pending,ASLEEP,ROUTED+cpu)) return 0;
     wake_cpu(cpu);
@@ -58,7 +59,7 @@ static word counter(void) {
 // timed or newer wait cannot be credited to the whole machine.
 static word quiet_since(word now) {
     word last=0;
-    for (word i=0;i<CORES;i++) {
+    for (word i=0;i<notices.cpus;i++) {
         word at=read_word(&notices.cpu[i].since);
         if (!at || at>now || read_word(&notices.cpu[i].state)!=IN_WAIT) return 0;
         if (at>last) last=at;

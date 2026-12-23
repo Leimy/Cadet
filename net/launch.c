@@ -39,7 +39,7 @@ rescan:
         word tag[]={0,NETWORK_TICKET};
         send_words(tag,2);
     }
-    send_words((const word *)&s,sizeof s/sizeof(word));
+    send_words((const word *)&s,SAMPLE_BYTES(CORES)/sizeof(word));
     if (collect && s.frames>want) {
         word n=reply->len;
         if (n>sizeof reply->bytes) __builtin_trap();
@@ -123,7 +123,9 @@ void network_start(word hz) {
         if (!size || size>FILE_LIMIT) __builtin_trap();
         receive_image(size);
         word msg[]={i+1,interactive ? 0 : grant_ticks(i,hz),0,0,size};
-        place(STACK_SLOT(i),i,hz,1,0);
+        // Spread the initial queues across the machine. Normal dispatch
+        // rotates each actor after it blocks or spends its quantum.
+        place(STACK_SLOT(i),i*(CORES-1)/(MEMBERS-1),hz,1,0);
         if (!post(msg,interactive ? K_RENEWABLE : K_ONCE,STACK_SLOT(i))) __builtin_trap();
         invoke(K_YIELD,STACK_SLOT(i)+1,0);
         word ack=invoke(K_EVENT,STACK_SLOT(i),0);

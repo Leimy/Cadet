@@ -403,7 +403,7 @@ local commands={
     {"reads"," :trial :total","Which inputs produced total? Returns saved versions, {} for no inputs or nil for unknown."},
     {"inputs"," :trial :total","Alias of reads. Show the inputs to one saved output."},
     {"history"," :trial :rate","Show the retained snapshot and subsequent changes to this name."},
-    {"connect"," :hvf","Boot a four-CPU guest. Add :native and an optional ledger path for ELF actors and networking. Use :tcg for emulation."},
+    {"connect"," :hvf :native 10","Boot a native guest with 4 to 36 CPUs. The default is 4. An optional ledger path goes before the count. Use :tcg for emulation or omit :native and its arguments for the four-CPU Lua guest."},
     {"clerk","","Install the sample native program in the clerk Space. Run ./native/build.sh first."},
     {"executable",' :clerk :aarch64 "build/native/clerk.elf"',"Copy an ELF into the collection and publish its name in the program Space."},
     {"spawn"," :worker :billing 50 :invoice","Reserve 50 ms and run the bound native program. Omit the final ID to generate a ticket."},

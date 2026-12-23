@@ -1,6 +1,6 @@
 # Keel · Cadet’s AArch64 microkernel prototype
 
-**[Kernel source and privilege boundary](kernel/README.md)** · Start at [entry.S](kernel/entry.S) for boot and traps or [handle in dispatch.c](kernel/dispatch.c) for system calls and interrupts. These are the entry points for the live four-CPU native guest.
+**[Kernel source and privilege boundary](kernel/README.md)** · Start at [entry.S](kernel/entry.S) for boot and traps or [handle in dispatch.c](kernel/dispatch.c) for system calls and interrupts. The live native guest supports 4–36 virtual CPUs in one image.
 
 Keel protects address spaces, passes messages, enforces CPU grants and decides whether a permit is still valid. Keep application policy in user space. Changing how a quote is calculated, how a Space merges or how a sponsor pays should require no change to Keel.
 
@@ -40,7 +40,9 @@ The Fennel REPL and the Ethernet test peer use **one native guest image**. Build
 
 Network actors start with zero credit. Here `uplink` pays for the NIC, IPv4 and UDP, and `web` pays for the application. [Exhaust a grant and resume a packet](net/STACK.md#run-out-of-credit-and-resume-a-packet) with `./spaces/repl.sh --fresh net/refuel.fnl`.
 
-The four network actors and up to eight clerks share the same four CPUs. To run the Ethernet tests from the shell in a fresh VM, use
+The default is four CPUs. Use `(cadet.connect :hvf :native 10)` instead for ten. The four network actors and up to eight clerks share the online CPUs. [Who pays for CPU time?](BUDGETS.md) explains deposits, grant limits and what happens when credit runs out.
+
+To run the Ethernet tests from the shell in a fresh VM, use
 
 ```sh
 ./net/stack-build.sh
@@ -55,7 +57,7 @@ The guest replies `HELLO, KEEL!` on a private Ethernet link. The [sleep test](ne
 Run `python3 net/pair.py --drop` after the native build for a local pair. To send from this guest to a second Apple Silicon Mac with existing SSH access, run
 
 ```sh
-python3 net/pair.py stud1.local --portable --pause --drop
+python3 net/pair.py stud1.local --portable --cpus 10 --peer-cpus 36 --pause --drop
 ```
 
 [Follow the two-guest experiment](net/PAIR.md). Both guests build and validate their own UDP packets. The receiver runs out of CPU credit mid-request. Press Return to refuel it, collect the original reply and compare that delay with a deliberate packet loss. The harness uses temporary collections and a direct UDP link on the test network.

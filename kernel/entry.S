@@ -1,5 +1,6 @@
 // AArch64 QEMU virt. Every CPU boots into a private EL0 scheduler frame.
 // x0/x1 from start_cpu and handle are a saved frame and a translation root.
+#include "smp.h"
 .section .text.boot, "ax"
 .global _start, __gnat_last_chance_handler
 _start:
@@ -14,6 +15,7 @@ _start:
 boot:
     msr daifset, #15
     msr spsel, #1
+    msr tpidr_el1, xzr
     adr x0, stack_top
     mov sp, x0
     bl setup_gic
@@ -24,28 +26,43 @@ boot:
     adr x0, report
     mrs x1, cntfrq_el0
     str x1, [x0]
+#ifndef KEEL_NOTIFICATIONS
     bl init_frames
+#endif
     dsb sy
     mov x19, #1
 1:  mov x0, #3
     movk x0, #0xc400, lsl #16
-    mov x1, x19
+    // QEMU virt GICv3 affinity is (index / 16, index % 16).
+    and x1, x19, #15
+    lsr x3, x19, #4
+    orr x1, x1, x3, lsl #8
     adr x2, secondary
-    mov x3, xzr
+    mov x3, x19                  // PSCI context is the linear CPU index
     hvc #0
+#ifdef KEEL_NOTIFICATIONS
+    // QEMU's contiguous -smp list ends at PSCI_INVALID_PARAMETERS.
+    cmn x0, #2
+    b.eq online
+#endif
     cbnz x0, failed
     add x19, x19, #1
+#ifdef KEEL_NOTIFICATIONS
+    cmp x19, #MAX_CPUS
+#else
     cmp x19, #4
+#endif
     b.lo 1b
     b online
 
 secondary:
     msr daifset, #15
     msr spsel, #1
+    msr tpidr_el1, x0
+    mov x19, xzr
     msr cntv_ctl_el0, xzr
     // Wake this CPU's redistributor. Each owns its own PPI 27 and timer.
-    mrs x2, mpidr_el1
-    and x2, x2, #255
+    mrs x2, tpidr_el1
     mov x1, #0x080a0000
     add x1, x1, x2, lsl #17
     ldr w2, [x1, #0x14]
@@ -96,14 +113,18 @@ online:
     msr cntkctl_el1, x0
     isb
     bl local
+#ifdef KEEL_NOTIFICATIONS
+    mov x1, x19
+    bl boot_cpu
+#else
     bl start_cpu
+#endif
     b resume
 #ifdef KEEL_NOTIFICATIONS
 // QEMU virt. Give each CPU one group 1 software interrupt. Like the
 // peripheral line, SGI 1 is visible only in the dispatcher's idle call.
 enable_wake:
-    mrs x0, mpidr_el1
-    and x0, x0, #255
+    mrs x0, tpidr_el1
     mov x1, #0x080b0000
     add x1, x1, x0, lsl #17
     ldr w2, [x1, #0x80]
@@ -120,12 +141,16 @@ enable_wake:
     ret
 #endif
 local:
-    mrs x0, mpidr_el1
-    and x0, x0, #255
+    mrs x0, tpidr_el1
+#ifdef KEEL_NOTIFICATIONS
+    ldr x9, =EL1_STACKS+4096
+    add x9, x9, x0, lsl #12
+#else
     cmp x0, #3
     b.hi failed
     adr x9, stack_top
     sub x9, x9, x0, lsl #12
+#endif
     mov sp, x9
     ret
 

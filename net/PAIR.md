@@ -4,7 +4,7 @@ What can the sender learn when the receiver runs out of CPU time? **It knows onl
 
 ## Try it
 
-Build from the Keel directory with the [native toolchain](../README.md#reproduce-on-apple-silicon). Run both four-CPU guests on one Mac first if you like.
+Build from the Keel directory with the [native toolchain](../README.md#reproduce-on-apple-silicon). Both guests default to four virtual CPUs. Start on one Mac with loopback if you like.
 
 ```sh
 ./native/build.sh
@@ -14,11 +14,13 @@ python3 net/pair.py --drop
 For two Apple Silicon Macs with Python 3 and an existing IPv4 SSH connection, put the receiving guest on the second machine.
 
 ```sh
-python3 net/pair.py stud1.local --portable --pause --drop --message 'Hello from the M5!'
+python3 net/pair.py stud1.local --portable --cpus 10 --peer-cpus 36 --drop \
+    --message 'Hello from 10 CPUs to 36!'
 ```
 
+* `--cpus` sets the sender size and `--peer-cpus` sets the receiver size. Both accept 4–36. Each guest boots the same image once. The Mac schedules the QEMU threads and can run other work on the same cores.
 * `--portable` includes a temporary copy of the local Homebrew QEMU, its device ROMs and libraries. Omit this flag when the remote Mac already has a suitable QEMU. The [bundle](pair_bundle.py) contains the test runtime, guest image, receiver programs and test scripts. Each session creates its own temporary Space collection and SQLite ledger. Saved Spaces stay on their original machines. The remote process removes its temporary directory on normal exit.
-* `--pause` lets you decide when to renew the frozen application. Press Return after seeing both quiet readings. Omit it for an unattended run.
+* `--pause` lets you decide when to renew the frozen application. Press Return after seeing both quiet readings. Add it to the command above to leave both guests sleeping while you decide.
 * `--drop` discards a third request at the receiving Mac before delivery to the guest NIC. Without it the test ends after the two successful exchanges.
 * `--message` supplies the first request. Use up to 1,200 printable ASCII characters. A second request always exercises binary data, including embedded zeros. Both guests use HVF by default. Add `--accel tcg` for software emulation.
 
@@ -26,18 +28,22 @@ The Macs need to be able to exchange unicast IPv4 UDP on ephemeral ports. Use a 
 
 ## Read the result
 
-The [Fennel program](pair.fnl) runs separately on each Mac. Each `ready` line gives the local boot ID, QEMU PID, vCPU count and guest clock frequency. The following observations come from [a two-Mac run](../build/net/stud1-pair-final.log).
+The [Fennel program](pair.fnl) runs separately on each Mac. Each `ready` line gives the local boot ID, QEMU PID, vCPU count and guest clock frequency. The following observations come from [a 10-to-36 run](../build/net/stud1-smp-final.log) with HVF on both Macs. Both guest counters ran at 24 MHz.
 
 | Observation | Meaning |
 |---|---|
 | `server exhausted 1 0 1000000` | The NIC accepted one frame. Zero frames finished. SQLite charged exactly 1,000,000 ns to the receiving application’s sponsor. |
 | `client pending 0 0` | The sender has received zero frames and completed zero requests. Asking again leaves the original request in place. |
-| `client clerk 42` and `server clerk 42` | Independent clerks computed a quote on each machine while the receiver was out of credit. Each clerk used its own sponsor. |
-| `client quiet 308553 0 0 true` | All four client CPUs spent 308,553 µs waiting together. There were zero timed waits, zero completed requests and one pending request. The receiver reported 321,095 µs. |
-| `server refueled 1 1 6` | After the new grant, one received frame had completed. The final number is the new ledger attempt ID. |
-| `client collected 1 18 HELLO FROM THE M5!` | The original 18-byte request completed on the first boot. Each relay counted exactly one request and one reply. |
+| `client clerk 42 6252 cpus 10` and `server clerk 42 24182 cpus 36` | While the receiver was blocked, every CPU ran a clerk. The billing sponsors spent 6,252 ns and 24,182 ns in total, respectively. |
+| `client quiet 315600 0 0 true` | All ten sender CPUs spent 315,600 µs waiting together. There were zero timed waits, zero completed requests and one pending request. All 36 receiver CPUs were waiting together for 317,630 µs. |
+| `server refueled 1 1 41` | After the new grant, one received frame had completed. The final number is the new ledger attempt ID. |
+| `client collected 1 25 HELLO FROM 10 CPUS TO 36!` | The original 25-byte request completed on the first boot. Each relay counted exactly one request and one reply. |
 | `client collected 2 1197 binary` | A 1,197-byte echo also passed on a different UDP port. |
 | `server discarded 2 2` and `client pending 2 2` | The third datagram reached the receiving Mac. The harness discarded it. Both guests still show two received and two completed, and the sender is waiting. |
+
+The clerk test submits **one job at a time** around each guest's queues, verifies the CPU number, boot and result in each receipt, and reconciles all charges to the local sponsor. Each secondary must have received an interprocessor interrupt. Every eight writes, the test compacts the private quote to make room for more results. This checks reachability across all three interrupt groups. Each guest still has eight concurrent clerk slots.
+
+The quiet measurement ends on the next serial interrupt. It uses the **last** CPU to enter an untimed wait. The test also checks that per-CPU IPI counters and actor balances stayed unchanged across the pause. Both guests returned to untimed waits after the traffic. A timer can still interrupt a running actor at its deadline.
 
 The receiver has a local explanation for the first delay. Its `(cadet.network)` shows `received` ahead of `frames` and an exhausted application. In the second delay its actor is funded and the NIC never saw a third frame. Only the test controller can correlate these observations across the two machines. No budget receipt is sent to the remote caller.
 
@@ -69,7 +75,7 @@ application ← UDP ← IPv4 ← VirtIO ←── Ethernet frame ──── Vi
 3. Each [host relay](pair.py) moves whole Ethernet frames between a private QEMU socket and the point-to-point UDP link. It checks addresses, lengths, ports and checksums. It compares frame CRCs and counts across machines. The guest UDP payload is carried inside that frame.
 4. The receiving [driver](nic.c), [IPv4](ipv4.c), [UDP](udp.c) and [application](service.c) handle the request and produce the reply. The sender's guest validates the return addresses, ports, checksum and application bytes before exposing the result through the serial issuer.
 
-Both sides boot the same image with different EL0 programs. Keel supplies notifications, saved continuations and CPU accounting. The privileged section remained byte-identical to the prior build.
+Both sides boot the same image with different EL0 programs. Keel supplies notifications, saved continuations and CPU accounting. The [CPU startup and interrupt targeting](../kernel/README.md#how-many-cpus-can-boot) are generic. The issuer and scheduling policy run in EL0.
 
 ## Limits
 

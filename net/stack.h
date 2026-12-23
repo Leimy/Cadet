@@ -1,4 +1,5 @@
 #pragma once
+#include "../kernel/smp.h"
 // Virtual addresses are local to each actor. The lower-facing and
 // upper-facing interfaces each consist of one input and one output page.
 #define BELOW_IN  0x400b0000UL
@@ -10,7 +11,7 @@
 #define LINK_UP   0x400c4000UL
 #define LINK_STOP 0x400c5000UL
 #define MEMBERS   4
-#define STACK_HELLO 0x43414445544e07UL
+#define STACK_HELLO 0x43414445544e08UL
 #define STACK_READY 0x43414445544e02UL
 // Standalone benchmark only. The interactive image starts with zero credit.
 #define INTERFACE_MS 240UL
@@ -39,9 +40,12 @@ typedef struct {
 } ReplyPage;
 _Static_assert(sizeof(RequestPage)<=4096 && sizeof(ReplyPage)<=4096,"control pages");
 typedef struct {
-    unsigned long at,interrupts,left[MEMBERS],ipi[4];
+    unsigned long at,interrupts,left[MEMBERS];
     unsigned long serial,timed,serial_quiet,nic_quiet,frames,received;
+    unsigned long ipi[MAX_CPUS];
 } Sample;
+// On the UART only the online counters follow the fixed fields.
+#define SAMPLE_BYTES(n) (sizeof(Sample)-(MAX_CPUS-(n))*sizeof(unsigned long))
 
 typedef struct {
     unsigned long slot,ms;

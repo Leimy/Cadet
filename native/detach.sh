@@ -26,6 +26,8 @@ EOF
 CADET_PHASE=leave ./spaces/repl.sh --fresh native/detach.fnl
 root=$(cat "$d/root")
 db=$root/sponsors.sqlite
+# QEMU can exit just before the detached worker finishes closing the WAL.
+read_ledger() { sqlite3 -cmd '.timeout 3000' "$db" "$@"; }
 reopen() { CADET_PHASE="$1" build/spaces/cadet "$root" native/detach.fnl; }
 check_finished() {
     pid=$(cat "$d/guest")
@@ -36,7 +38,7 @@ check_finished() {
         sleep 0.02
     done
     # Wall time includes gaps between turns. Bill only dispatched intervals.
-    test "$(sqlite3 "$db" "SELECT count(*) FROM attempts a JOIN native_runs r ON r.attempt=a.id
+    test "$(read_ledger "SELECT count(*) FROM attempts a JOIN native_runs r ON r.attempt=a.id
         WHERE a.space='@$1' AND a.state='published' AND a.reads=3 AND a.spent>0
           AND (r.finished-r.started)*1000>=150*a.hz
           AND a.spent=(SELECT sum(finished-started) FROM native_slices WHERE attempt=a.id)
@@ -44,7 +46,7 @@ check_finished() {
 }
 check_left() {
     # The process has exited while the clerk still owns the grant.
-    test "$(sqlite3 -cmd '.timeout 2000' "$db" "SELECT state FROM attempts WHERE space='@$1'")" = held
+    test "$(read_ledger "SELECT state FROM attempts WHERE space='@$1'")" = held
     echo "REPL gone with $1 still held"
     if [ "$1" = invoice ]; then reopen monitor; fi
     check_finished "$1"
@@ -71,10 +73,10 @@ reopen edit
 reopen retry
 check_finished replay
 reopen replay
-test "$(sqlite3 "$db" 'SELECT count(*) FROM attempts')" = 6
-test "$(sqlite3 "$db" "SELECT count(*) FROM attempts a JOIN network_grants n ON n.attempt=a.id
+test "$(read_ledger 'SELECT count(*) FROM attempts')" = 6
+test "$(read_ledger "SELECT count(*) FROM attempts a JOIN network_grants n ON n.attempt=a.id
     WHERE a.sponsor='uplink' AND a.state='published' AND n.actor='nic'
       AND spent>0 AND returned>0 AND spent+returned=a.hz*50/1000")" = 3
-test "$(sqlite3 "$db" 'SELECT count(*) FROM results')" = 3
-test "$(sqlite3 "$db" 'SELECT count(*) FROM balances WHERE held_ns=0 AND available_ns+spent_ns=funded_ns')" = 2
+test "$(read_ledger 'SELECT count(*) FROM results')" = 3
+test "$(read_ledger 'SELECT count(*) FROM balances WHERE held_ns=0 AND available_ns+spent_ns=funded_ns')" = 2
 echo "PASS three clerk receipts and three NIC refunds after disconnect or EOF"

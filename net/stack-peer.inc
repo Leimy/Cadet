@@ -136,9 +136,9 @@ static void udp_test(void) {
 
 static Sample sample_accounts(int fd,unsigned retired) {
     byte request=SAMPLE_STACK+retired;
-    Sample s;
+    Sample s={0};
     transfer(fd,&request,1,1);
-    transfer(fd,&s,sizeof s,0);
+    transfer(fd,&s,SAMPLE_BYTES(4),0);
     return s;
 }
 
@@ -212,8 +212,8 @@ static void sleep_test(int fd,uint64_t hz,Sample start) {
     struct pollfd pending={fd,POLLIN,0};
     check(!poll(&pending,1,80),"premature balance reply");
     arp_test(0);
-    Sample pair[2];
-    transfer(fd,pair,sizeof pair,0);
+    Sample pair[2]={0};
+    for (unsigned i=0;i<2;i++) transfer(fd,&pair[i],SAMPLE_BYTES(4),0);
     Sample arp=pair[1];
     check(pair[0].serial==drop.serial+1 && arp.serial==pair[0].serial+1 &&
           pair[0].at<arp.at,"two serial commands across a pending sample");

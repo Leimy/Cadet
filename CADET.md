@@ -10,7 +10,7 @@ Cadet is a distributed operating system experiment. Keel is its small AArch64 ke
 - **Bind services per actor.** The Plan 9 inspiration is binding another machine's `/net` into one process. A Cadet actor should be able to name a network service or compiler locally and let deployment choose the provider. Remote calls still need explicit retry and failure semantics.
 - **Treat I/O as messages.** A Space is a place to publish structured facts. Independent readers can observe the same event, filter by interest and resume from their own cursors. Keep the identity of an operation stable across retries.
 - **Give old replicas a way back.** After compaction, returning replicas download a consistent snapshot and resume at its cursor. Disconnected edits survive on a fork. The hosted experiment accepts conditional changes to unchanged records and preserves conflicts locally.
-- **Account for actual work.** Reserve credit before dispatch. Save the answer with its CPU charge so a retry can finish publication. If a crash loses the measurement, keep the uncertainty visible as a hold.
+- **Account for actual work.** Reserve credit before dispatch. Save the answer with its CPU charge so a retry can finish publication. If a crash loses the measurement, keep the uncertainty visible as a hold. Keep the means of refueling independent of the work that ran out. [Who pays for CPU time?](BUDGETS.md) describes the machine owner's role.
 
 The hosted REPL saves [each actor's namespace](spaces/REPL.md#fork-a-namespace) in a Space. Forking it copies ordinary bindings. Supervisor grants stay with the issuing namespace. The referenced Spaces remain shared until a binding changes. The native launcher's `program`, `work` and optional `env` bindings select code, data and settings independently. A program Space holds an executable entry for each available architecture. The guest currently runs AArch64.
 
@@ -35,7 +35,7 @@ These are separate experiments. There is no single image running all of Cadet.
 | [IPC](ipc/README.md) and [capabilities](caps/README.md) | A caller lends CPU time to a server. Follow reply and cancellation through the [nested case](nested/README.md). |
 | [External supervision](relief/README.md) | Four CPUs, two sponsors racing to fund one replacement supervisor, one winner charged. |
 | [Hosted Space](spaces/README.md) | Four-CPU guests stream recovery events to a serial bridge. The hosted Lua Space uses macOS TCP and rebuilds its log index after a crash. Independent observer processes resume from saved cursors. |
-| [Native networking](net/STACK.md) | Four QEMU CPUs run separate EL0 VirtIO, IPv4, UDP and application actors. Two fixed UDP port bindings select echo and uppercase on a private Ethernet link. Interrupts and messages wake parked actors. The [interface owner pays for classification](net/STACK.md#who-pays-for-an-unsolicited-packet) and each application pays for its own execution. Guest TCP remains future work. |
+| [Native networking](net/STACK.md) | Each guest runs four EL0 actors on 4–36 virtual CPUs. [Connect two guests](net/PAIR.md) over UDP. Interrupts and messages wake parked actors. The [interface owner pays for classification](net/STACK.md#who-pays-for-an-unsolicited-packet) and each application pays for its own execution. Guest TCP remains future work. |
 | [Packet loans](net/README.md) | The earlier single-CPU driver lends a buffer to the IP actor for ARP and ICMP, then takes the same page back for transmission. |
 
 ## Earlier network and recovery checks

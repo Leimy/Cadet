@@ -20,15 +20,20 @@ typedef struct {
     Plan jobs[RUN_SLOTS];
     word hz,offline;
 #ifdef KEEL_NOTIFICATIONS
-    word idle_ticks,ipi,visits,delay_ms,grace_ms,continuous;
+    word cpus,idle_ticks,ipi,visits,delay_ms,grace_ms,continuous;
 #endif
-    Pair pair[POLICY_SCOPES];
+    Pair pair[CPU_SLOTS+1];
     Service service[SERVICE_SLOTS];
 } Control;
 _Static_assert(sizeof(Control)<=SCHEDULE_PAGES*4096,"schedule exceeds shared pages");
 static Control *const state=(Control *)POLICY_PAGE;
 static Plan *const plans=(Plan *)POLICY_PAGE;
-enum { HELD_BACK=CORES, LOG_READY };
+enum { HELD_BACK=CPU_SLOTS, LOG_READY };
+#ifdef KEEL_NOTIFICATIONS
+#define CORES (state->cpus)
+#else
+#define CORES CPU_SLOTS
+#endif
 static inline int acquire(Pair *pair) {
     return !__atomic_exchange_n(&pair->lock,1,__ATOMIC_ACQUIRE);
 }

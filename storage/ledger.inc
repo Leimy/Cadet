@@ -22,6 +22,7 @@ static void ledger_schema(void) {
          "CREATE TABLE IF NOT EXISTS network_grants("
          " attempt INTEGER PRIMARY KEY REFERENCES attempts(id),boot INTEGER NOT NULL,"
          " actor TEXT NOT NULL,ref TEXT NOT NULL);"
+         "CREATE TABLE IF NOT EXISTS native_boots(boot INTEGER PRIMARY KEY,cpus INTEGER NOT NULL);"
          "CREATE TABLE IF NOT EXISTS native_runs("
          " attempt INTEGER PRIMARY KEY REFERENCES attempts(id),boot INTEGER NOT NULL,"
          " cpu INTEGER NOT NULL,asid INTEGER NOT NULL,started INTEGER NOT NULL,finished INTEGER NOT NULL);"

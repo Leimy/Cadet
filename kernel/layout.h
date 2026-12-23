@@ -8,7 +8,11 @@
 #define STACK_SIZE 0x4000
 
 #define SERIAL_PAGE 0x400d0000
+#ifdef KEEL_NOTIFICATIONS
+#define SCHED_STACKS 0x40150000
+#else
 #define SCHED_STACKS 0x400e0000
+#endif
 
 // Live image only. Additional translation tables and physical backing
 // are reserved by the linker. Executable and loader IDs form pairs.

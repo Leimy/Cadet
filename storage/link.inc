@@ -9,6 +9,7 @@ static word packets;
 static const char *actor_names[]={"nic","ipv4","udp","application"};
 static struct { word size; char elf[FILE_LIMIT]; } images[MEMBERS];
 static NetworkReport net;
+static word cpus=4;
 
 static int start_network(int hvf) {
     int link[2],yes=1;
@@ -29,13 +30,14 @@ static int start_network(int hvf) {
     } else if (socketpair(AF_UNIX,SOCK_STREAM,0,link)) return errno;
     if (fcntl(link[0],F_SETFD,FD_CLOEXEC) ||
         setsockopt(link[0],SOL_SOCKET,SO_NOSIGPIPE,&yes,sizeof yes)) die("private Ethernet socket");
-    char backend[64],device[160];
+    char backend[64],device[160],count[16];
+    snprintf(count,sizeof count,"%u",(unsigned)cpus);
     snprintf(backend,sizeof backend,"socket,id=link,fd=%d",link[1]);
     snprintf(device,sizeof device,"virtio-net-pci,addr=1.0,netdev=link,mac=%s,"
              "iommu_platform=on,disable-legacy=on,vectors=0",
              initiator ? "02:00:00:00:00:01" : "52:54:00:ca:de:01");
     char *args[]={"qemu-system-aarch64","-machine","virt,gic-version=3,highmem=off,iommu=smmuv3",
-        "-smp","4","-m","1G","-nodefaults","-display","none","-no-reboot",
+        "-smp",count,"-m","1G","-nodefaults","-display","none","-no-reboot",
         "-serial","stdio","-cpu",hvf?"host":"cortex-a53","-accel",hvf?"hvf":"tcg",
         "-netdev",backend,"-device",device,"-kernel","build/native/guest.img",NULL};
     int err=start_child(args,0,&guest_pid,&guest_fd);
@@ -50,8 +52,8 @@ static void start_actors(void) {
     if (paired && !initiator) names[APPLICATION_SLOT]="busy";
     word hello[3],option=REPL_STACK,ack;
     if (!transfer(guest_fd,hello,sizeof hello,0) || hello[0]!=STACK_HELLO ||
-        hello[1]!=4 || !hello[2] || !transfer(guest_fd,&option,sizeof option,1))
-        die("expected four-CPU network bootstrap");
+        hello[1]!=cpus || !hello[2] || !transfer(guest_fd,&option,sizeof option,1))
+        die("network bootstrap or online CPU count mismatch");
     for (unsigned i=0;i<MEMBERS;i++) {
         char path[128];
         snprintf(path,sizeof path,"build/net/stack/%s%s.elf",initiator ? "client-" : "",names[i]);

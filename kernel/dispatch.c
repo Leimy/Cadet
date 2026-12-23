@@ -16,7 +16,13 @@ typedef struct __attribute__((aligned(16))) {
 enum { IDLE, POSTED, LOADING, PREPARED, ACTIVE, COMPLETE, DRAINED };
 #define DATA __attribute__((section(".data.port"), aligned(16)))
 word report[3] DATA;
-static frame sched[CORES] DATA, endpoint DATA;
+static frame endpoint DATA;
+#ifdef KEEL_NOTIFICATIONS
+#include "notify.h"
+static frame sched[CPU_SLOTS] __attribute__((section(".keel.smp"),aligned(16)));
+#else
+static frame sched[CPU_SLOTS] DATA;
+#endif
 static context slots[CONTEXTS] __attribute__((section(".keel.contexts")));
 static word busy DATA;
 extern word tables[],vm_tables[];
@@ -26,7 +32,7 @@ extern word open_grant(word,word,word),close_grant(word,word),debit_slice(word,w
 extern _Noreturn void report_failure(word line);
 #define check(p) do { if (!(p)) report_failure(__LINE__); } while (0)
 _Static_assert(sizeof(frame)==272 && sizeof(context)%16==0,"aligned exception frames");
-_Static_assert(CONTEXTS==23 && CORES==4,"update the boot mappings for this configuration");
+_Static_assert(CONTEXTS==23 && CPU_SLOTS<64,"update the boot mappings for this configuration");
 
 static word read_word(word *p) { return __atomic_load_n(p,__ATOMIC_ACQUIRE); }
 static void publish(word *p,word v) { __atomic_store_n(p,v,__ATOMIC_RELEASE); }
@@ -44,13 +50,34 @@ static void init(frame *f,word pc,word top,word arg) {
     f->r[0]=arg;
     f->status=0x3c0; // trusted service, interrupts masked
 }
-void init_frames(void) {
+static void setup_frames(word count) {
     check(report[1]==1);
-    init(&endpoint,(word)transport,(word)client_a_top,0);
-    for (word i=0;i<CORES;i++)
+    init(&endpoint,(word)transport,(word)client_a_top,count);
+    for (word i=0;i<count;i++)
         init(&sched[i],(word)scheduler,SCHED_STACKS+(i+1)*4096,i);
 }
 resume start_cpu(word cpu) { return enter(&sched[cpu],2); }
+
+#ifdef KEEL_NOTIFICATIONS
+// CPU 0 publishes the actual count only after all redistributors are up.
+// No boot polling remains once the dispatchers enter EL0.
+__attribute__((section(".text.idle"),noinline))
+resume boot_cpu(word cpu,word count) {
+    static word online DATA;
+    __atomic_fetch_or(&online,1UL<<cpu,__ATOMIC_ACQ_REL);
+    if (cpu) {
+        while (!read_word(&notices.cpus)) {}
+    } else {
+        check(count>=MIN_CPUS && count<=CPU_SLOTS);
+        while (read_word(&online)!=(1UL<<count)-1) {}
+        setup_frames(count);
+        publish(&notices.cpus,count);
+    }
+    return start_cpu(cpu);
+}
+#else
+void init_frames(void) { setup_frames(CPU_SLOTS); }
+#endif
 
 #include "launch.inc"
 #include "delegation.inc"
@@ -118,7 +145,7 @@ static resume dispatch(word cpu,frame *f) {
     if (op==K_LOAD && claim(&s->phase,POSTED,LOADING)) {
 #ifdef KEEL_NOTIFICATIONS
         // Optional one-based CPU to notify on an in-flight event.
-        notices.bell[i].listener=token<=CORES ? token : 0;
+        notices.bell[i].listener=token<=notices.cpus ? token : 0;
 #endif
         init(&s->loader,(word)load_actor,LOADER_STACK+4096,s->size);
         return enter(&s->loader,ACTOR_ID(i)-1);
@@ -319,7 +346,7 @@ static resume message(word cpu,frame *f,word now) {
 #ifdef KEEL_NOTIFICATIONS
     if (op==K_INTERRUPTS) {
         word n=f->r[1];
-        if (arg==K_IPIS && n<CORES) f->r[0]=read_word(&notices.cpu[n].received);
+        if (arg==K_IPIS && n<notices.cpus) f->r[0]=read_word(&notices.cpu[n].received);
         if (arg==K_TIMED_WAITS) f->r[0]=read_word(&notices.timed);
         if (arg==K_IRQS && n<K_LINES) f->r[0]=read_word(&notices.lines[n].count);
         if (arg==K_QUIET && n<K_LINES) f->r[0]=read_word(&notices.lines[n].quiet);

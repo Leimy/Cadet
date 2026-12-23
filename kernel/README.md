@@ -2,7 +2,7 @@
 
 **Start with [handle in dispatch.c](dispatch.c).** It receives an exception frame, CPU number, timestamp and interrupt flag. It returns the next frame and translation root to resume. [entry.S](entry.S) is the AArch64 side of that interface.
 
-This directory is the starting point for the four-CPU native image used by `(cadet.connect :hvf :native)`. The [original SPARK model](../src/keel.adb) and the other bootable experiments have their own entry points. The [native build](../native/build.sh) invokes the [shared image link step](../net/stack-build.sh).
+This directory is the starting point for the configurable native image used by `(cadet.connect :hvf :native)`. The [original SPARK model](../src/keel.adb) and the other bootable experiments have their own entry points. The [native build](../native/build.sh) invokes the [shared image link step](../net/stack-build.sh).
 
 ## What belongs in Keel?
 
@@ -10,7 +10,7 @@ This directory is the starting point for the four-CPU native image used by `(cad
 
 | Privileged mechanism | Source |
 |---|---|
-| Bring up four CPUs and save exception state | [entry.S](entry.S), [register saves](../pairs.inc), [vectors](../vectors.inc), [GIC](../nested/gic.inc) |
+| Bring up CPUs and save exception state | [entry.S](entry.S), [register saves](../pairs.inc), [vectors](../vectors.inc), [GIC](../nested/gic.inc) |
 | Construct translation tables and switch address spaces | [page descriptors](../mmu/pages.adb), [per-domain mappings](../mux/mapping.adb), [MMU enable](../mux/enable.S), [native page layout](native-pages.c) |
 | Check endpoint operations, deliver register messages and arm the timer | [dispatch.c](dispatch.c), [IPC selectors](ipc.h) |
 | Set up a fresh user frame and instruction cache | [launch.inc](launch.inc) |
@@ -49,16 +49,24 @@ A [per-CPU flag](notify.inc) closes the gap between an empty queue scan and `WFI
 
 An interrupt carries no dispatch token. Even a delayed interrupt only causes the scheduler to scan again. The existing readiness claim and grant checks still govern execution. See [the model](../VERIFICATION.md#interprocessor-wakeups) and [measurements](../net/STACK.md#measure-a-remote-wakeup).
 
+## How many CPUs can boot?
+
+The live guest uses one image for [4 through 36 CPUs](smp.h). The [host](../storage/link.inc) sets QEMU's `-smp`. The [boot loop](entry.S) asks PSCI to start each secondary until QEMU reports an absent target or the image reaches its capacity. This assumes contiguous QEMU virt GICv3 CPU groups of 16. CPU 35 is group 2, member 3. PSCI receives affinity `0x203` and an independent linear context ID of 35. The secondary keeps that ID in `TPIDR_EL1` for stack selection, redistributor setup and trap handling. Wake SGIs use the group plus a one-bit target list.
+
+CPU 0 checks the [online mask](dispatch.c) after the secondary redistributors and timers are initialized. It publishes the count and starts the issuer with that value. The worker rejects a mismatched hello before admitting work. Each collective idle measurement checks that many waits. The [Lean model](../net/model/Affinity.lean) checks the target encoding. [The live test](../native/smp.fnl) exercises the final CPU and a wrap back to CPU 0.
+
+[The page builder](native-pages.c) maps a common privileged, non-executable block at `0x40600000`. It holds the saved dispatcher frames and separate EL1 stacks. Only the dispatcher root has a user-writable mapping of its stack backing, at virtual address `0x40150000`. The boot code reserves capacity for the maximum size. No memory allocation or CPU hotplug happens during dispatch.
+
 ## Who picks a CPU?
 
-**[EL0 code](../native/scheduler.c) picks the CPU.** CPU 0 boots the machine and starts its peers. Each of the four CPUs enters the same loop with its own saved frame, stack and local timer. Each can run a loaded program, a loader or the serial endpoint. No CPU number confers authority over a service. Keel identifies a caller by the exception frame it owns.
+**[EL0 code](../native/scheduler.c) picks the CPU.** CPU 0 boots the machine and starts its peers. Each online CPU enters the same loop with its own saved frame, stack and local timer. Each can run a loaded program, a loader or the serial endpoint. No CPU number confers authority over a service. Keel identifies a caller by the exception frame it owns.
 
 The transport and dispatcher share [39 user pages](../native/schedule.h) for placement, service selection and slice histories. The transport picks the first preferred CPU. The resident dispatcher checks the four network queues ahead of the eight clerk queues. It uses disjoint candidate masks and bypasses the clerk scheduler’s locks for network work. Its default 10 ms turns keep ordinary clerks on the chosen CPU and rotate grouped clerks. A [separately loaded policy](../native/choose.c) can choose an eligible candidate, migration target and turn length. Keel limits the requested interval to available credit.
 
 | Actor or service | Address space ID | User mappings |
 |---|---|---|
 | [Serial transport](../native/transport.c) | 1 | Device page, writable staging area, shared scheduling pages, private stack |
-| [Scheduler threads](../native/scheduler.c) | 2 | Four stacks and shared scheduling pages |
+| [Scheduler threads](../native/scheduler.c) | 2 | One stack per CPU and shared scheduling pages |
 | [ELF loaders](../native/loader.c) | Odd IDs 3 through 47 | Shared read-only staging area and separate writable, non-executable destinations |
 | [Clerks or supervisor](../native/actor.h) | Even IDs 4 through 18 | Identical virtual layout backed by separate code, data and stack pages |
 | [Network actors](../net/STACK.md) | Even IDs 20 through 26 | The driver has the NIC and DMA pool. Each neighbor pair has directional message pages |
@@ -94,7 +102,7 @@ For a [supervisor](../native/router.c), the transport translates a name into a n
 
 **Keel provides a resumable endpoint.** The transport can post a service with an opaque ticket and a finite grant. A dispatcher claims its readiness generation with `K_CALL` and supplies two words plus a per-call tick limit in `x4`. The service reads them through `K_READ` and yields one word via `K_YIELD`. Keel debits that interval before offering the frame again. The next call resumes the same service with new inputs and its remaining budget. The timer covers the smaller of the call limit and the grant left. Keel checks the sampled elapsed time on synchronous exits too, so a late yield cannot win a race with a pending timer. A missed deadline closes the grant and returns unused ticks. Exhaustion takes precedence if the grant ran out. The raw last interval remains available separately from the capped debit. Only the transport can retire an idle service using `K_RETIRE` with the matching ticket.
 
-**Cadet supplies the scheduling protocol.** The first input is a bit mask of local candidates, or a single aged remote slot if the CPU is idle and [stealing](../LOADER.md#work-stealing) is enabled. The second carries the CPU in the low byte and the scan cursor in the next byte. The answer packs a slot, the next CPU and a duration in milliseconds at bit offsets 0, 8 and 16. The [EL0 dispatcher](../native/scheduler.c) checks membership, CPU range and a 10–250 ms duration. The service has no clerk authority, serial page or access to the clerk's budget. An invalid answer, timeout or fault consumes the standby slot and promotes that service. The dispatcher retries the original mask and cursor with the same saved generations. If there is no standby or the retry fails, the resident policy decides. Keel knows only about the generic call limit. The [takeover rule](../LOADER.md#give-each-decision-a-deadline) lives in EL0.
+**Cadet supplies the scheduling protocol.** The first input is a bit mask of local candidates, or a single aged remote slot if the CPU is idle and [stealing](../LOADER.md#work-stealing) is enabled. The second carries the CPU in the low byte, scan cursor in the next byte and CPU count starting at bit 16. Zero in that last field means four, preserving the original four-CPU input. Rebuild older policies that assume a two-bit CPU index before using them on larger guests. The answer packs a slot, the next CPU and a duration in milliseconds at bit offsets 0, 8 and 16. The [EL0 dispatcher](../native/scheduler.c) checks membership, CPU range and a 10–250 ms duration. The service has no clerk authority, serial page or access to the clerk's budget. An invalid answer, timeout or fault consumes the standby slot and promotes that service. The dispatcher retries the original mask and cursor with the same saved generations. If there is no standby or the retry fails, the resident policy decides. Keel knows only about the generic call limit. The [takeover rule](../LOADER.md#give-each-decision-a-deadline) lives in EL0.
 
 **Only Keel claims the frame.** A short per-slot lock in [the dispatcher](../native/scheduler.c) protects queue metadata. Each CPU pins its candidate logs while deciding. It drops unselected pins before `K_RUN`. No slot lock spans a policy call or a clerk turn. Other CPUs may pin the same offer. A losing `K_RUN` sets one bit on the original log entry, drops its pin and leaves the new placement alone. After a timer stop the next generation is visible to Keel before the winner updates the queue. Dispatchers reject that mismatch until the winner publishes the matching placement. Queue age, victim selection, retry, tracing and the [test barrier](../native/race.h) are EL0 code. The kernel's claim, timer and debit mechanisms are unchanged.
 
@@ -102,7 +110,9 @@ The transport loads a candidate into the spare address space before changing the
 
 ### Limits of the prototype
 
-Four CPUs and twenty-three execution contexts are provisioned at boot. Increasing the QEMU CPU count alone cannot expand the guest. The [boot loop and stacks](entry.S), [per-CPU frames](dispatch.c), [scheduler pairs](../native/route.h) and their memory layout are sized for four. Eight can host clerks and four are reserved for the network. The remaining eleven cover [four local pairs](../LOADER.md#one-scheduler-per-cpu), the optional shared pair and a single replacement in transit. Keel returns the raw start and stop samples for a service call in registers x3 and x2. EL0 selects services and associates the samples with each turn. The message layout and memory windows are fixed. The trusted EL0 dispatcher, transport and loaders run outside program grants. The resident policy time-slices both `spawn` and `spawn-all`. An installed policy serves both clerk paths. Supervisor control uses the resident dispatcher and needs the connection exclusively. Running frames cannot be recovered after guest failure.
+CPU count and program capacity are independent. Every CPU has a resident EL0 dispatcher. The 23 execution contexts cover eight clerks or supervisors, four network actors and eleven policy slots. Ten can hold installed or standby policies for any online CPU or the shared pair. The eleventh lets the transport load a replacement. The [worker](../storage/live.inc) declines excess installations before reserving credit. See [who pays](../BUDGETS.md).
+
+Keel returns the raw start and stop samples for a service call in registers x3 and x2. EL0 selects services and associates the samples with each turn. The message layout and memory windows are fixed. The trusted EL0 dispatcher, transport and loaders run outside program grants. The resident policy time-slices both `spawn` and `spawn-all`. An installed policy serves both clerk paths. Supervisor control uses the resident dispatcher and needs the connection exclusively. Running frames cannot be recovered after guest failure.
 
 The standalone formula and storage test images still use [their own dispatcher](../formula/live.c) with privileged test transport. The link check below applies to the interactive native image only. See [verification scope](../VERIFICATION.md) for the individual SPARK and model-checking results. The C and assembly in this image have no whole-kernel proof.
 
@@ -115,6 +125,7 @@ From the repository root after [toolchain setup](../README.md#reproduce-on-apple
 . ./env.sh
 aarch64-elf-size -A build/native/guest.elf
 sh kernel/check-layout.sh
+CADET_ACCEL=hvf ./spaces/repl.sh --fresh native/smp.fnl
 CADET_ACCEL=hvf ./spaces/repl.sh --fresh native/percpu.fnl
 CADET_ACCEL=hvf ./spaces/repl.sh --fresh native/deadline.fnl
 CADET_ACCEL=hvf ./spaces/repl.sh --fresh native/policy.fnl

@@ -11,7 +11,7 @@ local save=save_image
 save_image=nil
 local new_id=native_request_id
 native_request_id=nil
-local hz,job,arch,ledger
+local hz,job,arch,ledger,cpus
 local clerks={}
 local function account_path(path)
     path=path or ledger or (api.where().."/sponsors.sqlite")
@@ -19,20 +19,23 @@ local function account_path(path)
     return path
 end
 local sequence=0
-function api.connect(mode,kind,path)
+function api.connect(mode,kind,path,count)
     assert(not hz,"already connected")
     mode=mode or "hvf"
     assert(kind==nil or kind=="native","omit guest type for Lua or choose :native")
-    assert(not path or kind=="native","choose :native for a ledger connection")
+    if type(path)=="number" and count==nil then count,path=path,nil end
+    assert((not path and count==nil) or kind=="native","choose :native for a ledger or CPU count")
+    if count~=nil then assert(math.type(count)=="integer","expected an integer CPU count") end
     local db=kind=="native" and account_path(path) or nil
-    local frequency,pid,machine=boot(mode,kind=="native",db)
+    local frequency,pid,machine,online=boot(mode,kind=="native",db,count or 4)
     if db then ledger=db end
     hz=frequency
     arch=machine
-    return {mode=mode,pid=pid,frequency=hz,cpus=4,arch=arch,ledger=db}
+    cpus=online
+    return {mode=mode,pid=pid,frequency=hz,cpus=cpus,arch=arch,ledger=db}
 end
 function api.disconnect()
-    hz,job,arch=nil,nil,nil
+    hz,job,arch,cpus=nil,nil,nil,nil
     clerks={}
     stop()
 end
@@ -176,7 +179,8 @@ end
 function api.scheduler(...) return configure(0,false,...) end
 function api.backup(...) return configure(0,true,...) end
 local function cpuScope(cpu)
-    assert(math.type(cpu)=="integer" and cpu>=0 and cpu<4,"choose CPU 0..3")
+    assert(cpus and arch,"connect a native guest first")
+    assert(math.type(cpu)=="integer" and cpu>=0 and cpu<cpus,"choose CPU 0.."..(cpus-1))
     return cpu+1
 end
 api["scheduler-on"]=function(cpu,...) return configure(cpuScope(cpu),false,...) end
@@ -467,10 +471,10 @@ local function recover(name,ref,path)
         out.sponsor,out.ticket,out.arch,out.output=sponsor,ref,"aarch64","total"
         out.spent,out.returned,out.frequency,out.charge_ns=tonumber(spent),tonumber(left),tonumber(freq),tonumber(ns)
         if status=="fault" then out.status=out.spent==0 and "invalid-elf" or "failed" end
-        local bootId,cpu,asid,started,finished,body=tail:match(
-            "^run (%d+) (%d+) (%d+) (%d+) (%d+)\n(.*)$")
+        local bootId,cpu,asid,started,finished,count,body=tail:match(
+            "^run (%d+) (%d+) (%d+) (%d+) (%d+) (%d+)\n(.*)$")
         if bootId then
-            out.boot,out.cpu,out.asid=tonumber(bootId),tonumber(cpu),tonumber(asid)
+            out.boot,out.cpu,out.cpus,out.asid=tonumber(bootId),tonumber(cpu),tonumber(count),tonumber(asid)
             out.started,out.finished=tonumber(started),tonumber(finished)
             local slices,left={},out.spent
             out.steals,out.claim_misses=0,0
@@ -481,8 +485,11 @@ local function recover(name,ref,path)
                 a,b=tonumber(a),tonumber(b)
                 core,src,miss=tonumber(core),tonumber(src),tonumber(miss)
                 if src~=core then out.steals=out.steals+1 end
-                for cpu=0,3 do
-                    if miss & (1<<cpu) ~= 0 then out.claim_misses=out.claim_misses+1 end
+                -- Receipts can be reopened on a differently sized guest.
+                local bits=miss
+                while bits~=0 do
+                    out.claim_misses=out.claim_misses+1
+                    bits=bits & (bits-1)
                 end
                 local ticks=math.min(b-a,left)
                 slices[#slices+1]={cpu=core,source=src,stolen=src~=core,miss_mask=miss,

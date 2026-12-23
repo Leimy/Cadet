@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Two real four-CPU guests. Only the Ethernet relay uses host UDP.
+"""Two independently sized Keel guests. Only the Ethernet relay uses host UDP.
 SSH carries test commands, startup parameters and observations.
 """
 import argparse
@@ -126,13 +126,13 @@ class Relay:
 
 
 @contextlib.contextmanager
-def guest(link, token, role, accel, message=None, drop=False):
+def guest(link, token, role, accel, cpus, message=None, drop=False):
     with tempfile.TemporaryDirectory(prefix="keel-space-") as root, \
             contextlib.ExitStack() as stack:
         stream, inherited = socket.socketpair()
         stack.enter_context(stream)
         stack.enter_context(inherited)
-        env = dict(os.environ, CADET_ACCEL=accel, CADET_PAIR_ROLE=role,
+        env = dict(os.environ, CADET_ACCEL=accel, CADET_PAIR_ROLE=role, CADET_CPUS=str(cpus),
                    CADET_PAIR_FD=str(inherited.fileno()))
         if message is not None:
             env["CADET_PAIR_TEXT"] = message
@@ -173,9 +173,9 @@ def server(accel):
     with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as link:
         link.bind((server_ip, 0))
         output([client_ip, server_ip, link.getsockname()[1]])
-        port, token, drop = json.loads(input())
+        port, token, drop, cpus = json.loads(input())
         link.connect((client_ip, port))
-        with guest(link, bytes.fromhex(token), "server", accel, drop=drop) as step:
+        with guest(link, bytes.fromhex(token), "server", accel, cpus, drop=drop) as step:
             output(step("ready"))
             for command in sys.stdin:
                 command = command.strip()
@@ -245,14 +245,15 @@ def run(args):
             link.bind((src, 0))
             link.connect((dst, port))
             token = secrets.token_bytes(16)
-            write_line(process, json.dumps([link.getsockname()[1], token.hex(), args.drop]))
+            write_line(process, json.dumps([link.getsockname()[1], token.hex(),
+                                           args.drop, args.peer_cpus]))
 
             def remote(command):
                 if command != "ready":
                     write_line(process, command)
                 return json.loads(read_line(process))
 
-            with guest(link, token, "client", args.accel, args.message) as local:
+            with guest(link, token, "client", args.accel, args.cpus, args.message) as local:
                 exercise(local, remote, args.drop, args.pause)
     finally:
         stop(process)
@@ -264,12 +265,16 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("host", nargs="?", help="SSH host, defaults to local loopback")
     parser.add_argument("--accel", choices=["hvf", "tcg"], default="hvf")
+    parser.add_argument("--cpus", type=int, default=4, help="client vCPUs (4..36, default 4)")
+    parser.add_argument("--peer-cpus", type=int, default=4, help="server vCPUs (4..36, default 4)")
     parser.add_argument("--message", default="Hello from Keel!")
     parser.add_argument("--drop", action="store_true", help="discard a third request before guest RX")
     parser.add_argument("--pause", action="store_true", help="wait for Return before refueling")
     parser.add_argument("--portable", action="store_true", help="include a temporary Homebrew QEMU")
     parser.add_argument("--server", action="store_true", help=argparse.SUPPRESS)
     args = parser.parse_args()
+    if not (4 <= args.cpus <= 36 and 4 <= args.peer_cpus <= 36):
+        parser.error("choose 4..36 vCPUs per guest")
     if args.server:
         server(args.accel)
     else:

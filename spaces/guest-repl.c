@@ -16,6 +16,7 @@ static pthread_t reader;
 static char reply[48];
 static int pending,received,idle,native,funded;
 static unsigned long routing;
+static unsigned long cpus;
 
 static void *reap_worker(void *arg) {
     pid_t pid=(pid_t)(intptr_t)arg;
@@ -76,10 +77,15 @@ static int connect_guest(lua_State *L) {
     char *image=native ? "build/native/guest.img" : "build/formula/live.img";
     if (access(image,R_OK))
         return luaL_error(L,"run %s first",native?"./native/build.sh":"./formula/build.sh");
-    uint64_t hello[3];
+    uint64_t hello[4];
     int err;
     if (native) {
-        char *args[]={"build/storage/store","live",(char *)luaL_checkstring(L,3),(char *)mode,NULL};
+        lua_Integer requested=luaL_checkinteger(L,4);
+        if (requested<MIN_CPUS || requested>MAX_CPUS)
+            return luaL_error(L,"choose %d..%d CPUs",MIN_CPUS,MAX_CPUS);
+        char count[16];
+        snprintf(count,sizeof count,"%u",(unsigned)requested);
+        char *args[]={"build/storage/store","live",(char *)luaL_checkstring(L,3),(char *)mode,count,NULL};
         err=start_child(args,1,&child,&serial);
         if (err) return luaL_error(L,"storage worker startup failed: %s",strerror(err));
         pthread_t thread;
@@ -90,8 +96,10 @@ static int connect_guest(lua_State *L) {
             return luaL_error(L,"cannot monitor storage worker");
         }
         pthread_detach(thread);
-        if (!transfer(serial,hello,sizeof hello,0) || hello[0]!=NATIVE_HELLO || !hello[1])
+        if (!transfer(serial,hello,sizeof hello,0) || hello[0]!=NATIVE_HELLO ||
+            !hello[1] || hello[3]!=(uint64_t)requested)
             return lost(L);
+        cpus=hello[3];
     } else {
         err=start_qemu(hvf,image,&child,&serial);
         if (err) return luaL_error(L,"QEMU startup failed: %s",strerror(err));
@@ -99,11 +107,13 @@ static int connect_guest(lua_State *L) {
         idle=1;
         kill(child,SIGSTOP);
         hello[2]=child;
+        cpus=4;
     }
     lua_pushinteger(L,hello[1]);
     lua_pushinteger(L,hello[2]);
-    if (native) lua_pushliteral(L,"aarch64");
-    return native ? 3 : 2;
+    if (native) lua_pushliteral(L,"aarch64"); else lua_pushnil(L);
+    lua_pushinteger(L,cpus);
+    return 4;
 }
 static int request_id(lua_State *L) {
     unsigned char bytes[16];
@@ -153,14 +163,14 @@ static int policy_guest(lua_State *L) {
     size_t n;
     const char *id=luaL_checklstring(L,1,&n);
     lua_Integer scope=luaL_checkinteger(L,3);
-    if (scope<0 || scope>=POLICY_SCOPES || n>=sizeof ref-2)
+    if (scope<0 || (unsigned long)scope>cpus || n>=sizeof ref-2)
         return luaL_error(L,"invalid scheduler request");
     ref[40]=(char)scope;
     memcpy(ref+1,id,n);
     Switch reply;
     if (!transfer(serial,ref,sizeof ref,1) || !transfer(serial,&reply,sizeof reply,0) ||
-        reply.status<INSTALLED || reply.status>DISARMED) return lost(L);
-    const char *status[]={"","installed","builtin","unfunded","invalid-elf","standby","disarmed"};
+        reply.status<INSTALLED || reply.status>FULL) return lost(L);
+    const char *status[]={"","installed","builtin","unfunded","invalid-elf","standby","disarmed","full"};
     lua_pushinteger(L,reply.id);
     lua_pushstring(L,status[reply.status]);
     lua_pushinteger(L,reply.previous);
@@ -284,6 +294,7 @@ static int network_guest(lua_State *L) {
     Sample *s=&r.sample;
     lua_newtable(L);
     field(L,"pid",r.pid);
+    field(L,"cpus",cpus);
     field(L,"boot",r.boot);
     field(L,"frequency",r.frequency);
     field(L,"at",s->at);
@@ -321,7 +332,7 @@ static int network_guest(lua_State *L) {
     for (unsigned i=0;i<MEMBERS;i++) field(L,names[i],s->left[i]);
     lua_setfield(L,-2,"remaining_ticks");
     lua_newtable(L);
-    for (unsigned i=0;i<4;i++) { lua_pushinteger(L,s->ipi[i]); lua_rawseti(L,-2,i+1); }
+    for (unsigned i=0;i<cpus;i++) { lua_pushinteger(L,s->ipi[i]); lua_rawseti(L,-2,i+1); }
     lua_setfield(L,-2,"ipis");
     return 1;
 }

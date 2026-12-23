@@ -46,6 +46,10 @@ _Static_assert(FIRST_STACK+CONTEXTS*PAGE<=BANK_ROOT(0) && BANK_ROOT(BANKS)<=0x40
                ACTOR_ID(CONTEXTS-1)<BANK_ASID(0),"native root pool overlap");
 static void pool(word *root) {
     map(root,0x40140000,0x40140000,5*PAGE,PRIV);
+#ifdef KEEL_NOTIFICATIONS
+    // The same privileged, non-executable block in every address space.
+    root[PAGES+((SMP_BASE>>21)%PAGES)]=SMP_BASE|(PRIV & ~2UL);
+#endif
 }
 void map_policy(word *first,word base) {
     word *policy=tables+3*PAGES;
@@ -56,7 +60,14 @@ void map_policy(word *first,word base) {
     // A second EL0 text page shared only by the two resident services.
     map(tables,CODE_BASE,CODE_BASE,PAGE,USER|RO);
     map(policy,CODE_BASE,CODE_BASE,PAGE,USER|RO);
-    map(policy,SCHED_STACKS,SCHED_STACKS,CORES*PAGE,USER|XN);
+#ifdef KEEL_NOTIFICATIONS
+    _Static_assert(EL1_STACKS+MAX_CPUS*PAGE<=DISPATCH_PA &&
+                   DISPATCH_PA+MAX_CPUS*PAGE<=SMP_END &&
+                   SCHED_STACKS+MAX_CPUS*PAGE<=0x40200000,"CPU stack overlap");
+    map(policy,SCHED_STACKS,DISPATCH_PA,MAX_CPUS*PAGE,USER|XN);
+#else
+    map(policy,SCHED_STACKS,SCHED_STACKS,CPU_SLOTS*PAGE,USER|XN);
+#endif
     map(policy,POLICY_PAGE,POLICY_PAGE,6*PAGE,USER|XN);
     map(tables,POLICY_PAGE,POLICY_PAGE,6*PAGE,USER|XN);
     const word code=L3+(base/PAGE)%PAGES+3;

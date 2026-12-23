@@ -87,7 +87,19 @@
         (set resumed (+ resumed 1)))))
 (assert (and (= 4 resumed) (> waits 0) (not pending) (not (cadet.udp))))
 (assert (= "STILL UP" (cadet.udp 7001 "still up")))
-(local last (cadet.network))
+;; The NIC can drain a completion before its transmit interrupt arrives.
+;; Compare the final ledger with a parked sample after that work settles.
+(var last (cadet.network))
+(var quiet false)
+(for [i 1 10 1 &until quiet]
+  (assert (os.execute "sleep 0.05"))
+  (local next (cadet.network))
+  (set quiet (and (> next.quiet_us 30000) (= last.nic_irqs next.nic_irqs)
+                  (= last.frames next.frames)))
+  (each [k left (pairs last.remaining_ticks)]
+    (when (not= left (. next.remaining_ticks k)) (set quiet false)))
+  (set last next))
+(assert quiet "network actors did not settle before disconnect")
 (assert (and (= first.boot last.boot) (= vm.pid last.pid) (= 0 last.timed_waits)
              (= (+ returned 1) last.frames) (not last.pending)))
 (each [_ k (ipairs actors)]

@@ -58,6 +58,8 @@ SECTIONS {
        After five pages come 42 table triples, 23 loader stacks and 23 images, plus the backup roots and banks. */
     .contexts 0x40140000 (NOLOAD) : { *(.keel.contexts) }
     ASSERT(SIZEOF(.contexts) <= 20480, "context pool overflow")
+    .smp 0x40600000 (NOLOAD) : { *(.keel.smp) }
+    ASSERT(SIZEOF(.smp) <= 65536, "overlapping EL1 stacks")
     image_size = DEFINED(board_end) ? board_end - _start :
                  SIZEOF(.contexts) ? 0x404a0000 - _start : replacement_top - _start;
 }

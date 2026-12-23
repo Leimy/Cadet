@@ -1,6 +1,6 @@
 # Run a native clerk from a program Space
 
-A clerk multiplies `units` by `rate`. You can change **which clerk** runs and **whose quote** it sees independently, without rebuilding or rebooting the guest. The four-CPU guest loads [four network actors](net/STACK.md#use-the-repl-and-the-nic-together) first. The same ELF loader protocol then admits clerks over the serial link.
+A clerk multiplies `units` by `rate`. You can change **which clerk** runs and **whose quote** it sees independently, without rebuilding or rebooting the guest. The native guest loads [four network actors](net/STACK.md#use-the-repl-and-the-nic-together) first. The same ELF loader protocol then admits clerks over the serial link.
 
 ## Build once
 
@@ -12,6 +12,12 @@ From the Keel directory, use the [cross toolchain](README.md#reproduce-on-apple-
 ```
 
 A fresh REPL uses a disposable collection under `build/spaces`. Use `./spaces/repl.sh` without `--fresh` to keep using your normal collection. The example assumes unused names and an empty `main`.
+
+## Choose how many CPUs to boot
+
+Use `(cadet.connect :hvf :native 10)` for ten virtual CPUs. Pick 4–36, subject to host support. Omitting the count keeps the four-CPU examples below unchanged. With a custom ledger use `(cadet.connect :hvf :native "build/storage/orders.sqlite" 10)`. Disconnect before choosing another size. The storage worker records the original CPU count by boot ID, so `cadet.collect` reports the original `cpus` and final `cpu` even after a restart.
+
+All CPUs get a resident user-space dispatcher. The eight concurrent clerk slots and four network actors stay the same size. [Try two guests over UDP](net/PAIR.md) or read [who pays for CPU time](BUDGETS.md).
 
 ## Choose code, data and settings
 
@@ -136,6 +142,8 @@ The [eight-clerk experiment](native/eight.fnl) starts from an empty collection. 
 CADET_ACCEL=hvf ./spaces/repl.sh --fresh native/eight.fnl
 ```
 
+Prefix the test command with `CADET_CPUS=10` to run the same eight clerks on ten CPUs. The [timeline](native/timeline.py) draws one lane per CPU from the saved boot record. Older ledgers default to four lanes.
+
 For an interactive run open `./spaces/repl.sh --fresh`. Install the example program and set two inputs before creating the workers. Each worker's `work` binding selects a different copy of those inputs. The program binding selects the same code for all eight.
 
 ```fennel
@@ -186,6 +194,10 @@ Slice histories and charges survive a REPL restart. A running register frame liv
 A clerk and the program deciding its next turn do different jobs. Even with a single shared scheduler, clerks could run together on different CPUs. The bottleneck was deciding **what runs next**. A slow decision held the shared policy's lock. The other CPUs could finish their current turns but had to wait to ask for another one.
 
 Each CPU now has its own resident dispatcher. Install local policies to give each CPU a private scheduler, sponsor, decision deadline and standby. Four instances may use the same program Space. Each has separate memory, saved registers and CPU credit. If CPU 2's scheduler hangs, CPU 2 retries the pending choice with its own backup. CPUs 0, 1 and 3 can keep scheduling.
+
+On larger guests you can target any online CPU. The loadable policy pool has room for ten active or standby programs in total, including shared ones. An extra slot stays available to stage a replacement. A new installation returns `full` before holding credit if the pool is full. A CPU with no custom policy can always run the resident dispatcher.
+
+Try `CADET_ACCEL=hvf ./spaces/repl.sh --fresh native/smp.fnl` to watch a funded policy on CPU 35 send a clerk back to CPU 0. [This test](native/smp.fnl) also fills the policy pool, replaces an installed policy and reopens the original bill on a five-CPU guest. Prefix the command with `CADET_SWEEP=1` to check for common untimed waits on all 33 guest sizes first.
 
 ### See it happen
 

@@ -18,7 +18,13 @@ rescue = len(runs) == 1 and db.execute(
     "SELECT space FROM attempts WHERE id=?", (runs[0][0],)).fetchone()[0] == "@rescued"
 if not rescue and (len(runs) != 8 or len({(r[1], r[2]) for r in runs}) != 1):
     raise SystemExit("Expected job1..job8 from one boot or the rescued clerk example")
-title = "Stealing a queued turn" if rescue else "Eight clerks on four CPUs"
+# Older ledgers only supported the original four-CPU image.
+cpus = 4
+if db.execute("SELECT 1 FROM sqlite_master WHERE name='native_boots'").fetchone():
+    topology = db.execute("SELECT cpus FROM native_boots WHERE boot=?", (runs[0][1],)).fetchone()
+    if topology:
+        cpus, = topology
+title = "Stealing a queued turn" if rescue else f"Eight clerks on {cpus} CPUs"
 intro = ("Select a turn to inspect its queue, running CPU and rejected claims. Gold edges mark steals."
          if rescue else "Each block is one measured turn. Pick a sponsor to follow its clerk across CPUs.")
 has_claims = db.execute("SELECT 1 FROM sqlite_master WHERE name='native_claims'").fetchone()
@@ -77,7 +83,7 @@ for attempt, boot, hz, cap, charge, total, asid, sponsor in runs:
             SELECT seq,source,generation,queued_at,miss_mask FROM native_claims WHERE attempt=?
         """, (attempt,)):
             claims[seq] = dict(src=src, gen=gen, queued=queued,
-                               losers=[cpu for cpu in range(4) if mask & (1 << cpu)])
+                               losers=[cpu for cpu in range(cpus) if mask & (1 << cpu)])
     jobs.append(dict(issued=issued, claims=claims, decisions=intervals, sponsor=sponsor, asid=asid, answer=total, slices=slices,
                      cap=cap / 10**6, bill=charge / 10**6, wait=wait))
 db.close()
@@ -142,6 +148,7 @@ tr.active{background:#eef5f7}
 The guest clock can keep ticking during host delays. Results come from private forks.</p>
 </main><script>""")
 print("const policies =", json.dumps(policies).replace("<", "\\u003c"), ";")
+print("const cpus =", cpus, ";")
 print("const hz =", hz, ", jobs =", json.dumps(jobs).replace("<", "\\u003c"), ";")
 print("""
 const colors=['#036980','#97411c','#6044a5','#086344','#a7326d','#2758b5','#825800','#475569'];
@@ -153,7 +160,7 @@ const duration=Math.max(...jobs.map(j=>j.slices.at(-1)[2]))-start;
 const ms=t=>((t-start)*1000/hz).toFixed(2);
 const chart=document.querySelector('#chart'), info=document.querySelector('#info');
 const rows=[],bars=[],buttons=[];
-const lanes=Array.from({length:4},(_,cpu)=>{
+const lanes=Array.from({length:cpus},(_,cpu)=>{
   const lane=document.createElement('div');lane.className='lane';
   lane.innerHTML='<strong>CPU '+cpu+'</strong><div class="track"></div>';
   chart.append(lane);return lane.lastChild;
@@ -178,7 +185,7 @@ function decision(cpu,a,b,label,miss=false){
 for(const p of misses){
  const a=p.failedStart,b=a+p.elapsed;
  decision(p.cpu,a,b,p.name+' · '+p.limit+' ms',true);
- const progress=[0,0,0,0];
+ const progress=Array(cpus).fill(0);
  for(const j of jobs) j.slices.forEach(([cpu,begin],i)=>{
   if(j.decisions[i]?.[0]>a&&begin<b) progress[cpu]++;
  });

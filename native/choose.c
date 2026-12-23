@@ -16,7 +16,8 @@ long actor(const Startup *start) {
     for (;;) {
         unsigned mask=cadet_get(start->work,1);
         unsigned position=cadet_get(start->work,2);
-        unsigned cpu=position&3, slot=position>>8;
+        unsigned cpu=position&255, slot=(position>>8)&255, cpus=position>>16;
+        if (!cpus) cpus=4;
         while (!(mask & (1U<<slot))) slot=(slot+1)%8;
 #ifdef STALL_AFTER
         // Exercise actual preemption, including a hang after valid turns.
@@ -30,7 +31,7 @@ long actor(const Startup *start) {
             asm volatile("isb; mrs %0,cntvct_el0":"=r"(now));
         } while (now-begin < start->frequency*THINK_MS/1000);
 #endif
-        unsigned next=(cpu+STEP)%4;
+        unsigned next=(cpu+cpus+STEP)%cpus;
         cadet_yield(slot | next<<8 | TURN_MS<<16);
     }
 }

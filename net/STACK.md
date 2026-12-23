@@ -14,7 +14,9 @@ Build once with `./native/build.sh` or `./net/stack-build.sh`. Both produce the 
 (cadet.connect :hvf :native)
 ```
 
-All four actors start suspended. A **deposit** adds CPU time to a sponsor’s persistent account. A **grant** reserves some of that time for exactly one actor on this boot. The last argument names the operation so a retry is safe. Here the owner of the interface pays for three actors, and the application owner pays for the fourth. You can pick a different sponsor for each one.
+For ten CPUs use `(cadet.connect :hvf :native 10)` in place of that call. Any count from 4 through 36 works with the same image. The count is fixed for that boot. [Try two different sizes over UDP](PAIR.md).
+
+All four actors start suspended. A **deposit** adds CPU time to a sponsor’s persistent account. A **grant** reserves some of that time for exactly one actor on this boot. The last argument names the operation so a retry is safe. Here the owner of the interface pays for three actors, and the application owner pays for the fourth. You can pick a different sponsor for each one. See [who pays for the rest](../BUDGETS.md).
 
 ```fennel
 (cadet.deposit :uplink 240 :start)
@@ -26,7 +28,7 @@ All four actors start suspended. A **deposit** adds CPU time to a sponsor’s pe
 (cadet.network)
 ```
 
-Pause for a moment, then read the counters again. The serial command itself wakes the guest. `quiet_us` measures how long all four CPUs had been in untimed waits when the first byte arrived. `timed_waits` counts idle alarms armed since boot. It should stay zero here. The per-actor balances in `remaining_ticks` should be unchanged.
+Pause for a moment, then read the counters again. The serial command itself wakes the guest. `quiet_us` measures how long **all online CPUs** had been in untimed waits when the first byte arrived. `timed_waits` counts idle alarms armed since boot. It should stay zero here. The per-actor balances in `remaining_ticks` should be unchanged.
 
 ```fennel
 (cadet.network)

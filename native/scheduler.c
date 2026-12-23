@@ -227,7 +227,9 @@ static void run(word cpu,word *cursor) {
     while (clerks && pair->current && !plans[i].conditional) {
         word service=pair->current;
         word n=service-RUN_SLOTS;
-        word answer=choose(service,mask,cpu|((*cursor%LIVE_SLOTS)<<8),state->service[n].limit,&trace);
+        // Preserve the original four-CPU position word for saved policies.
+        word position=cpu|((*cursor%LIVE_SLOTS)<<8)|((CORES==4 ? 0 : CORES)<<16);
+        word answer=choose(service,mask,position,state->service[n].limit,&trace);
         state->service[n].calls++;
         word slot=answer&255,target=(answer>>8)&255,ms=answer>>16;
         if (slot<LIVE_SLOTS && (mask&(1UL<<slot)) && target<CORES && ms>=10 && ms<=250) {
@@ -354,6 +356,7 @@ __attribute__((section(".text.scheduler"))) void scheduler(word cpu) {
     word cursor=0;
 #ifdef KEEL_NOTIFICATIONS
     if (!cpu) pump(); // start the issuer before the first wait
+    while (!__atomic_load_n(&state->cpus,__ATOMIC_ACQUIRE)) {}
 #endif
     for (;;) {
         for (word i=0;i<LIVE_SLOTS;i++) watch(i,cpu);

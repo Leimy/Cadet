@@ -126,7 +126,7 @@ static Admission *find_job(const char *ref) {
     return NULL;
 }
 
-// One pair per CPU, the optional shared pair, and a replacement in transit.
+// CPU scopes share a pool. Always leave one slot for a replacement.
 static Admission services[SERVICE_SLOTS];
 static struct { word installed,standby; } pairs[POLICY_SCOPES];
 static Switch transition;
@@ -235,8 +235,8 @@ static int progress(word hz,word awaiting) {
     Loss *loss=&run.loss;
     if (recovered && (!a->grace || run.asid>=BANK_ASID(BANKS) ||
         !transfer(guest_fd,loss,sizeof *loss,0) || !loss->generation ||
-        loss->seq>=run.count || loss->cpu>=4 || loss->retired>1 ||
-        loss->miss_mask>=16 || (loss->miss_mask&(1UL<<loss->cpu))))
+        loss->seq>=run.count || loss->cpu>=cpus || loss->retired>1 ||
+        (loss->miss_mask>>cpus) || (loss->miss_mask&(1UL<<loss->cpu))))
         die("invalid recovery record, grant held");
     // Reconcile the EL0 scheduler's samples against the kernel receipt.
     // Only time in a dispatched interval counts. Saturate at the one grant.
@@ -251,10 +251,10 @@ static int progress(word hz,word awaiting) {
                 die("invalid recovered turn, grant held");
             last=loss->fenced;
         }
-        if (!left || slice.cpu>=4 || slice.source>=4 || slice.queued_at<last ||
+        if (!left || slice.cpu>=cpus || slice.source>=cpus || slice.queued_at<last ||
             slice.start<slice.queued_at || slice.end<slice.start || !slice.generation ||
             (i && slice.generation<=run.slices[i-1].generation) ||
-            slice.miss_mask>=16 || (slice.miss_mask&(1UL<<slice.cpu)))
+            (slice.miss_mask>>cpus) || (slice.miss_mask&(1UL<<slice.cpu)))
             die("invalid slice ordering, grant held");
         if (slice.policy ? (!slice.call_start || slice.call_start<slice.queued_at ||
                             slice.call_end<slice.call_start || slice.call_end>slice.start)
@@ -285,6 +285,9 @@ static Switch activate(const char *key,word hz,int backup,word scope) {
     word msg[5]={backup ? BACKUP_TICKET : POLICY_TICKET,0,0,scope<<8,0};
     char elf[FILE_LIMIT];
     if (key[1]) {
+        word used=0,old=backup ? pairs[scope].standby : pairs[scope].installed;
+        for (unsigned i=0;i<SERVICE_SLOTS;i++) used+=!!services[i].id;
+        if (!old && used>=SERVICE_SLOTS-1) return (Switch){.status=FULL};
         space=key;
         word snapshot[3],id=begin_attempt(hz,snapshot,1);
         if (!id) {
@@ -399,10 +402,14 @@ static void live(const char *mode) {
     hello[2]=guest_pid;
     guest_idle=1;
     if (wire<0) kill(guest_pid,SIGSTOP);
-    if (!io(0,hello,sizeof hello,1)) return;
-
     arc4random_buf(&boot_id,sizeof boot_id);
     boot_id &= INT64_MAX;
+    sqlite3_stmt *boot=query("INSERT INTO native_boots(boot,cpus) VALUES(?1,?2)");
+    number(boot,1,boot_id);
+    number(boot,2,cpus);
+    row(boot);
+    sql(sqlite3_finalize(boot));
+    if (!io(0,hello,sizeof hello,1) || !io(0,&cpus,sizeof cpus,1)) return;
     unsigned batch=0,closing=0;
     for (;;) {
         if (active) {
@@ -443,7 +450,7 @@ static void live(const char *mode) {
         } else if (key[1]==POLICY_PREFIX || key[1]==BACKUP_PREFIX) {
             word scope=(unsigned char)key[41];
             key[41]=0;
-            if (scope>=POLICY_SCOPES || key[40]) die("invalid scheduler request");
+            if (scope>cpus || key[40]) die("invalid scheduler request");
             int backup=key[1]==BACKUP_PREFIX;
             key[1]=POLICY_PREFIX;
             Switch ack=activate(key+1,hz,backup,scope);

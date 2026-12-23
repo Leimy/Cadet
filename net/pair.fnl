@@ -2,11 +2,13 @@
 ;; request text. The server answers using the ELF actors on the guest.
 (io.stdout:setvbuf :no)
 (local client (= (os.getenv :CADET_PAIR_ROLE) :client))
-(local vm (cadet.connect (os.getenv :CADET_ACCEL) :native))
+(local cpus (assert (tonumber (os.getenv :CADET_CPUS))))
+(local vm (cadet.connect (os.getenv :CADET_ACCEL) :native cpus))
 (local boot (. (cadet.network) :boot))
 (fn sample []
   (local n (cadet.network))
-  (assert (and (= boot n.boot) (= vm.pid n.pid) (= 0 n.timed_waits)))
+  (assert (and (= boot n.boot) (= vm.pid n.pid) (= 0 n.timed_waits)
+               (= cpus n.cpus (length n.ipis))))
   n)
 (local payer (if client :caller :web))
 (local initial (if client 150 1))
@@ -16,7 +18,7 @@
 (cadet.deposit payer initial :first)
 (assert (= :funded (. (cadet.refuel :application payer initial :first) :status)))
 (local first (sample))
-(assert (and (= 4 vm.cpus) (= 0 first.received first.frames)))
+(assert (and (= cpus vm.cpus) (= 0 first.received first.frames)))
 (each [_ g (pairs first.actors)] (assert (= :active g.status)))
 (print :ready boot vm.pid vm.cpus vm.frequency)
 
@@ -43,12 +45,24 @@
   (cadet.fork :main :quote)
   (cadet.bind :worker :program :clerk)
   (cadet.bind :worker :work :quote)
-  (cadet.deposit :billing 50 :first)
-  (assert (= :admitted (. (cadet.spawn :worker :billing 50 :invoice) :status)))
-  (local receipt (cadet.collect :invoice))
-  (assert (and (= boot receipt.boot) (= 42 receipt.value)
-               (= receipt.charge_ns (. (cadet.balance :billing) :spent))))
-  (print :clerk receipt.value receipt.charge_ns))
+  ;; One rotation proves every dispatcher can wake and run real work,
+  ;; including targets in the second and third GIC affinity groups.
+  (cadet.deposit :billing 150 :first)
+  (var charged 0)
+  (for [i 1 cpus]
+    ;; The experiment's Space journal holds eight events per generation.
+    (when (and (> i 1) (= 0 (% (- i 1) 8))) (cadet.compact :quote))
+    (local ref (.. "invoice-" i))
+    (assert (= :admitted (. (cadet.spawn :worker :billing 50 ref) :status)))
+    (local receipt (cadet.collect ref))
+    (assert (and (= boot receipt.boot) (= cpus receipt.cpus) (= 42 receipt.value)
+                 (= (% i cpus) receipt.cpu))
+            (.. ref " returned " receipt.status " on CPU " (tostring receipt.cpu)))
+    (set charged (+ charged receipt.charge_ns)))
+  (assert (= charged (. (cadet.balance :billing) :spent)))
+  (local n (sample))
+  (for [i 2 cpus] (assert (> (. n.ipis i) 0) "missing remote CPU wakeup"))
+  (print :clerk 42 charged :cpus cpus))
 
 (var expected nil)
 (fn send [port body]

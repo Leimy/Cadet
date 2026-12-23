@@ -92,8 +92,8 @@ static void network_command(word hz,word target,word ticks,word command,byte *da
     if (!transfer(guest_fd,msg,sizeof msg,1) || !transfer(guest_fd,data,len,1))
         die("missing network session");
     while (progress(hz,0)!=3) {}
-    Sample s;
-    if (!transfer(guest_fd,&s,sizeof s,0) || s.frames<net.sample.frames ||
+    Sample s={0};
+    if (!transfer(guest_fd,&s,SAMPLE_BYTES(cpus),0) || s.frames<net.sample.frames ||
         s.received<net.sample.received || s.frames>s.received ||
         ((!paired || initiator) && s.frames>packets+net.pending))
         die("invalid network sample");
