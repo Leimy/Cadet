@@ -56,7 +56,7 @@ static int disk_exchange(lua_State *L) {
     uint64_t report[16+sizeof(Loan)/8];
     size_t bytes=(sql_guest ? 16 : 10)*sizeof(uint64_t);
     _Static_assert(sizeof(GrantMessage)<=sizeof(Loan),"disk reply capacity");
-    bytes+=suffix;
+    bytes+=sql_guest && slot==BOOK_ACCOUNTS ? sizeof(AccountPage) : suffix;
     char reply[1136];
     Refuel collect={.slot=5};
     for (unsigned i=0;;i++) {

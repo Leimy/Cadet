@@ -16,6 +16,8 @@ The hosted REPL saves [each actor's namespace](spaces/REPL.md#fork-a-namespace) 
 
 ## Who can do what?
 
+**Discovery follows authority.** An actor can discover its own slots, their targets and the names needed to use a grant. A grant to pay one actor reveals the authorized recipient and payer. It confers no general right to list accounts, inspect another namespace or read a balance. Unknown and hidden names give the same answer. [The REPL](spaces/REPL.md#what-can-i-see) builds this view from current bindings and attached services. Keel has no system-wide name directory.
+
 A name such as `:work` belongs to one actor's namespace. It helps the launcher find a resource. A capability limits the operations a particular actor can perform on that resource. The host currently owns the collection and is trusted to install bindings. An arbitrary Fennel expression at the owner's prompt has that owner's authority.
 
 | Decision | Example | Enforcement |

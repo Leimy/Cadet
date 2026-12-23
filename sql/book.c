@@ -158,10 +158,30 @@ static int loan(sqlite3 *db,const BookRequest *q,BookReply *r) {
     return 1;
 }
 
+// Private owner operation. Return no balances, grant references or tickets.
+// The console holds the exclusive session during this ordered scan.
+static int accounts(sqlite3 *db,const char *cursor,AccountPage *out) {
+    sqlite3_stmt *s=NULL;
+    if (cursor[40] || sqlite3_prepare_v2(db,
+        "SELECT DISTINCT payer FROM deposits WHERE payer>?1 ORDER BY payer LIMIT 4",
+        -1,&s,NULL)) return 0;
+    int ok=sqlite3_bind_text(s,1,cursor,-1,SQLITE_STATIC)==SQLITE_OK;
+    while (ok) {
+        int step=sqlite3_step(s);
+        if (step==SQLITE_DONE) break;
+        if (step!=SQLITE_ROW || out->count>=4) { ok=0; break; }
+        int n=sqlite3_column_bytes(s,0);
+        if (n<1 || n>40) { ok=0; break; }
+        memcpy(out->name[out->count++],sqlite3_column_text(s,0),n);
+    }
+    return !sqlite3_finalize(s) && ok;
+}
+
 #include "affine.inc"
 
 static int transaction(sqlite3 *db,const BookRequest *q,BookReply *r,uint64_t active[2]) {
     const BookCommand *c=&q->command;
+    if (c->slot==BOOK_ACCOUNTS) return accounts(db,c->ref,&r->accounts);
     for (unsigned i=0;i<2;i++) {
         int retired=c->slot==BOOK_CLOSE || (i==1 && q->retired);
         if (!active[i] || (!retired && q->left[i]!=UINT64_MAX)) continue;

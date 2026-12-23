@@ -100,6 +100,7 @@ end
 -- connection. Only validated Cadet labels and whole milliseconds go to
 -- the private control socket. Guest actors cannot invoke these operations.
 local displayRequest=desktop_request
+local retiredViews={}
 desktop_request=nil
 local function desktop(...)
     local header,rows=displayRequest(table.concat({...}," ").."\n"):match("^([^\n]+)\n(.*)$")
@@ -118,6 +119,7 @@ local function desktop(...)
         if surface~="-" then a.surface=surface end
         if payer~="-" then a.sponsor=payer end
         r.actors[name]=a
+        retiredViews[name]=state=="retired"
     end
     return r
 end
@@ -805,4 +807,19 @@ local function remote(actor,b)
     assert(endpoint(actor)==b.peer,"wrong receiving ledger")
     return admit(stage(actor,b.sponsor,b.max_ms,b.ticket,ledger,true,b),false)
 end
-return withdraw,account_path,{endpoint=endpoint,issue=remote,id=new_id}
+local function accounts()
+    local path=account_path()
+    local file,err,code=io.open(path,"rb")
+    if not file and code==2 then return {} end
+    assert(file,err):close()
+    local pipe=assert(io.popen("build/storage/store accounts "..database(path),"r"))
+    local names={}
+    for name in pipe:lines() do names[#names+1]=label(name) end
+    assert(pipe:close(),"cannot list hosted accounts. Rebuild the storage worker")
+    return names
+end
+local function connection()
+    if hz then return arch and "native" or "lua" end
+end
+return withdraw,account_path,{endpoint=endpoint,issue=remote,id=new_id,
+                              accounts=accounts,connection=connection,retiredViews=retiredViews}

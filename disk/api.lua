@@ -17,7 +17,7 @@ local function number(n)
 end
 local function trim(s) return (s:gsub("%z+$","")) end
 local function ledger() return api.where().."/sponsors.sqlite" end
-local active
+local active,profile,retired
 local function session(kind,filename,actors,decode)
     local service={}
     local hz,pid
@@ -28,7 +28,7 @@ local function session(kind,filename,actors,decode)
         local file=api.where()..filename
         local online
         hz,pid,online=start(kind=="sql" and file or ledger(),mode,file,kind=="sql",api.cpus(count))
-        active=service
+        active,profile,retired=service,kind,false
         return {pid=pid,cpus=online,path=file,frequency=hz}
     end
     function service.close()
@@ -44,6 +44,7 @@ local function session(kind,filename,actors,decode)
         if not ok then active=nil; error(header) end
         local status,id,blocked,a,b,c,count,_,pending,irqs=string.unpack("<I8I8I8I8I8I8I8I8I8I8",header)
         if #reply==0 then
+            if kind=="sql" and slot==9 and status==9 then retired=true end
             local r={pid=pid,status=assert(grants[status+1]),pending=pending==1,requests=count,interrupts=irqs}
             if id~=0 then r.attempt=id end
             if kind=="sql" then
@@ -131,4 +132,8 @@ function disk.publish(who,key,rev) return request(who,5,key,rev,"") end
 function disk.grant(key,rev) return request("owner",6,key,rev,"") end
 function disk.revoke(key,rev) return request("owner",7,key,rev,"") end
 function disk.edit(who,key,rev,pos,n,text) return request(who,8,key,rev,text,nil,number(pos),number(n)) end
-return disk,assert(loadfile("sql/api.lua"))(session,label,new_id)
+local sql,book,grants=assert(loadfile("sql/api.lua"))(session,label,new_id)
+local function connected()
+    if active then return profile,retired end
+end
+return disk,sql,book,grants,connected

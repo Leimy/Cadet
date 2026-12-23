@@ -87,6 +87,21 @@ end
 function sql.refuel(actor,payer,ms,ref,seen)
     return issue(direct,payer,ms,ref,seen,actor)
 end
+function grants.accounts()
+    local result,after={},""
+    repeat
+        local reply,data=command(19,0,"",after)
+        assert(reply.status=="ok","guest ledger unavailable: "..reply.status)
+        local count=string.unpack("<I4",data,165)
+        assert(count<=4,"invalid account page")
+        for i=0,count-1 do
+            local name=label(string.unpack("c41",data,i*41+1):match("^[^%z]+"))
+            assert(name>after,"invalid account order")
+            result[#result+1],after=name,name
+        end
+    until count<4
+    return result
+end
 function grants.reserve(payer,ms,ref,seen)
     return issue(reserve,payer,ms,ref or new_id(),seen,nil,new_id())
 end

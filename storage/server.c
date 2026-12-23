@@ -316,6 +316,20 @@ static void serve(const char *path) {
 int main(int argc,char **argv) {
     umask(0077);
     setvbuf(stdout,NULL,_IOLBF,0);
+    if (argc==3 && !strcmp(argv[1],"accounts")) {
+        // Owner inventory. Do not install a schema, create a ledger, or
+        // expose synthetic escrow accounts to a Cadet session.
+        sql(sqlite3_open_v2(argv[2],&db,SQLITE_OPEN_READONLY,NULL));
+        sql(sqlite3_busy_timeout(db,3000));
+        sqlite3_stmt *q;
+        sql(sqlite3_prepare_v2(db,"SELECT DISTINCT sponsor FROM funding"
+            " WHERE sponsor GLOB '[a-z]*' AND sponsor NOT GLOB '*[^a-z0-9-]*'"
+            " AND length(sponsor)<=40 ORDER BY sponsor",-1,&q,NULL));
+        while (row(q)) puts((const char *)sqlite3_column_text(q,0));
+        sql(sqlite3_finalize(q));
+        sql(sqlite3_close(db));
+        return 0;
+    }
     display_mode=(argc==4 || argc==5) && !strcmp(argv[1],"display");
     sql_mode=(argc==4 || argc==5) && !strcmp(argv[1],"sql");
     int disk_mode=(argc==5 || argc==6) && !strcmp(argv[1],"disk");
@@ -350,7 +364,7 @@ int main(int argc,char **argv) {
           ((argc==5 || argc==6) && !strcmp(argv[1],"serve"))))
         die("store live DB MODE [CPUS] | display DB MODE [CPUS] | disk DB MODE IMAGE [CPUS] | sql IMAGE MODE [CPUS] | jobs DB COLLECTION | schedulers DB COLLECTION\n"
             "store stage DB SPACE UNITS RATE SPONSOR MS ID < packet | fetch DB SPACE ID\n"
-            "store fund DB SPONSOR MS ID [--receipt] | balance DB SPONSOR | forfeit DB SPONSOR ATTEMPT\n"
+            "store accounts DB | fund DB SPONSOR MS ID [--receipt] | balance DB SPONSOR | forfeit DB SPONSOR ATTEMPT\n"
             "store endpoint DB ACTOR | escrow DB SPACE UNITS RATE ~ID MS ID ACTOR PEER PAYER REF < packet\n"
             "store install DB SPACE UNITS RATE SPONSOR MS < packet | serve DB SPACE SOCKET [before|after|lost|pause]");
     space=argv[3];

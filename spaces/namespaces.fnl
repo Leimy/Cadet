@@ -55,6 +55,11 @@
       (cadet.remove :ns_temporary :env)
       (cadet.merge :ns_temporary [:env])
       (assert (= nil (. (cadet.bindings :worker) :env)))
+      ;; A worker can redirect its local slots only to an authorized Space.
+      (assert (not (pcall cadet.run :worker :work
+                          (fn [_] (cadet.bind :worker :work :main)))))
+      (assert (= :quote (target :worker)))
+      (cadet.bind :worker :next :main)
       (cadet.run :worker :work
         (fn [s]
           (cadet.bind :worker :work :main)

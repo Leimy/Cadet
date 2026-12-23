@@ -46,7 +46,7 @@ static void account(int closing) {
             q->grant.target=c->slot;
             q->grant.ticket[0]=q->grant.ticket[40]=0;
         } else if (c->slot==BOOK_KILL) retire_client(1);
-        else if (c->slot!=BOOK_DEPOSIT && c->slot!=BOOK_BALANCE) __builtin_trap();
+        else if (c->slot!=BOOK_DEPOSIT && c->slot!=BOOK_BALANCE && c->slot!=BOOK_ACCOUNTS) __builtin_trap();
     }
     q->hz=state->hz;
     q->retired=invoke(K_FETCH,billed_slot(1),0)!=0;

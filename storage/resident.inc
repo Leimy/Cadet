@@ -37,7 +37,7 @@ static void resident_session(word hz) {
             net.status=9;
             net.attempt=0;
         } else if (sql_mode && (r.slot<2 || r.slot==BOOK_DEPOSIT || r.slot==BOOK_BALANCE || r.slot==BOOK_KILL ||
-                               book_suffix(r.slot))) {
+                               r.slot==BOOK_ACCOUNTS || book_suffix(r.slot))) {
             memcpy(payload,&r,sizeof r);
             unsigned suffix=book_suffix(r.slot);
             if (suffix && !io(0,payload+sizeof r,suffix,0)) break;
@@ -102,6 +102,7 @@ static void resident_session(word hz) {
             (display_mode && (!io(0,view_generation+1,2*sizeof(word),1) ||
                               !io(0,&receipt,sizeof receipt,1))) ||
             (sql_mode && !io(0,extra,sizeof extra,1)) ||
+            (sql_mode && r.slot==BOOK_ACCOUNTS && !io(0,&account_reply.accounts,sizeof(AccountPage),1)) ||
             (sql_mode && loan_command(r.slot) && !io(0,&account_reply.loan,sizeof(Loan),1)) ||
             (sql_mode && grant_command(r.slot) && !io(0,&account_reply.grant,sizeof(GrantMessage),1)) ||
             (size && !io(0,payload,size,1))) break;

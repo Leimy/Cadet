@@ -14,6 +14,64 @@ The hosted edition lets you try Spaces, run Fennel functions and merge work with
 
 The demo starts in a new directory each time. It leaves your saved Spaces alone. When you see `>>`, type Fennel expressions there. Press Ctrl-D to exit. The `..` prompt means the REPL is waiting for the rest of an expression, often a closing parenthesis.
 
+## What can I see?
+
+At the prompt you are `:user`, the collection owner. Try these commands without starting a guest.
+
+```fennel
+(cadet.actors)
+(cadet.services)
+(cadet.accounts)
+(cadet.capabilities)
+(cadet.describe :work)
+```
+
+A fresh session has one saved actor, `:user`, and two services, `:spaces` and `:ledger`. The account list starts empty. `:work` is a local slot pointing to the `:main` Space. `:ledger` initially selects the Mac ledger. Use `(cadet.resolve :user :ledger)` for the backing path and rights.
+
+### Try a worker's view
+
+After `./sql/build.sh`, start `./spaces/repl.sh --fresh`. Open the SQL guest and choose its private ledger. `:pizza` and `:lab` are names you choose for accounts. `:first` identifies each deposit. The SQL guest supplies the `:driver` and `:sqlite` actor names.
+
+```fennel
+(cadet.sql.open :hvf)
+(cadet.bind-ledger :user :sql)
+(cadet.deposit :pizza 100 :first)
+(cadet.deposit :lab 20 :first)
+(cadet.bind :worker :work :main)
+(cadet.grant-ledger :worker :pizza [:spend] 5 :sqlite)
+(cadet.actors)
+(cadet.services)
+(cadet.accounts)
+(cadet.describe :driver)
+```
+
+The worker can fund the SQLite query actor from pizza, up to **5 ms per request**. The owner can preview a saved actor's view by appending its name. The preview grants no new authority.
+
+```fennel
+(cadet.actors :worker)
+(cadet.services :worker)
+(cadet.accounts :worker)
+(cadet.capabilities :worker)
+(cadet.describe :driver :worker)
+(cadet.run :worker :work (fn [_] (cadet.accounts)))
+(cadet.revoke :worker :ledger)
+(cadet.accounts :worker)
+(cadet.sql.close)
+```
+
+| Discovery | Owner before revocation | Worker before revocation |
+|---|---|---|
+| Actors | `driver hub ledger sqlite user worker` | `sqlite worker` |
+| Services | `ledger spaces sql` | `ledger spaces` |
+| Accounts | `lab pizza` | `pizza` |
+| `describe :driver` | The application block front end | `nil` |
+
+The worker knows the payer named in its grant even if the account has never received a deposit. It cannot read the balance. After revocation its account list is empty. A supervisor with a route grant sees the permitted destination names and gets no read access through that grant.
+
+**Names can overlap.** `describe` returns every visible meaning, including slots, services, actors, Spaces and accounts. An actor with `:source "namespace"` has saved bindings. A profile such as `:sql` supplies guest roles while attached. Neither entry proves the actor is running. Use `(cadet.sql.status)` for current CPU allowances. Closing a guest removes its roles. A saved SQL ledger binding stays selected and reports `closed` until the guest reopens. Account listing never falls back to the Mac.
+
+Account names come from the selected ledger. The owner's `accounts` and `describe` calls can spend the guest ledger's machine allowance. A worker's view uses its saved grant without scanning the ledger. [Discovery](discovery.lua) returns descriptions without bearer tickets. Ordinary hosted callbacks can rebind their own slots to Spaces they already hold. The owner can install new bindings. Route and ledger callbacks keep their existing single-operation interfaces. The hosted Lua process and ordinary Fennel code still share a trust boundary.
+
 ## Where is my Space?
 
 A **Space** is a named collection of records. In this example the record named `rate` holds the integer 6. A **journal** is the file that lets Cadet rebuild those records when you reopen the Space. The program reads that file into memory and appends changes as you make them. There is no separate database or server to start.
@@ -242,7 +300,12 @@ The worker gets 7 and 8. `local` names the product for the duration of the funct
 | Expression | What it does |
 |---|---|
 | `(cadet.help)` | Lists the commands. Pass a command name such as `:bind` to see its example. |
-| `(cadet.spaces)` | Lists Space directories in this session's storage root. |
+| `(cadet.actors)` | Lists visible saved actors and guest roles. |
+| `(cadet.services)` | Lists visible services. |
+| `(cadet.accounts)` | Lists sponsor names in the selected ledger, or the payer on a delegate's grant. |
+| `(cadet.capabilities :worker)` | Shows local slots and permitted operations. Omit the name for your own view. |
+| `(cadet.describe :driver)` | Explains all visible uses of a name. Returns `nil` for hidden or unknown names. |
+| `(cadet.spaces)` | Lists all Spaces for the owner and bound Spaces for a worker. |
 | `(cadet.new :clerk)` | Create an independent empty Space with no parent. |
 | `(cadet.where :main)` | Prints the directory and journal path, plus the origin path for a fork. Omit the name for the storage root. |
 | `(cadet.info :trial)` | Reports the current cursor, generation and fork point. |

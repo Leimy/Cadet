@@ -236,7 +236,7 @@ local function slotVersion(actor,slot)
     return inputs.version(open(api.namespace(actor)).state(),slot)
 end
 local withdraw,accountPath,bridge=assert(loadfile("spaces/guest.lua"))(api,dataSpace,write,value,keyname,label,inputs,formulas,slotVersion)
-api.disk,api.sql,bridge.book,bridge.grants=assert(loadfile("disk/api.lua"))(api,label,bridge.id)
+api.disk,api.sql,bridge.book,bridge.grants,bridge.diskProfile=assert(loadfile("disk/api.lua"))(api,label,bridge.id)
 -- Install the bundled example once per collection. An existing executable
 -- may be a user's custom build, so never replace it during setup.
 local function sample(name)
@@ -299,10 +299,10 @@ function api.bindings(actor)
     return api.show(namespaceOf(actor))
 end
 local supervise,limited=assert(loadfile("spaces/supervision.lua"))(api,open,write,label,exists,namespaceOf,grant,withdraw)
-local function caller()
-    local job=running[coroutine.running()]
-    return job and job.actor or "user"
-end
+-- A nested coroutine created by a hosted callback inherits its caller
+-- for the duration of this synchronous dispatch.
+local principal="user"
+local function caller() return principal end
 local request=books.install(api,open,write,label,exists,namespaceOf,limited,accountPath,caller,bridge)
 local function loop(...)
     local args=table.pack(...)
@@ -324,7 +324,10 @@ function api.run(actor,slot,job,...)
     local worker=workers[actor] or coroutine.create(loop)
     workers[actor]=worker
     running[worker]={actor=actor,name=name,reads={}}
+    local previous=principal
+    principal=actor
     local r=table.pack(coroutine.resume(worker,job,view,...))
+    principal=previous
     running[worker]=nil
     assert(r[1],r[2])
     assert(r[2],r[3])
@@ -410,6 +413,11 @@ function api.painter()
     return "painter"
 end
 local commands={
+    {"actors","","List visible actor names. Saved namespaces can outlive executions. The owner may append an actor to preview its view."},
+    {"services","","List visible services. Use cadet.describe to see what each one does."},
+    {"accounts","","List funded sponsor names on the selected ledger. A delegate sees only its own grant's payer, even before a deposit."},
+    {"capabilities"," :user","Inspect the named actor's namespace rights. Omit the actor for your own. Results cannot be spent."},
+    {"describe"," :driver","Show every visible meaning of a name, including service roles, slots and accounts. The owner can append an actor to preview its view."},
     {"sql.open"," :hvf [cpus]","Boot SQLite with its own block device. Call (cadet.sql.fund :first) once. See sql/README.md."},
     {"sql.deposit"," :compute 50 :first","Owner shortcut to the guest ledger. For ordinary deposits select it with (cadet.bind-ledger :user :sql)."},
     {"sql.balance"," :compute","Read the guest account in ns. (cadet.sql.status) shows separate application and machine CPU time."},
@@ -508,9 +516,9 @@ if not exists(api.namespace("user")) then api.bind("user","work","main") end
 -- Upgrade a pre-ledger collection once. A tombstone is a revocation.
 local user=open(api.namespace("user")).state()
 if not user.rows.ledger and not user.removed.ledger then api["bind-ledger"]("user","host") end
-cadet=api
+cadet=assert(loadfile("spaces/discovery.lua"))(api,caller,bridge,actorOf,exists)
 if arg[#arg]=="--repl" then
     local work=api.bindings("user").work or "(unbound)"
     if type(work)=="table" then work="(delegated)" end
-    print("Cadet  |  "..root.."  |  user/work -> "..work.."  |  (cadet.help)")
+    print("Cadet  |  "..root.."  |  user/work -> "..work.."  |  (cadet.actors)  (cadet.services)  (cadet.help)")
 end
