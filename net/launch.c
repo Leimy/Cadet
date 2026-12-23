@@ -10,6 +10,17 @@
 #endif
 _Static_assert(RESIDENTS>=2 && RESIDENTS<=MEMBERS,"invalid resident count");
 
+#if defined(EXTENDED_CLIENT) || defined(DISPLAY_GUEST)
+// Only a profile's owner can retire its permitted slots. A repeated
+// request observes the same immutable receipt until the whole boot ends.
+static void retire_client(word i) {
+    word slot=STACK_SLOT(i);
+    while (!invoke(K_FETCH,slot,0)) {
+        if (!invoke(K_RETIRE,slot,i+1)) invoke(K_YIELD,0,0);
+    }
+}
+#endif
+
 #ifdef EXTENDED_CLIENT
 #include "../sql/issuer.inc"
 #endif
@@ -32,6 +43,12 @@ rescan:
     s.frames=__atomic_load_n(&reply->frames,__ATOMIC_ACQUIRE);
     for (word i=0;i<RESIDENTS;i++) {
         s.left[i]=invoke(K_BALANCE,STACK_SLOT(i),0);
+#if defined(DISPLAY_GUEST) || defined(EXTENDED_CLIENT)
+        // A retired client stays complete and its slot stays pinned until
+        // shutdown. Other actors still sample normally.
+        if (!s.left[i] && i && invoke(K_FETCH,STACK_SLOT(i),0)==i+1 &&
+            !invoke(K_FETCH,STACK_SLOT(i),1)) s.left[i]=K_EMPTY;
+#endif
         if (!s.left[i]) return 0;
         if (s.left[i]==K_EMPTY) {
             s.left[i]=0;
@@ -70,6 +87,16 @@ void network_sample(const word *msg,word quiet) {
     if (msg[2] || msg[3]) __builtin_trap();  // no host-issued CPU grants
     if (msg[4]==BOOK_CONTROL) account(0);
     else
+#endif
+#ifdef DISPLAY_GUEST
+    if (msg[4]==DISPLAY_RETIRE) {
+        word i=msg[3];
+        if (!i || i>=RESIDENTS || msg[2]) __builtin_trap();
+        word slot=STACK_SLOT(i),receipt[CLERK_WORDS];
+        retire_client(i);
+        for (word k=0;k<CLERK_WORDS;k++) receipt[k]=invoke(K_FETCH,slot,k);
+        send_words(receipt,CLERK_WORDS);
+    } else
 #endif
     if (msg[4] && msg[4]!=CLIENT_READ) {
         RequestPage *request=(RequestPage *)LINK_STOP;

@@ -6,8 +6,24 @@ static void resident_session(word hz) {
     while (io(0,&r,sizeof r,0)) {
         word size=0;
         byte payload[1472];
-        if (sql_mode && (r.slot<2 || r.slot==BOOK_DEPOSIT || r.slot==BOOK_BALANCE)) {
+        if (display_mode && (r.slot==5 || (r.slot<residents && retired_view[r.slot][0]))) {
+            word i=r.slot==5 ? r.ms : r.slot;
+            if (!i || i>=residents) die("invalid display retirement request");
+            if (!retired_view[i][0]) network_command(hz,0,i,DISPLAY_RETIRE,NULL,0);
+            net.status=6; // retired, including a repeated kill or later grant
+            net.attempt=net.grants[i].id;
+        } else if (sql_mode && (r.slot<2 || r.slot==BOOK_DEPOSIT || r.slot==BOOK_BALANCE || r.slot==BOOK_KILL)) {
             network_command(hz,0,0,BOOK_CONTROL,(byte *)&r,sizeof r);
+            if (r.slot==BOOK_KILL) {
+                // A pending command can no longer be collected. An
+                // in-flight device completion may still reach the hub.
+                sql_retired=1;
+                net.pending=0;
+            }
+        } else if (sql_retired && (r.slot==4 || r.slot==5)) {
+            if (r.slot==4 && (r.ms!=1144 || !io(0,payload,1144,0))) break;
+            net.status=B_RETIRED;
+            net.attempt=0;
         } else if (sql_mode && r.slot==2) die("reserved machine slot");
         else if (r.slot<residents || r.slot==3) {
             resident_grant(hz,r.slot==3 ? NULL : &r);

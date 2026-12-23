@@ -95,6 +95,22 @@ def test(db, mode):
         ticks(5)
         assert frozen!=d.frames[1]
         print("PASS identical simulation after resume and uninterrupted replay, clock can stop alone")
+        before = d.sequences[1]
+        assert d.control("kill simulation").startswith("retired ")
+        gone = d.sequences[2]
+        assert "lab" not in d.views() and not d.remaining[2]
+        assert d.control("kill simulation").startswith("retired ")
+        assert d.control("present simulation lab").startswith("retired ")
+        grant(2, 20, "revive", "retired")
+        # Exercise the worker too, bypassing the console's local retired flag.
+        assert d.exchange(2,20,"simulation","again")[0]=="retired"
+        ticks(5)
+        assert d.sequences[2]==gone and d.sequences[1]>before
+        with sqlite3.connect(db) as check:
+            held,returned = check.execute("select held_ns,returned from balances join attempts using(sponsor) "
+                                          "where sponsor='simulation' order by id desc limit 1").fetchone()
+            assert held==0 and returned>0
+        print("PASS retired simulation, immediate refund, no resurrection, clock still running")
     with sqlite3.connect(db) as conn:
         rows = conn.execute("select sponsor,funded_ns,held_ns,available_ns,spent_ns from balances").fetchall()
         assert len(rows)==3 and all(held==0 and paid>0 and total==free+paid

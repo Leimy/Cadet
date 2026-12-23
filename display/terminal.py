@@ -368,6 +368,15 @@ def desktop(t, check):
         if len(t.surfaces)!=2:
             raise RuntimeError("both views must be visible")
         verify_views(t)
+        t.enter("(cadet.kill :simulation)")
+        if '"retired"' not in t.text[-40:] or "lab" in t.surfaces:
+            raise RuntimeError("simulation did not retire: "+t.text[-200:])
+        before = d.sequences[1]
+        wait_for(lambda: d.sequences[1]>before)
+        t.enter("(. (cadet.balance :physics) :held)")
+        if not t.text.endswith("0\n>> "):
+            raise RuntimeError(t.text[-200:])
+        print("PASS Fennel kill, physics credit settled, clock and shell remain live")
 
 
 def main():

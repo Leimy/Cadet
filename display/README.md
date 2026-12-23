@@ -6,6 +6,20 @@
 ./display/terminal.sh --live
 ```
 
+This opens a temporary collection. To use your saved Spaces, run `./display/terminal.sh` with no arguments. That opens the regular Fennel terminal. The resident clock and simulation start only in live mode. The Mac hosts the prompt in both cases.
+
+### Stop the physics demo
+
+Press **Escape** to clear the prefilled line, type `(cadet.kill :simulation)` and press **Return**. The simulation disappears. The clock and REPL stay live. Check with `(cadet.display :simulation)` and `(cadet.balance :physics)`.
+
+- **Pause** with `(cadet.hide :simulation)`. One frame may finish, then the actor sleeps. Resume with `(cadet.present :simulation)`.
+- **Terminate** with `(cadet.kill :simulation)` or `(cadet.kill :clock)`. Keel retires the execution context and the controller settles its final receipt. Repeating the command is safe. The namespace survives. A retired actor cannot present or receive another grant this boot. Reopen the live terminal to get fresh actors.
+- **Exit** with **Ctrl-D** at an empty prompt. This closes the whole temporary session.
+
+The controller owns these two specific client slots. It cannot retire the compositor. The guest pins a retired slot and its receipt until shutdown so a late message cannot reach a replacement. The terminal closes the surface route immediately after receiving the receipt.
+
+### Frame rate and credit
+
 The terminal requests up to 60 simulation updates per second. Guest and drawing time count toward that interval. When a frame runs late the terminal skips the wait, without queuing catch-up work. A clock alone needs only two requests per second. Reopen the terminal to pick up a change to this pacing.
 
 Watch the lower view. Its sponsor gives the simulation **one millisecond of guest CPU time**. It can take many seconds of wall time to spend that grant. When the label changes to **exhausted**, the last complete picture stays put. The clock keeps time and the prompt still works. Press **Return** to run the prefilled line.
@@ -22,7 +36,7 @@ The arguments name the actor, the payer, a limit in milliseconds and a receipt r
 | `:simulation` | Bouncing particles on `:lab` | 1 ms | `:physics` |
 | `:display` | Collects both lists and publishes the pair | 250 ms | `:desktop` |
 
-Each payer starts with 500 ms in the demo's temporary SQLite ledger. Run `(cadet.display)` for the guest PID, frame numbers and remaining microseconds, or `(cadet.balance :physics)` for the ledger in nanoseconds. A live grant stays held until exhaustion or shutdown. If the display itself stops, both views freeze. Run `(cadet.refuel :display :desktop 250 :second)` to resume. The terminal runs independently on the Mac. **Persistent here means one resident guest for the window's lifetime.** Closing it retires the actors, settles their receipts and discards the demo collection.
+Each payer starts with 500 ms in the demo's temporary SQLite ledger. Run `(cadet.display)` for the guest PID, frame numbers and remaining microseconds, or `(cadet.balance :physics)` for the ledger in nanoseconds. A live grant stays held until exhaustion, retirement or shutdown. This profile still uses the Mac ledger. If the display itself stops, both views freeze. Run `(cadet.refuel :display :desktop 250 :second)` to resume. The terminal runs independently on the Mac. **Persistent here means one resident guest for the window's lifetime.** Closing it retires the actors, settles their receipts and discards the demo collection.
 
 ### Who may draw where?
 

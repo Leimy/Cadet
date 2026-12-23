@@ -10,7 +10,7 @@ import sys
 import time
 
 ACTORS = ("display", "clock", "simulation")
-STATUS = ("ok", "funded", "unfunded", "active", "duplicate", "conflict")
+STATUS = ("ok", "funded", "unfunded", "active", "duplicate", "conflict", "retired")
 COMMAND = struct.Struct("<QQ41s41s6x")
 REPORT = struct.Struct("<8Q")
 VIEW = struct.Struct("<73Q")
@@ -74,6 +74,7 @@ class Display:
         magic, self.hz, self.pid, cpus = struct.unpack("<4Q", read(link, 32))
         if magic != 0x43414445540f or not self.hz or cpus != 4:
             raise ValueError("unexpected display guest")
+        self.retired = set()
         self.sponsors = ["-"]*3
         self.remaining = [0]*3
         self.names = [None]*3
@@ -98,7 +99,7 @@ class Display:
             for i, (seq, *words) in enumerate(VIEW.iter_unpack(payload), 1):
                 if seq < self.sequences[i]:
                     raise ValueError("old surface")
-                if seq > self.sequences[i]:
+                if i not in self.retired and seq > self.sequences[i]:
                     self.frames[i] = raster(words)
                     self.sequences[i] = seq
         return STATUS[status], attempt
@@ -132,7 +133,16 @@ class Display:
             status, attempt = self.exchange(3)
         elif len(parts) >= 2 and parts[1] in ACTORS:
             slot = ACTORS.index(parts[1])
-            if parts[0] == "present" and len(parts)==3 and slot:
+            if slot in self.retired:
+                status = "retired"
+            elif parts[0] == "kill" and len(parts)==2 and slot:
+                status, attempt = self.exchange(5,slot)
+                if status != "retired":
+                    raise RuntimeError("missing retirement receipt")
+                self.retired.add(slot)
+                self.names[slot] = None
+                self.frames[slot] = None
+            elif parts[0] == "present" and len(parts)==3 and slot:
                 if parts[2] in self.names and parts[2] != self.names[slot]:
                     return "occupied"
                 self.names[slot] = parts[2]
@@ -153,6 +163,8 @@ class Display:
         return "\n".join(rows)
 
     def state(self, slot):
+        if slot in self.retired:
+            return "retired"
         if self.blocked:
             return "waiting"
         if self.remaining[slot]:

@@ -20,11 +20,13 @@ static void account(int closing) {
     if (closing) c->slot=BOOK_CLOSE;
     else {
         receive(c,sizeof *c);
-        if (c->slot>1 && c->slot!=BOOK_DEPOSIT && c->slot!=BOOK_BALANCE) __builtin_trap();
+        if (c->slot==BOOK_KILL) retire_client(1);
+        else if (c->slot>1 && c->slot!=BOOK_DEPOSIT && c->slot!=BOOK_BALANCE) __builtin_trap();
     }
     q->hz=state->hz;
+    q->retired=invoke(K_FETCH,billed_slot(1),0)!=0;
     for (unsigned i=0;i<2;i++)
-        q->left[i]=closing ? invoke(K_FETCH,billed_slot(i),5) : invoke(K_BALANCE,billed_slot(i),0);
+        q->left[i]=(closing || (i==1 && q->retired)) ? invoke(K_FETCH,billed_slot(i),5) : invoke(K_BALANCE,billed_slot(i),0);
     word seq=base[0]+1;
     __atomic_store_n(base,seq,__ATOMIC_RELEASE);
     invoke(K_SIGNAL,0,0);

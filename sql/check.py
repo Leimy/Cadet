@@ -61,7 +61,7 @@ def boot(root, mode, phase, disk=None):
             if repl.poll() is None:
                 repl.kill()
     assert not (collection/"sponsors.sqlite").exists(), "unexpected hosted ledger"
-    if phase=="budget":
+    if phase in ("budget","retire","cancel"):
         return
     if phase=="damaged":
         assert image.read_bytes()[:1024*1024]==disk[:1024*1024]
@@ -81,6 +81,9 @@ def main():
         root = Path(name)
         boot(root,mode,"budget")
         print("PASS SQLite exhausted 1 ms, resumed the same query, settled both sponsors")
+        boot(root,mode,"retire")
+        boot(root,mode,"cancel")
+        print("PASS kill settled once, kept accounting live, refused revive and recovered 42")
         hot = boot(root,mode,"spill")
         committed = boot(root,mode,"commit",hot)
         print("PASS uncommitted row on disk, rollback restored paid-before, integrity_check ok")

@@ -12,7 +12,8 @@ static const char *actor_names[]={"nic","ipv4","udp","application"};
 static struct { word size; char elf[FILE_LIMIT]; } images[MEMBERS];
 static NetworkReport net;
 static word cpus=4;
-static int display_mode,sql_mode;
+static int display_mode,sql_mode,sql_retired;
+static word retired_view[MEMBERS][CLERK_WORDS];
 static const char *disk_path;
 static int peripheral(void) { return display_mode || disk_path!=NULL; }
 static unsigned residents=MEMBERS;
@@ -222,6 +223,12 @@ static void finish_actors(word hz) {
                 die("invalid SQL retirement receipt");
             seen|=1UL<<i;
             continue;
+        }
+        if (display_mode && retired_view[i][0]) {
+            if ((seen&(1UL<<i)) || memcmp(r,retired_view[i],sizeof r))
+                die("retired view receipt changed");
+            seen|=1UL<<i;
+            continue; // returned when the view was killed
         }
         word left=net.sample.left[i];
         if (seen&(1UL<<i) || r[1] || r[5]>left ||

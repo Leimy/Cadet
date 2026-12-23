@@ -238,6 +238,7 @@ The worker gets 7 and 8. `local` names the product for the duration of the funct
 | `(cadet.inputs :trial :total)` | Same as `reads`. Which inputs produced this value? |
 | `(cadet.history :trial :total)` | What values and deletions survive in the snapshot and subsequent journal entries? |
 | `(cadet.connect :hvf)` | Boot the [live guest](../formula/LIVE.md) once. Use `:tcg` for emulation. |
+| `(cadet.kill :simulation)` | Retire a [live Drawterm client](../display/README.md#stop-the-physics-demo) for this boot. Also accepts `:clock` or the [SQL guest's query actor](../sql/README.md#terminate-just-the-query-actor) `:sqlite`. The trusted console has these specific rights. Use `cadet.hide` to pause a view. |
 | `(cadet.connect :hvf :native 10)` | Boot a ten-CPU [native guest](../LOADER.md) with four network actors suspended until you fund them. Choose 4–36 vCPUs. Omit the count for four. The worker opens `sponsors.sqlite` in this collection. For a different ledger, put its path before the optional count. See [who pays](../BUDGETS.md). |
 | `(cadet.surface :sky)` | Create a named destination for a 384 × 240 frame. Bind it with `(cadet.bind :artist :surface :sky)`. |
 | `(cadet.painter)` | Install the example SPARK program after `./display/build.sh`. Bind it with `(cadet.bind :artist :program :painter)`. |

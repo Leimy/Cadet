@@ -407,6 +407,7 @@ local commands={
     {"disk.edit"," :editor :draft 3 9 1 \"*\"","Replace bytes at a zero-based offset on revision 3 of a granted fork."},
     {"display"," :clock","Inspect a live desktop actor, or omit the name for all three. Use ./display/terminal.sh --live."},
     {"present"," :clock","Route a live :clock or :simulation to its currently bound :surface. Only one writer per surface."},
+    {"kill"," :simulation","Retire the live :simulation, :clock or :sqlite query actor for this boot. Settle the grant and keep its namespace."},
     {"hide"," :simulation","Withdraw the current display route. The actor keeps its state and grant."},
     {"surface"," :sky","Create a named drawing surface. Bind it with (cadet.bind :artist :surface :sky)."},
     {"painter","","Install the SPARK painter in a program Space. Run ./display/build.sh first."},

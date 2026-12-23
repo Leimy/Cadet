@@ -53,6 +53,12 @@ The `fund` shortcut deposits and grants 100 ms each from `:sql-sqlite` and `:sql
 
 A `:pending` request retains its place. Inspect `(cadet.sql.status)`. If `:sqlite` reached zero, try `(cadet.sql.deposit :compute 50 :more)` and `(cadet.sql.refuel :sqlite :compute 50 :resume)`. Use `:driver` if that actor ran out. Call `(cadet.sql.collect)` to get the original reply. A second request gets `:busy`. Only one request can be outstanding.
 
+## Terminate just the query actor
+
+Run `(cadet.kill :sqlite)` to retire the query actor for the rest of this boot. Pending SQL is abandoned. The guest ledger remains available through `cadet.sql.balance`. It settles the final query receipt once and keeps the driver's grant until shutdown. A second kill returns `:retired`. New SQL and grant requests also return `:retired`.
+
+Run `(cadet.sql.close)`, open again and use a fresh funding reference. The next connection rolls back uncommitted disk changes. Work that already committed survives. If a reply was lost, inspect the result before resubmitting a write.
+
 ## Kill a guest mid-transaction
 
 Run `python3 -Bu sql/check.py hvf` or `python3 -Bu sql/check.py tcg`. The [test](check.py) creates temporary collections. Each reboot receives only the raw disk bytes.

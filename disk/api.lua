@@ -3,7 +3,7 @@
 local api,label=...
 local start,close,exchange=disk_open,disk_close,disk_exchange
 disk_open,disk_close,disk_exchange=nil,nil,nil
-local grants={"ok","funded","unfunded","active","duplicate","conflict","busy","ledger-error","reserve-empty"}
+local grants={"ok","funded","unfunded","active","duplicate","conflict","busy","ledger-error","reserve-empty","retired"}
 local outcomes={"ok","denied","missing","stale","conflict","exists","invalid","io-error","damaged"}
 local fields="<I8I8I8I8I8c32c32c1024I8"
 local function name(s)

@@ -28,6 +28,7 @@ static inline unsigned long grant_ticks(unsigned slot,unsigned long hz) {
 #define SAMPLE_STACK 2
 // The client issuer and driver reuse their existing directional pages.
 // seq publishes a command. frames publishes a validated reply.
+#define DISPLAY_RETIRE (1UL<<21)
 #define CLIENT_READ (~0UL)
 #define CLIENT_UPPER (1UL<<16)
 typedef struct {

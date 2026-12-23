@@ -91,6 +91,16 @@ static void network_command(word hz,word target,word ticks,word command,byte *da
     word msg[5]={NETWORK_TICKET,(paired || peripheral()) ? packets : packets+net.pending,target,ticks,command};
     if (!transfer(guest_fd,msg,sizeof msg,1) || !transfer(guest_fd,data,len,1))
         die("missing network session");
+    if (display_mode && command==DISPLAY_RETIRE) {
+        unsigned i=ticks;
+        if (i<1 || i>=residents) die("invalid display client");
+        word *r=retired_view[i],left=net.sample.left[i];
+        if (!transfer(guest_fd,r,sizeof retired_view[i],0) || r[0]!=i+1 || r[1] ||
+            r[5]>left || (left && r[7]!=ACTOR_ID(STACK_SLOT(i))) ||
+            r[4]!=net.grants[i].ticks-r[5]) die("invalid display retirement");
+        if (left) settle_network(i,r[5],hz);
+        net.sample.left[i]=0;
+    }
     if (sql_mode && command==BOOK_CONTROL) {
         if (!transfer(guest_fd,&account_reply,sizeof account_reply,0)) die("guest ledger offline");
         net.status=account_reply.status;
@@ -108,7 +118,7 @@ static void network_command(word hz,word target,word ticks,word command,byte *da
     Sample s={0};
     if (!transfer(guest_fd,&s,SAMPLE_BYTES(cpus),0) || s.frames<net.sample.frames ||
         s.received<net.sample.received || s.frames>s.received ||
-        ((!paired || initiator) && s.frames>packets+net.pending))
+        ((!paired || initiator) && s.frames>packets+net.pending+sql_retired))
         die("invalid network sample");
     if (sql_mode) {
         // The guest issuer and ledger own all grants and receipts.

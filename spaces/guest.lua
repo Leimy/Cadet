@@ -123,7 +123,14 @@ end
 function api.present(actor)
     local name=label(assert(api.bindings(client(actor)).surface,"bind a surface first"))
     assert(api.get(name,"kind")=="draw-v1","expected a drawing surface")
-    return desktop("present",actor,name).actors[actor].surface
+    local reply=desktop("present",actor,name)
+    assert(reply.status~="retired","display client retired for this boot")
+    return reply.actors[actor].surface
+end
+function api.kill(actor)
+    if actor=="sqlite" then return api.sql.kill() end
+    assert(actor=="clock" or actor=="simulation","choose :clock, :simulation or :sqlite")
+    return desktop("kill",client(actor)).status
 end
 function api.hide(actor)
     return desktop("hide",client(actor)).status

@@ -59,15 +59,20 @@ static int balance(sqlite3 *db,const BookRequest *q,BookReply *r) {
 static int transaction(sqlite3 *db,const BookRequest *q,BookReply *r,uint64_t active[2]) {
     const BookCommand *c=&q->command;
     for (unsigned i=0;i<2;i++) {
-        if (!active[i] || (c->slot!=BOOK_CLOSE && q->left[i]!=UINT64_MAX)) continue;
+        int retired=c->slot==BOOK_CLOSE || (i==1 && q->retired);
+        if (!active[i] || (!retired && q->left[i]!=UINT64_MAX)) continue;
         // Exhaustion is final. Early return requires a retirement receipt.
-        uint64_t left=c->slot==BOOK_CLOSE ? q->left[i] : 0;
+        uint64_t left=retired ? q->left[i] : 0;
         if (!run(db,"UPDATE grants SET charge=((ticks-?1)*1000000000+hz-1)/hz"
                     " WHERE id=?2 AND charge IS NULL AND ticks>=?1",
                  NULL,left,active[i],NULL,0) || sqlite3_changes(db)!=1) return 0;
         active[i]=0;
     }
     if (c->slot==BOOK_CLOSE) return 1;
+    if (c->slot==BOOK_KILL || (q->retired && c->slot<2)) {
+        r->status=B_RETIRED;
+        return 1;
+    }
     if (!c->sponsor[0] || c->sponsor[40] || c->ref[40]) return 0;
     if (c->slot==BOOK_BALANCE) return balance(db,q,r);
     if (!c->ref[0] || !c->ms || c->ms>1000000000UL) return 0;

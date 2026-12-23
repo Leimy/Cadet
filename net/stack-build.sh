@@ -32,6 +32,7 @@ if [ "$fanout" != no ]; then
     # A separate boot manifest and EL0 launcher reuse the exact runtime kernel.
     live=build/display/live
     residents=3
+    if [ "$fanout" = --fanout ]; then set -- "$@" -DDISPLAY_GUEST; fi
     if [ "$fanout" = --block ]; then live=build/disk/board; set -- "$@" -DBLOCK_DEVICE; fi
     if [ "$fanout" = --extended ]; then
         live=build/sql/board

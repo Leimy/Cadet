@@ -26,7 +26,7 @@ Build with `./sql/build.sh` and [send SQL from Fennel](sql/README.md). Separate 
 
 ## Draw on Keel
 
-Run `./display/terminal.sh --live` for a clock and particle simulation in [the Drawterm Fennel terminal](display/README.md). Each has one surface and its own sponsor. Wait for the simulation to pause and press **Return** to refuel it. The four-CPU QEMU display and networking profiles share the same Keel runtime kernel.
+Run `./display/terminal.sh --live` for a clock and particle simulation in [the Drawterm Fennel terminal](display/README.md). Each has one surface and its own sponsor. Wait for the simulation to pause and press **Return** to refuel it. To stop it, press **Escape** and enter `(cadet.kill :simulation)`. The four-CPU QEMU display and networking profiles share the same Keel runtime kernel.
 
 For the single-CPU Apple Virtualization painter, run `./display/terminal.sh --demo` and press **Return** to repaint the sky over VirtIO vsock.
 

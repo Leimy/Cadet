@@ -16,4 +16,5 @@ local function request(op,text)
 end
 function sql.exec(text) return request(1,text) end
 function sql.flush() return request(2,"") end
+function sql.kill() return command(9).status end
 return sql
