@@ -15,6 +15,8 @@ import sys
 import tempfile
 import time
 
+from live import guest
+
 from host import BUILD, HERE, W, H, drawterm
 sys.path.insert(0, str(HERE.parent/"net"))
 from drawterm import Screen, window
@@ -53,9 +55,10 @@ class Desk(Screen):
 
 
 class Terminal:
-    def __init__(self, desk, shell, paper, listener, mode):
+    def __init__(self, desk, shell, paper, listener, mode, display=None):
         self.desk, self.shell, self.paper, self.listener = desk, shell, paper, listener
         self.mode = mode
+        self.display = display
         self.text = self.line = self.killed = ""
         if paper:
             self.cell, = struct.unpack("<I", paper.stdout.read(4))
@@ -166,11 +169,23 @@ class Terminal:
         cursor_row = sum(max(1,(len(s)+columns-1)//columns) for s in lines[:-1])+before//columns-start
         views = list(self.surfaces.items())[-2:]
         names = [[":"+name, theme] for name,(theme,_) in views]
+        meter = ""
+        if self.display:
+            def short(text):
+                return text if len(text)<=10 else text[:9]+"…"
+            d = self.display
+            for j,(name,_) in enumerate(views):
+                i = d.names.index(name)
+                if d.state(i) == "active":
+                    ms = d.remaining[i]*1000/d.hz
+                    names[j][0] = f":{short(name)}  {short(d.sponsors[i])}  {ms:.3f} ms"
+            meter = (f"display  {d.remaining[0]*1000/d.hz:.1f} ms" if d.state(0) == "active"
+                     else "display  "+d.state(0))
         while len(names)<2:
             names.append(["Surface "+str(len(names)+1),""])
         active = self.visible[cursor_row][0] if 0 <= cursor_row < len(self.visible) else ""
         pos = before % columns
-        state = dict(w=w,h=h,mode=self.mode,rows=self.visible,surfaces=names,save=save,
+        state = dict(w=w,h=h,mode=self.mode,meter=meter,rows=self.visible,surfaces=names,save=save,
                      thumb=46+max(0,h-106)*start//max(1,total),
                      before=active[:pos], after=active[pos:], cursorRow=cursor_row)
         blob = json.dumps(state).encode()
@@ -189,6 +204,12 @@ class Terminal:
     def surface(self):
         with self.listener.accept()[0] as link:
             link.settimeout(5)
+            if self.display:
+                with link.makefile("rb") as stream:
+                    reply = self.display.control(stream.readline(256).decode("ascii"))
+                    self.surfaces = self.display.views()
+                    link.sendall((reply+"\n").encode())
+                return
             with link.makefile("rb") as stream:
                 header = stream.readline(64)
                 if not re.fullmatch(rb"[a-z][a-z0-9-]{0,39} (dusk|night|dawn)\n", header):
@@ -205,11 +226,20 @@ class Terminal:
 
     def step(self, timeout=None):
         desk = self.desk
+        d = self.display
+        if d and d.due is not None:
+            delay = max(0, d.due-time.monotonic())
+            timeout = delay if timeout is None else min(timeout, delay)
         ready,_,_ = select.select([desk.sock,self.shell.stdout,self.listener],[],[],
                                   0 if desk.events else timeout)
         changed = False
         if self.listener in ready:
             self.surface()
+            changed = bool(d)
+        if d and d.due is not None and time.monotonic() >= d.due:
+            d.tick()
+            self.surfaces = d.views()
+            changed = True
         if self.shell.stdout in ready:
             data = os.read(self.shell.stdout.fileno(), 65536)
             if not data:
@@ -271,25 +301,74 @@ def demo(t, check):
     t.replace("(cadet.draw :artist :dawn)")
     t.paint(save=check)
     if check:
-        desk = t.desk
-        if t.split == desk.w:
-            raise RuntimeError("enlarge the window to show both surfaces")
-        for i, (_, frame) in enumerate(t.surfaces.values()):
-            top = 76+i*((desk.h-46)//2)
-            for y in range(H):
-                offset = 4*((top+y)*desk.w+t.split+16)
-                if desk.last[offset:offset+W*4] != frame[y*W*4:(y+1)*W*4]:
-                    raise RuntimeError("surface differs from guest row")
-        t.desk.verify()
+        verify_views(t)
+
+
+def verify_views(t):
+    desk = t.desk
+    if t.split == desk.w:
+        raise RuntimeError("enlarge the window to show both surfaces")
+    for i, (_, frame) in enumerate(t.surfaces.values()):
+        top = 76+i*((desk.h-46)//2)
+        for y in range(H):
+            offset = 4*((top+y)*desk.w+t.split+16)
+            if desk.last[offset:offset+W*4] != frame[y*W*4:(y+1)*W*4]:
+                raise RuntimeError("surface differs from guest row")
+    t.desk.verify()
+
+
+def desktop(t, check):
+    t.wait_prompt()
+    for actor, name in (("clock","watch"), ("simulation","lab")):
+        t.enter(f"(cadet.surface :{name})")
+        t.enter(f"(cadet.bind :{actor} :surface :{name})")
+        t.enter(f"(cadet.present :{actor})")
+    for actor, payer, ms in (("display","desktop",250), ("clock","time",50), ("simulation","physics",1)):
+        t.enter(f"(. (cadet.deposit :{payer} 500 :initial) :sponsor)")
+        t.enter(f"(. (cadet.refuel :{actor} :{payer} {ms} :first) :status)")
+    d = t.display
+    def wait_for(test):
+        end = time.monotonic()+8
+        while t.running and not test() and time.monotonic()<end:
+            t.step(0.2)
+        if not test() or "error:" in t.text:
+            raise RuntimeError(t.text[-1600:])
+    wait_for(lambda: set(t.surfaces)=={"watch","lab"})
+    if check:
+        before = d.frames[1:]
+        wait_for(lambda: all(a!=b for a,b in zip(before,d.frames[1:])))
+        t.enter("(cadet.bind :simulation :surface :watch)")
+        t.enter("(pcall cadet.present :simulation)")
+        if "surface already in use" not in t.text or d.names[2]!="lab":
+            raise RuntimeError(f"unexpected route result {d.names}\n"+t.text[-1200:])
+        t.enter("(cadet.hide :simulation)")
+        if "lab" in t.surfaces:
+            raise RuntimeError("surface still visible")
+        t.enter("(cadet.bind :simulation :surface :lab)")
+        t.enter("(cadet.present :simulation)")
+        t.replace("(+ 40 1)")
+        t.keyboard(b"r\x01\0" + "r\uf012\0".encode()*6 + b"r\x0b\0r2\0r)\0r\r\0")
+        t.wait_prompt()
+        if not t.text.endswith("42\n>> "):
+            raise RuntimeError(t.text[-500:])
+        print("PASS live guest, exclusive routes, withdrawal and Ctrl-K during animation")
+    t.enter("(cadet.display :simulation)")
+    t.replace("(cadet.refuel :simulation :physics 50 :second)")
+    t.paint(save=check)
+    if check:
+        if len(t.surfaces)!=2:
+            raise RuntimeError("both views must be visible")
+        verify_views(t)
 
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     options = parser.add_mutually_exclusive_group()
-    for mode in ("demo","check","fresh"):
+    for mode in ("demo","check","fresh","live","check-live"):
         options.add_argument("--"+mode, action="store_true")
     args = parser.parse_args()
-    saved = not (args.demo or args.check or args.fresh)
+    live = args.live or args.check_live
+    saved = not (args.demo or args.check or args.fresh or live)
     os.chdir(HERE.parent)
     with contextlib.ExitStack() as stack:
         tmp = Path(stack.enter_context(tempfile.TemporaryDirectory(prefix="cadet-",dir="/tmp")))
@@ -297,20 +376,30 @@ def main():
         endpoint = str(tmp/"display")
         listener.bind(endpoint)
         listener.listen(1)
+        collection = Path(".cadet") if saved else tmp/"collection"
+        collection.mkdir(exist_ok=True)
+        env = dict(os.environ, TERM="dumb")
+        display = None
+        if live:
+            display = stack.enter_context(guest(collection/"sponsors.sqlite",os.getenv("CADET_ACCEL","hvf")))
+            env["CADET_LIVE"] = endpoint
+        else:
+            env["CADET_DISPLAY"] = endpoint
         desk = stack.enter_context(window(drawterm(), Desk))
         paper = subprocess.Popen([BUILD/"paper"],stdin=subprocess.PIPE,stdout=subprocess.PIPE)
-        shell = subprocess.Popen(["build/spaces/cadet",".cadet" if saved else tmp/"collection"],
-                                 env=dict(os.environ, TERM="dumb", CADET_DISPLAY=endpoint),
+        shell = subprocess.Popen(["build/spaces/cadet", collection], env=env,
                                  stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
         try:
-            t = Terminal(desk,shell,paper,listener,"saved" if saved else "temporary")
+            t = Terminal(desk,shell,paper,listener,"saved" if saved else "temporary",display)
             t.paint()
             if args.demo or args.check:
                 demo(t,args.check)
-            while t.running and not args.check:
+            if live:
+                desktop(t,args.check_live)
+            while t.running and not (args.check or args.check_live):
                 t.step()
         except (EOFError, BrokenPipeError, ConnectionResetError):
-            if args.check:
+            if args.check or args.check_live:
                 raise
         finally:
             for proc in (shell,paper):

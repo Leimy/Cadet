@@ -33,7 +33,7 @@ SECTIONS {
     .dispatcher : { *scheduler.o(.text.scheduler) *scheduler.o(.text* .rodata*) }
     ASSERT(SIZEOF(.dispatcher) <= 4096 && ADDR(.dispatcher) == 0x400a1000, "bad EL0 dispatcher page")
     /* Optional board setup executes before the MMU comes on. */
-    .board ALIGN(4096) : { *bootmap.o(.text* .rodata*) *platform.o(.text* .rodata*) *lease.o(.text* .rodata*) }
+    .board ALIGN(4096) : { *bootmap.o(.text* .rodata*) *platform.o(.text.bootmap) *platform.o(.text* .rodata*) *lease.o(.text* .rodata*) }
     .issuer ALIGN(4096) : { issuer_text = .; *bootstrap.o(.text* .rodata*) }
     ASSERT(SIZEOF(.issuer) <= 4096, "issuer extension overflow")
     .runtime ALIGN(4096) : { runtime_text = .; *allowance.o(.text* .rodata*) }

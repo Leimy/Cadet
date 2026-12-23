@@ -1,0 +1,177 @@
+"""One private control socket to a diskless four-CPU display guest."""
+from contextlib import contextmanager
+from math import isqrt
+import os
+import re
+import socket
+import struct
+import subprocess
+import sys
+import time
+
+ACTORS = ("display", "clock", "simulation")
+STATUS = ("ok", "funded", "unfunded", "active", "duplicate", "conflict")
+COMMAND = struct.Struct("<QQ41s41s6x")
+REPORT = struct.Struct("<8Q")
+VIEW = struct.Struct("<73Q")
+
+
+def read(sock, size):
+    data = bytearray()
+    while len(data) < size:
+        part = sock.recv(size-len(data))
+        if not part:
+            raise EOFError("display worker closed the control socket")
+        data.extend(part)
+    return data
+
+
+def raster(commands):
+    """Expand one guest vector list into one opaque, clipped BGRA tile."""
+    pixels = bytearray(b"\x00\x00\x00\xff" * (384*240))
+    for v in commands:
+        if not v:
+            continue
+        x, y, end, bottom = v & 511, v >> 9 & 255, v >> 17 & 511, v >> 26 & 255
+        if v >> 61 or (v >> 34 & 3) or not (x < end <= 384 and y < bottom <= 240):
+            raise ValueError("invalid surface bounds")
+        ink = struct.pack("<I", (v >> 36 & 0xffffff) | 0xff000000)
+        width = end-x
+        if v >> 60:
+            if width != bottom-y or width % 2 or width > 40:
+                raise ValueError("invalid disc")
+            radius = width//2
+            for dy in range(-radius, radius):
+                span = (isqrt(width**2 - (2*dy+1)**2)+1)//2
+                pos = ((y+radius+dy)*384 + x + radius)*4
+                pixels[pos-span*4:pos+span*4] = ink*(2*span)
+        else:
+            row = ink*width
+            for j in range(y, bottom):
+                pos = (j*384+x)*4
+                pixels[pos:pos+len(row)] = row
+    return bytes(pixels)
+
+
+@contextmanager
+def guest(ledger, mode="hvf"):
+    host, child = socket.socketpair()
+    with host, child:
+        worker = subprocess.Popen(["build/storage/store", "display", ledger, mode], stdin=child)
+        child.close()
+        host.settimeout(10)
+        try:
+            yield Display(host)
+        finally:
+            host.close()  # EOF retires all actors and settles the SQLite holds.
+            if worker.wait(timeout=12):
+                raise RuntimeError("display shutdown failed, check sponsor balances")
+
+
+class Display:
+    def __init__(self, link):
+        self.link = link
+        magic, self.hz, self.pid, cpus = struct.unpack("<4Q", read(link, 32))
+        if magic != 0x43414445540f or not self.hz or cpus != 4:
+            raise ValueError("unexpected display guest")
+        self.sponsors = ["-"]*3
+        self.remaining = [0]*3
+        self.names = [None]*3
+        self.sequences = [0]*3
+        self.frames = [None]*3
+        self.blocked = False
+        self.due = None
+
+    def exchange(self, slot, value=0, sponsor="", ref=""):
+        self.link.sendall(COMMAND.pack(slot, value, sponsor.encode(), ref.encode()))
+        status, attempt, blocked, *left, serial, size = REPORT.unpack(read(self.link, REPORT.size))
+        self.blocked = bool(blocked)
+        if not self.blocked:
+            self.remaining = left
+        if status == 1:
+            self.sponsors[slot] = sponsor
+        self.sequences[0] = serial
+        if size:
+            if size != VIEW.size*2:
+                raise ValueError("wrong frame length")
+            payload = read(self.link, size)
+            for i, (seq, *words) in enumerate(VIEW.iter_unpack(payload), 1):
+                if seq < self.sequences[i]:
+                    raise ValueError("old surface")
+                if seq > self.sequences[i]:
+                    self.frames[i] = raster(words)
+                    self.sequences[i] = seq
+        return STATUS[status], attempt
+
+    def tick(self, seconds=None):
+        if seconds is None:
+            now = time.localtime()
+            seconds = now.tm_hour*3600 + now.tm_min*60 + min(now.tm_sec, 59)
+        mask = int(bool(self.names[1])) + 2*int(bool(self.names[2]))
+        running = any(self.names[i] and self.remaining[i] for i in (1, 2))
+        self.exchange(4, seconds + mask*86400)
+        if self.blocked:
+            self.due = time.monotonic()+0.2
+        elif not self.remaining[0] or not running:
+            self.due = None
+        else:
+            # One extra turn collects the last acknowledged ticket after expiry.
+            fast = self.names[2] and self.remaining[2]
+            self.due = time.monotonic() + (0.08 if fast else 0.5)
+
+    def control(self, text):
+        parts = text.split()
+        if not all(re.fullmatch("[a-z][a-z0-9-]{0,39}", p) or
+                   re.fullmatch("[0-9]{1,3}", p) for p in parts):
+            return "invalid"
+        status, attempt = "ok", 0
+        if parts == ["status"]:
+            status, attempt = self.exchange(3)
+        elif len(parts) >= 2 and parts[1] in ACTORS:
+            slot = ACTORS.index(parts[1])
+            if parts[0] == "present" and len(parts)==3 and slot:
+                if parts[2] in self.names and parts[2] != self.names[slot]:
+                    return "occupied"
+                self.names[slot] = parts[2]
+            elif parts[0] == "hide" and len(parts)==2 and slot:
+                self.names[slot] = None
+            elif parts[0] == "grant" and len(parts)==5 and parts[3].isdigit() and 1 <= int(parts[3]) <= 250:
+                status, attempt = self.exchange(slot, int(parts[3]), parts[2], parts[4])
+            else:
+                return "invalid"
+            self.due = time.monotonic()
+        else:
+            return "invalid"
+        rows = [f"{status} {attempt} {self.pid} {int(self.blocked)}"]
+        for i, name in enumerate(ACTORS):
+            state = self.state(i)
+            us = self.remaining[i]*1000000//self.hz
+            rows.append(f"{name} {state} {self.names[i] or '-'} {self.sponsors[i]} {us} {self.sequences[i]}")
+        return "\n".join(rows)
+
+    def state(self, slot):
+        if self.blocked:
+            return "waiting"
+        if self.remaining[slot]:
+            return "active"
+        return "unfunded" if self.sponsors[slot]=="-" else "exhausted"
+
+    def views(self):
+        tiles = {}
+        for i in (1, 2):
+            if self.names[i] and self.frames[i]:
+                state = self.state(i)
+                if self.state(0) != "active":
+                    state = "paused"
+                tiles[self.names[i]] = (state, self.frames[i])
+        return tiles
+
+
+if __name__ == "__main__":
+    # Trusted collection owner in the Fennel shell. No guest sees this socket.
+    with socket.socket(socket.AF_UNIX) as link:
+        link.settimeout(12)
+        link.connect(os.environ["CADET_LIVE"])
+        link.sendall((" ".join(sys.argv[1:])+"\n").encode())
+        with link.makefile("r") as reply:
+            sys.stdout.write(reply.read())

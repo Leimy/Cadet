@@ -1,14 +1,45 @@
 # Draw on Keel from a Fennel terminal
 
-Open a temporary desktop from the Keel checkout.
+## Run a clock and a simulation
 
 ```sh
-./display/terminal.sh --demo
+./display/terminal.sh --live
 ```
 
-**Press Return.** The demo leaves `(cadet.draw :artist :dawn)` at the prompt. A SPARK program running in Keel will repaint the upper view. The lower view belongs to a different binding. Try changing the last argument to `:night` or `:dusk`.
+Watch the lower view. Its sponsor gives the simulation **one millisecond of guest CPU time**. It can take many seconds of wall time to spend that grant. When the label changes to **exhausted**, the last complete picture stays put. The clock keeps time and the prompt still works. Press **Return** to run the prefilled line.
 
-The left pane is the regular [Cadet Fennel shell](../spaces/REPL.md). Fennel makes a useful shell here because the things you inspect, change and pass to the next command are the same actors, namespaces and Spaces you program with. The window borrows a simple idea from Rio. Previous commands stay visible and you can bring one back for editing. The host runs the shell and draws its text. The two landscape images come from the guest.
+```fennel
+(cadet.refuel :simulation :physics 50 :second)
+```
+
+The arguments name the actor, the payer, a limit in milliseconds and a receipt reference. An early request returns `:active`. Try again after exhaustion. A successful reference is single-use. Up recalls the command for editing. Use a new reference for another grant.
+
+| Actor | Output | Initial grant | Payer |
+|---|---|---|---|
+| `:clock` | Local time on `:watch` | 50 ms | `:time` |
+| `:simulation` | Bouncing particles on `:lab` | 1 ms | `:physics` |
+| `:display` | Collects both lists and publishes the pair | 250 ms | `:desktop` |
+
+Each payer starts with 500 ms in the demo's temporary SQLite ledger. Run `(cadet.display)` for the guest PID, frame numbers and remaining microseconds, or `(cadet.balance :physics)` for the ledger in nanoseconds. A live grant stays held until exhaustion or shutdown. If the display itself stops, both views freeze. Run `(cadet.refuel :display :desktop 250 :second)` to resume. The terminal runs independently on the Mac. **Persistent here means one resident guest for the window's lifetime.** Closing it retires the actors, settles their receipts and discards the demo collection.
+
+### Who may draw where?
+
+The shell owns the routes. Binding a name selects a destination for the next `present`. Presenting it pins that route until another successful presentation or `hide`. A second writer cannot take an occupied destination. Try moving the simulation.
+
+```fennel
+(cadet.hide :simulation)
+(cadet.surface :bench)
+(cadet.bind :simulation :surface :bench)
+(cadet.present :simulation)
+```
+
+Hiding withdraws the view immediately. One outstanding request can finish. Further requests stop until presentation resumes. The actor keeps its state, last picture and credit. Rebinding or removing a name alone leaves the issued route intact. Hiding does not revoke the actor's private guest pages. Those mappings end with the guest.
+
+The [boot profile](../net/platform.c) gives each client a read-only request page and a writable reply page. The addresses are identical in each actor, backed by different memory. Only the [display actor](live/compositor.adb) can read both replies. It copies and validates each list before publishing, keeps the previous complete image if the next one is pending, and never takes a destination from a client. Each actor parks between turns. Keel's timer can preempt any of them and preserve its continuation for renewal.
+
+The [clock](live/timepiece.adb) and [simulation](live/particles.adb) produce rectangles and discs in SPARK. The trusted [Mac adapter](live.py) supplies local time, requests frames over the private QEMU serial channel and rasterizes those bounded lists for Drawterm. Guest sponsors pay for their own EL0 execution. The machine pays for the dispatcher, transport and host work. This four-CPU profile runs without a NIC. Its three ELFs are fixed at launch.
+
+## Edit at the Fennel prompt
 
 | Action | Effect |
 |---|---|
@@ -23,7 +54,19 @@ The left pane is the regular [Cadet Fennel shell](../spaces/REPL.md). Fennel mak
 
 Try typing `(+ 20`, Return, then `22)` and Return. The result should be 42. Mouse selection is optional. This is a single text window with line recall and two image slots. It does not implement Rio's window manager or arbitrary selection execution. Keep the window at least 770 × 586 to see both images.
 
-## What is bound?
+## Paint a landscape over vsock
+
+Open a temporary desktop from the Keel checkout.
+
+```sh
+./display/terminal.sh --demo
+```
+
+**Press Return.** The demo leaves `(cadet.draw :artist :dawn)` at the prompt. A SPARK program running in Keel will repaint the upper view. The lower view belongs to a different binding. Try changing the last argument to `:night` or `:dusk`.
+
+The left pane is the regular [Cadet Fennel shell](../spaces/REPL.md). Fennel makes a useful shell here because the things you inspect, change and pass to the next command are the same actors, namespaces and Spaces you program with. The window borrows a simple idea from Rio. Previous commands stay visible and you can bring one back for editing. The host runs the shell and draws its text. The two landscape images come from the guest.
+
+### What is bound?
 
 **A surface is a named destination for pixels.** Cadet records the destination as a Space with `kind = draw-v1`. The image lives in the terminal, separate from the Space journal. The name and the actor's binding can survive a restart. Draw again to restore the pixels. The terminal keeps two destinations in view. Opening a third replaces the oldest visible entry.
 
@@ -62,7 +105,7 @@ Both actors have the same local slot. Only the second one points to the harbor. 
 
 In a plain `./spaces/repl.sh` session the same commands open a standalone Drawterm window for three seconds per frame. No `cadet.connect` call is required.
 
-## Follow one frame
+### Follow one frame
 
 1. The [hosted REPL](../spaces/guest.lua) resolves the namespace once and reads the immutable program object from the collection. The [launcher](host.py) checks the ELF and fills a reserved 32 KiB slot in a private copy of the boot image. This board accepts one read-only, position-independent AArch64 segment with entry zero and one palette argument. Rebuild [scene.adb](scene.adb) with `./display/build.sh`. To update an existing program Space, run `(cadet.executable :painter :aarch64 "build/display/scene.elf")`. Installing with `cadet.painter` preserves an existing image.
 2. Your signed 9vz launcher starts a diskless, single-CPU Keel VM on Apple Virtualization with its console listener on port 9004. The [boot mapping](board.adb) assigns distinct EL0 roots, stacks and executable pages. The trusted device service alone gets PCI and DMA mappings. The [painter](client.S) checks that calling slot 2 fails, then uses its sole installed selector, slot 1.
@@ -70,22 +113,26 @@ In a plain `./spaces/repl.sh` session the same commands open a standalone Drawte
 4. The [SPARK VirtIO driver](virtio.adb) configures the VZ PCI device and split queues. The service connects to host CID 2, port 9004 and follows [VirtIO socket credit accounting](https://raw.githubusercontent.com/oasis-tcs/virtio-spec/master/device-types/vsock/description.tex). There is no TCP, Ethernet or QEMU relay on this path.
 5. The 9vz console option gives [a small receiver](receive.py) the accepted stream on descriptors 0 and 1. It validates image zero, all 240 ordered rectangles, the alpha bytes and flush before acknowledging. The guest exits after the final reply. The launcher publishes only a complete frame from a successful boot. The [terminal](terminal.py) places that frame in the named rectangle, then sends the composed window through the [local 9P client](../net/drawterm.py) to Cocoa Drawterm with `-D`. The guest never receives a host path, keyboard, clipboard or general 9P session.
 
-## Boundaries and costs
+### Landscape boundaries and costs
 
-This is the [split-address-space IPC board](../mmu/README.md) on Apple Virtualization. Each draw boots a fresh guest. The [multicore QEMU board](../net/STACK.md) and its persistent SQLite sponsors remain separate. The two IPC participants share the original finite test allowance charged on traps. Device completions are polled during a frame. The host imposes an eight-second VM deadline. This experiment has no preemptive sponsor ledger for painting or persistent sleeping display service. The host supplies a trusted service and owns surface placement. Its VZ PCI mappings are broad and there is no additional DMA isolation for an untrusted driver.
+This is the [split-address-space IPC board](../mmu/README.md) on Apple Virtualization. Each draw boots a fresh guest. The [multicore QEMU board](../net/STACK.md) and its persistent SQLite sponsors remain separate. The two IPC participants share the original finite test allowance charged on traps. Device completions are polled during a frame. The host imposes an eight-second VM deadline. The host supplies a trusted service and owns surface placement. Its VZ PCI mappings are broad and there is no additional DMA isolation for an untrusted driver.
 
-The guest program, surface service, PCI setup, queues and protocol logic are SPARK. AArch64 assembly handles the entry points, supervisor calls, MMIO register widths and barriers. Host-side Lua, Python and Objective-C handle the REPL, window and launch. There are no drawing, socket or terminal system calls in Keel.
+The landscape program, surface service, PCI setup, queues and protocol logic are SPARK. AArch64 assembly handles the entry points, supervisor calls, MMIO register widths and barriers. Host-side Lua, Python and Objective-C handle the REPL, window and launch. There are no drawing, socket or terminal system calls in Keel.
 
 ## Build and check
 
-Use the [AArch64 toolchain](../README.md#reproduce-on-apple-silicon), macOS command line tools, Python 3 and the earlier project's Cocoa Drawterm with `-D`. By default the launcher and viewer are `~/srcs/9vz/9vz` and `~/srcs/drawterm/drawterm`. Override with `NINE_VZ` and `CADET_DRAWTERM`.
+For a clean build, use the [AArch64 toolchain](../README.md#reproduce-on-apple-silicon), macOS command line tools, Python 3 and the earlier project's Cocoa Drawterm with `-D`. The live profile needs QEMU. Only the landscape profile needs 9vz. By default the launcher and viewer are `~/srcs/9vz/9vz` and `~/srcs/drawterm/drawterm`. Override with `NINE_VZ` and `CADET_DRAWTERM`.
 
 ```sh
-./policy/host.sh             # once, for Lua and Fennel
-./display/build.sh
+./display/live-build.sh     # native guest, storage worker and three ELFs
+python3 -B display/check-live.py hvf    # or tcg
+./display/terminal.sh --check-live
+./display/build.sh          # landscape board
 ./display/prove.sh
 python3 -B display/check.py
 ./display/terminal.sh --check
 ```
 
-The [headless tests](check.py) exercise malformed frames, ELF layout, forked namespaces, compaction, removal and reopening. The window test submits actual Fennel forms, checks multiline Return, repaints one destination, compares both rectangles with the guest buffers and reads back the entire screen through `/dev/draw`. See [the last verified frame](../build/display/terminal.png) and [proof scope](../VERIFICATION.md#drawing-over-vsock).
+[Live checks](check-live.py) exhaust each actor, verify independent progress, compare the resumed simulation with an uninterrupted replay and check the SQLite receipts. [Live window](../build/display/live.png).
+
+The [landscape tests](check.py) exercise malformed frames, ELF layout, forked namespaces, compaction, removal and reopening. The window test submits actual Fennel forms, checks multiline Return, repaints one destination, compares both rectangles with the guest buffers and reads back the entire screen through `/dev/draw`. See [the last verified frame](../build/display/terminal.png) and [proof scope](../VERIFICATION.md#drawing-over-vsock).

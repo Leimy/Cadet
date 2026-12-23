@@ -18,7 +18,9 @@ For a hosted session on the Mac, run `./policy/host.sh` once, then `./spaces/rep
 
 ## Draw on Keel
 
-Run `./display/terminal.sh --demo` and press **Return** to repaint the sky. [The Fennel terminal](display/README.md) binds two surfaces to different actors. The same SPARK painter runs in a single-CPU Keel guest on Apple Virtualization and sends its pixels over VirtIO vsock. This uses the existing 9vz launcher and Cocoa Drawterm. The multicore networking image below runs on QEMU.
+Run `./display/terminal.sh --live` for a clock and particle simulation in [the Drawterm Fennel terminal](display/README.md). Each has one surface and its own sponsor. Wait for the simulation to pause and press **Return** to refuel it. The four-CPU QEMU display and networking profiles share the same Keel runtime kernel.
+
+For the single-CPU Apple Virtualization painter, run `./display/terminal.sh --demo` and press **Return** to repaint the sky over VirtIO vsock.
 
 ## Try native networking
 

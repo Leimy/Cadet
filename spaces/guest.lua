@@ -87,7 +87,53 @@ api["refuel-system"]=function(report)
            math.type(report.epoch)=="integer","pass the system-budget report to refuel")
     return systemReport(1,report.epoch,0,0,report.boot)
 end
+-- The live desktop owns its guest independently of the native REPL
+-- connection. Only validated Cadet labels and whole milliseconds go to
+-- the private control socket. Guest actors cannot invoke these operations.
+local function desktop(...)
+    assert(os.getenv("CADET_LIVE"),"start ./display/terminal.sh --live")
+    local pipe=assert(io.popen("python3 -B display/live.py "..table.concat({...}," "),"r"))
+    local header=pipe:read("l")
+    local rows=pipe:read("a")
+    assert(pipe:close() and header,"display controller stopped")
+    assert(header~="occupied","surface already in use")
+    local status,id,pid,blocked=header:match("^(%a+) (%d+) (%d+) (%d)$")
+    assert(status,"invalid display request")
+    local r={status=status,pid=tonumber(pid),actors={}}
+    if id~="0" then r.attempt=tonumber(id) end
+    if blocked=="1" then r.waiting=true end
+    for name,state,surface,payer,us,frame in rows:gmatch("(%a+) (%a+) (%S+) (%S+) (%d+) (%d+)") do
+        local a={status=state,frame=tonumber(frame)}
+        if not r.waiting then a.remaining_us=tonumber(us) end
+        if surface~="-" then a.surface=surface end
+        if payer~="-" then a.sponsor=payer end
+        r.actors[name]=a
+    end
+    return r
+end
+local function client(actor)
+    assert(actor=="clock" or actor=="simulation","choose :clock or :simulation")
+    return actor
+end
+function api.display(actor)
+    local r=desktop("status")
+    if actor then return (assert(r.actors[actor],"unknown display actor")) end
+    return r
+end
+function api.present(actor)
+    local name=label(assert(api.bindings(client(actor)).surface,"bind a surface first"))
+    assert(api.get(name,"kind")=="draw-v1","expected a drawing surface")
+    return desktop("present",actor,name).actors[actor].surface
+end
+function api.hide(actor)
+    return desktop("hide",client(actor)).status
+end
 function api.refuel(actor,sponsor,ms,ref)
+    if actor=="display" or actor=="clock" or actor=="simulation" then
+        assert(math.type(ms)=="integer" and ms>=1 and ms<=250,"grant 1..250 milliseconds")
+        local r=desktop("grant",actor,label(sponsor),tostring(ms),label(ref))
+        return {status=r.status,attempt=r.attempt,actor=actor,waiting=r.waiting}
+    end
     assert(arch and not job,"connect a native guest and finish any supervisor first")
     assert(actor=="nic" or actor=="ipv4" or actor=="udp" or actor=="application",
            "choose :nic, :ipv4, :udp or :application")
@@ -192,6 +238,7 @@ end
 -- Apple Virtualization uses a separate, single-call Keel board. The
 -- trusted launcher binds only a pixel sink, never a Drawterm file tree.
 function api.draw(actor,theme)
+    assert(not os.getenv("CADET_LIVE"),"live surfaces are reserved. Use cadet.present or start --demo")
     local slots=api.bindings(actor)
     assert(type(slots.surface)=="string","bind a surface to this actor first")
     local name=label(slots.surface)

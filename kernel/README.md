@@ -19,6 +19,8 @@ This directory is the starting point for the configurable native image used by `
 
 ## Where is the display driver?
 
+The [live display](../display/README.md#run-a-clock-and-a-simulation) uses the native kernel. A [boot manifest](../net/platform.c) maps two pairs of directional pages and signal selectors. The display, clock and simulation are separate EL0 programs loaded after boot. [The link step](../net/stack-build.sh) compares the complete `.kernel` section with the network profile. No new system call is required.
+
 The [Apple Virtualization drawing board](../display/README.md) uses the single-CPU [trap entry](../ipc/entry.S), [SPARK rendezvous](../ipc/rendezvous.adb) and [split roots](../mmu/pages.adb). Its [boot extension](../display/board.adb) maps the painter and device service separately. [VirtIO](../display/virtio.adb) and [vsock and libdraw](../display/surface.adb) execute at EL0. The [link check](../display/build.sh) rejects either unit in privileged code. No runtime display policy lives in Keel.
 
 ## Where is the network stack?

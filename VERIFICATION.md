@@ -83,9 +83,15 @@ The [scheduler experiment](policy/README.md) adds a sixth address space and an i
 
 [External supervision](relief/README.md) joins a replacement template and its grant in a single conditional store. The [Relief model](relief/model/Relief.tla) checks 72 states and finds [four expected counterexamples](build/verification/relief.log). [GNATprove](build/relief/proof.log) discharged 93 checks including shared service and page code. The [hosted TCP test](spaces/README.md) exercises event delivery separately. It uses a single log authority and makes no distributed election claim.
 
+## Live surfaces
+
+The [display project](display/display.gpr) discharged **308 GNATprove checks** across both profiles. These cover data flow, initialization, bounds, arithmetic and contracts including the SPARK drawing primitives. Imported memory operations and calls into the native runtime are assumed. The proof leaves concurrent publication, boot mappings, device behavior, visual output, timekeeping and the host outside its scope.
+
+The [live test](display/check-live.py) passed on [HVF and TCG](build/display/live-test.log). It exhausted each actor in turn, checked continued progress or a joint pause as appropriate, compared the resumed particle image byte for byte with an uninterrupted replay at the same step and verified twelve settled grants with no holds. [The window test](display/terminal.py) also checked rejected sharing, withdrawal, Ctrl-K, Return and Drawterm readback. The [build](display/live-build.sh) compares the runtime kernel bytes of the two QEMU profiles.
+
 ## Drawing over vsock
 
-The [display project](display/display.gpr) discharged **200 GNATprove checks** with no unproved checks. They cover shared Pages, the [boot extension](display/board.ads), pixel generation, ticket-to-coordinate bounds, queue arithmetic and checks in the vsock service. The proof assumes the [assembly interface](display/registers.ads) and hardware read widths. It does not establish device behavior, DMA confinement, progress, the meaning of the color bytes or correctness of the host. [Proof output](build/display/checked.log).
+The same proof run includes shared Pages, the [boot extension](display/board.ads), pixel generation, ticket-to-coordinate bounds, queue arithmetic and checks in the vsock service. The proof assumes the [assembly interface](display/registers.ads) and hardware read widths. It does not establish device behavior, DMA confinement, progress, the meaning of the color bytes or correctness of the host. [Proof output](build/display/checked.log).
 
 The [boundary tests](display/check.py) reject malformed rows and ELF segments. The [interactive test](display/terminal.py) checks the actual VZ stream, two surfaces and full-screen readback. A separate local test linked an app-local Cocoa Return event into a temporary Drawterm build and observed `(* 6 7)` produce 42 through `/dev/kbd` and the Fennel REPL. [The two-Mac monitor](build/net/display-pair.log) also passed after sharing the 9P connection code.
 

@@ -10,6 +10,8 @@ static const char *actor_names[]={"nic","ipv4","udp","application"};
 static struct { word size; char elf[FILE_LIMIT]; } images[MEMBERS];
 static NetworkReport net;
 static word cpus=4;
+static int display_mode;
+static unsigned residents=MEMBERS;
 
 static int start_network(int hvf) {
     int link[2],yes=1;
@@ -49,16 +51,23 @@ static int start_network(int hvf) {
 
 static void start_actors(void) {
     const char *names[]={"nic","ipv4","udp","service"};
+    if (display_mode) {
+        residents=3;
+        actor_names[0]="display";
+        actor_names[1]="clock";
+        actor_names[2]="simulation";
+    }
     if (paired && !initiator) names[APPLICATION_SLOT]="busy";
     word hello[3],option=REPL_STACK,ack;
     if (!transfer(guest_fd,hello,sizeof hello,0) || hello[0]!=STACK_HELLO ||
         hello[1]!=cpus || !hello[2] || !transfer(guest_fd,&option,sizeof option,1))
         die("network bootstrap or online CPU count mismatch");
-    for (unsigned i=0;i<MEMBERS;i++) {
+    for (unsigned i=0;i<residents;i++) {
         char path[128];
-        snprintf(path,sizeof path,"build/net/stack/%s%s.elf",initiator ? "client-" : "",names[i]);
+        if (display_mode) snprintf(path,sizeof path,"build/display/live/%s.elf",actor_names[i]);
+        else snprintf(path,sizeof path,"build/net/stack/%s%s.elf",initiator ? "client-" : "",names[i]);
         FILE *f=fopen(path,"rb");
-        if (!f) die("missing network actor, run ./native/build.sh");
+        if (!f) die("missing resident actor, rebuild the boot profile");
         word size=images[i].size=fread(images[i].elf,1,FILE_LIMIT,f);
         if (!size || fgetc(f)!=EOF || ferror(f)) die("bad network actor");
         fclose(f);
@@ -143,9 +152,9 @@ static void finish_actors(word hz) {
     word stop[5]={0},seen=0;
     word returned[MEMBERS]={0};
     if (!transfer(guest_fd,stop,sizeof stop,1)) die("cannot stop network actors");
-    for (unsigned k=0;k<MEMBERS;k++) {
+    for (unsigned k=0;k<residents;k++) {
         word r[CLERK_WORDS];
-        if (!transfer(guest_fd,r,sizeof r,0) || !r[0] || r[0]>MEMBERS)
+        if (!transfer(guest_fd,r,sizeof r,0) || !r[0] || r[0]>residents)
             die("missing network receipt");
         unsigned i=r[0]-1;
         word left=net.sample.left[i];
@@ -164,7 +173,7 @@ static void finish_actors(word hz) {
     int status;
     if (waitpid(guest_pid,&status,0)!=guest_pid || !WIFEXITED(status) || WEXITSTATUS(status))
         die("network guest exit");
-    close(wire);
+    if (wire>=0) close(wire);
     close(guest_fd);
     guest_pid=0;
 }

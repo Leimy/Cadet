@@ -5,6 +5,11 @@
 #include "serial.h"
 #include "stack.h"
 
+#ifndef RESIDENTS
+#define RESIDENTS MEMBERS
+#endif
+_Static_assert(RESIDENTS>=2 && RESIDENTS<=MEMBERS,"invalid resident count");
+
 void send_system_report(const SystemReport *r) {
     word tag[]={0,SYSTEM_TICKET};
     send_words(tag,2);
@@ -15,12 +20,13 @@ void send_system_report(const SystemReport *r) {
 // specific completion. Paired guests only ask for local progress.
 static int sample(word want,int tagged,word quiet,int collect) {
     Sample s;
+    for (unsigned i=RESIDENTS;i<MEMBERS;i++) s.left[i]=0;
     const ReplyPage *reply=(const ReplyPage *)LINK_UP;
     int empty;
 rescan:
     empty=0;
     s.frames=__atomic_load_n(&reply->frames,__ATOMIC_ACQUIRE);
-    for (word i=0;i<MEMBERS;i++) {
+    for (word i=0;i<RESIDENTS;i++) {
         s.left[i]=invoke(K_BALANCE,STACK_SLOT(i),0);
         if (!s.left[i]) return 0;
         if (s.left[i]==K_EMPTY) {
@@ -67,7 +73,7 @@ void network_sample(const word *msg,word quiet) {
     }
     if (msg[2]) {
         word slot=STACK_SLOT(msg[2]-1);
-        if (msg[2]>MEMBERS || !invoke(K_RENEW,slot,msg[3])) __builtin_trap();
+        if (msg[2]>RESIDENTS || !invoke(K_RENEW,slot,msg[3])) __builtin_trap();
         invoke(K_YIELD,slot+1,0);
     }
     while (!sample(msg[1],1,quiet,msg[4]==CLIENT_READ)) {
@@ -90,8 +96,8 @@ _Noreturn void network_stop(int trace) {
         invoke(K_SIGNAL,0,0);
     }
     word done=0;
-    while (done!=(1UL<<MEMBERS)-1) {
-        for (word i=0;i<MEMBERS;i++) {
+    while (done!=(1UL<<RESIDENTS)-1) {
+        for (word i=0;i<RESIDENTS;i++) {
             word slot=STACK_SLOT(i);
             Plan *p=&plans[slot];
             if ((done>>i)&1) continue;
@@ -110,9 +116,9 @@ _Noreturn void network_stop(int trace) {
             }
             done|=1UL<<i;
         }
-        if (done!=(1UL<<MEMBERS)-1) invoke(K_YIELD,0,0);
+        if (done!=(1UL<<RESIDENTS)-1) invoke(K_YIELD,0,0);
     }
-    for (word i=0;i<MEMBERS;i++) invoke(K_RELEASE,STACK_SLOT(i),0);
+    for (word i=0;i<RESIDENTS;i++) invoke(K_RELEASE,STACK_SLOT(i),0);
     invoke(K_STOP,0,0);
     __builtin_trap();
 }
@@ -133,7 +139,7 @@ void network_start(word hz) {
     state->ipi=period<=IPI_TIMED;
     if (period==IPI_TIMED) period=500;
     __atomic_store_n(&state->idle_ticks,hz*period/1000000,__ATOMIC_RELEASE);
-    for (word i=0;i<MEMBERS;i++) {
+    for (word i=0;i<RESIDENTS;i++) {
         word size;
         receive(&size,sizeof size);
         if (!size || size>FILE_LIMIT) __builtin_trap();
@@ -141,7 +147,7 @@ void network_start(word hz) {
         word msg[]={i+1,interactive ? 0 : grant_ticks(i,hz),0,0,size};
         // Spread the initial queues across the machine. Normal dispatch
         // rotates each actor after it blocks or spends its quantum.
-        place(STACK_SLOT(i),i*(CORES-1)/(MEMBERS-1),hz,1,0);
+        place(STACK_SLOT(i),i*(CORES-1)/(RESIDENTS-1),hz,1,0);
         if (!post(msg,interactive ? K_RENEWABLE : K_ONCE,STACK_SLOT(i))) __builtin_trap();
         invoke(K_YIELD,STACK_SLOT(i)+1,0);
         word ack=invoke(K_EVENT,STACK_SLOT(i),0);

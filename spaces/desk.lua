@@ -398,6 +398,9 @@ function api.painter()
     return "painter"
 end
 local commands={
+    {"display"," :clock","Inspect a live desktop actor, or omit the name for all three. Use ./display/terminal.sh --live."},
+    {"present"," :clock","Route a live :clock or :simulation to its currently bound :surface. Only one writer per surface."},
+    {"hide"," :simulation","Withdraw the current display route. The actor keeps its state and grant."},
     {"surface"," :sky","Create a named drawing surface. Bind it with (cadet.bind :artist :surface :sky)."},
     {"painter","","Install the SPARK painter in a program Space. Run ./display/build.sh first."},
     {"draw"," :artist :dusk","Boot the bound painter on Keel and send :dawn, :dusk or :night to its surface over vsock."},
@@ -443,7 +446,7 @@ local commands={
     {"network","","Read the connected native guest's boot, packet and IRQ counters, last all-CPU idle interval and network grants."},
     {"system-budget","","Read dispatch and recovery credit. Configure once per native boot with {:period-ms 2000 :service-us 50000 :reserve-us 5000 :initial-ticks 1}."},
     {"refuel-system"," (cadet.system-budget)","Restore exhausted dispatch credit once this period. The recovery reserve pays for this operation. Use (cadet.udp) to collect a waiting reply."},
-    {"refuel"," :nic :uplink 50 :first","Reserve 1..250 ms for an unfunded or exhausted :nic, :ipv4, :udp or :application actor. The reference is unique per sponsor."},
+    {"refuel"," :nic :uplink 50 :first","Reserve 1..250 ms for :nic, :ipv4, :udp or :application, or a live :display, :clock or :simulation. The reference is unique per sponsor."},
     {"udp",' 7001 "Hello, Keel!"',"Send up to 1472 bytes. Port 7000 echoes and 7001 uppercases ASCII. If pending, refuel the actor and call (cadet.udp) to collect."},
     {"disconnect","","Leave admitted native work running through settlement. Direct Fennel submissions lose their uncollected reply."},
     {"define",' :main :total "(fn [s] (* (s.get :units) (s.get :rate)))"',"Save source. Each new definition starts unfunded."},

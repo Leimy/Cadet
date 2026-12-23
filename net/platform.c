@@ -24,7 +24,9 @@ extern void __real_map_policy(u64 *,u64);
 extern u64 tables[],report[];
 extern _Noreturn void report_failure(u64);
 static void check(int ok,u64 code) { if (!ok) report_failure(code); }
+#ifndef FANOUT
 #include "device.inc"
+#endif
 
 #define RW (0x743UL | (1UL<<11) | (3UL<<53)) // EL0, nG, PXN + UXN
 #define READ_ONLY (1UL<<7)
@@ -35,6 +37,8 @@ static void grant(u64 *root,u64 va,u64 pa,u64 extra) {
     *entry=pa|RW|extra;
 }
 
+// Give the shared boot call a stable target across device manifests.
+__attribute__((section(".text.bootmap")))
 void __wrap_map_policy(u64 *first,u64 base) {
     __real_map_policy(first,base);
     check(report[1]==1,0x702);
@@ -71,6 +75,7 @@ void __wrap_map_policy(u64 *first,u64 base) {
         wr8(GIC+0x400+id,0xc0); // below the virtual timer's priority
         wr64(GIC+0x6000+id*8,0);
     }
+#ifndef FANOUT
     pci_prepare();
     protect_dma(1);
     check(dma_tables[0]==(u64)(dma_tables+512)+3 &&
@@ -81,9 +86,9 @@ void __wrap_map_policy(u64 *first,u64 base) {
         grant(actors[0],NIC_POOL+p*STRIDE,pa,0);
     }
     for (unsigned p=0;p<4;p++) grant(actors[0],NIC_BAR+p*STRIDE,BAR+p*STRIDE,MMIO);
-    ReplyPage *reply=(ReplyPage *)STATUS;
-    reply->up=reply->frames=reply->received=reply->len=0;
-    ((RequestPage *)(STATUS+STRIDE))->seq=0;
+#endif
+    // No reply body or unused tail is published from an earlier owner.
+    for (unsigned j=0;j<2*STRIDE/8;j++) ((u64 *)STATUS)[j]=0;
     grant(tables,LINK_STOP,STATUS+STRIDE,0);
     grant(actors[0],LINK_STOP,STATUS+STRIDE,READ_ONLY);
     grant(actors[0],LINK_UP,STATUS,0);
@@ -99,6 +104,26 @@ void __wrap_map_policy(u64 *first,u64 base) {
         grant(tables,POLICY_PAGE+i*STRIDE,pa,0);
         grant(tables+3*512,POLICY_PAGE+i*STRIDE,pa,0);
     }
+#ifdef FANOUT
+    // Two independent endpoints. The same VAs in the clients name
+    // different physical pages. No device or DMA mappings in this profile.
+    for (unsigned i=0;i<2;i++) {
+        notices.bell[STACK_SLOT(0)].peer[i]=STACK_SLOT(i+1)+1;
+        notices.bell[STACK_SLOT(i+1)].peer[0]=STACK_SLOT(0)+1;
+        u64 out=LINKS+2*i*STRIDE,in=out+STRIDE;
+        for (unsigned j=0;j<2*STRIDE/8;j++) ((u64 *)out)[j]=0;
+        grant(actors[0],i ? ABOVE_OUT : BELOW_OUT,out,0);
+        grant(actors[0],i ? ABOVE_IN : BELOW_IN,in,READ_ONLY);
+        grant(actors[i+1],BELOW_IN,out,READ_ONLY);
+        grant(actors[i+1],BELOW_OUT,in,0);
+        // Check the final leaf permissions before enabling translation.
+        u64 *leaf=actors[i+1]+1024;
+        check(leaf[(BELOW_IN>>12)&511]==(out|RW|READ_ONLY) &&
+              leaf[(BELOW_OUT>>12)&511]==(in|RW) &&
+              !leaf[(ABOVE_IN>>12)&511] && !leaf[(ABOVE_OUT>>12)&511] &&
+              !leaf[(LINK_UP>>12)&511] && !leaf[(LINK_STOP>>12)&511],0x708);
+    }
+#else
     for (unsigned i=0;i<MEMBERS-1;i++) {
         notices.bell[STACK_SLOT(i)].peer[1]=STACK_SLOT(i)+2;
         notices.bell[STACK_SLOT(i+1)].peer[0]=STACK_SLOT(i)+1;
@@ -114,5 +139,6 @@ void __wrap_map_policy(u64 *first,u64 base) {
     }
     barrier();
     wr16(PCI+4,0x006);  // INTx, memory and bus mastering enabled
+#endif
     barrier();
 }

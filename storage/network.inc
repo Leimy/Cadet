@@ -2,13 +2,13 @@
 // survives a lost acknowledgement, and cannot start work on a later boot.
 // Reuse the clerk ledger so both paths contend for the same available ns.
 static void reserve_network(Refuel *r,word hz) {
-    if (r->slot>=MEMBERS || !r->ms || r->ms>250 || r->ms*hz/1000>0x7fffffff ||
+    if (r->slot>=residents || !r->ms || r->ms>250 || r->ms*hz/1000>0x7fffffff ||
         !r->sponsor[0] || !r->ref[0] || r->sponsor[40] || r->ref[40] ||
         strchr(r->sponsor,':') || strchr(r->ref,':')) die("invalid network grant");
     unsigned i=r->slot;
     const char *saved=space;
     char key[92];
-    snprintf(key,sizeof key,":network:%s:%s",r->sponsor,r->ref);
+    snprintf(key,sizeof key,":%s:%s:%s",display_mode ? "display" : "network",r->sponsor,r->ref);
     space=key;
     exec("BEGIN IMMEDIATE");
     sqlite3_stmt *q=query("SELECT a.id,n.actor,a.grant_ns FROM attempts a JOIN network_grants n"
@@ -88,7 +88,7 @@ static unsigned blocked_actor(void) {
 static void network_command(word hz,word target,word ticks,word command,byte *data,unsigned len) {
     // A remote peer can be offline or unfunded indefinitely. A paired
     // sample must never hold the serial endpoint waiting for a response.
-    word msg[5]={NETWORK_TICKET,paired ? packets : packets+net.pending,target,ticks,command};
+    word msg[5]={NETWORK_TICKET,(paired || display_mode) ? packets : packets+net.pending,target,ticks,command};
     if (!transfer(guest_fd,msg,sizeof msg,1) || !transfer(guest_fd,data,len,1))
         die("missing network session");
     int reply;
@@ -119,26 +119,30 @@ static void sample_network(word hz,word target,word ticks) {
     network_command(hz,target,ticks,0,NULL,0);
 }
 
-static int network_report(word hz,int renew) {
+static void resident_grant(word hz,Refuel *r) {
     net.boot=boot_id;
     net.pid=guest_pid;
     net.frequency=hz;
     net.status=net.attempt=0;
     word target=0,ticks=0;
-    if (renew) {
-        Refuel r;
-        if (!io(0,&r,sizeof r,0)) return 0;
-        reserve_network(&r,hz);
+    if (r) {
+        reserve_network(r,hz);
         if (net.status==FUNDED) {
-            Funding *g=&net.grants[r.slot];
+            Funding *g=&net.grants[r->slot];
             g->id=net.attempt;
-            g->ticks=ticks=r.ms*hz/1000;
-            strcpy(g->sponsor,r.sponsor);
-            strcpy(g->ref,r.ref);
-            target=r.slot+1;
+            g->ticks=ticks=r->ms*hz/1000;
+            strcpy(g->sponsor,r->sponsor);
+            strcpy(g->ref,r->ref);
+            target=r->slot+1;
         }
     }
     sample_network(hz,target,ticks);
+}
+
+static int network_report(word hz,int renew) {
+    Refuel r;
+    if (renew && !io(0,&r,sizeof r,0)) return 0;
+    resident_grant(hz,renew ? &r : NULL);
     return io(0,&net,sizeof net,1);
 }
 
