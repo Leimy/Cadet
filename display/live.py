@@ -12,7 +12,9 @@ from pathlib import Path
 
 ACTORS = ("display", "clock", "simulation")
 STATUS = ("ok", "funded", "unfunded", "active", "duplicate", "conflict", "retired", "restarted",
-          "stale", "busy", "reserved", "returned", "consumed", "compacted", "full")
+          "stale", "busy", "reserved", "returned", "consumed", "compacted", "full", "rejected")
+FRAME_ONLY, LOCAL, GRAVITY, UNIX = range(4)
+INPUTS = {"none":FRAME_ONLY, "local-time":LOCAL, "gravity":GRAVITY, "unix-time":UNIX}
 DIRECT, RESERVE, GIVE, SURRENDER, COMPACT, INSPECT = range(6)
 COMMAND = struct.Struct("<QQ41s41s6x4Q")
 REPORT = struct.Struct("<11Q40s")
@@ -28,9 +30,16 @@ HISTORY = 10
 SPACE_SIZE = SNAPSHOT.size + (2+HISTORY)*EVENT.size
 
 
-def seconds_today():
-    now = time.localtime()
-    return now.tm_hour*3600 + now.tm_min*60 + min(now.tm_sec, 59)
+def sample(seconds=None, epoch=None):
+    # Both time sources describe the same instant, including at midnight.
+    # Bits 0..19 carry local seconds and the two frame request flags.
+    epoch = int(time.time()) if epoch is None else epoch
+    if seconds is None:
+        now = time.localtime(epoch)
+        seconds = now.tm_hour*3600 + now.tm_min*60 + min(now.tm_sec, 59)
+    if not (0 <= seconds < 86400 and 0 <= epoch < 1 << 44):
+        raise ValueError("invalid clock sample")
+    return epoch << 20 | seconds
 
 
 def read(sock, size):
@@ -97,17 +106,17 @@ class Display:
     def __init__(self, link, requested, directory):
         self.link = link
         magic, self.hz, self.pid, self.cpus = struct.unpack("<4Q", read(link, 32))
-        if magic != 0x434144455411 or not self.hz or self.cpus != requested:
+        if magic != 0x434144455412 or not self.hz or self.cpus != requested:
             raise ValueError("unexpected display guest, rebuild with ./storage/host.sh")
-        # Seed ordinary program Spaces from the exact bytes the issuer
-        # cached, including the user's temporary --program build.
+        # Seed ordinary program Spaces from the original guest images,
+        # including the user's temporary --program build.
         self.images = directory
         for i in (1, 2):
             size, = struct.unpack("<Q", read(link, 8))
             if not 0 < size <= 65536:
                 raise ValueError("invalid display program")
             (directory/f"{i}.elf").write_bytes(read(link, size))
-        self.programs = [0, 1, 2]
+        self.inputs = [FRAME_ONLY, LOCAL, GRAVITY]
         self.actors = list(ACTORS)
         # Guest Space events are keyed by (channel, generation). Decode
         # old events with their original names, even after a replacement.
@@ -126,11 +135,14 @@ class Display:
         self.query_number = 0
         self.answer = None
 
-    def exchange(self, slot, value=0, sponsor="", ref="", generations=None, op=DIRECT, epoch=1, query=b""):
+    def exchange(self, slot, value=0, sponsor="", ref="", generations=None, op=DIRECT, epoch=1, query=b"", elf=b""):
         target = self.generation[1:] if generations is None else generations
         if len(query) != (INSPECT_REQUEST.size if slot == 7 else 0):
             raise ValueError("invalid inspection request")
-        self.link.sendall(COMMAND.pack(slot, value, sponsor.encode(), ref.encode(), *target, op, epoch) + query)
+        if len(elf)>65536 or (elf and slot!=6):
+            raise ValueError("invalid program delivery")
+        payload = struct.pack("<Q",len(elf)) + elf if slot == 6 else query
+        self.link.sendall(COMMAND.pack(slot, value, sponsor.encode(), ref.encode(), *target, op, epoch) + payload)
         self.answer = None
         status, attempt, blocked, *left, serial, size, clock, simulation, self.epoch, ticket = REPORT.unpack(
             read(self.link, REPORT.size))
@@ -171,20 +183,19 @@ class Display:
                     self.sequences[i] = seq
         return STATUS[status], attempt
 
-    def tick(self, seconds=None):
+    def tick(self, seconds=None, epoch=None):
         started = time.monotonic()
-        if seconds is None:
-            seconds = seconds_today()
         mask = int(bool(self.names[1])) + 2*int(bool(self.names[2]))
         running = any(self.names[i] and self.remaining[i] for i in (1, 2))
-        self.exchange(4, seconds + mask*86400)
+        self.exchange(4, sample(seconds,epoch) + mask*86400)
         if self.blocked:
             self.due = time.monotonic()+0.2
         elif not self.remaining[0] or not running:
             self.due = None
         else:
             # One extra turn collects the last acknowledged ticket after expiry.
-            fast = any(self.names[i] and self.remaining[i] and self.programs[i] == 2 for i in (1, 2))
+            fast = any(self.names[i] and self.remaining[i] and self.inputs[i] in (FRAME_ONLY,GRAVITY)
+                       for i in (1, 2))
             # Count guest + presentation work toward the frame period.
             # A late frame never creates a backlog of missed ticks.
             self.due = started + (1/60 if fast else 0.5)
@@ -211,7 +222,7 @@ class Display:
             for i in (0, slot):
                 if not self.remaining[i]:
                     return "refuel "+self.actors[i]
-            self.exchange(7, seconds_today(), query=query)
+            self.exchange(7, sample(), query=query)
             if self.answer and INSPECT_HEADER.unpack_from(self.answer) == (slot, token):
                 rows = ["ok"]
                 for label, unit, value, purpose in BINDING.iter_unpack(self.answer[INSPECT_HEADER.size:]):
@@ -283,12 +294,12 @@ class Display:
             return "\n".join(rows)
         return "busy"
 
-    def install(self, slot, actor, surface, program):
+    def install(self, slot, actor, surface, source, elf=b""):
         if slot not in self.retired:
             return "active" if self.actors[slot] == actor else "full", 0
         if surface in self.names:
             return "occupied", 0
-        status, attempt = self.exchange(6, slot, actor, str(program))
+        status, attempt = self.exchange(6, slot, actor, str(source), elf=elf)
         if status == "restarted":
             self.retired.remove(slot)
             self.sequences[slot] = 0
@@ -298,10 +309,22 @@ class Display:
             self.actors[slot] = actor
             self.ports[actor] = slot
             self.owners[slot].append(actor)
-            self.programs[slot] = program
+            self.inputs[slot] = source
         return status, attempt
 
-    def control(self, text):
+    def request(self, stream):
+        line = stream.readline(256).decode("ascii")
+        if not line.startswith("start "):
+            return self.control(line)
+        header, _, count = line.rstrip().rpartition(" ")
+        if not count.isdigit() or not 1 <= int(count) <= 65536:
+            return "invalid"
+        elf = stream.read(int(count))
+        if len(elf) != int(count):
+            return "invalid"
+        return self.control(header, elf)
+
+    def control(self, text, elf=b""):
         parts = text.split()
         if not all(re.fullmatch("[a-z][a-z0-9-]{0,39}", p) or
                    re.fullmatch("[0-9]{1,3}", p) for p in parts):
@@ -332,8 +355,8 @@ class Display:
             status, attempt = self.exchange(3, int(parts[2]), parts[1], parts[3], op=op, epoch=epoch)
         elif parts == ["status"]:
             status, attempt = self.exchange(3)
-        elif len(parts)==4 and parts[0]=="start" and parts[3] in ("1","2"):
-            _, actor, surface, program = parts
+        elif len(parts)==4 and parts[0]=="start" and parts[3] in INPUTS and elf:
+            _, actor, surface, source = parts
             if actor in ("display","user","sqlite") or actor.isdigit() or surface.isdigit():
                 return "invalid"
             # A name keeps its channel for this boot, so generation numbers
@@ -341,7 +364,7 @@ class Display:
             slot = self.ports.get(actor, min(self.retired, default=None))
             if slot is None:
                 return self.report("full", 0)
-            status, attempt = self.install(slot, actor, surface, int(program))
+            status, attempt = self.install(slot, actor, surface, INPUTS[source], elf)
             if status == "occupied":
                 return status
             self.due = time.monotonic()
@@ -357,7 +380,7 @@ class Display:
                 if address != [self.boot, f"g{self.generation[slot]+1}"]:
                     return self.report("stale", 0)
             if parts[0] == "restart" and len(parts)==3 and slot:
-                status, attempt = self.install(slot, parts[1], parts[2], self.programs[slot])
+                status, attempt = self.install(slot, parts[1], parts[2], self.inputs[slot])
                 if status == "occupied":
                     return status
             elif slot in self.retired:

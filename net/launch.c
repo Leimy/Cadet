@@ -1,5 +1,5 @@
 // EL0 bootstrap for the native guest. Slot order is the authority manifest.
-// The owner can install either pinned display image on a retired channel.
+// A retired display channel can receive a fresh ELF over the same UART.
 #include "port.h"
 #include "schedule.h"
 #include "serial.h"
@@ -29,20 +29,14 @@ static void retire_client(word i) {
 #ifdef DISPLAY_GUEST
 // High 32 bits identify one execution, low 32 bits the original role.
 // The private UART session scopes these IDs to a single guest boot.
-_Static_assert((RESIDENTS-1)*(FILE_LIMIT+8)<=0x200000,"display cache overflow");
-static word *cache(word i) {
-    return (word *)(DISPLAY_CACHE+(i-1)*(FILE_LIMIT+8));
-}
-static void copy_elf(unsigned char *out,const unsigned char *in,word n) {
-    for (word j=0;j<n;j++) out[j]=in[j];
-}
+_Static_assert(RESIDENTS<MEMBERS,"display needs one unmapped test channel");
 // An issuer-only word per channel. A final receipt seals the current
 // generation even when a provider exits without an explicit kill.
-static int lifecycle(word i,word value,word image) {
+static int lifecycle(word i,word value,word input) {
     word *field=(word *)(LINK_STOP+2048+8*(i-1));
-    if (__atomic_load_n(field,__ATOMIC_ACQUIRE)/2>=value) return 0;
+    if (__atomic_load_n(field,__ATOMIC_ACQUIRE)/4>=value) return 0;
     // Publish the input profile and lifetime in the same release.
-    __atomic_store_n(field,2*value+(image==1),__ATOMIC_RELEASE);
+    __atomic_store_n(field,4*value+input,__ATOMIC_RELEASE);
     invoke(K_SIGNAL,0,0);
     return 1;
 }
@@ -52,11 +46,24 @@ static void send_final(word i) {
     for (word k=0;k<CLERK_WORDS;k++) receipt[k]=invoke(K_FETCH,STACK_SLOT(i),k);
     send_words(receipt,CLERK_WORDS);
 }
-static word restart_client(word old,word image) {
-    word i=(unsigned)old-1;
-    if (!i || i>=RESIDENTS || (old>>32)==0xffffffffUL || !image || image>=RESIDENTS) return 0;
+static word restart_client(word old,word request) {
+    word i=(unsigned)old-1,n=request>>2;
+    if (!n || n>FILE_LIMIT) __builtin_trap();
+    receive_image(n);
+    if (!i || i>=RESIDENTS || (old>>32)==0xffffffffUL) return 0;
     word slot=STACK_SLOT(i);
     if (invoke(K_FETCH,slot,0)!=old) return 0;
+    // Validate with the actual EL0 loader before consuming the old
+    // retirement receipt. The spare has no display pages or CPU grant.
+    // FILE_BASE stays exclusively owned by this issuer across both loads.
+    word id=old+(1UL<<32),msg[]={id,0,0,0,n};
+    word spare=STACK_SLOT(RESIDENTS);
+    if (!post(msg,K_RENEWABLE,spare)) __builtin_trap();
+    invoke(K_YIELD,spare+1,0);
+    word rejected=invoke(K_FETCH,spare,0);
+    if (!rejected && !invoke(K_RETIRE,spare,id)) __builtin_trap();
+    if (!invoke(K_RELEASE,spare,0)) __builtin_trap();
+    if (rejected) return 0;
     // Retirement closed the grant and removed its ready token. Wait for
     // all CPU-local offers to drop their pins before reusing the plan.
     while (__atomic_load_n(&plans[slot].readers,__ATOMIC_ACQUIRE)) invoke(K_YIELD,0,0);
@@ -65,16 +72,13 @@ static word restart_client(word old,word image) {
     // not inherit any previous sample, query, or partial reply.
     volatile word *pages=(volatile word *)(DISPLAY_LINKS+(i-1)*8192);
     for (word k=0;k<8192/sizeof(word);k++) pages[k]=0;
-    word id=old+(1UL<<32),n=cache(image)[0];
-    copy_elf((unsigned char *)FILE_BASE,(const unsigned char *)(cache(image)+1),n);
-    word msg[]={id,0,0,0,n};
     place(slot,i*(CORES-1)/(RESIDENTS-1),state->hz,0,0);
     if (!post(msg,K_RENEWABLE,slot)) __builtin_trap();
     invoke(K_YIELD,slot+1,0);
     if (invoke(K_EVENT,slot,0)!=id || invoke(K_FETCH,slot,0)) __builtin_trap();
     // This is a control field, outside the frame request. Wake the
     // compositor even if the restarted client is still unfunded.
-    lifecycle(i,2*(id>>32),image);
+    lifecycle(i,2*(id>>32),request&3);
     return id;
 }
 #endif
@@ -283,12 +287,6 @@ void network_start(word hz) {
         receive(&size,sizeof size);
         if (!size || size>FILE_LIMIT) __builtin_trap();
         receive_image(size);
-#ifdef DISPLAY_GUEST
-        if (i) {
-            cache(i)[0]=size;
-            copy_elf((unsigned char *)(cache(i)+1),(const unsigned char *)FILE_BASE,size);
-        }
-#endif
         word msg[]={i+1,interactive ? 0 : grant_ticks(i,hz),0,0,size};
         // Spread the initial queues across the machine. Normal dispatch
         // rotates each actor after it blocks or spends its quantum.

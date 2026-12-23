@@ -104,12 +104,6 @@ void __wrap_map_policy(u64 *first,u64 base) {
         grant(tables,POLICY_PAGE+i*STRIDE,pa,0);
         grant(tables+3*512,POLICY_PAGE+i*STRIDE,pa,0);
     }
-#ifdef DISPLAY_GUEST
-    // Only the issuer can save or replay the two original display ELFs.
-    // This private scratch block is RW/NX and absent from all client roots.
-    check(!tables[512+4],0x70b);
-    tables[512+4]=DISPLAY_CACHE|(RW&~2UL);
-#endif
 #ifdef FANOUT
 #ifdef EXTENDED_CLIENT
     // Two SQLite instances share code. Copy the ELF's initialized data

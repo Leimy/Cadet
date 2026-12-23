@@ -6,7 +6,8 @@ project Display is
       "registers.ads", "surface.ads", "surface.adb", "virtio.ads", "virtio.adb",
       "scene.ads", "scene.adb", "canvas.ads", "canvas.adb",
       "guest_spaces.ads", "guest_spaces.adb", "registry.ads", "registry.adb",
-      "sketch.adb", "brief.adb", "space_station.ads", "space_station.adb", "compositor.adb", "timepiece.adb", "particles.adb");
+      "sketch.adb", "brief.adb", "space_station.ads", "space_station.adb", "compositor.adb",
+      "clock_face.ads", "clock_face.adb", "timepiece.adb", "utc.adb", "particles.adb");
    for Object_Dir use "../build/display/proof";
    package Builder is
       for Global_Compilation_Switches ("Ada") use

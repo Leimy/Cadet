@@ -3,6 +3,7 @@
 static void resident_session(word hz) {
     _Static_assert(sizeof(Refuel)==104 && MEMBERS==4,"resident control layout");
     Refuel r;
+    ResidentImage candidate;
     while (io(0,&r,sizeof r,0)) {
         word size=0;
         byte payload[1472];
@@ -14,6 +15,13 @@ static void resident_session(word hz) {
         word view=display_mode ? (r.slot==5 || r.slot==6 ? r.ms : r.slot<residents ? r.slot : 0) : 0;
         if (display_mode && (view>=residents || ((r.slot==5 || r.slot==6) && !view)))
             die("invalid display client");
+        // Consume the entire installation before deciding on its generation.
+        // A late request must leave the next command aligned.
+        if (display_mode && r.slot==6) {
+            if (!io(0,&candidate.size,sizeof candidate.size,0)) break;
+            if (candidate.size>FILE_LIMIT) die("oversized display ELF");
+            if (candidate.size && !io(0,candidate.elf,candidate.size,0)) break;
+        }
         if (display_mode && grant[0]!=DIRECT && grant[0]!=GIVE) {
             if (r.slot!=3) die("invalid grant control");
             resident_ledger(&r,hz,grant[0],grant[1],&receipt);
@@ -26,17 +34,23 @@ static void resident_session(word hz) {
             else if (!net.sample.left[0] || net.pending || net.blocked ||
                      view_generation[view]==UINT32_MAX) net.status=9;
             else {
-                // A plain restart keeps the pinned image and actor. A new
-                // installation names one of the same two boot images.
-                if (r.sponsor[0]) {
-                    if (r.sponsor[40] || r.ref[1] || (r.ref[0]!='1' && r.ref[0]!='2'))
+                // A zero-length request replays the last accepted image.
+                unsigned input=view_input[view];
+                ResidentImage *program=&images[view];
+                if (candidate.size) {
+                    if (!r.sponsor[0] || r.sponsor[40] || r.ref[1] || r.ref[0]<'0' || r.ref[0]>'3')
                         die("invalid display installation");
+                    input=r.ref[0]-'0';
+                    program=&candidate;
+                }
+                network_command(hz,input,view_id(view),DISPLAY_RESTART,(byte *)program->elf,program->size);
+                if (net.status==7 && candidate.size) {
+                    images[view].size=candidate.size;
+                    memcpy(images[view].elf,candidate.elf,candidate.size);
                     strcpy(view_name[view],r.sponsor);
                     actor_names[view]=view_name[view];
-                    view_image[view]=r.ref[0]-'0';
+                    view_input[view]=input;
                 }
-                network_command(hz,0,view_id(view),DISPLAY_RESTART,NULL,0);
-                net.status=7;
             }
         } else if (view && (r.slot==5 || retired_view[view][0])) {
             if (!retired_view[view][0]) network_command(hz,0,view_id(view),DISPLAY_RETIRE,NULL,0);
@@ -85,9 +99,9 @@ static void resident_session(word hz) {
                 size_t length=3*sizeof(word);
                 if (r.slot==7) {
                     if (!io(0,tick+3,3*sizeof(word),0)) break;
-                    if (r.ms>=86400 || tick[3]<1 || tick[3]>4) die("invalid inspection");
+                    if ((r.ms&0xfffff)>=86400 || tick[3]<1 || tick[3]>4) die("invalid inspection");
                     length=sizeof tick;
-                } else if (r.slot!=4 || r.ms>=4*86400) die("invalid display tick");
+                } else if (r.slot!=4 || (r.ms&0xfffff)>=4*86400) die("invalid display tick");
                 if (!net.pending && net.sample.left[0] && !net.blocked) {
                     net.pending=1;
                     // Carry the original destinations all the way to the compositor.

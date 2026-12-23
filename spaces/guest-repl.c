@@ -11,6 +11,7 @@
 #include "../storage/protocol.h"
 #include "../native/route.h"
 #include "../net/stack.h"
+#include "../kernel/layout.h"
 
 static int serial=-1;
 static pid_t child;
@@ -123,6 +124,9 @@ static int desktop_request(lua_State *L) {
     const char *path=getenv("CADET_LIVE");
     size_t n;
     const char *request=luaL_checklstring(L,1,&n);
+    size_t len=0;
+    const char *elf=luaL_optlstring(L,2,"",&len);
+    if (len>FILE_LIMIT) return luaL_error(L,"oversized display ELF");
     struct sockaddr_un addr={.sun_family=AF_UNIX};
     if (!path || strlen(path)>=sizeof addr.sun_path || !n || n>255)
         return luaL_error(L,"start ./display/terminal.sh --live");
@@ -135,7 +139,8 @@ static int desktop_request(lua_State *L) {
     int ok=!setsockopt(fd,SOL_SOCKET,SO_NOSIGPIPE,&yes,sizeof yes) &&
            !setsockopt(fd,SOL_SOCKET,SO_RCVTIMEO,&timeout,sizeof timeout) &&
            !connect(fd,(struct sockaddr *)&addr,sizeof addr) &&
-           transfer(fd,(void *)request,n,1);
+           transfer(fd,(void *)request,n,1) &&
+           (!len || transfer(fd,(void *)elf,len,1));
     while (ok) {
         ssize_t got=read(fd,buf+size,sizeof buf-size);
         if (got<0 && errno==EINTR) continue;

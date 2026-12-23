@@ -97,16 +97,16 @@ api["refuel-system"]=function(report)
     return systemReport(1,report.epoch,0,0,report.boot)
 end
 -- The live desktop owns its guest independently of the native REPL
--- connection. Only validated Cadet labels and whole milliseconds go to
--- the private control socket. Guest actors cannot invoke these operations.
+-- connection. The private control socket also carries one bounded ELF
+-- on start. Guest actors cannot invoke these operations.
 local displayRequest=desktop_request
 local retiredViews={clock=false,simulation=false}
 -- Retain old names for delayed addressed operations. Only current
 -- occupants appear in discovery.
 local clients={clock=true,simulation=true}
 desktop_request=nil
-local function desktop(...)
-    local header,rows=displayRequest(table.concat({...}," ").."\n"):match("^([^\n]+)\n(.*)$")
+local function displayReport(reply)
+    local header,rows=reply:match("^([^\n]+)\n(.*)$")
     assert(header~="occupied","surface already in use")
     local status,id,pid,blocked,online,session,epoch,ticket=header:match(
         "^(%a+) (%d+) (%d+) (%d) (%d+) (b%x+) (%d+) (%S+)$")
@@ -129,6 +129,9 @@ local function desktop(...)
         end
     end
     return r
+end
+local function desktop(...)
+    return displayReport(displayRequest(table.concat({...}," ").."\n"))
 end
 local function addressed(op,actor,...)
     if type(actor)~="table" then return desktop(op,actor,...) end
@@ -350,34 +353,51 @@ local function resolve(name,env,machine)
     return image(api.where().."/."..id),deps,id
 end
 
--- The live desktop is a temporary collection. Preserve the two programs
--- already accepted by the guest as ordinary, forkable program Spaces.
-local pinned={}
+-- A program supplies code. Only the owner's actor namespace selects an
+-- extra input. The issuer passes that selection to the guest compositor.
+local sources={["local-time"]="seconds",["unix-time"]="epoch",gravity="gravity"}
+local buildDirectory
 local function mountPrograms(directory)
+    buildDirectory=directory
+    for name,key in pairs(sources) do
+        api.new(name)
+        api.put(name,"kind","display-input")
+        api.put(name,"service",key)
+    end
     for i,name in ipairs({"timepiece","drawing"}) do
-        local path=directory.."/"..i..".elf"
-        pinned[i]=image(path)
         api.new(name)
         api.put(name,"arch","aarch64")
-        api.executable(name,"aarch64",path)
-        api.bind(i==1 and "clock" or "simulation","program",name)
+        api.executable(name,"aarch64",directory.."/"..i..".elf")
+        local actor=i==1 and "clock" or "simulation"
+        api.bind(actor,"program",name)
+        api.bind(actor,"input",i==1 and "local-time" or "gravity")
     end
 end
+function api.build(name,path)
+    assert(buildDirectory,"start ./display/terminal.sh --live")
+    assert(type(path)=="string" and path:match("%.adb$") and path:sub(1,1)~="-","expected an Ada source file")
+    local arch=api.get(label(name),"arch")
+    assert(not arch or arch=="aarch64","expected an AArch64 program Space")
+    -- Compile on the Mac while the terminal keeps servicing the guest.
+    -- Publish only after both the compile and the link succeeded.
+    assert(os.execute("./display/live-build.sh --program "..database(path).." "..database(buildDirectory).." >/dev/null"),
+           "build failed. The previous program is unchanged")
+    return api.executable(name,"aarch64",buildDirectory.."/actor.elf")
+end
 function api.start(actor)
-    assert(pinned[1],"start ./display/terminal.sh --live")
+    assert(buildDirectory,"start ./display/terminal.sh --live")
     assert(label(actor)~="user" and actor~="display" and actor~="sqlite","choose a drawing actor name")
     local bindings=api.bindings(actor)
     local surface=destination(bindings)
-    local bytes=resolve(assert(bindings.program,"bind a program first"),bindings.env,"aarch64")
-    -- A fork may change metadata while sharing the installed executable.
-    -- An arbitrary Space label cannot select an input profile.
-    local program=bytes==pinned[1] and 1 or bytes==pinned[2] and 2
-    assert(program,"program not loaded in this guest. Use --program at launch")
-    local r=desktop("start",actor,surface,tostring(program))
+    local bytes,_,id=resolve(assert(bindings.program,"bind a program first"),bindings.env,"aarch64")
+    local input=bindings.input
+    assert(not input or sources[input],"bind :input to :local-time, :unix-time or :gravity")
+    local request=table.concat({"start",actor,surface,input or "none",#bytes}," ").."\n"
+    local r=displayReport(displayRequest(request,bytes))
     if r.status~="restarted" then return {actor=actor,status=r.status} end
     local a=r.actors[actor]
     return {status="started",actor=actor,boot=a.boot,generation=a.generation,
-            surface=a.surface,program=bindings.program,pid=r.pid,cpus=r.cpus}
+            surface=a.surface,program=bindings.program,image=id,input=input,pid=r.pid,cpus=r.cpus}
 end
 
 -- Apple Virtualization uses a separate, single-call Keel board. The

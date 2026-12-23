@@ -224,7 +224,7 @@ class Terminal:
             link.settimeout(5)
             if self.display:
                 with link.makefile("rb") as stream:
-                    reply = self.display.control(stream.readline(256).decode("ascii"))
+                    reply = self.display.request(stream)
                     self.surfaces = self.display.views()
                     link.sendall((reply+"\n").encode())
                 return
@@ -468,6 +468,22 @@ def desktop(t, check, program=None):
         if d.pid!=pid or d.generation[1]!=0:
             raise RuntimeError("fork replaced the original clock")
         print("PASS two independently funded clocks, identical time pixels, both ticking in one guest")
+        local_frame = d.sequences[1]
+        t.enter("(c.fork :timepiece :zulu)")
+        t.enter('(c.build :zulu "display/utc.adb")')
+        t.enter("(c.kill :clock2)")
+        t.enter("(c.fork-actor :clock :utc)")
+        t.enter("(c.bind :utc :program :zulu)")
+        t.enter("(c.bind :utc :input :unix-time)")
+        t.enter("(c.bind :utc :surface :lab)")
+        t.enter("(c.start :utc)")
+        t.enter("(c.refuel :utc :time 50 :world)")
+        wait_for(lambda: d.sequences[1]>local_frame and d.sequences[2]>=2)
+        if (d.pid!=pid or d.generation[1]!=0 or d.actors[2]!="utc" or
+                d.frames[2][0:4]!=bytes.fromhex("3b1f10ff") or d.frames[1]==d.frames[2]):
+            raise RuntimeError("expected local and UTC faces in the original guest")
+        verify_views(t, ("watch","lab"))
+        print("PASS hot-loaded UTC clock next to the original local clock, guest", pid)
 
 
 def main():

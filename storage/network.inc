@@ -46,21 +46,28 @@ static void network_command(word hz,word target,word ticks,word command,byte *da
     // A remote peer can be offline or unfunded indefinitely. A paired
     // sample must never hold the serial endpoint waiting for a response.
     word msg[5]={NETWORK_TICKET,(paired || peripheral()) ? packets : packets+net.pending,target,ticks,command};
-    if (display_mode && command==DISPLAY_RESTART) {
+    int installing=display_mode && command==DISPLAY_RESTART;
+    if (installing) {
         unsigned i=(unsigned)ticks-1;
-        if (!i || i>=residents) die("invalid display channel");
-        msg[2]=view_image[i];
+        if (!i || i>=residents || target>3 || !len || len>FILE_LIMIT) die("invalid display installation");
+        msg[2]=((word)len<<2)|target;
+        target=0; // an input selection, never a grant
     }
-    if (!transfer(guest_fd,msg,sizeof msg,1) || !transfer(guest_fd,data,len,1))
+    if (!transfer(guest_fd,msg,sizeof msg,1) ||
+        !(installing ? send_image((const char *)data,len) : transfer(guest_fd,data,len,1)))
         die("missing network session");
-    if (display_mode && command==DISPLAY_RESTART) {
+    if (installing) {
         word next;
         unsigned i=(unsigned)ticks-1;
-        if (!transfer(guest_fd,&next,8,0) ||
-            next!=view_id(i)+(1UL<<32)) die("display restart failed");
-        view_generation[i]++;
-        memset(retired_view[i],0,sizeof retired_view[i]);
-        memset(&net.grants[i],0,sizeof net.grants[i]);
+        if (!transfer(guest_fd,&next,8,0)) die("missing display load result");
+        if (!next) net.status=15; // rejected, keep the previous receipt and image
+        else {
+            if (next!=view_id(i)+(1UL<<32)) die("display restart failed");
+            net.status=7;
+            view_generation[i]++;
+            memset(retired_view[i],0,sizeof retired_view[i]);
+            memset(&net.grants[i],0,sizeof net.grants[i]);
+        }
     }
     if (display_mode && command==DISPLAY_RETIRE) {
         unsigned i=(unsigned)ticks-1;

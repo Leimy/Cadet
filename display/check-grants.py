@@ -28,7 +28,7 @@ def console(folder, d, script):
                 except socket.timeout:
                     continue
                 with link, link.makefile("rb") as stream:
-                    reply = d.control(stream.readline(256).decode("ascii"))
+                    reply = d.request(stream)
                     link.sendall((reply+"\n").encode())
             assert shell.returncode == 0
 
@@ -136,8 +136,45 @@ def test(folder, mode):
         print("PASS epoch limit refuses wraparound")
 
 
+def live_load(folder, mode):
+    db = folder/"sponsors.sqlite"
+    with guest(db, mode) as d:
+        pid = d.pid
+        console(folder, d, "display/load.fnl")
+        utc = (d.images/"actor.elf").read_bytes()
+        assert utc not in [(d.images/f"{i}.elf").read_bytes() for i in (1,2)]
+        with sqlite3.connect(db) as ledger:
+            assert ledger.execute(
+                "select chunk from network_grants join attempts on attempt=id "
+                "join programs using(space) where actor='utc'").fetchall() == [(utc,), (utc,)]
+        for epoch, local in [(20000*86400-1, 57599), (20000*86400, 57600)]:
+            previous = d.sequences[1:]
+            for _ in range(4):
+                d.tick(local, epoch)
+            assert d.sequences[1:] == [i+1 for i in previous]
+            rows = d.space("outputs").splitlines()
+            assert f" time s {local} " in next(r for r in reversed(rows) if r.startswith("clock "))
+            assert f" utc s {epoch%86400} " in next(r for r in reversed(rows) if r.startswith("utc "))
+            assert d.pid == pid and d.frames[1] != d.frames[2] and all(d.frames[1:])
+        print("PASS UTC midnight, independent local time and both exact ELF receipts", pid, d.cpus, "CPUs")
+        # A missing binding must never turn into an invented midnight.
+        for elf, source in [(utc,"local-time"), ((d.images/"1.elf").read_bytes(),"none")]:
+            send(d,"kill utc","retired")
+            assert d.control("start utc lab "+source,elf).startswith("restarted ")
+            send(d,"grant utc time 10 missing-"+source,"funded")
+            for _ in range(3):
+                d.tick(0,20000*86400)
+            assert d.state(2)=="retired" and d.frames[2] is None and d.sequences[2]==0
+            assert d.state(1)=="active" and " time s 0 " in d.space("outputs")
+        print("PASS absent clock sources retire without a result, actual local midnight is valid")
+    with sqlite3.connect(db) as ledger:
+        assert ledger.execute("select held_ns from balances where sponsor='time'").fetchone()==(0,)
+
+
 if __name__ == "__main__":
     os.chdir(Path(__file__).resolve().parents[1])
+    with tempfile.TemporaryDirectory(dir="/tmp") as root:
+        live_load(Path(root), sys.argv[1] if len(sys.argv)>1 else "hvf")
     with tempfile.TemporaryDirectory(dir="/tmp") as root:
         folder = Path(root)
         with guest(folder/"sponsors.sqlite", sys.argv[1] if len(sys.argv)>1 else "hvf",

@@ -10,7 +10,16 @@ From `keel-spark` on a [prepared Mac](#build-and-check), run
 
 A clock appears above a sun moving over water. **The lower view is your program.** Press Return to read the sun's position from the guest. Then try the Space Station commands below. Press Ctrl-D on an empty line to close the session.
 
-Open [sketch.adb](sketch.adb). Change the sun's color from `16#FFB650#` to `16#76E6CE#`, save and rerun the same command. The number is hexadecimal red, green and blue. To start your own file, copy it to `display/orbit.adb`, change both occurrences of `Sketch` to `Orbit` and pass that file to `--program`. Use one lowercase file name matching the procedure. The launcher compiles your source each time and links a temporary AArch64 ELF. The normal physics program stays intact.
+Open [sketch.adb](sketch.adb). Change the sun's color from `16#FFB650#` to `16#76E6CE#` and save. The number is hexadecimal red, green and blue. Press Escape to clear the prefilled line. To rebuild while the guest runs, enter
+
+```fennel
+(c.build :drawing "display/sketch.adb")
+(c.kill :simulation)
+(c.start :simulation)
+(c.refuel :simulation :physics 50 :repaint)
+```
+
+To start your own file, copy it to `display/orbit.adb`, change both occurrences of `Sketch` to `Orbit` and pass that file to `c.build`. Use one lowercase file name matching the procedure. The launcher compiles your source and links a temporary AArch64 ELF. The normal physics program stays intact.
 
 ### What did the launcher give me?
 
@@ -90,11 +99,11 @@ The published offer tells you what an actor produces. To see what the actor can 
 (c.ask :simulation :cabbage)    ; nil
 ```
 
-The guest's [SPARK compositor](live/compositor.adb) puts only the permitted **read-only values** and descriptions on each client's input page. The clock receives local seconds since midnight, sampled on the Mac. The simulation receives downward acceleration. Both get their own frame number. The [client library](live/space_station.adb) searches that page. Even a program that ignores the library has only its own mapped input. A missing name and a name private to another client produce the same empty answer. Zero is a valid reading. In SPARK use `Find (Inputs, Key ("seconds")) = Missing` to check absence explicitly.
+The guest's [SPARK compositor](live/compositor.adb) puts only the permitted **read-only values** and descriptions on each client's input page. The clock receives local seconds since midnight, sampled on the Mac. The simulation receives downward acceleration. Both get their own frame number. The [client library](live/space_station.adb) searches that page. Even a program that ignores the library has only its own mapped input. A missing name and a name private to another client produce the same empty answer. Zero is a valid reading. In SPARK use `Find (Inputs, Key ("seconds")).Name = Missing.Name` to check absence explicitly.
 
 The inspection request wakes the chosen client and the compositor on their own budgets. It never requests a new drawing. An exhausted or retired client cannot answer. The console reports that state separately from a missing service. Restart changes the generation so a late query for the old client cannot run on its replacement.
 
-Each client has two inputs set by the display program. Service labels and units fit in eight bytes each, descriptions in 32 bytes. There is no global catalog or independent registry process. [Saved namespaces and other guest profiles](../spaces/REPL.md#what-can-i-see) still have a hosted overview.
+Each client sees `:frame` and at most one extra input selected by the owner. Service labels and units fit in eight bytes each, descriptions in 32 bytes. There is no global catalog or independent registry process. [Saved namespaces and other guest profiles](../spaces/REPL.md#what-can-i-see) still have a hosted overview.
 
 ## Run a clock and a simulation
 
@@ -148,7 +157,50 @@ You can also fork the **program** with `(c.fork :timepiece :my-clock)` and bind 
 (c.refuel :simulation :physics 50 :back)
 ```
 
-The live desktop has two execution channels. A new name uses a retired channel. That name stays associated with the channel for the boot so a delayed receipt cannot match a different execution. `:full` means there is no eligible channel. Hiding a writer only frees the surface. `start` accepts the two AArch64 images pinned at boot, including forks with identical executable bytes. Use `--program` to supply a different build at launch. The prompt, namespaces and program Spaces live in the temporary Mac collection. Keel runs the actors. The guest compositor supplies each program's input directory and holds the Station and output Spaces.
+The live desktop has two execution channels. A new name uses a retired channel. That name stays associated with the channel for the boot so a delayed receipt cannot match a different execution. `:full` means there is no eligible channel. Hiding a writer only frees the surface. The prompt, namespaces and program Spaces live in the temporary Mac collection. Keel runs the actors. The guest compositor supplies each program's input directory and holds the Station and output Spaces.
+
+### Load a UTC clock without rebooting
+
+In `./display/terminal.sh --live`, press Escape. Keep the top clock running. First **fork the program** so you can change one executable without changing the original. The fork initially points to the same ELF. The second line compiles [utc.adb](utc.adb) on the Mac and stores a new `:elf-aarch64` reference in `:zulu`. A failed build leaves the previous reference intact.
+
+```fennel
+(c.fork :timepiece :zulu)
+(c.build :zulu "display/utc.adb")
+(c.diff :zulu)
+```
+
+Now **fork the namespace**. This copies the original actor's ordinary bindings. Select the new program, the Unix clock as its extra input, and the lower surface. The old actor can keep drawing while you prepare these bindings.
+
+```fennel
+(c.fork-actor :clock :utc)
+(c.bind :utc :program :zulu)
+(c.bind :utc :input :unix-time)
+(c.bind :utc :surface :lab)
+```
+
+Finally free the lower channel, load the program and give it 50 ms of guest CPU credit. If you ran the two-clock example and `:clock2` still occupies the lower channel, kill `:clock2` here.
+
+```fennel
+(c.kill :simulation)
+(c.start :utc)
+(c.refuel :utc :time 50 :world)
+```
+
+The lower clock draws a blue face marked UTC. The Mac samples local time and Unix time at one instant. The original clock reads local seconds since midnight. The new SPARK program computes UTC seconds since midnight as `epoch mod 86_400`. It shares the [digit drawing code](live/clock_face.adb) with the original. Both clocks can show the same hour when the Mac uses UTC.
+
+```fennel
+(c.services :clock)     ; ["frame" "seconds"]
+(c.services :utc)       ; ["epoch" "frame"]
+(c.ask :clock :epoch)   ; nil
+(c.show :outputs)
+(c.display)
+```
+
+The `:input` binding selects `:local-time`, `:unix-time` or `:gravity`. An actor with no such binding gets only its frame counter. The program Space carries no automatic permission to read a particular source. The trusted owner selects the input at `start`. The guest enforces it through the actor's private input page. If a clock lacks its required source it exits on its first frame without displaying a false midnight. Correct the binding, use `start` and supply a new grant.
+
+**Editing again** works on the same guest. Rebuild `:zulu`, kill `:utc`, use `(c.start :utc)` and give it a fresh grant reference. `start` resolves the current program and input. `restart` reuses the last accepted executable and input, even if you have edited the fork. Both resolve the current surface. To restore the simulation, kill `:utc`, start `:simulation` and refuel it from `:physics`.
+
+Use trusted source files for `build`. The source stays on the Mac. You can also install an existing Cadet ELF with `(c.executable :zulu :aarch64 "path/to/actor.elf")`. The [native loader](../native/loader.c) accepts the Cadet AArch64 layout, up to 64 KiB, and the program must speak the drawing protocol. `:rejected` leaves the previous program available for restart. Successful loading checks the ELF layout. It cannot guarantee that the program will draw correctly.
 
 ### Restart without rebooting
 
@@ -171,7 +223,7 @@ A **name** such as `:simulation` targets the current execution of that actor. A 
 
 Restart resolves the surviving namespace's current `:surface` binding. You can bind a different free surface before restarting. A missing or occupied surface leaves the old execution retired. An active client returns `:active`. If the compositor has exhausted its grant, restart returns `:busy`. Refuel `:display` and retry. Use `restart` for the last program on that channel and `start` to resolve a fresh `:program` binding.
 
-The [user-mode issuer](../net/launch.c) keeps the boot copies of both client programs. After retirement it waits for dispatchers to drop their references, releases the old receipt, clears both shared pages and loads the selected program into a fresh execution. The [boot manifest](../net/platform.c) gives the trusted issuer write access to both page pairs for this clearing step. Keel provides the existing retire, release, load and notification operations. The [SPARK compositor](live/compositor.adb) clears the prior picture, applies the selected input profile and checks the generation on each request and reply. The clients also check the ticket on the shared page. An old notification may wake a reader, but it cannot authorize an old frame.
+The [host worker](../storage/resident.inc) retains the last accepted image per channel. The [user-mode issuer](../net/launch.c) receives the selected ELF over the private serial link. It first asks the existing EL0 loader to validate it in a spare slot with no drawing pages and no credit. The candidate never runs there. After acceptance the issuer waits for dispatchers to drop their references, releases the old receipt, clears both shared pages and loads the same bytes into a fresh execution. The [boot manifest](../net/platform.c) gives the trusted issuer write access to both page pairs for this clearing step. Keel provides the existing retire, release, load and notification operations. The [SPARK compositor](live/compositor.adb) clears the prior picture, applies the selected input profile and checks the generation on each request and reply. The clients also check the ticket on the shared page. An old notification may wake a reader, but it cannot authorize an old frame.
 
 ### Frame rate and credit
 
@@ -251,7 +303,7 @@ Hiding withdraws the view immediately. One outstanding request can finish. Furth
 
 The [boot profile](../net/platform.c) gives each client a read-only request page and a writable reply page. The addresses are identical in each actor, backed by different memory. Only the [display actor](live/compositor.adb) can read both replies. It copies and validates each list before publishing, keeps the previous complete image if the next one is pending, and never takes a destination from a client. Each actor parks between turns. Keel's timer can preempt any of them and preserve its continuation for renewal.
 
-The [clock](live/timepiece.adb) and [simulation](live/particles.adb) produce rectangles and discs in SPARK. The trusted [Mac adapter](live.py) supplies local time, requests frames over the private QEMU serial channel and rasterizes those bounded lists for Drawterm. Guest sponsors pay for their own EL0 execution. The machine pays for the dispatcher, transport and host work. This profile runs without a NIC. Its three ELFs are fixed at launch.
+The [clock](live/timepiece.adb) and [simulation](live/particles.adb) produce rectangles and discs in SPARK. The trusted [Mac adapter](live.py) supplies time, requests frames over the private QEMU serial channel and rasterizes those bounded lists for Drawterm. Guest sponsors pay for their own EL0 execution. The machine pays for compilation, loading, dispatch, transport and host work. This profile runs without a NIC. The compositor stays resident while either client can be replaced.
 
 ## Edit at the Fennel prompt
 

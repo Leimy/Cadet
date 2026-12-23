@@ -11,11 +11,12 @@ procedure Compositor with SPARK_Mode, No_Return, Global => (In_Out => Memory) is
    Spaces : Registry.State;
    type Tickets is array (Slot) of Word;
    Sent, Shown, Generation, Asked, Life : Tickets := (others => 0);
-   type Profiles is array (Slot) of Boolean;
-   Uses_Time : Profiles := (True, False);
-   Last_Time : Tickets := (others => 86_400);
+   type Source_Kind is (Frame_Only, Local_Time, Gravity, Unix_Time);
+   type Profiles is array (Slot) of Source_Kind;
+   Inputs : Profiles := (Local_Time, Gravity);
+   Last_Time : Tickets := (others => Word'Last);
    Frame : Word := 0;
-   Next, Tick, Seconds, Done, V, Current, Requested : Word;
+   Next, Tick, Seconds, Epoch, Done, V, Current, Requested : Word;
    Good : Boolean;
    Copy : List;
    Report : constant Word := Reply + 32 + 2*Stride;
@@ -27,26 +28,34 @@ procedure Compositor with SPARK_Mode, No_Return, Global => (In_Out => Memory) is
    Frame_Name : constant Word := Key ("frame");
    Frames : constant Word := Key ("frames");
    Clock_Name : constant Word := Key ("seconds");
+   Epoch_Name : constant Word := Key ("epoch");
    Seconds_Unit : constant Word := Key ("s");
    Gravity_Name : constant Word := Key ("gravity");
    Acceleration : constant Word := Key ("px/tick2");
 
    Frame_Info : constant Summary := Explain ("Frames issued to this surface");
    Clock_Info : constant Summary := Explain ("Local seconds since midnight");
+   Epoch_Info : constant Summary := Explain ("Seconds since Unix epoch");
    Gravity_Info : constant Summary := Explain ("Downward acceleration per step");
 
-   -- The issuer selects the input profile with the pinned program.
+   -- The owner selects the input independently of the executable.
    -- No client can select an input by guessing its name or a port.
-   function Bindings (Clock : Boolean; Number, Time : Word) return Directory
+   function Bindings (Kind : Source_Kind; Number, Time : Word) return Directory
      with Post => Bindings'Result (1) = (Frame_Name, Frames, Number, Frame_Info)
        and then Bindings'Result (2) =
-         (if Clock then (Clock_Name, Seconds_Unit, Time, Clock_Info)
-          else (Gravity_Name, Acceleration, 1, Gravity_Info))
+         (case Kind is
+             when Local_Time => (Clock_Name, Seconds_Unit, Time, Clock_Info),
+             when Unix_Time  => (Epoch_Name, Seconds_Unit, Time, Epoch_Info),
+             when Gravity    => (Gravity_Name, Acceleration, 1, Gravity_Info),
+             when Frame_Only => Missing)
    is
    begin
       return ((Frame_Name, Frames, Number, Frame_Info),
-              (if Clock then (Clock_Name, Seconds_Unit, Time, Clock_Info)
-               else (Gravity_Name, Acceleration, 1, Gravity_Info)));
+              (case Kind is
+                  when Local_Time => (Clock_Name, Seconds_Unit, Time, Clock_Info),
+                  when Unix_Time  => (Epoch_Name, Seconds_Unit, Time, Epoch_Info),
+                  when Gravity    => (Gravity_Name, Acceleration, 1, Gravity_Info),
+                  when Frame_Only => Missing));
    end Bindings;
 
    procedure Inspect (I : Slot; Source, Target, Token, Lookup, Time : Word) is
@@ -66,7 +75,7 @@ procedure Compositor with SPARK_Mode, No_Return, Global => (In_Out => Memory) is
          then
             -- A query never advances animation or replaces a drawing.
             Asked (I) := Token;
-            Write (Target + Query + 16, Bindings (Uses_Time (I), Sent (I) mod Span, Time));
+            Write (Target + Query + 16, Bindings (Inputs (I), Sent (I) mod Span, Time));
             Store (Target + Query + 8, Lookup);
             Store (Target + Query, Token);
             Signal (I);
@@ -80,9 +89,9 @@ begin
       -- restart wakes the new client even if the old one parked its bell.
       for I in Slot loop
          Current := Load (Request + 2048 + Word (I)*8);
-         if Current / 2 > Life (I) then
-            Uses_Time (I) := Current mod 2 = 1;
-            Current := Current / 2;
+         if Current / 4 > Life (I) then
+            Inputs (I) := Source_Kind'Val (Current mod 4);
+            Current := Current / 4;
             Life (I) := Current;
             Registry.Advance (Spaces, I, Current);
             Generation (I) := Current / 2;
@@ -93,7 +102,7 @@ begin
                Store (Reply + 32 + Word (I)*Stride + Word (K)*8, 0);
             end loop;
             Store (Reply + 32 + Word (I)*Stride, Sent (I));
-            Last_Time (I) := 86_400;
+            Last_Time (I) := Word'Last;
             if Current mod 2 = 0 then Signal (I); end if;
          end if;
          Registry.Collect_Offer (Spaces, I, (if I = 0 then Input else 16#400B_3000#));
@@ -101,6 +110,8 @@ begin
       Next := Load (Request);
       if Next = Frame + 1 then
          Tick := Load (Request + 16);
+         Epoch := Tick / 2**20;
+         Tick := Tick mod 2**20;
          Seconds := Tick mod 86_400;
          Command := Load (Request + 8);
          Length := 2*Stride;
@@ -117,13 +128,14 @@ begin
                Source : constant Word := (if I = 0 then Input else 16#400B_3000#);
                Target : constant Word := (if I = 0 then Output else 16#400B_2000#);
                View   : constant Word := Reply + 32 + Word (I)*Stride;
+               Time   : constant Word := (if Inputs (I) = Unix_Time then Epoch else Seconds);
             begin
                Done := Load (Source);
                Requested := Load (Request + 24 + Word (I)*8);
                if Life (I) mod 2 = 0 and then Destination = Word (I) + 1 and then Requested = Generation (I) then
                   Id := Load (Request + 48);
                   Name := Load (Request + 56);
-                  Inspect (I, Source, Target, Id, Name, Seconds);
+                  Inspect (I, Source, Target, Id, Name, Time);
                end if;
                -- The first request of a new execution need not wait for
                -- the retired client's final reply. Never copy that reply.
@@ -148,11 +160,11 @@ begin
                   -- page and keep the last complete list until it returns.
                   if Requested = Generation (I) and then Sent (I) mod Span < Span - 1
                     and then (Tick / 86_400 and 2**I) /= 0 and then
-                    (not Uses_Time (I) or else Last_Time (I) /= Seconds)
+                    (Inputs (I) in Frame_Only | Gravity or else Last_Time (I) /= Time)
                   then
-                     Last_Time (I) := Seconds;
+                     Last_Time (I) := Time;
                      Sent (I) := Sent (I) + 1;
-                     Write (Target + 8, Bindings (Uses_Time (I), Sent (I) mod Span, Seconds));
+                     Write (Target + 8, Bindings (Inputs (I), Sent (I) mod Span, Time));
                      Store (Target, Sent (I));
                      Signal (I);
                   end if;
