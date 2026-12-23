@@ -185,6 +185,9 @@ static word next_wait(word cpu) {
 static void run(word cpu,word *cursor) {
     Offer offers[RUN_SLOTS];
     word mask=0;
+#ifdef KEEL_NOTIFICATIONS
+    word scan=now();
+#endif
     // Resident actors use the built-in policy. A clerk's installed
     // scheduler never sees their mask or pays for their decisions.
     for (word j=LIVE_SLOTS;j<RUN_SLOTS;j++)
@@ -203,6 +206,19 @@ static void run(word cpu,word *cursor) {
         // particular a multi-byte command must not pay a turn per byte.
         discard(mask,cpu);
         return;
+    }
+    if (mask && state->continuous) {
+        // This gate applies to regular work regardless of who paid for
+        // the target actor. The serial recovery path stays outside it.
+        word wait=dispatch_wait(cpu,scan);
+        if (wait) {
+            // No claim or log pin survives the wait. Always rescan, even
+            // after an early wakeup, before asking for a fresh turn.
+            discard(mask,cpu);
+            invoke(K_IDLE,wait,0);
+            end_wait(cpu);
+            return;
+        }
     }
 #endif
     if (!mask) return;
@@ -330,6 +346,16 @@ static void pump(void) {
         // Bootstrap replies request a synchronous handoff. Only this
         // dispatcher invokes the loader and publishes initial routes.
         if (request==RELEASE_TICKET) release_group(state->delay_ms,state->grace_ms);
+        else if (request==SYSTEM_WAKE) {
+            // K_ROUTE sets RESCAN before raising an IPI, also covering
+            // a waiter between publishing its intent and entering WFI.
+            for (word i=0;i<RUN_SLOTS;i++) {
+                Plan *p=&plans[i];
+                lock_plan(p);
+                if (p->turn<CORES && invoke(K_PEEK,i,0)) invoke(K_ROUTE,i,p->turn);
+                unlock_plan(p);
+            }
+        }
         else if (request) {
             word i=request-1;
             // A conditional actor publishes its start while still running.

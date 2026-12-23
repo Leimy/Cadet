@@ -3,6 +3,8 @@
 local api,open,write,value,keyname,label,inputs,formulas,slotVersion=...
 local boot,send,receive,stop=connect_guest,send_job,collect_guest,disconnect_guest
 local network,udp=network_guest,udp_guest
+local system=system_guest
+system_guest=nil
 network_guest,udp_guest=nil,nil
 local route,policyControl=route_guest,policy_guest
 route_guest,policy_guest=nil,nil
@@ -48,6 +50,43 @@ function api.network()
     assert(arch and not job,"connect a native guest and finish any supervisor first")
     return exchange(network)
 end
+-- A boot-local machine allowance, independent of persistent actor grants.
+local function systemReport(...)
+    local r=exchange(system,...)
+    r.frequency=hz
+    if r.quiet_ticks then
+        r.quiet_us=math.floor(r.quiet_ticks*(1000000/hz))
+        r.exhausted=r.remaining_ticks==0
+    end
+    return r
+end
+api["system-budget"]=function(options)
+    assert(arch and not job,"connect a native guest and finish any supervisor first")
+    if options==nil then return systemReport() end
+    assert(type(options)=="table","expected system budget options")
+    for k in pairs(options) do
+        assert(k=="period-ms" or k=="service-us" or k=="reserve-us" or k=="initial-ticks",
+               "unknown system budget option")
+    end
+    local ms,us,res=options["period-ms"],options["service-us"],options["reserve-us"]
+    assert(math.type(ms)=="integer" and ms>=10 and ms<=2000 and hz*ms//1000<=0x7fffffff,
+           "period-ms must be 10..2000 within the guest timer range")
+    assert(math.type(us)=="integer" and math.type(res)=="integer" and
+           us>0 and us<=ms*1000 and res>0 and res<=ms*1000-us,
+           "positive service-us and reserve-us must fit one period")
+    local service,reserve=hz*us//1000000,hz*res//1000000
+    local initial=options["initial-ticks"]
+    if initial==nil then initial=service end
+    assert(service>0 and reserve>0 and math.type(initial)=="integer" and initial>=0 and initial<=service,
+           "initial-ticks must fit the service allowance")
+    return systemReport(hz*ms//1000,service,reserve,initial)
+end
+api["refuel-system"]=function(report)
+    assert(arch and not job,"connect a native guest and finish any supervisor first")
+    assert(type(report)=="table" and math.type(report.boot)=="integer" and
+           math.type(report.epoch)=="integer","pass the system-budget report to refuel")
+    return systemReport(1,report.epoch,0,0,report.boot)
+end
 function api.refuel(actor,sponsor,ms,ref)
     assert(arch and not job,"connect a native guest and finish any supervisor first")
     assert(actor=="nic" or actor=="ipv4" or actor=="udp" or actor=="application",
@@ -55,6 +94,10 @@ function api.refuel(actor,sponsor,ms,ref)
     assert(math.type(ms)=="integer" and ms>=1 and ms<=250 and ms*hz//1000<=0x7fffffff,
            "grant 1..250 milliseconds within the guest timer range")
     local r=exchange(network,actor,label(sponsor),ms,label(ref))
+    if r.status=="system-blocked" then
+        return {actor=actor,sponsor=sponsor,ref=ref,status=r.renewal,attempt=r.attempt,
+                current={status=r.status},boot=r.boot}
+    end
     return {actor=actor,sponsor=sponsor,ref=ref,status=r.status,attempt=r.attempt,
             current=r.actors[actor],boot=r.boot,pending=r.pending}
 end

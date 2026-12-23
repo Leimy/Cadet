@@ -52,15 +52,17 @@ build/net/peer hvf sleep
 
 The guest replies `HELLO, KEEL!` on a private Ethernet link. The [sleep test](net/STACK.md#what-wakes-a-quiet-guest) checks that all four CPUs wait without an alarm, wakes them with serial and Ethernet input separately, and shows who pays for an unbound port and a valid request. Use port 7000 for echo or run `build/net/peer hvf stack` to see ARP, ping, UDP and four CPU receipts. Run `python3 net/bench.py hvf 8` to [compare untimed waits against three timer controls](net/STACK.md#measure-a-remote-wakeup). The [earlier two-actor guest](net/README.md) explores lending a packet page.
 
+Try [exhausting the shared dispatch allowance](BUDGETS.md#try-recovery-at-the-repl) with `./spaces/repl.sh --fresh native/system.fnl`. Each CPU can sleep through unused periods. A separate recovery reserve pays for an early refill when work is waiting.
+
 ## Two guests over UDP
 
 Run `python3 net/pair.py --drop` after the native build for a local pair. To send from this guest to a second Apple Silicon Mac with existing SSH access, run
 
 ```sh
-python3 net/pair.py stud1.local --portable --cpus 10 --peer-cpus 36 --pause --drop
+python3 net/pair.py stud1.local --portable --cpus 10 --peer-cpus 36 --system --pause --drop
 ```
 
-[Follow the two-guest experiment](net/PAIR.md). Both guests build and validate their own UDP packets. The receiver runs out of CPU credit mid-request. Press Return to refuel it, collect the original reply and compare that delay with a deliberate packet loss. The harness uses temporary collections and a direct UDP link on the test network.
+[Follow the two-guest experiment](net/PAIR.md). Both guests build and validate their own UDP packets. The receiver first exhausts shared dispatch credit. The REPL restores it before the automatic deadline. The application then runs out of its own credit. Press Return to refuel it, collect the original reply and compare that delay with a deliberate packet loss. The harness uses temporary collections and a direct UDP link on the test network.
 
 ## Reproduce on Apple silicon
 

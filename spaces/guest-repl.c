@@ -132,7 +132,7 @@ static int send_job(lua_State *L) {
         uint64_t disposition;
         int batch=lua_toboolean(L,2);
         if (size>=sizeof ref || (!size && !batch) ||
-            (size && strchr("!?+=%&:~",packet[0]))) return luaL_error(L,"invalid request ID");
+            (size && strchr("!?+=%&:~#",packet[0]))) return luaL_error(L,"invalid request ID");
         if (batch) ref[0]=size ? BATCH_PREFIX : RELEASE_PREFIX;
         if (!size) {
             ref[1]=(unsigned char)luaL_checkinteger(L,3);
@@ -258,11 +258,12 @@ static int udp_guest(lua_State *L) {
     }
     if (count==BLOCKED) {
         uint64_t why[3];
-        if (!transfer(serial,why,sizeof why,0) || why[1]>MEMBERS) return lost(L);
+        if (!transfer(serial,why,sizeof why,0) || why[1]>MEMBERS+1) return lost(L);
         lua_newtable(L);
         lua_pushboolean(L,why[0]);
         lua_setfield(L,-2,"pending");
-        string_field(L,"status",why[1]==MEMBERS ? "pending" : why[2] ? "exhausted" : "unfunded");
+        string_field(L,"status",why[1]>MEMBERS ? "system-blocked" :
+                     why[1]==MEMBERS ? "pending" : why[2] ? "exhausted" : "unfunded");
         if (why[1]<MEMBERS) string_field(L,"actor",names[why[1]]);
         if (why[2]) field(L,"attempt",why[2]);
         return 1;
@@ -292,11 +293,19 @@ static int network_guest(lua_State *L) {
         (cmd[0]==REFUEL_PREFIX && !transfer(serial,&request,sizeof request,1)) ||
         !transfer(serial,&r,sizeof r,0) || !r.frequency || r.status>CONFLICT) return lost(L);
     Sample *s=&r.sample;
+    const char *status[]={"","funded","unfunded","active","duplicate","conflict"};
     lua_newtable(L);
     field(L,"pid",r.pid);
     field(L,"cpus",cpus);
     field(L,"boot",r.boot);
     field(L,"frequency",r.frequency);
+    if (r.blocked) {
+        if (r.status==FUNDED) funded=1;
+        string_field(L,"status","system-blocked");
+        if (r.attempt) field(L,"attempt",r.attempt);
+        if (r.status) string_field(L,"renewal",status[r.status]);
+        return 1;
+    }
     field(L,"at",s->at);
     field(L,"frames",s->frames);
     field(L,"received",s->received);
@@ -308,7 +317,6 @@ static int network_guest(lua_State *L) {
     lua_setfield(L,-2,"pending");
     if (r.status) {
         if (r.status==FUNDED) funded=1;
-        const char *status[]={"","funded","unfunded","active","duplicate","conflict"};
         string_field(L,"status",status[r.status]);
         if (r.attempt) field(L,"attempt",r.attempt);
     }
@@ -336,9 +344,49 @@ static int network_guest(lua_State *L) {
     lua_setfield(L,-2,"ipis");
     return 1;
 }
+static int system_guest(lua_State *L) {
+    if (serial<0 || !native || routing) return luaL_error(L,"native guest unavailable");
+    unsigned char cmd[41]={SYSTEM_PREFIX};
+    _Static_assert(sizeof(SystemRequest)+8==sizeof cmd-1,"system message size");
+    for (unsigned i=0;i<5;i++) {
+        uint64_t v=luaL_optinteger(L,i+1,0);
+        memcpy(cmd+1+i*8,&v,8);
+    }
+    uint64_t boot;
+    SystemReport r;
+    if (!transfer(serial,cmd,sizeof cmd,1) || !transfer(serial,&boot,sizeof boot,0) ||
+        !transfer(serial,&r,sizeof r,0) || r.status>SYS_CONFIGURED) return lost(L);
+    const char *status[]={"ok","configured","refueled","active","duplicate","stale",
+                         "reserve-empty","already-configured"};
+    lua_newtable(L);
+    field(L,"boot",boot);
+    string_field(L,"status",status[r.status]);
+    if (!r.at) return 1;
+    field(L,"at",r.at);
+    field(L,"next_refill",r.until);
+    if (r.status==SYS_EMPTY) return 1;
+    field(L,"epoch",r.epoch);
+    field(L,"period_ticks",r.period);
+    field(L,"service_ticks",r.service);
+    field(L,"reserve_ticks",r.reserve);
+    field(L,"remaining_ticks",r.left);
+    field(L,"reserve_remaining_ticks",r.reserve_left);
+    field(L,"spent_ticks",r.spent);
+    field(L,"reserve_spent_ticks",r.reserve_spent);
+    field(L,"overrun_ticks",r.overrun);
+    field(L,"reserve_overrun_ticks",r.reserve_overrun);
+    field(L,"turns",r.turns);
+    field(L,"waiting_mask",r.waiters);
+    field(L,"waits",r.waits);
+    field(L,"refuels",r.renewals);
+    field(L,"timed_waits",r.timed);
+    field(L,"quiet_ticks",r.quiet);
+    return 1;
+}
 void guest_api(lua_State *L) {
     atexit(shutdown_guest);
     lua_register(L,"network_guest",network_guest);
+    lua_register(L,"system_guest",system_guest);
     lua_register(L,"udp_guest",udp_guest);
     lua_register(L,"connect_guest",connect_guest);
     lua_register(L,"send_job",send_job);

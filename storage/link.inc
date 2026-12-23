@@ -86,7 +86,7 @@ static int client_request(word hz,int collect,unsigned port,unsigned len) {
         return blocked_reply();
     }
     network_command(hz,0,0,CLIENT_READ,NULL,0);
-    if (net.sample.frames==packets) return blocked_reply();
+    if (net.blocked || net.sample.frames==packets) return blocked_reply();
     word n;
     if (!transfer(guest_fd,&n,sizeof n,0) || n>sizeof payload ||
         !transfer(guest_fd,payload,(n+7)&~7UL,0)) die("missing guest application reply");
@@ -109,6 +109,7 @@ static int datagram(word hz,int resume,unsigned port,unsigned len) {
         }
         port=previous_port;
         len=previous_len;
+        if (net.blocked) sample_network(hz,0,0);
     }
     unsigned seq=100+2*(packets%10000)+(port-7000),size=len+42<60 ? 60 : len+42;
     uint32_t n=htonl(size);
@@ -124,7 +125,7 @@ static int datagram(word hz,int resume,unsigned port,unsigned len) {
         net.pending=1;
         sample_network(hz,0,0);
     }
-    if (net.sample.frames==packets) return blocked_reply();
+    if (net.blocked || net.sample.frames==packets) return blocked_reply();
     if (!transfer(wire,&n,4,0) ||
         ntohl(n)!=size || !transfer(wire,r,size,0)) die("network actor did not reply");
     if (memcmp(r,host,6) || memcmp(r+6,guest,6) || get16(r+12)!=0x800 || r[14]!=0x45 ||

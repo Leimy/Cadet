@@ -58,7 +58,7 @@ typedef struct {
 enum { FUNDED=1, NO_FUNDS, STILL_FUNDED, DUPLICATE, CONFLICT };
 typedef struct {
     Sample sample;
-    unsigned long boot,pid,frequency,pending,status,attempt;
+    unsigned long boot,pid,frequency,pending,status,attempt,blocked;
     Funding grants[MEMBERS];
 } NetworkReport;
 #define BLOCKED (~0UL)

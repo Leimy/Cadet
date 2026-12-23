@@ -16,6 +16,7 @@ set -- -mno-outline-atomics -Os -ffreestanding -fno-stack-protector -fno-pie \
 "$cc" -DPOLICY_VM -DNATIVE -DTIMER_TEST -DKEEL_NOTIFICATIONS -c kernel/entry.S -o "$d/stack/entry.o"
 "$cc" "$@" -DNATIVE -MMD -c kernel/dispatch.c -o "$d/stack/dispatch.o"
 "$cc" "$@" -c native/scheduler.c -o "$d/stack/scheduler.o"
+"$cc" "$@" -c native/allowance.c -o "$d/stack/allowance.o"
 "$cc" "$@" -DNATIVE -MMD -c kernel/native-pages.c -o "$d/stack/bootmap.o"
 "$cc" "$@" -c net/platform.c -o "$d/stack/platform.o"
 "$cc" "$@" -c native/transport.c -o "$d/stack/transport.o"
@@ -24,7 +25,7 @@ aarch64-elf-ld -z max-page-size=4096 --defsym=board_end=0x40670000 -T policy/map
     --wrap=map_policy -Map="$d/stack.map" \
     "$d/stack/entry.o" "$n/enable.o" "$n/pages.o" "$n/mapping.o" "$d/stack/bootmap.o" \
     "$n/fixture/loader.o" "$d/stack/bootstrap.o" "$d/stack/transport.o" "$d/stack/scheduler.o" \
-    "$d/stack/dispatch.o" "$n/credit.o" "$n/fuel.o" "$d/stack/platform.o" "$d/lease.o" \
+    "$d/stack/dispatch.o" "$n/credit.o" "$n/fuel.o" "$d/stack/platform.o" "$d/lease.o" "$d/stack/allowance.o" \
     -o "$d/stack.elf"
 sh kernel/check-layout.sh "$d/stack"
 # The four actor implementations must arrive through the ELF loader.

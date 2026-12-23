@@ -5,9 +5,10 @@
 (local cpus (assert (tonumber (os.getenv :CADET_CPUS))))
 (local vm (cadet.connect (os.getenv :CADET_ACCEL) :native cpus))
 (local boot (. (cadet.network) :boot))
+(var alarms 0)
 (fn sample []
   (local n (cadet.network))
-  (assert (and (= boot n.boot) (= vm.pid n.pid) (= 0 n.timed_waits)
+  (assert (and (= boot n.boot) (= vm.pid n.pid) (= alarms n.timed_waits)
                (= cpus n.cpus (length n.ipis))))
   n)
 (local payer (if client :caller :web))
@@ -21,6 +22,32 @@
 (assert (and (= cpus vm.cpus) (= 0 first.received first.frames)))
 (each [_ g (pairs first.actors)] (assert (= :active g.status)))
 (print :ready boot vm.pid vm.cpus vm.frequency)
+
+;; Optional extra stop before the application gets the first request.
+;; One tick admits one real dispatcher scan for the NIC, then IP must wait.
+(var configured nil)
+(fn limit []
+  (assert (not client))
+  (set configured (cadet.system-budget {:period-ms 2000 :service-us 50000
+                                        :reserve-us 5000 :initial-ticks 1}))
+  (assert (and (= configured.status :configured) (= configured.boot boot)))
+  (print :limited configured.remaining_ticks configured.reserve_ticks))
+(fn recover []
+  (var s (cadet.system-budget))
+  (for [i 1 30 1 &until (and s.exhausted (> s.waiting_mask 0))]
+    (os.execute "sleep 0.01")
+    (set s (cadet.system-budget)))
+  (assert (and s.exhausted (> s.waiting_mask 0) (> s.timed_waits 0)
+               (= 1 (- s.turns configured.turns) (- s.spent_ticks configured.spent_ticks))
+               (= :system-blocked (. (cadet.network) :status))))
+  (local out (cadet.refuel-system s))
+  (assert (and (= :refueled out.status) (= 1 out.refuels) (= boot out.boot)
+               (= out.epoch configured.epoch) (< out.at configured.next_refill)
+               (> out.reserve_spent_ticks s.reserve_spent_ticks)))
+  (assert (= :duplicate (. (cadet.refuel-system s) :status)))
+  (set alarms (. (cadet.system-budget) :timed_waits))
+  (print :recovered s.remaining_ticks :waiting-mask s.waiting_mask
+         :reserve-ticks (- out.reserve_spent_ticks s.reserve_spent_ticks) :alarms alarms))
 
 (fn wait-for [test]
   (var n (sample))
@@ -121,6 +148,8 @@
   (print :closed boot s.frames s.nic_irqs (. (cadet.balance payer) :spent)))
 (each [cmd (io.lines)]
   (match cmd
+    :limit (limit)
+    :recover (recover)
     :send (send 7001 (assert (os.getenv :CADET_PAIR_TEXT)))
     :echo (send 7000 (string.rep "a\0Z" 399))
     :stalled (stalled)

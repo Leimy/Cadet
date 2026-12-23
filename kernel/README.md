@@ -41,6 +41,10 @@ The [EL0 launcher](../net/launch.c) loads [VirtIO](../net/nic.c), [IPv4](../net/
 
 The [two-guest test](../net/PAIR.md) uses the same image and a second set of client ELFs. The issuer publishes an application request in the driver's existing control page and signals the device owner. The driver publishes completed replies on its status page. UDP, IPv4, delivery checks and resuming the remote application after a deposit require no new kernel operation.
 
+## Who replenishes dispatch credit?
+
+The [resident dispatcher](../native/scheduler.c) and issuer share [EL0 accounting code](../native/allowance.c) in a read-only `.runtime` page. Their writable state contains the boot's service and recovery counters. A CPU without dispatch credit releases its offers before asking for a timed `K_IDLE` if work is ready. A refill uses `K_ROUTE` to recheck ready queues. [The policy](../BUDGETS.md#how-does-the-machine-refuel-itself) defines periods and prices. No new system call, kernel budget type or periodic timer is involved.
+
 ## How does one CPU wake another?
 
 In the notification-enabled image the EL0 dispatcher publishes its next queue under the plan lock. Only a dispatcher can call `K_ROUTE`. The arguments name the actor slot and the CPU whose queue should be checked. Keel stores that CPU in the actor's parked latch. If a signal arrived first, the latch is already posted and Keel requests a check immediately. If it arrives later, the signal finds the selected CPU in the latch. An actor can only signal a boot-bound neighbor.

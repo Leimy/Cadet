@@ -3,7 +3,8 @@
 // The request holds a SQLite attempt, a program image and a sealed
 // choice. No quote records are exported to a supervisor.
 #include "../kernel/smp.h"
-#define NATIVE_HELLO 0x43414445540eUL
+#include "system.h"
+#define NATIVE_HELLO 0x43414445540fUL
 #define ROUTE_TICKET (~0UL)
 // Clerk ACK = positive attempt ID. Completion = ~ID, then 10 words
 // including CPU, ASID and the two guest counter samples, followed by

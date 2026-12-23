@@ -5,6 +5,12 @@
 #include "serial.h"
 #include "stack.h"
 
+void send_system_report(const SystemReport *r) {
+    word tag[]={0,SYSTEM_TICKET};
+    send_words(tag,2);
+    send_words((const word *)r,sizeof *r/sizeof(word));
+}
+
 // The issuer waits for parked actors. The private peer can wait for a
 // specific completion. Paired guests only ask for local progress.
 static int sample(word want,int tagged,word quiet,int collect) {
@@ -64,7 +70,16 @@ void network_sample(const word *msg,word quiet) {
         if (msg[2]>MEMBERS || !invoke(K_RENEW,slot,msg[3])) __builtin_trap();
         invoke(K_YIELD,slot+1,0);
     }
-    while (!sample(msg[1],1,quiet,msg[4]==CLIENT_READ)) invoke(K_YIELD,0,0);
+    while (!sample(msg[1],1,quiet,msg[4]==CLIENT_READ)) {
+        // A ready but throttled actor has no parked balance. Hand the
+        // UART back so this same REPL can request an early refill.
+        if (system_empty()) {
+            word tag[]={0,SYSTEM_BLOCKED};
+            send_words(tag,2);
+            return;
+        }
+        invoke(K_YIELD,0,0);
+    }
 }
 
 // Network roots remain reserved for the entire boot. Return their
@@ -111,6 +126,7 @@ void network_start(word hz) {
     word period;
     receive(&period,sizeof period);
     int interactive=period==REPL_STACK;
+    if (interactive) system_start(hz);
     state->continuous=interactive;
     if (interactive) period=0;
     if (period>IPI_TIMED && period!=500 && period!=50) __builtin_trap();

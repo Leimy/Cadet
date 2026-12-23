@@ -184,7 +184,7 @@ def server(accel):
                     break
 
 
-def exercise(local, remote, drop, pause):
+def exercise(local, remote, drop, pause, system):
     def step(side, command, expected):
         result = (local if side == "client" else remote)(command)
         line = result["result"]
@@ -195,7 +195,12 @@ def exercise(local, remote, drop, pause):
     a = step("client", "ready", "ready")
     b = step("server", "ready", "ready")
     require(a["result"].split("\t")[1] != b["result"].split("\t")[1], "same boot")
+    if system:
+        step("server", "limit", "limited")
     step("client", "send", "sent")
+    if system:
+        step("client", "waiting", "pending")
+        step("server", "recover", "recovered")
     step("server", "stalled", "exhausted")
     step("client", "waiting", "pending")
     for side in ("client", "server"):
@@ -226,7 +231,9 @@ def exercise(local, remote, drop, pause):
               (*request[:3], request[3], reply[3]))
     if drop:
         print("PASS third request dropped before guest RX, sender still pending")
-    print("PASS two guests, two replies, no retransmission or idle alarm")
+    if system:
+        print("PASS receiver refueled from recovery reserve before the period boundary")
+    print("PASS two guests, two replies, no retransmission or periodic idle alarm")
 
 
 def run(args):
@@ -254,7 +261,7 @@ def run(args):
                 return json.loads(read_line(process))
 
             with guest(link, token, "client", args.accel, args.cpus, args.message) as local:
-                exercise(local, remote, args.drop, args.pause)
+                exercise(local, remote, args.drop, args.pause, args.system)
     finally:
         stop(process)
     require(process.returncode == 0, "receiver did not exit cleanly")
@@ -269,6 +276,8 @@ if __name__ == "__main__":
     parser.add_argument("--peer-cpus", type=int, default=4, help="server vCPUs (4..36, default 4)")
     parser.add_argument("--message", default="Hello from Keel!")
     parser.add_argument("--drop", action="store_true", help="discard a third request before guest RX")
+    parser.add_argument("--system", action="store_true",
+                        help="exhaust receiver dispatch credit and recover before application delivery")
     parser.add_argument("--pause", action="store_true", help="wait for Return before refueling")
     parser.add_argument("--portable", action="store_true", help="include a temporary Homebrew QEMU")
     parser.add_argument("--server", action="store_true", help=argparse.SUPPRESS)

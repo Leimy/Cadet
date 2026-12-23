@@ -134,6 +134,8 @@ static int policy_message(word hz) {
     word marker;
     if (!transfer(guest_fd,&marker,sizeof marker,0)) die("missing policy frame");
     if (marker==NETWORK_TICKET && wire>=0) return 3;
+    if (marker==SYSTEM_TICKET && wire>=0) return 4;
+    if (marker==SYSTEM_BLOCKED && wire>=0) return 5;
     if (marker==POLICY_ACK) {
         if (!transfer(guest_fd,&transition,sizeof transition,0))
             die("missing scheduler acknowledgement");
@@ -381,6 +383,28 @@ static void release_group(word delay_ms,word grace_ms,word hz) {
         die("group release interrupted, grants held");
 }
 
+// The host transports a boot-scoped request. Only the guest advances
+// periods, bills the reserve and decides whether to release the queues.
+static int system_command(const char *key,word hz) {
+    word msg[5]={SYSTEM_TICKET},boot;
+    SystemReport r={0};
+    memcpy(msg+1,key+1,sizeof(SystemRequest));
+    memcpy(&boot,key+1+sizeof(SystemRequest),sizeof boot);
+    if (wire<0 || (msg[1]==SYS_REFUEL && boot!=boot_id)) {
+        r.status=SYS_STALE;
+    } else {
+        if (msg[1]>SYS_REFUEL && (msg[1]<hz/100 || msg[1]>hz*2 || msg[1]>0x7fffffff ||
+            !msg[2] || !msg[3] || msg[2]>msg[1] || msg[3]>msg[1]-msg[2] || msg[4]>msg[2]))
+            die("invalid system allowance");
+        if (!transfer(guest_fd,msg,sizeof msg,1)) die("cannot request system budget");
+        while (progress(hz,0)!=4) {}
+        if (!transfer(guest_fd,&r,sizeof r,0) || r.status>SYS_CONFIGURED || r.until<=r.at ||
+            r.left>r.service || r.reserve_left>r.reserve || (r.waiters>>cpus))
+            die("invalid system receipt");
+    }
+    return io(0,&boot_id,sizeof boot_id,1) && io(0,&r,sizeof r,1);
+}
+
 static void live(const char *mode) {
     if (strcmp(mode,"hvf") && strcmp(mode,"tcg")) die("choose hvf or tcg");
     if (setsid()<0) die("cannot detach storage worker");
@@ -442,6 +466,8 @@ static void live(const char *mode) {
                 io(0,&held,sizeof held,1);
             } else closing=1;
             break;
+        } else if (key[1]==SYSTEM_PREFIX) {
+            if (!system_command(key+1,hz)) break;
         } else if (wire>=0 && (key[1]==NETWORK_PREFIX || key[1]==REFUEL_PREFIX)) {
             if (!network_report(hz,key[1]==REFUEL_PREFIX)) break;
         } else if (wire>=0 && (key[1]==UDP_PREFIX || key[1]==RESUME_PREFIX)) {

@@ -61,6 +61,8 @@ Look for `"SAME GUEST"` and `:total 42`. Compare `boot` on the receipt and the s
 
 **Limits.** The wire is private to this session. Supported ports are 7000 and 7001, with 0–1,472 payload bytes. A supervisor operation owns the REPL connection until collected. A clean disconnect returns unused credit before it replies when no clerk is running. With a clerk still running, the worker finishes admitted work and settles the grants in the background. A pending UDP reply belongs to this connection and is discarded on disconnect. A new connection starts a new VM. The separate Lua bytecode experiment selected by omitting `:native` retains its own image.
 
+If service credit runs out before an actor parks, a status request can instead return `:system-blocked`. Check `(cadet.system-budget)`. You can [restore the shared dispatch allowance](../BUDGETS.md#try-recovery-at-the-repl) without adding funds to any actor. Use `(cadet.udp)` to collect a pending reply.
+
 ## Run out of credit and resume a packet
 
 Start a **fresh** REPL with `./spaces/repl.sh --fresh`. Give the application just 1 ms. The loop sends full-sized messages until the first grant runs out. Each request actually goes through VirtIO. The number of replies varies with the machine.

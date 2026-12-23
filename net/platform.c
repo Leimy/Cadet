@@ -50,6 +50,14 @@ void __wrap_map_policy(u64 *first,u64 base) {
     u64 *leaf=tables+1024+((code>>12)&511);
     check(!*leaf,0x706);
     *leaf=code|0x7c3UL|(1UL<<11)|(1UL<<53);
+    // Budget policy is a read-only EL0 page for the two resident services.
+    extern char runtime_text[];
+    code=(u64)runtime_text;
+    for (unsigned i=0;i<2;i++) {
+        leaf=tables+3*512*i+1024+((code>>12)&511);
+        check(!*leaf,0x707);
+        *leaf=code|0x7c3UL|(1UL<<11)|(1UL<<53);
+    }
     // EL1 alone can mask and unmask the peripheral interrupts.
     check(!uart_l2[GIC>>21],0x705);
     uart_l2[GIC>>21]=GIC|0x0060000000000705UL;

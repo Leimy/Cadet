@@ -91,7 +91,15 @@ static void network_command(word hz,word target,word ticks,word command,byte *da
     word msg[5]={NETWORK_TICKET,paired ? packets : packets+net.pending,target,ticks,command};
     if (!transfer(guest_fd,msg,sizeof msg,1) || !transfer(guest_fd,data,len,1))
         die("missing network session");
-    while (progress(hz,0)!=3) {}
+    int reply;
+    do { reply=progress(hz,0); } while (reply!=3 && reply!=5);
+    net.blocked=reply==5;
+    if (net.blocked) {
+        // A renewal was accepted but we have no parked sample yet. Keep
+        // the upper bound for settlement. Never display it as a reading.
+        if (target) net.sample.left[target-1]=ticks;
+        return;
+    }
     Sample s={0};
     if (!transfer(guest_fd,&s,SAMPLE_BYTES(cpus),0) || s.frames<net.sample.frames ||
         s.received<net.sample.received || s.frames>s.received ||
@@ -136,6 +144,7 @@ static int network_report(word hz,int renew) {
 
 static int blocked_reply(void) {
     unsigned i=blocked_actor();
-    word result[]={BLOCKED,net.pending,i,i<MEMBERS ? net.grants[i].id : 0};
+    word result[]={BLOCKED,net.pending,net.blocked ? MEMBERS+1 : i,
+                   !net.blocked && i<MEMBERS ? net.grants[i].id : 0};
     return io(0,result,sizeof result,1);
 }

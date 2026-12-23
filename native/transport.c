@@ -221,6 +221,8 @@ void transport(word cpus) {
 #ifdef KEEL_NOTIFICATIONS
             } else if (msg[0]==NETWORK_TICKET) {
                 network_sample(msg,quiet);
+            } else if (msg[0]==SYSTEM_TICKET) {
+                system_request(msg,quiet);
 #endif
             } else if (msg[0]==RELEASE_TICKET) {
 #ifdef KEEL_NOTIFICATIONS

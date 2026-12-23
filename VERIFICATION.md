@@ -2,7 +2,7 @@
 
 Run [check-models.sh](check-models.sh) from keel-spark to check the Lean sources and run the TLA+ suites under each experiment's model directory. The script uses the cached JRE, TLC and Lean under build/caps/tools. Set JAVA, TLA_JAR and LEAN to absolute paths to use external tools.
 
-All **35 TLA+ models** completed their configured runs. The suites also observed **135 expected counterexamples** in intentionally broken variants. All nine Lean files checked. Of the 25 results queried with `#print axioms`, 24 reported no dependencies and the finite affinity check reported propositional extensionality (`propext`). See the [run summary](build/verification/summary.log). The models have different scopes and assumptions. A passing earlier model remains a statement about that particular design.
+All **36 TLA+ models** completed their configured runs. The suites also observed **140 expected counterexamples** in intentionally broken variants. All ten Lean files checked. Of the 27 results queried with `#print axioms`, 25 reported no dependencies. The finite affinity check and the first future period boundary theorem reported propositional extensionality (`propext`). See the [run summary](build/verification/summary.log). The models have different scopes and assumptions. A passing earlier model remains a statement about that particular design.
 
 ## Losing a CPU during a turn
 
@@ -83,6 +83,12 @@ The [scheduler experiment](policy/README.md) adds a sixth address space and an i
 
 [External supervision](relief/README.md) joins a replacement template and its grant in a single conditional store. The [Relief model](relief/model/Relief.tla) checks 72 states and finds [four expected counterexamples](build/verification/relief.log). [GNATprove](build/relief/proof.log) discharged 93 checks including shared service and page code. The [hosted TCP test](spaces/README.md) exercises event delivery separately. It uses a single log authority and makes no distributed election claim.
 
+## Tickless dispatch credit
+
+[Allowance.tla](net/model/Allowance.tla) explores three arrivals, one ordinary unit of credit, two reserve units and up to three elapsed periods per observation. [TLC](build/net/model/Allowance.log) checked **261 distinct states**. [Five mutations](build/verification/net.log) arm an idle tick, spend reserve on dispatch, refill twice, bank missed periods or omit the alarm. Progress assumes weak fairness of the next action. The model treats wakeup and accounting as atomic and abstracts the counter, multiple dispatchers, timer delivery and time spent in a scan.
+
+[The native experiment](native/system.fnl) checks stale and repeated requests, all eight suspended grants, exhaustion of both accounts, UDP recovery and sleeping through three periods with an unchanged timed-wait count. [HVF and TCG](build/net/system-suite.log) passed on 4 and 36 CPUs. The [two-Mac run](build/net/system-stud1-final.log) used a 10-CPU sender and a 36-CPU receiver and checked delivery across both budget stops.
+
 ## Configurable CPUs and interrupt targeting
 
 [Affinity.lean](net/model/Affinity.lean) decodes the SGI group and target bit against the affinity used for PSCI startup. It checks all 1,296 destination and recipient pairs for the 36 slots. Exactly the intended recipient matches, including across CPUs 15/16 and 31/32. Every smaller supported guest uses a prefix of that same mapping. This establishes the encoding property under the QEMU virt topology assumption. It does not verify the assembly, GIC hardware or delivery timing.
@@ -145,10 +151,11 @@ The [four-CPU peer](net/stack-peer.inc) checked 12 fresh HVF boots and 12 TCG bo
 
 The [EL0 VirtIO experiment](net/README.md) separates the right to issue work from the lifetime of memory already exposed to a device. The [DMA model](net/model/Dma.tla) explored eight states and detected five injected faults. In the early reuse trace, a write is accepted before revocation and lands after the page has been reassigned. The prototype keeps the eight pages pinned until shutdown. The model assumes the SMMU enforces the intended range. The QEMU fault test separately checks a receive write against a protected EL1 page.
 
-GNATprove discharged 64 checks in the [network project](net/lease.ads), including the loan predicate, the DMA table builder for both guest layouts and shared Pages code. The [two-actor tests](net/README.md#follow-one-packet) exercise the C and assembly handoff separately. The existing DMA models cover the original grant and retirement experiment. The [suite output](build/verification/net.log) records each negative trace. The guest tests do not establish a safe drain, reset or reassignment protocol for real hardware.
+GNATprove discharged 94 checks in the [network project](net/net.gpr), including the [UDP receive check](net/datagrams.ads), the loan predicate, the DMA table builder for both guest layouts and shared Pages code. The [two-actor tests](net/README.md#follow-one-packet) exercise the C and assembly handoff separately. The existing DMA models cover the original grant and retirement experiment. The [suite output](build/verification/net.log) records each negative trace. The guest tests do not establish a safe drain, reset or reassignment protocol for real hardware.
 
 ## What Lean adds
 
+- [Allowance.lean](net/model/Allowance.lean) proves that any late observation advances to the first future boundary for a positive period. Any positive number of resets without intervening activity leaves both accounts at their caps. The arithmetic assumes nonwrapping counters.
 - [Idle.lean](net/model/Idle.lean) checks responsibility for the next visit when a service yields.
 - [Wake.lean](net/model/Wake.lean) checks how notifications coalesce at the transition to idle.
 - [Sleep.lean](net/model/Sleep.lean) checks idle intervals and independent application accounting.

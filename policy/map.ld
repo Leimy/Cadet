@@ -36,6 +36,8 @@ SECTIONS {
     .board ALIGN(4096) : { *bootmap.o(.text* .rodata*) *platform.o(.text* .rodata*) *lease.o(.text* .rodata*) }
     .issuer ALIGN(4096) : { issuer_text = .; *bootstrap.o(.text* .rodata*) }
     ASSERT(SIZEOF(.issuer) <= 4096, "issuer extension overflow")
+    .runtime ALIGN(4096) : { runtime_text = .; *allowance.o(.text* .rodata*) }
+    ASSERT(SIZEOF(.runtime) <= 4096, "EL0 system service overflow")
     .vmtext : { *(.text* .rodata* .eh_frame*) }
     ASSERT(. <= _start + 128*4096, "policy code overflow")
     . = _start + 128*4096;

@@ -24,6 +24,12 @@ typedef struct {
 #endif
     Pair pair[CPU_SLOTS+1];
     Service service[SERVICE_SLOTS];
+#ifdef KEEL_NOTIFICATIONS
+    struct {
+        word lock,configured,renewed;
+        SystemReport current;
+    } budget;
+#endif
 } Control;
 _Static_assert(sizeof(Control)<=SCHEDULE_PAGES*4096,"schedule exceeds shared pages");
 static Control *const state=(Control *)POLICY_PAGE;
@@ -42,3 +48,10 @@ static inline void unlock(Pair *pair) {
 }
 void place(word slot,word cursor,word hz,word deferred,word conditional);
 void release_group(word delay_ms,word grace_ms);
+#ifdef KEEL_NOTIFICATIONS
+void system_start(word hz);
+void system_request(const word *msg,word quiet);
+word dispatch_wait(word cpu,word scan);
+void end_wait(word cpu);
+int system_empty(void);
+#endif
