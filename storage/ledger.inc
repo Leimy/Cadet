@@ -73,7 +73,7 @@ static void balance(void) {
     sql(sqlite3_finalize(q));
 }
 // For administrative commands argv[3] names a sponsor instead of a Space.
-static void fund(word ms,const char *ref) {
+static void fund(word ms,const char *ref,int receipt) {
     if (!ms || ms>1000000000 || !*ref) die("expected positive milliseconds and funding ID");
     word ns=ms*1000000;
     exec("BEGIN IMMEDIATE");
@@ -83,13 +83,17 @@ static void fund(word ms,const char *ref) {
     number(q,3,ns);
     row(q);
     sql(sqlite3_finalize(q));
+    int inserted=sqlite3_changes(db);
     // Computing the sum here also rolls back a deposit that would overflow.
     q=query("SELECT ns,(SELECT sum(ns) FROM funding WHERE sponsor=?1)"
             " FROM funding WHERE sponsor=?1 AND ref=?2");
     sql(sqlite3_bind_text(q,2,ref,-1,SQLITE_STATIC));
-    if (!row(q) || (word)sqlite3_column_int64(q,0)!=ns) die("funding ID reused with another amount");
+    if (!row(q)) die("missing deposit");
+    int conflict=(word)sqlite3_column_int64(q,0)!=ns;
+    if (conflict && !receipt) die("funding ID reused with another amount");
     sql(sqlite3_finalize(q));
     exec("COMMIT");
+    if (receipt) printf("status=%s ",conflict ? "conflict" : inserted ? "ok" : "duplicate");
     balance();
 }
 static void forfeit(word id) {

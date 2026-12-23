@@ -208,14 +208,14 @@ local function account(command,sponsor)
     local pipe=assert(io.popen(command,"r"))
     local report=pipe:read("a")
     assert(pipe:close(),"SQLite account operation failed")
-    local result={sponsor=sponsor,unit="ns"}
+    local result={sponsor=sponsor,unit="ns",status=report:match("^status=(%a+)") or "ok"}
     for key,amount in report:gmatch("(%a+)=(%d+)") do result[key]=tonumber(amount) end
     assert(result.available,"missing balance")
     return result
 end
 function api.deposit(sponsor,ms,id,path)
     assert(math.type(ms)=="integer" and ms>=1 and ms<=1000000000,"deposit 1..1000000000 milliseconds")
-    return account(("build/storage/store fund %s %s %d %s"):format(
+    return account(("build/storage/store fund %s %s %d %s --receipt"):format(
         database(account_path(path)),label(sponsor),ms,label(id)),sponsor)
 end
 function api.balance(sponsor,path)
@@ -730,9 +730,11 @@ end
 
 -- Called after durable removal. Acknowledge only once the guest has
 -- rejected the outstanding commit. Keep the result for cadet.collect.
-return function(actor,slot)
+local function withdraw(actor,slot)
     if job and job.routing and not job.result and job.actor==actor and job.slot==slot then
         local result=finish_route(job)
         job={routing=true,result=result}
     end
 end
+
+return withdraw,account_path

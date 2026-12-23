@@ -65,6 +65,29 @@ Think of binding like mounting a filesystem. Each actor can mount a different Sp
 
 The answers are 0 and 42. `fn` defines the function and `[s]` names its argument. Cadet passes a view of the selected Space as `s`. The function only needs the local record name. An ordinary function you type at the prompt lasts for this session. Bindings, written records and source saved with `cadet.define` survive exit when you reopen the same collection.
 
+### What are the real names?
+
+**Names are relative to a collection.** Run `(cadet.where)` to see which collection you opened. In that collection, `:trial` is the actual name of a Space. A different collection can also contain a Space called `:trial`. Cadet has no global registry of objects across machines.
+
+```fennel
+(cadet.namespace :worker)
+(cadet.resolve :worker :work)
+(cadet.resolve :user :ledger)
+```
+
+In the demo the first command returns `"ns_worker"`. The second shows the local slot `work`, the target `trial`, its directory and the version of the binding. The third shows where the prompt's deposits go. A missing slot on an existing actor returns `nil`. This is an inspection tool. Editing the returned table changes no rights.
+
+| What you mean | How to name it |
+|---|---|
+| A Space | The collection and its saved name, such as `trial`. Use `(cadet.where :trial)` for the journal. |
+| An actor | The actor label, such as `worker`, names its namespace Space `ns_worker`. An actor and a program Space can both be called `clerk`. |
+| A binding | The actor and its local slot. We write `worker/work` in prose. In Fennel pass `:worker :work` as two arguments. |
+| A version | A binding version identifies one edit to that slot. Use `cadet.info` on the target for the target Space's own cursor and generation. |
+| A sponsor account | The ledger and a literal payer name, such as `compute`. Inspect `:path` and `:ledger` on the resolved binding. The guest account lives in the private ledger region of `sqlite.raw`. |
+| A specific execution | Use a display record's boot and generation, or a native job's ledger and request ID. The actor name can outlive a run. |
+
+By convention, `work` selects data, `program` selects code, `env` selects settings, `surface` selects a drawing destination and `ledger` selects accounting authority. The APIs determine when a name is looked up. In `(cadet.get :trial :rate)`, both the Space name and key are literal. In `(cadet.deposit :compute 100 :first)`, Cadet resolves `user/ledger`. The payer `compute` and deposit ID `first` are literal strings. [Try a spend-only clerk](../BUDGETS.md#give-a-clerk-spending-rights).
+
 ### Fork a namespace
 
 Imagine testing a second price with the same clerk. Fork the data to give the second worker a separate place to write. Fork the namespace to give it the same starting set of bindings. Then change just its `work` entry. In the demo, try
@@ -227,7 +250,14 @@ The worker gets 7 and 8. `local` names the product for the duration of the funct
 | `(cadet.fork :main :trial)` | Copies the current records into an independent named Space. The destination must be new. Forks can themselves be forked. |
 | `(cadet.namespace :worker)` | Returns the name `ns_worker`, even before the Space exists. |
 | `(cadet.bind :worker :work :trial)` | Creates the namespace if needed and saves the binding. Rebinding changes the next dispatch. Repeating a binding is a no-op. A full namespace journal compacts automatically on bind. |
-| `(cadet.fork-actor :worker :alternate)` | Forks ordinary bindings. Supervisor grants stay with their owner. |
+| `(cadet.fork-actor :worker :alternate)` | Forks ordinary bindings. Ledger and supervisor grants stay with their owner. |
+| `(cadet.resolve :worker :work)` | Show the binding version and target. [How names work](#what-are-the-real-names). |
+| `(cadet.bind-ledger :user :sql)` | Select the SQL guest's ledger for the prompt. Use `:host` to return to the Mac. This choice persists across restarts. |
+| `(cadet.deposit :compute 100 :first)` | Credit 100 ms on the selected ledger. Repeating the same account and ID returns `:duplicate` for the same amount or `:conflict` for a different one. |
+| `(cadet.balance :compute)` | Read the selected ledger in nanoseconds. |
+| `(cadet.grant-ledger :worker :compute [:spend] 20)` | Bind that account to the worker. Allow up to 20 ms per grant. Choose any combination of `:balance`, `:deposit` and `:spend`. For SQL spending append `:sqlite` or `:driver`. |
+| `(cadet.spend :worker 20 :invoice)` | Use the worker's bound spending right. A hosted grant launches that worker. A guest grant refuels its approved recipient. |
+| `(cadet.revoke :worker :ledger)` | Stop new use of this grant. Admitted work keeps its original reservation and settles normally. |
 | `(cadet.bindings :worker)` | Shows this actor's saved bindings and grants. |
 | `(cadet.delegate :supervisor :desk :worker [:trial :estimate])` | Allows one supervisor slot to redirect the worker's `work` among approved Spaces. |
 | `(cadet.router)` | Install the sample supervisor program. Select it with `(cadet.bind :supervisor :program :router)`. |

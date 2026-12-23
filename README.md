@@ -16,6 +16,8 @@ The repository contains many independently bootable experiments. [The original S
 
 For a hosted session on the Mac, run `./policy/host.sh` once, then `./spaces/repl.sh --demo`. Follow [Why work in a Space?](spaces/SPACES.md) to fork a quote and publish selected changes. Omit `--demo` to use your saved collection.
 
+The prompt acts as `:user`. Inspect `(cadet.resolve :user :work)` to see the actual Space behind a [local name](spaces/REPL.md#what-are-the-real-names). Use `(cadet.resolve :user :ledger)` to see which ledger receives deposits. [Give a native clerk permission to spend](BUDGETS.md#give-a-clerk-spending-rights) without letting it create credit or inspect the balance.
+
 ## Choose a CPU count
 
 Native QEMU guests default to **4 vCPUs**. Choose **4–36** at boot, subject to host support. Set `CADET_CPUS=10` before a command to change its default. An explicit count wins. No kernel rebuild is needed.

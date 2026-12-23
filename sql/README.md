@@ -8,7 +8,7 @@ The machine owner gives the [ledger](book.c) and the [VirtIO driver](hub.adb) **
 
 The application sponsor pays for the query engine and the [block front end](front.adb) separately. A trusted [user-mode issuer](issuer.inc) waits for the ledger to commit a hold before asking Keel to renew an empty continuation. A deposit or grant reference belongs to one payer. Reusing it cannot issue a second grant. A kernel exhaustion sample settles spent time on the next ledger operation. On close the issuer retires both application actors and has the ledger settle their final receipts before retiring the machine actors.
 
-The owner can make deposits. SQL text has no account authority. Both engines share read-only code but use separate writable memory, connections and disk regions. The driver derives the region from the channel. Even an uncommitted application write cannot lock the account database.
+The owner can make deposits or [delegate specific ledger rights](../BUDGETS.md#give-a-clerk-spending-rights). SQL text has no account authority. Both engines share read-only code but use separate writable memory, connections and disk regions. The driver derives the region from the channel. Even an uncommitted application write cannot lock the account database.
 
 ## Try it
 
@@ -20,16 +20,22 @@ Use `(cadet.sql.open :hvf 10)` to boot ten CPUs. Omitting the count uses [the na
 
 ```fennel
 (cadet.sql.open :hvf)
+(cadet.bind-ledger :user :sql)
+(cadet.resolve :user :ledger)
 (cadet.sql.status)
-(cadet.sql.deposit :compute 100 :first)
-(cadet.sql.deposit :storage 100 :first)
-(cadet.sql.refuel :sqlite :compute 100 :work)
-(cadet.sql.refuel :driver :storage 100 :io)
-(cadet.sql.balance :compute)
+(cadet.deposit :compute 100 :first)
+(cadet.deposit :storage 100 :first)
+(cadet.refuel :sqlite :compute 100 :work)
+(cadet.refuel :driver :storage 100 :io)
+(cadet.balance :compute)
 (cadet.sql.exec "SELECT sqlite_version(), 6 * 7")
 (cadet.sql.exec "CREATE TABLE invoice(id INTEGER PRIMARY KEY, total INTEGER)")
 (cadet.sql.exec "INSERT INTO invoice VALUES(7,42)")
 ```
+
+Here `:compute` is the payer's name, `100` means 100 milliseconds of CPU time, and `:first` identifies a deposit for that payer. A retry with the same amount returns `:duplicate`. The two accounts can each use `:first`. `refuel` reserves credit for an actor, using a separate grant reference. Read balances in nanoseconds.
+
+The prompt remembers its ledger binding after a restart. While `:sql` is selected, closing the SQL guest makes that ledger unavailable. Run `(cadet.bind-ledger :user :host)` to select the Mac. The original `cadet.sql.deposit`, `cadet.sql.balance` and `cadet.sql.refuel` remain explicit owner commands.
 
 An explicit transaction stays open between calls. Force SQLite to write dirty pages while keeping the option to undo them. Inspect `:transaction`, `:journal_bytes` and the cumulative block operation counts. The connection sees 99 until you roll back.
 
@@ -45,10 +51,11 @@ Boot again in the **same collection** with a new funding reference. Expect 42 an
 
 ```fennel
 (cadet.sql.open :hvf)
-(cadet.sql.balance :compute)
+(cadet.balance :compute)
 (cadet.sql.fund :second)
 (. (cadet.sql.exec "SELECT total FROM invoice; PRAGMA integrity_check") :text)
 (cadet.sql.close)
+(cadet.bind-ledger :user :host)
 ```
 
 The `fund` shortcut deposits and grants 100 ms each from `:sql-sqlite` and `:sql-driver`. Use a fresh reference on each boot. The `:machine_us` field in `status` shows the hub and ledger allowances. The `:remaining_us` field covers application work. Account balances are in nanoseconds.

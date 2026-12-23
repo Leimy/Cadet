@@ -85,10 +85,9 @@ local function session(kind,filename,actors,decode)
         local report={}
         for _,actor in ipairs(actors) do
             local sponsor=kind.."-"..actor
-            if kind=="sql" then
-                local d=service.deposit(sponsor,100,ref)
-                assert(d.status=="ok" or d.status=="duplicate",d.status)
-            else api.deposit(sponsor,100,label(ref),ledger()) end
+            local d=kind=="sql" and service.deposit(sponsor,100,ref)
+                    or api.deposit(sponsor,100,label(ref),ledger())
+            assert(d.status=="ok" or d.status=="duplicate",d.status)
             report[actor]=service.refuel(actor,sponsor,100,ref).status
         end
         return report

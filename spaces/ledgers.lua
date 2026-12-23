@@ -1,0 +1,208 @@
+-- Hosted namespace policy. A journal row describes one authority. A table
+-- returned to the prompt is only a description, never accepted as a grant.
+local M={}
+local bits={balance=1,deposit=2,spend=4}
+function M.decode(token)
+    local backend=token:match("^ledger_(%a+)_owner$")
+    if backend then
+        return {kind="ledger",ledger=backend,rights={balance=true,deposit=true,spend=true}}
+    end
+    local name,payer,mask,max,target=token:match("^ledger_(%a+)_([a-z0-9-]+)_(%d)_(%d+)_([a-z0-9-]+)$")
+    if not name then return end
+    local rights={}
+    for right,bit in pairs(bits) do
+        if tonumber(mask)&bit~=0 then rights[right]=true end
+    end
+    return {kind="ledger",ledger=name,sponsor=payer,rights=rights,
+            max_ms=max~="0" and tonumber(max) or nil,recipient=target~="none" and target or nil}
+end
+
+function M.install(api,open,write,label,exists,namespaceOf,limited,accountPath,caller)
+    local host={deposit=api.deposit,balance=api.balance,refuel=api.refuel,spawn=api.spawn}
+    local sql={deposit=api.sql.deposit,balance=api.sql.balance,refuel=api.sql.refuel}
+    local default=api.where().."/sponsors.sqlite"
+    local function owner()
+        assert(caller()=="user","collection owner only")
+    end
+    local function lookup(actor)
+        local s=open(namespaceOf(actor))
+        local row=s.state().rows.ledger
+        local b=row and M.decode(row.value)
+        assert(b and (b.ledger=="host" or b.ledger=="sql"),"no ledger capability for "..actor)
+        assert((actor=="user")==(b.sponsor==nil),"wrong ledger principal")
+        return b,row.version
+    end
+    local function path(b)
+        if b.ledger=="sql" then return api.where().."/sqlite.raw" end
+        return b.sponsor and default or accountPath()
+    end
+
+    -- This is the owner console's inspection operation for all slot types.
+    function api.resolve(actor,slot)
+        local ns=namespaceOf(actor)
+        local row=open(ns).state().rows[label(slot)]
+        if not row then return nil end
+        local dest=api.get(ns,slot)
+        local r
+        if type(dest)=="string" then
+            r={kind="space",target=dest,path=api.where(dest).directory}
+        elseif dest.kind=="ledger" then
+            r=lookup(actor)
+            r.path=path(r)
+            r.target=r.ledger
+            if r.recipient=="self" then r.recipient=actor end
+        else
+            r={kind="route",target=api.namespace(dest.worker),field=dest.slot,targets=dest.targets}
+        end
+        r.actor,r.namespace,r.slot,r.version,r.collection=actor,ns,slot,row.version,api.where()
+        return r
+    end
+
+    local function save(actor,token)
+        local ns=api.namespace(actor)
+        if not exists(ns) then api.new(ns) end
+        local s=open(ns)
+        local row=s.state().rows.ledger
+        assert(not row or M.decode(row.value),"ledger slot already in use")
+        if not row or row.value~=token then
+            if s.state().room==0 then api.compact(ns) end
+            write(s,"ledger",token,row,nil,{},true)
+        end
+        return api.resolve(actor,"ledger")
+    end
+    api["bind-ledger"]=function(actor,backend)
+        owner()
+        assert(actor=="user","only the owner can select a ledger. Use cadet.grant-ledger for a clerk")
+        assert(backend=="host" or backend=="sql","choose :host or :sql")
+        return save(actor,"ledger_"..backend.."_owner")
+    end
+    api["grant-ledger"]=function(actor,payer,rights,max,target)
+        owner()
+        assert(label(actor)~="user","choose a separate actor")
+        label(payer)
+        local b=lookup("user")
+        assert(b.ledger=="sql" or path(b)==default,"delegate from the collection's own ledger")
+        assert(type(rights)=="table" and #rights>0,"supply a vector of ledger rights")
+        local mask=0
+        for _,right in ipairs(rights) do
+            local bit=assert(bits[right],"choose :balance, :deposit or :spend")
+            assert(mask&bit==0,"duplicate ledger right")
+            mask=mask|bit
+        end
+        if mask&bits.spend~=0 then
+            if max==nil then max=250 end
+            assert(math.type(max)=="integer" and max>=1 and max<=250,"choose 1..250 ms per grant")
+            if b.ledger=="host" then
+                assert(target==nil,"a native clerk can only sponsor itself")
+                target="self"
+            else
+                assert(target=="sqlite" or target=="driver","choose :sqlite or :driver for this SQL grant")
+            end
+        else
+            assert(max==nil and target==nil,"only spend takes a limit and recipient")
+        end
+        return save(actor,table.concat({"ledger",b.ledger,payer,mask,max or 0,target or "none"},"_"))
+    end
+
+    local function authorize(actor,op,payer)
+        local b=lookup(actor)
+        assert(b.rights[op],"ledger right denied: "..op)
+        assert(not b.sponsor or b.sponsor==payer,"wrong sponsor for this grant")
+        return b
+    end
+    local function account(actor,op,payer,ms,ref,override)
+        label(payer)
+        local b=authorize(actor,op,payer)
+        if override~=nil then
+            assert(actor=="user","ledger path is owner-only")
+            -- Explicit paths are the original hosted administration API.
+            b.ledger="host"
+        end
+        local result
+        if op=="deposit" then
+            if b.ledger=="host" then result=host.deposit(payer,ms,ref,override or path(b))
+            else result=sql.deposit(payer,ms,ref) end
+        elseif b.ledger=="host" then result=host.balance(payer,override or path(b))
+        else result=sql.balance(payer) end
+        if not b.rights.balance then result={status=result.status or "ok"} end
+        result.ledger=b.ledger
+        return result
+    end
+    function api.deposit(payer,ms,ref,override)
+        return account(caller(),"deposit",payer,ms,ref,override)
+    end
+    function api.balance(payer,override)
+        return account(caller(),"balance",payer,nil,nil,override)
+    end
+    function api.refuel(target,payer,ms,ref)
+        owner()
+        local b=authorize("user","spend",payer)
+        if b.ledger=="sql" then return sql.refuel(target,payer,ms,ref) end
+        return host.refuel(target,payer,ms,ref)
+    end
+    local function spend(actor,ms,ref)
+        local b=lookup(actor)
+        assert(b.sponsor and b.rights.spend,"expected a delegated spend right")
+        assert(math.type(ms)=="integer" and ms>=1 and ms<=b.max_ms,"over per-grant limit")
+        label(ref)
+        if b.ledger=="sql" then return sql.refuel(b.recipient,b.sponsor,ms,ref) end
+        assert(accountPath()==path(b),"native guest is using a different ledger")
+        return host.spawn(actor,b.sponsor,ms,ref)
+    end
+    function api.spend(actor,ms,ref)
+        assert(caller()=="user" or caller()==actor,"cannot spend another actor's grant")
+        return spend(actor,ms,ref)
+    end
+
+    -- The native spawn protocol reserves in the hosted worker's database.
+    -- A SQL selection must never accidentally debit a same-named host account.
+    for _,name in ipairs({"spawn","spawn-all","supervise"}) do
+        local method=api[name]
+        api[name]=function(...)
+            owner()
+            assert(lookup("user").ledger=="host","native launch requires the hosted ledger")
+            return method(...)
+        end
+    end
+    -- The ordinary console can still explicitly administer either machine.
+    -- Do not lend these bypasses to a hosted work callback.
+    for _,name in ipairs({"deposit","balance","refuel","fund"}) do
+        local method=api.sql[name]
+        api.sql[name]=function(...) owner(); return method(...) end
+    end
+    for _,name in ipairs({"stage","scheduler","scheduler-on",
+                          "backup","backup-on","revoke"}) do
+        local method=api[name]
+        api[name]=function(...) owner(); return method(...) end
+    end
+
+    -- A limited callback can propose one scalar request. Run no account
+    -- code inside it. A failure, second request or timeout has no effects.
+    return function(actor,job,...)
+        local b,version=lookup(actor)
+        local op,args
+        local function propose(action,...)
+            assert(not op,"one ledger operation per call")
+            local count=action=="spend" and 2 or action=="deposit" and 3 or 1
+            assert(select("#",...)==count,"wrong number of ledger arguments")
+            op,args=action,table.pack(...)
+        end
+        local view={
+            spend=function(...) propose("spend",...) end,
+            balance=function(...) propose("balance",b.sponsor,...) end,
+            deposit=function(...) propose("deposit",b.sponsor,...) end
+        }
+        local facade={
+            spend=view.spend,
+            balance=function(...) propose("balance",...) end,
+            deposit=function(...) propose("deposit",...) end
+        }
+        limited(job,{cadet=facade},view,...)
+        assert(op,"expected a ledger operation")
+        local _,current=lookup(actor)
+        assert(current==version,"ledger binding changed")
+        if op=="spend" then return spend(actor,args[1],args[2]) end
+        return account(actor,op,args[1],args[2],args[3])
+    end
+end
+return M

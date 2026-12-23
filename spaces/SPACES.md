@@ -39,7 +39,7 @@ This session runs in one Mac process. Your practice files are under `build/space
 
 A **fork** creates a new Space with its own journal. We'll fork `main` to make `quote`. They start with the same records. After that, each can change independently. The fork keeps its starting point in a file called `origin`. You can even fork a fork.
 
-An **actor** is a worker. Its **namespace** is itself a Space. Each record gives the worker a local name for a Space. Think of a **binding** like mounting a filesystem at a path. Two actors can both use a name like `work` and reach different places. Rebinding changes where the next call goes. It moves no records.
+An **actor** is a worker. Its **namespace** is itself a Space. A binding gives the worker a local name for a Space or a limited capability. Think of a **binding** like mounting a filesystem at a path. Two actors can both use a name like `work` and reach different places. Rebinding changes where the next call goes. It moves no records.
 
 On first use Cadet binds `user`'s `work` to `main` and saves that choice in `ns_user`. Read the second line below as “when the clerk asks for work, give the clerk my quote Space.” You can still inspect that very same Space by its name, `quote`. This is private working data in the sense that edits stay off the shop's books until you merge them. Anyone in this trusted REPL can name either Space.
 
@@ -56,6 +56,8 @@ user  calls it work ───► main    units 7   rate 6
                            └── fork at cursor 2
 clerk calls it work ───► quote   units 7   rate 6
 ```
+
+Try `(cadet.resolve :clerk :work)`. It shows the actual Space name, `quote`, and where the Space lives. The prompt also has a `ledger` binding. It selects the service that keeps CPU accounts. [See the naming conventions](REPL.md#what-are-the-real-names) or [give the clerk permission to spend](../BUDGETS.md#give-a-clerk-spending-rights).
 
 ## What does run actually call?
 

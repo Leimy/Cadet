@@ -12,6 +12,7 @@ end
 function api.delegate(supervisor,slot,worker,targets)
     local ns=api.namespace(supervisor)
     label(slot)
+    assert(slot~="ledger","use cadet.grant-ledger for this slot")
     local source=namespaceOf(worker)
     assert(ns~=source,"choose a separate supervisor")
     assert(type(targets)=="table" and #targets>0,"supply a vector of work destinations")
@@ -38,10 +39,10 @@ end
 function api.revoke(supervisor,slot)
     local ns=namespaceOf(supervisor)
     local s=open(ns)
-    assert(grant(s.state().rows[label(slot)]),"no control grant for this slot")
+    local policy=assert(grant(s.state().rows[label(slot)]),"no control grant for this slot")
     if s.state().room==0 then api.compact(ns) end
     local result=api.remove(ns,slot)
-    withdraw(supervisor,slot)
+    if policy.slot=="work" then withdraw(supervisor,slot) end
     return result
 end
 
@@ -49,8 +50,8 @@ end
 -- captures. For a limited slot run a fresh copy of a Lua function with
 -- neither. Only pass scalar messages. Fennel compilation and the prompt
 -- itself are still trusted. This is not OS process isolation.
-local function decide(job,...)
-    assert(type(job)=="function","expected a supervisor function")
+local function limited(job,env,view,...)
+    assert(type(job)=="function","expected a restricted function")
     for i=1,debug.getinfo(job,"u").nups do
         local name=debug.getupvalue(job,i)
         assert(name=="_ENV","pass scalar arguments instead of closing over locals")
@@ -58,9 +59,18 @@ local function decide(job,...)
     for i=1,select("#",...) do
         local arg=select(i,...)
         assert(type(arg)=="string" or type(arg)=="boolean" or math.type(arg)=="integer",
-               "only scalar supervisor arguments are allowed")
+               "only scalar arguments are allowed")
     end
-    local fn=assert(load(string.dump(job),"=supervisor","b",{}))
+    local fn=assert(load(string.dump(job),"=restricted","b",env))
+    local thread=coroutine.create(fn)
+    debug.sethook(thread,function() error("restricted instruction limit") end,"",10000)
+    local ok,err=coroutine.resume(thread,view,...)
+    debug.sethook(thread)
+    assert(ok,err)
+    assert(coroutine.status(thread)=="dead","incomplete request")
+end
+
+local function decide(job,...)
     local target
     local function put(slot,name)
         assert(slot=="work" and type(name)=="string","only work can be redirected")
@@ -70,18 +80,14 @@ local function decide(job,...)
     local view=setmetatable({put=put},{__index=function()
         error("write-only supervisor slot. Use (n.put :work destination)",0)
     end})
-    local thread=coroutine.create(fn)
-    debug.sethook(thread,function() error("supervisor instruction limit") end,"",10000)
-    local ok,err=coroutine.resume(thread,view,...)
-    debug.sethook(thread)
-    assert(ok,err)
-    assert(coroutine.status(thread)=="dead" and target,"expected a work destination")
+    limited(job,{},view,...)
+    assert(target,"expected a work destination")
     return target
 end
 
 -- Run the decision before touching a journal. Never expose the worker,
 -- the grant, the selected Space, or a host function for opening a name.
-return function(policy,job,...)
+local function supervise(policy,job,...)
     local target=decide(job,...)
     assert(allowed(policy.targets,target),"choose an approved work destination")
     local work=open(namespaceOf(policy.worker)).state().rows.work
@@ -89,3 +95,5 @@ return function(policy,job,...)
     api.bind(policy.worker,"work",target)
     return true
 end
+
+return supervise,limited

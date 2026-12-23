@@ -58,7 +58,7 @@ def deploy(host, accel, portable):
     files = ["net/pair.py", "net/pair.fnl", "disk/api.lua", "sql/api.lua", "build/policy/fennel", "build/spaces/cadet",
              "build/storage/store", "build/native/guest.img", "build/native/clerk.elf"]
     files += ["spaces/" + name + ".lua" for name in
-              ("records", "inputs", "space", "desk", "formulas", "guest", "supervision")]
+              ("records", "inputs", "space", "desk", "formulas", "guest", "supervision", "ledgers")]
     files += ["build/net/stack/" + name + ".elf" for name in ("nic", "ipv4", "udp", "busy")]
     buf = io.BytesIO()
     with tarfile.open(fileobj=buf, mode="w:gz", dereference=True, compresslevel=2) as bundle:

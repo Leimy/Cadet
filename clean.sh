@@ -17,7 +17,7 @@ set --
 for stem in formula/clean native/check native/clean native/detach \
     storage/check storage/clean storage/install \
     spaces/actors spaces/checkout spaces/formulas \
-    spaces/namespaces spaces/reads spaces/recovery spaces/routes spaces/run spaces/supervision
+    spaces/ledgers spaces/namespaces spaces/reads spaces/recovery spaces/routes spaces/run spaces/supervision
 do
     test ! -L "build/${stem%/*}" || continue
     for dir in "build/$stem".??????; do

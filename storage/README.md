@@ -44,7 +44,7 @@ Start `./spaces/repl.sh --fresh`. A fresh session is useful for leaving personal
 (cadet.balance :billing "build/storage/shop.sqlite")
 ```
 
-The **50 ms** in `install` caps one attempt. The **100 ms** in `deposit` funds the sponsor across all Spaces in this database. Neither installation nor reboot adds credit. The same sponsor can retry deposit `:initial` with the same amount safely. A different amount with that ID is an error. Use a fresh ID for each new deposit. The database survives even a `--fresh` session.
+The **50 ms** in `install` caps one attempt. The **100 ms** in `deposit` funds the sponsor across all Spaces in this database. Neither installation nor reboot adds credit. The same sponsor can retry deposit `:initial` with the same amount safely. A different amount with that ID returns `:conflict` in Fennel. The standalone `store fund` command exits with an error. Use a fresh ID for each new deposit. The database survives even a `--fresh` session.
 
 You can exit the REPL. Alternatively, install and fund from a terminal using a source file and a temporary Space. Use one installation method for each revision.
 

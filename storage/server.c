@@ -305,14 +305,15 @@ int main(int argc,char **argv) {
     int installing=argc==8 && !strcmp(argv[1],"install");
     int staging=argc==9 && !strcmp(argv[1],"stage");
     int fetching=argc==5 && !strcmp(argv[1],"fetch");
-    int funding=argc==6 && !strcmp(argv[1],"fund");
+    int receipt=argc==7 && !strcmp(argv[6],"--receipt");
+    int funding=(argc==6 || receipt) && !strcmp(argv[1],"fund");
     int showing=argc==4 && !strcmp(argv[1],"balance");
     int closing=argc==5 && !strcmp(argv[1],"forfeit");
     if (!(worker || policies || listing || installing || staging || fetching || funding || showing || closing ||
           ((argc==5 || argc==6) && !strcmp(argv[1],"serve"))))
         die("store live DB MODE [CPUS] | display DB MODE [CPUS] | disk DB MODE IMAGE [CPUS] | sql IMAGE MODE [CPUS] | jobs DB COLLECTION | schedulers DB COLLECTION\n"
             "store stage DB SPACE UNITS RATE SPONSOR MS ID < packet | fetch DB SPACE ID\n"
-            "store fund DB SPONSOR MS ID | balance DB SPONSOR | forfeit DB SPONSOR ATTEMPT\n"
+            "store fund DB SPONSOR MS ID [--receipt] | balance DB SPONSOR | forfeit DB SPONSOR ATTEMPT\n"
             "store install DB SPACE UNITS RATE SPONSOR MS < packet | serve DB SPACE SOCKET [before|after|lost|pause]");
     space=argv[3];
     if (!*space) die("empty Space name");
@@ -331,7 +332,7 @@ int main(int argc,char **argv) {
     else if (policies) schedulers();
     else if (installing || staging) install(argv+4,staging ? argv[8] : NULL);
     else if (fetching) fetch(argv[4]);
-    else if (funding) fund(integer(argv[4]),argv[5]);
+    else if (funding) fund(integer(argv[4]),argv[5],receipt);
     else if (showing) balance();
     else if (closing) forfeit(integer(argv[4]));
     else {

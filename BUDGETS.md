@@ -22,9 +22,86 @@ A **sponsor** is the account that pays. A **deposit** adds credit. A **grant** r
 
 At 24 MHz the [issuer](net/launch.c) receives a grant worth 24,000 counter ticks. [Keel](kernel/dispatch.c) caps a turn at the smaller of the requested quantum and remaining grant. It charges elapsed guest counter time across dispatched intervals. Time asleep between turns costs zero. A migration takes the same remaining grant to the new CPU. A host delay during a running interval can count against the grant, so the bill cannot tell you how many physical CPU cycles the program executed.
 
-The [native SQL profile](sql/README.md#who-pays-for-the-first-lookup) keeps its own ledger inside Keel. Use `cadet.sql.deposit` and `cadet.sql.balance` for that volume. The machine owner pays for the ledger and device separately. Other profiles use `cadet.deposit` and `cadet.balance` on the Mac.
+The [native SQL profile](sql/README.md#who-pays-for-the-first-lookup) keeps its own ledger inside Keel. The machine owner pays for the ledger and device separately. The prompt starts with the Mac ledger selected.
 
 The [hosted SQLite ledger](storage/ledger.inc) holds the reservation until settlement. A live network sample can show fewer ticks remaining while the ledger still holds the full grant. Finishing early releases unused credit. A lost receipt can leave a hold requiring [explicit recovery](storage/README.md#does-a-retry-cost-another-grant). For each sponsor, `funded = available + held + spent + forfeited`.
+
+## Choose which ledger keeps the account
+
+Build both profiles with `./sql/build.sh`. Start `./spaces/repl.sh --fresh` for a disposable collection. The prompt acts as `:user`. Its `:ledger` slot lives in `:ns_user`.
+
+```fennel
+(cadet.bind-ledger :user :host)
+(cadet.deposit :compute 100 :first)
+(cadet.sql.open :hvf)
+(cadet.bind-ledger :user :sql)
+(cadet.deposit :compute 80 :first)
+(cadet.balance :compute)
+(cadet.resolve :user :ledger)
+```
+
+The two deposits are independent. The SQL guest now has 80 ms and the Mac has 100 ms. The ledger, sponsor and reference together identify the deposit. Retrying the same amount returns `:duplicate`. Changing it under the same ID returns `:conflict`. Neither retry changes credit.
+
+The selection survives closing the REPL. If you close the SQL guest while it is selected, ordinary deposits fail until you reopen it or explicitly select `:host`. The owner can still use `cadet.sql.deposit` and `cadet.sql.balance` directly or pass an explicit hosted database path to `cadet.deposit` and `cadet.balance`.
+
+## Give a clerk spending rights
+
+Continue above or use another fresh collection. This example makes `worker` the actor and `clerk` its program Space. The owner authorizes up to 20 ms per request from one hosted account.
+
+```fennel
+(cadet.bind-ledger :user :host)
+(cadet.deposit :compute 100 :first)
+(cadet.clerk)
+(cadet.put :main :units 7)
+(cadet.put :main :rate 6)
+(cadet.fork :main :quote)
+(cadet.bind :worker :work :quote)
+(cadet.bind :worker :program :clerk)
+(cadet.grant-ledger :worker :compute [:spend] 20)
+(cadet.resolve :worker :ledger)
+(cadet.connect :hvf :native)
+(cadet.run :worker :ledger (fn [book] (book.spend 20 :invoice)))
+(cadet.revoke :worker :ledger)
+(cadet.collect :invoice)
+(cadet.balance :compute)
+(cadet.disconnect)
+```
+
+Expect 42. The worker selects an amount and request ID. The grant fixes the payer and permits only this worker's own launch. The owner shorthand `(cadet.spend :worker 20 :invoice)` uses the same authority. Revocation closes admission for subsequent requests. Work already admitted can finish and return its unused credit. **The limit applies to each grant.** A worker can make several requests with fresh IDs. To bound total spending, fund a dedicated account with that amount.
+
+Try the following **before revocation**. Both calls return `false` and an error.
+
+```fennel
+(pcall cadet.run :worker :ledger (fn [b] (b.deposit 1 :extra)))
+(pcall cadet.run :worker :ledger (fn [b] (b.balance)))
+```
+
+The rights are independent. `:balance` allows inspection, `:deposit` allows credit creation and `:spend` allows a metered grant. A deposit-only actor receives a status without the account balance. A ledger callback proposes one operation. Its only inputs are the restricted view and scalar arguments. An error, timeout or second operation discards the proposal.
+
+### Pay for a SQL operation
+
+With the SQL guest open, the owner can give a clerk authority to fund a particular recipient in that guest.
+
+```fennel
+(cadet.bind-ledger :user :sql)
+(cadet.deposit :compute 80 :first)
+(cadet.deposit :storage 100 :first)
+(cadet.refuel :driver :storage 100 :io)
+(cadet.grant-ledger :client :compute [:spend] 40 :sqlite)
+(cadet.spend :client 40 :query)
+(cadet.sql.exec "SELECT 6*7")
+(cadet.balance :compute)
+(cadet.sql.close)
+(cadet.bind-ledger :user :host)
+```
+
+SQL grants name either the query actor `:sqlite` or its block front end `:driver`. The native clerk profile still draws on the hosted ledger. The two guests cannot transfer grants to one another. Delegation supports the collection's own two ledgers. If a native session uses a custom database, the owner can administer it explicitly but a clerk's existing collection grant cannot follow that switch.
+
+### What enforces the rights?
+
+The [Cadet namespace service](spaces/ledgers.lua) saves each grant in the actor's journal. Switching the prompt's selection leaves existing grants pinned. A namespace fork omits grants, a merge reports `:managed` for a grant, and a revoked slot stays absent across compaction and restart. [Inspect a binding](spaces/REPL.md#what-are-the-real-names) to see its version and destination.
+
+The hosted owner prompt, ordinary Space callbacks and the collection files are trusted. Use the restricted `:ledger` callback for a clerk's proposal. The native ELF receives a metered execution grant. It has no console, account database or deposit syscall. Keel enforces the CPU cutoff. The user-space services handle names, rights, persistence and settlement. Run `./spaces/check-ledgers.sh hvf` or `./spaces/check-ledgers.sh tcg` for the [cross-restart test](spaces/ledgers.fnl).
 
 ## Where does the chain end?
 

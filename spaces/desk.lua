@@ -46,10 +46,11 @@ local function value(r)
 end
 -- A limited binding is a single journal row. Its tag cannot be a Space
 -- name. Ordinary data rows with similar text remain ordinary strings.
+local books=dofile("spaces/ledgers.lua")
 local function grant(row)
     if not row or not row.value then return end
     local worker,names=row.value:match("^route_([a-z0-9-]+)_(.+)$")
-    if not worker then return end
+    if not worker then return books.decode(row.value) end
     local targets={}
     for name in names:gmatch("[^_]+") do targets[#targets+1]=name end
     return {worker=worker,slot="work",targets=targets}
@@ -148,7 +149,7 @@ function api.fork(parent,name)
     assert((source.actor~=nil)==(actorOf(name)~=nil),
            "fork a namespace with (cadet.fork-actor :worker :other), data with cadet.fork")
     local state=source.state()
-    -- A supervisor's grant belongs to that actor. A fork needs its own.
+    -- Grants belong to an actor. A fork needs its own.
     local rows={}
     for _,r in ipairs(R.freeze(state.rows)) do
         if not source.actor or not grant(r) then rows[#rows+1]=r end
@@ -201,7 +202,10 @@ local function write(s,key,v,expected,id,reads,delegating)
     -- Enforce the binding shape on every path, including put and merge.
     if s.actor then
         label(key)
-        if v~=nil and not delegating then open(v) end
+        if v~=nil and not delegating then
+            assert(key~="ledger","use cadet.bind-ledger or cadet.grant-ledger")
+            open(v)
+        end
     end
     local state=s.state()
     local body
@@ -231,7 +235,7 @@ formulas=assert(loadfile("spaces/formulas.lua"))(api,dataSpace,write,value,keyna
 local function slotVersion(actor,slot)
     return inputs.version(open(api.namespace(actor)).state(),slot)
 end
-local withdraw=assert(loadfile("spaces/guest.lua"))(api,dataSpace,write,value,keyname,label,inputs,formulas,slotVersion)
+local withdraw,accountPath=assert(loadfile("spaces/guest.lua"))(api,dataSpace,write,value,keyname,label,inputs,formulas,slotVersion)
 api.disk,api.sql=assert(loadfile("disk/api.lua"))(api,label)
 -- Install the bundled example once per collection. An existing executable
 -- may be a user's custom build, so never replace it during setup.
@@ -294,7 +298,12 @@ end
 function api.bindings(actor)
     return api.show(namespaceOf(actor))
 end
-local supervise=assert(loadfile("spaces/supervision.lua"))(api,open,write,label,exists,namespaceOf,grant,withdraw)
+local supervise,limited=assert(loadfile("spaces/supervision.lua"))(api,open,write,label,exists,namespaceOf,grant,withdraw)
+local function caller()
+    local job=running[coroutine.running()]
+    return job and job.actor or "user"
+end
+local request=books.install(api,open,write,label,exists,namespaceOf,limited,accountPath,caller)
 local function loop(...)
     local args=table.pack(...)
     while true do
@@ -302,8 +311,10 @@ local function loop(...)
     end
 end
 function api.run(actor,slot,job,...)
+    assert(caller()=="user" or caller()==actor,"only the owner can dispatch another actor")
     local name=assert(api.get(namespaceOf(actor),label(slot)),"unbound slot: "..slot)
     assert(not running[workers[actor]],"actor already running")
+    if slot=="ledger" then return request(actor,job,...) end
     if type(name)=="table" then return supervise(name,job,...) end
     open(name)
     local view={name=name,get=function(k) return api.get(name,k) end,
@@ -312,7 +323,7 @@ function api.run(actor,slot,job,...)
                 show=function() return api.show(name) end}
     local worker=workers[actor] or coroutine.create(loop)
     workers[actor]=worker
-    running[worker]={name=name,reads={}}
+    running[worker]={actor=actor,name=name,reads={}}
     local r=table.pack(coroutine.resume(worker,job,view,...))
     running[worker]=nil
     assert(r[1],r[2])
@@ -400,7 +411,7 @@ function api.painter()
 end
 local commands={
     {"sql.open"," :hvf [cpus]","Boot SQLite with its own block device. Call (cadet.sql.fund :first) once. See sql/README.md."},
-    {"sql.deposit"," :compute 50 :first","Credit the SQL guest's private ledger. Grant credit with (cadet.sql.refuel :sqlite :compute 50 :run)."},
+    {"sql.deposit"," :compute 50 :first","Owner shortcut to the guest ledger. For ordinary deposits select it with (cadet.bind-ledger :user :sql)."},
     {"sql.balance"," :compute","Read the guest account in ns. (cadet.sql.status) shows separate application and machine CPU time."},
     {"sql.exec",' "SELECT sqlite_version()"',"Run SQL inside the guest. Results are in :text. Use (cadet.sql.collect) for a pending reply."},
     {"disk.open"," :hvf [cpus]","Boot the program disk. Use (cadet.disk.fund :first) for a demo grant. See disk/README.md."},
@@ -424,12 +435,16 @@ local commands={
     {"fork"," :main :trial","Create an independent Space from main's current state."},
     {"namespace"," :worker","Return the name of the actor's Space, ns_worker. The first bind creates it."},
     {"bind"," :worker :work :trial","Save work -> trial in the worker's namespace for future calls."},
-    {"bindings"," :worker","Show the actor's saved slot-to-Space bindings."},
+    {"bindings"," :worker","Show the actor's saved bindings and grants."},
+    {"resolve"," :worker :work","Inspect the collection, namespace, binding version and actual target. Use :ledger to inspect the payer and rights."},
+    {"bind-ledger"," :user :sql","Select the prompt's ledger. Use :host for the Mac or :sql for the private SQL guest ledger. Selection survives restart."},
+    {"grant-ledger"," :worker :billing [:spend] 20","Grant rights on one account in the selected ledger. Choose :balance, :deposit and/or :spend. The per-grant limit is in ms. For SQL spending append :sqlite or :driver."},
+    {"spend"," :worker 20 :invoice","Use the worker's ledger grant. On :host launch its own native program. On :sql fund its approved recipient."},
     {"delegate"," :supervisor :desk :worker [:quote :estimate]","Allow only worker/work redirects. Try (cadet.run :supervisor :desk (fn [n] (n.put :work :estimate)))"},
     {"router","","Install the sample supervisor ELF in the router program Space."},
     {"supervise"," :supervisor :desk :estimate :ops 250","Run the bound supervisor on ops credit. Revoke during execution or collect the decision."},
-    {"revoke"," :supervisor :desk","Remove a supervisor's saved grant."},
-    {"fork-actor"," :worker :other","Copy ordinary bindings into ns_other. Supervisor grants stay with their owner."},
+    {"revoke"," :supervisor :desk","Remove a routing grant or use (cadet.revoke :worker :ledger) to prevent new spending."},
+    {"fork-actor"," :worker :other","Copy ordinary bindings into ns_other. Ledger and supervisor grants stay with their owner."},
     {"run"," :worker :work (fn [s k] (s.get k)) :rate","Resolve work for worker. Call the function with that Space view, then any extra arguments."},
     {"reads"," :trial :total","Which inputs produced total? Returns saved versions, {} for no inputs or nil for unknown."},
     {"inputs"," :trial :total","Alias of reads. Show the inputs to one saved output."},
@@ -449,14 +464,14 @@ local commands={
     {"stage",' :worker :billing 50 :first "build/storage/orders.sqlite"',"Save the bound native job for a storage guest. Reuse the request ID only for an identical submission."},
     {"recover",' :quote :first "build/storage/orders.sqlite"',"Check a published native receipt and import total into the original fork once."},
     {"install",' :shop :billing 50 "build/storage/shop.sqlite"',"Install the saved total formula, units and rate as a SQLite Space revision."},
-    {"deposit"," :billing 100 :initial","Add milliseconds once per sponsor and deposit ID. Optionally supply the ledger path."},
-    {"balance"," :billing","Read the sponsor balance in nanoseconds. Optionally supply the ledger path."},
+    {"deposit"," :billing 100 :initial","Credit 100 ms to billing in user/ledger. Reuse the ID only for a retry. An explicit path selects a hosted database."},
+    {"balance"," :billing","Read user/ledger in nanoseconds. An explicit path selects a hosted database."},
     {"submit",' :trial :total :billing 50 "(fn [s] (* (s.get :units) (s.get :rate)))"',"Send fork inputs and a millisecond grant. Omit source for a saved formula."},
     {"collect"," :invoice","Collect a native ticket, optionally with its ledger path. With no arguments, wait for this session's outstanding reply."},
     {"network","","Read the connected native guest's boot, packet and IRQ counters, last all-CPU idle interval and network grants."},
     {"system-budget","","Read dispatch and recovery credit. Configure once per native boot with {:period-ms 2000 :service-us 50000 :reserve-us 5000 :initial-ticks 1}."},
     {"refuel-system"," (cadet.system-budget)","Restore exhausted dispatch credit once this period. The recovery reserve pays for this operation. Use (cadet.udp) to collect a waiting reply."},
-    {"refuel"," :nic :uplink 50 :first","Reserve 1..250 ms for :nic, :ipv4, :udp or :application, or a live :display, :clock or :simulation. The reference is unique per sponsor."},
+    {"refuel"," :nic :uplink 50 :first","Reserve 1..250 ms for a network or display actor on :host, or :driver or :sqlite on :sql. The reference is unique per sponsor."},
     {"udp",' 7001 "Hello, Keel!"',"Send up to 1472 bytes. Port 7000 echoes and 7001 uppercases ASCII. If pending, refuel the actor and call (cadet.udp) to collect."},
     {"disconnect","","Leave admitted native work running through settlement. Direct Fennel submissions lose their uncollected reply."},
     {"define",' :main :total "(fn [s] (* (s.get :units) (s.get :rate)))"',"Save source. Each new definition starts unfunded."},
@@ -480,6 +495,9 @@ function api.help(topic)
 end
 if not exists("main") then create(root,"main") end
 if not exists(api.namespace("user")) then api.bind("user","work","main") end
+-- Upgrade a pre-ledger collection once. A tombstone is a revocation.
+local user=open(api.namespace("user")).state()
+if not user.rows.ledger and not user.removed.ledger then api["bind-ledger"]("user","host") end
 cadet=api
 if arg[#arg]=="--repl" then
     local work=api.bindings("user").work or "(unbound)"
