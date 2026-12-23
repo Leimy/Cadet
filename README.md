@@ -51,7 +51,7 @@ Build with `./sql/build.sh` and [send SQL from Fennel](sql/README.md). Separate 
 
 ## Draw on Keel
 
-Run `./display/terminal.sh --live` for a clock and particle simulation in [the Drawterm Fennel terminal](display/README.md). Each has one surface and its own sponsor. Wait for the simulation to pause and press **Return** to refuel it. Or press **Escape** and [fork the clock program, compile a UTC version and load it into the running guest](display/README.md#load-a-utc-clock-without-rebooting). You can also [move the clock](display/README.md#move-the-clock-or-run-two-clocks) or [restart the simulation and try sending a late message](display/README.md#restart-without-rebooting).
+Run `./display/terminal.sh --live` for a clock and particle simulation in [the Drawterm Fennel terminal](display/README.md). [Add a third surface and load a UTC clock](display/README.md#load-a-utc-clock-without-rebooting) while both keep running. The [hosted compiler Space](display/README.md#edit-source-in-a-hosted-space) accepts stored source or a file and returns an AArch64 ELF. You can also [move the clock](display/README.md#move-the-clock-or-run-two-clocks) or [restart the simulation and try sending a late message](display/README.md#restart-without-rebooting).
 
 For the single-CPU Apple Virtualization painter, run `./display/terminal.sh --demo` and press **Return** to repaint the sky over VirtIO vsock.
 

@@ -158,8 +158,11 @@ class Terminal:
         routes = self.display.names[1:]
         for i, name in enumerate(routes):
             if name and name not in names:
-                free = i if names[i] not in routes else 1-i
-                names[free] = name
+                free = [j for j,item in enumerate(names) if item not in routes]
+                if free:
+                    names[i if i in free else free[0]] = name
+                else:
+                    names.append(name)
         return names
 
     def paint(self, save=False):
@@ -325,19 +328,27 @@ def demo(t, check):
 def verify_views(t, expected=None):
     desk = t.desk
     if t.split == desk.w:
-        raise RuntimeError("enlarge the window to show both surfaces")
+        raise RuntimeError("enlarge the window to show the surfaces")
+    pitch = (desk.h-46)//max(2, len(t.panes()))
+    scale = min(48, (pitch-(38 if len(t.panes())==3 else 30))//5)
+    width, height = 8*scale, 5*scale
+    left = t.split+(416-width)//2
     for i, name in enumerate(expected or t.surfaces):
-        top = 76+i*((desk.h-46)//2)
+        top = 76+i*pitch
         if name is None:
             # The empty pane has a caption in the middle, but solid corners.
-            offset = 4*(top*desk.w+t.split+16)
+            offset = 4*(top*desk.w+left)
             if desk.last[offset:offset+4] != bytes.fromhex("d6dfc9ff"):
                 raise RuntimeError("the previous picture was not cleared")
             continue
         frame = t.surfaces[name][1]
-        for y in range(H):
-            offset = 4*((top+y)*desk.w+t.split+16)
-            if desk.last[offset:offset+W*4] != frame[y*W*4:(y+1)*W*4]:
+        for y in range(height):
+            offset = 4*((top+y)*desk.w+left)
+            row = (y*H//height)*W*4
+            pixels = frame[row:row+W*4]
+            if width!=W:
+                pixels = b"".join(pixels[x:x+4] for x in (4*(j*W//width) for j in range(width)))
+            if desk.last[offset:offset+width*4] != pixels:
                 raise RuntimeError("surface differs from guest row")
     t.desk.verify()
 
@@ -349,8 +360,8 @@ def desktop(t, check, program=None):
         t.enter(f"(cadet.bind :{actor} :surface :{name})")
         t.enter(f"(cadet.present :{actor})")
     # Let the two-second measurement run to completion even under TCG.
-    # The default demo shows exhaustion. Give an edited program longer.
-    physics_ms = 150 if program else 20 if check else 1
+    # Leave time to type a build and add a third surface interactively.
+    physics_ms = 150 if program else 20 if check else 50
     for actor, payer, ms in (("display","desktop",250), ("clock","time",50), ("simulation","physics",physics_ms)):
         t.enter(f"(. (cadet.deposit :{payer} 500 :initial) :sponsor)")
         t.enter(f"(. (cadet.refuel :{actor} :{payer} {ms} :first) :status)")
@@ -369,7 +380,7 @@ def desktop(t, check, program=None):
             t.step(0.1)
         elapsed = time.monotonic()-start
         print(f"Simulation through Drawterm: {(d.sequences[2]-first)/elapsed:.1f} frames/s")
-        before = d.frames[1:]
+        before = d.frames[1:3]
         wait_for(lambda: all(a!=b for a,b in zip(before,d.frames[1:])))
         t.enter("(cadet.bind :simulation :surface :watch)")
         t.enter("(pcall cadet.present :simulation)")
@@ -404,13 +415,52 @@ def desktop(t, check, program=None):
     if program:
         t.replace("(c.get :outputs :simulation)")
     else:
-        t.replace("(c.refuel :simulation :physics 50 :second)")
+        t.replace("")
     t.paint(save=check)
     if check:
         if len(t.surfaces)!=2:
             raise RuntimeError("both views must be visible")
         verify_views(t)
         pid = d.pid
+        t.enter("(c.fork :timepiece :zulu)")
+        t.enter('(c.build :zulu "display/utc.adb")')
+        t.enter("(c.surface :sky)")
+        t.enter("(c.fork-actor :clock :utc)")
+        t.enter("(c.bind :utc :program :zulu)")
+        t.enter("(c.bind :utc :input :unix-time)")
+        t.enter("(c.bind :utc :surface :sky)")
+        t.enter("(. (c.start :utc) :status)")
+        t.enter("(. (c.refuel :utc :time 50 :world) :status)")
+        wait_for(lambda: set(t.surfaces)=={"watch","lab","sky"})
+        before = d.sequences[1:]
+        wait_for(lambda: all(a>b for a,b in zip(d.sequences[1:],before)))
+        if d.pid!=pid or d.generation[1:3]!=[0,0] or d.frames[3][:4]!=bytes.fromhex("3b1f10ff"):
+            raise RuntimeError("expected three live actors on the original guest")
+        t.paint(save=True)
+        verify_views(t, ("watch","lab","sky"))
+        (BUILD/"three-surfaces.png").write_bytes((BUILD/"live.png").read_bytes())
+        print("PASS local time, simulation and UTC advancing together in Drawterm, guest",pid)
+        # Exercise the documented edit with no host filename. An active
+        # actor keeps its installed image until the owner replaces it.
+        mark = 4*(10*W+170)
+        before = d.sequences[1:3]
+        t.enter("(global body (c.text :zulu :source))")
+        t.enter('(global edited (string.gsub body "91DDFF" "FFB650"))')
+        t.enter("(c.text :zulu :source edited)")
+        t.enter("(c.build :zulu)")
+        t.enter("(= (c.get :gnat :result) (c.get :zulu :elf-aarch64))")
+        if not t.text.endswith("true\n>> ") or d.frames[3][mark:mark+4]!=bytes.fromhex("ffdd91ff"):
+            raise RuntimeError("the edit did not leave the old image running: "+t.text[-600:])
+        t.enter("(c.kill :utc)")
+        t.enter("(c.start :utc)")
+        t.enter("(c.refuel :utc :time 50 :amber)")
+        wait_for(lambda: d.frames[3] and all(a>b for a,b in zip(d.sequences[1:3],before)))
+        if d.frames[3][mark:mark+4]!=bytes.fromhex("50b6ffff") or d.generation[1:3]!=[0,0]:
+            raise RuntimeError("new UTC lettering or original actors missing")
+        verify_views(t, ("watch","lab","sky"))
+        print("PASS hosted source edit, pathless build and new UTC pixels alongside both original actors")
+        t.enter("(c.kill :utc)")
+        verify_views(t, ("watch","lab"))
         t.enter("(global old (cadet.display :simulation))")
         t.enter("(cadet.kill old)")
         if '"retired"' not in t.text[-40:] or "lab" in t.surfaces:
@@ -463,24 +513,20 @@ def desktop(t, check, program=None):
         t.enter("(c.refuel :clock2 :time 50 :second)")
         wait_for(lambda: "lab" in t.surfaces and d.frames[1]==d.frames[2])
         verify_views(t, ("watch","lab"))
-        before = d.sequences[1:]
+        before = d.sequences[1:3]
         wait_for(lambda: all(a>b for a,b in zip(d.sequences[1:],before)))
         if d.pid!=pid or d.generation[1]!=0:
             raise RuntimeError("fork replaced the original clock")
         print("PASS two independently funded clocks, identical time pixels, both ticking in one guest")
         local_frame = d.sequences[1]
-        t.enter("(c.fork :timepiece :zulu)")
-        t.enter('(c.build :zulu "display/utc.adb")')
+        t.enter("(c.build :zulu)")
         t.enter("(c.kill :clock2)")
-        t.enter("(c.fork-actor :clock :utc)")
-        t.enter("(c.bind :utc :program :zulu)")
-        t.enter("(c.bind :utc :input :unix-time)")
         t.enter("(c.bind :utc :surface :lab)")
         t.enter("(c.start :utc)")
-        t.enter("(c.refuel :utc :time 50 :world)")
-        wait_for(lambda: d.sequences[1]>local_frame and d.sequences[2]>=2)
-        if (d.pid!=pid or d.generation[1]!=0 or d.actors[2]!="utc" or
-                d.frames[2][0:4]!=bytes.fromhex("3b1f10ff") or d.frames[1]==d.frames[2]):
+        t.enter("(c.refuel :utc :time 50 :return)")
+        wait_for(lambda: d.sequences[1]>local_frame and d.sequences[3]>=2)
+        if (d.pid!=pid or d.generation[1]!=0 or d.actors[3]!="utc" or
+                d.frames[3][0:4]!=bytes.fromhex("3b1f10ff") or d.frames[1]==d.frames[3]):
             raise RuntimeError("expected local and UTC faces in the original guest")
         verify_views(t, ("watch","lab"))
         print("PASS hot-loaded UTC clock next to the original local clock, guest", pid)

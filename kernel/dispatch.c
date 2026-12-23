@@ -260,7 +260,7 @@ static resume actor_call(word cpu,word i,frame *f,word now,word irq,word svc) {
 #ifdef KEEL_NOTIFICATIONS
     if (!irq && svc && !s->service && !s->banked && !s->conditional && elapsed<s->left) {
         word sel=f->r[0];
-        if (f->r[8]==K_SIGNAL && sel<2 && notices.bell[i].peer[sel]) {
+        if (f->r[8]==K_SIGNAL && sel<K_PEERS && notices.bell[i].peer[sel]) {
             ring(notices.bell[i].peer[sel]);
             return resume_actor(s,f);
         }
@@ -268,7 +268,7 @@ static resume actor_call(word cpu,word i,frame *f,word now,word irq,word svc) {
             mask_line(notices.lines[K_ACTOR_LINE].id,1);
             return resume_actor(s,f);
         }
-        if (f->r[8]==K_WAIT && (notices.bell[i].peer[0] || notices.bell[i].peer[1])) {
+        if (f->r[8]==K_WAIT && has_peer(&notices.bell[i])) {
             if (!park(i)) return resume_actor(s,f);
             waiting=1;
         }

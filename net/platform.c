@@ -119,24 +119,31 @@ void __wrap_map_policy(u64 *first,u64 base) {
     // Device -> billed front end -> query engine. The other device
     // endpoint goes straight to the machine's private bookkeeper.
     const unsigned clients[]={3,2,1};
+#elif defined(DISPLAY_GUEST)
+    const unsigned clients[]={1,2,3};
 #else
     const unsigned clients[]={1,2};
 #endif
     // Each client has its own pages at identical virtual addresses.
     // No client has device or DMA mappings.
     for (unsigned i=0;i<sizeof clients/sizeof *clients;i++) {
+#ifdef DISPLAY_GUEST
+        unsigned port=i,src=0,dst=clients[i];
+#else
         unsigned port=i!=0,src=i==2 ? 3 : 0,dst=clients[i];
+#endif
         notices.bell[STACK_SLOT(src)].peer[port]=STACK_SLOT(dst)+1;
         notices.bell[STACK_SLOT(dst)].peer[0]=STACK_SLOT(src)+1;
         u64 out=LINKS+2*i*STRIDE,in=out+STRIDE;
         for (unsigned j=0;j<2*STRIDE/8;j++) ((u64 *)out)[j]=0;
-        grant(actors[src],port ? ABOVE_OUT : BELOW_OUT,out,0);
-        grant(actors[src],port ? ABOVE_IN : BELOW_IN,in,READ_ONLY);
+        u64 base=BELOW_IN+port*2*STRIDE;
+        grant(actors[src],base+(port ? 0 : STRIDE),out,0);
+        grant(actors[src],base+(port ? STRIDE : 0),in,READ_ONLY);
         grant(actors[dst],BELOW_IN,out,READ_ONLY);
         grant(actors[dst],BELOW_OUT,in,0);
 #ifdef DISPLAY_GUEST
         // The trusted issuer clears the shared pages between occupants.
-        // Neither client gains any new mapping.
+        // No client gains any new mapping.
         grant(tables,DISPLAY_LINKS+2*i*STRIDE,out,0);
         grant(tables,DISPLAY_LINKS+(2*i+1)*STRIDE,in,0);
 #endif

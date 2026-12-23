@@ -29,10 +29,14 @@ link_profile() {
     aarch64-elf-objcopy -O binary "$dest.elf" "$dest.img"
 }
 if [ "$fanout" != no ]; then
+    # The boot tables and dispatcher must agree on the notification layout.
+    if [ kernel/notify.h -nt "$d/stack/dispatch.o" ] || [ kernel/dispatch.c -nt "$d/stack/dispatch.o" ]; then
+        ./net/stack-build.sh --link
+    fi
     # A separate boot manifest and EL0 launcher reuse the exact runtime kernel.
     live=build/display/live
     residents=3
-    if [ "$fanout" = --fanout ]; then set -- "$@" -DDISPLAY_GUEST; fi
+    if [ "$fanout" = --fanout ]; then residents=4; set -- "$@" -DDISPLAY_GUEST; fi
     if [ "$fanout" = --block ]; then live=build/disk/board; set -- "$@" -DBLOCK_DEVICE; fi
     if [ "$fanout" = --extended ] || [ "$fanout" = --grant-barrier ]; then
         live=build/sql/board

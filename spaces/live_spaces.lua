@@ -5,7 +5,7 @@ local live=os.getenv("CADET_LIVE") and {station=true,outputs=true} or {}
 
 local function snapshot(name)
     local header,lines=request("space "..name.."\n"):match("^([^\n]+)\n(.*)$")
-    local boot,a,first,b,second,cut,cursor=header:match("^ok (b%x+) (%S+) (%d+) (%S+) (%d+) (%d+) (%d+)$")
+    local boot,a,first,b,second,c,third,cut,cursor=header:match("^ok (b%x+) (%S+) (%d+) (%S+) (%d+) (%S+) (%d+) (%d+) (%d+)$")
     assert(boot,"guest Space unavailable ("..header..")")
     local result={name=name,source="guest",boot=boot,cut=tonumber(cut),cursor=tonumber(cursor),
                   rows={},events={}}
@@ -27,7 +27,7 @@ local function snapshot(name)
         table.insert(result.events,{key=actor,action=action,version=version,cursor=tonumber(n),
                                    generation=tonumber(g),value=row})
     end
-    return result,{[a]=tonumber(first),[b]=tonumber(second)}
+    return result,{[a]=tonumber(first),[b]=tonumber(second),[c]=tonumber(third)}
 end
 
 -- Dispatch reads through the ordinary Space API. No hidden Mac journal

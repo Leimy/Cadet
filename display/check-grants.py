@@ -151,20 +151,21 @@ def live_load(folder, mode):
             previous = d.sequences[1:]
             for _ in range(4):
                 d.tick(local, epoch)
-            assert d.sequences[1:] == [i+1 for i in previous]
+            assert d.sequences[1]==previous[0]+1 and d.sequences[3]==previous[2]+1
+            assert d.sequences[2]>previous[1] and set(d.views())=={'watch','lab','sky'}
             rows = d.space("outputs").splitlines()
             assert f" time s {local} " in next(r for r in reversed(rows) if r.startswith("clock "))
             assert f" utc s {epoch%86400} " in next(r for r in reversed(rows) if r.startswith("utc "))
-            assert d.pid == pid and d.frames[1] != d.frames[2] and all(d.frames[1:])
-        print("PASS UTC midnight, independent local time and both exact ELF receipts", pid, d.cpus, "CPUs")
+            assert d.pid == pid and len(set(d.frames[1:])) == 3 and all(d.frames[1:])
+        print("PASS three moving surfaces, UTC midnight, independent local time and both exact ELF receipts", pid, d.cpus, "CPUs")
         # A missing binding must never turn into an invented midnight.
         for elf, source in [(utc,"local-time"), ((d.images/"1.elf").read_bytes(),"none")]:
             send(d,"kill utc","retired")
-            assert d.control("start utc lab "+source,elf).startswith("restarted ")
+            assert d.control("start utc sky "+source,elf).startswith("restarted ")
             send(d,"grant utc time 10 missing-"+source,"funded")
             for _ in range(3):
                 d.tick(0,20000*86400)
-            assert d.state(2)=="retired" and d.frames[2] is None and d.sequences[2]==0
+            assert d.state(3)=="retired" and d.frames[3] is None and d.sequences[3]==0
             assert d.state(1)=="active" and " time s 0 " in d.space("outputs")
         print("PASS absent clock sources retire without a result, actual local midnight is valid")
     with sqlite3.connect(db) as ledger:

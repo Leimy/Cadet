@@ -20,16 +20,17 @@ extern int journal_branch(lua_State *);
 extern void guest_api(lua_State *);
 static const char *root;
 
-// A collection owns immutable binaries. Journal rows contain short object
+// A collection owns immutable text and binaries. Journal rows contain short object
 // names, so a fork, compact or selective merge needs no second copy.
 static int save_image(lua_State *L) {
     size_t n;
     const char *bytes=luaL_checklstring(L,1,&n);
     char path[1200];
-    if (!n || n>FILE_LIMIT || snprintf(path,sizeof path,"%s/.elf-XXXXXX",root)>=(int)sizeof path)
-        return luaL_error(L,"expected a 1..65536 byte image and a valid collection");
+    const char *kind=lua_toboolean(L,2) ? "txt" : "elf";
+    if (!n || n>FILE_LIMIT || snprintf(path,sizeof path,"%s/.%s-XXXXXX",root,kind)>=(int)sizeof path)
+        return luaL_error(L,"expected a 1..65536 byte object and a valid collection");
     int fd=mkstemp(path);
-    if (fd<0) return luaL_error(L,"create program image: %s",strerror(errno));
+    if (fd<0) return luaL_error(L,"create program object: %s",strerror(errno));
     while (n) {
         ssize_t k=write(fd,bytes,n);
         if (k<0 && errno==EINTR) continue;
@@ -38,7 +39,7 @@ static int save_image(lua_State *L) {
         n-=k;
     }
     int failed=n || fchmod(fd,0400) || fsync(fd);
-    if (close(fd) || failed) return luaL_error(L,"saving program image failed");
+    if (close(fd) || failed) return luaL_error(L,"saving program object failed");
     lua_pushstring(L,strrchr(path,'/')+2);
     return 1;
 }

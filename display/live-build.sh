@@ -10,7 +10,7 @@ d=build/display/live
 cc=aarch64-elf-gcc
 compile() {
     "$cc" --RTS=build/rts -gnat2022 -mgeneral-regs-only -Os -fno-pie \
-        -fno-tree-loop-distribute-patterns -fstack-usage -Idisplay/live -Ispaces \
+        -fno-tree-loop-distribute-patterns -fstack-usage -I"$(dirname "$1")" -Idisplay/live -Ispaces \
         -gnatet=build/display/target.atp -c "$1" -o "$2"
 }
 link() {
@@ -20,6 +20,21 @@ link() {
         "-Wl,--defsym=actor=_ada_$3"
     aarch64-elf-size "$1"
 }
+if [ "${1:-}" = --space ]; then
+    # The hosted adapter sends pinned objects. Keep the GNAT unit names
+    # in a private directory, so an earlier spec cannot enter a later build.
+    unit=$2
+    case "$unit" in
+        [!a-z]*|*[!a-z0-9_]*|'') echo "Invalid Ada unit name" >&2; exit 2 ;;
+    esac
+    stage=$(mktemp -d "$3/job-XXXXXX")
+    trap 'rm -rf "$stage"' EXIT
+    cp "$4" "$stage/$unit.adb"
+    if [ "$#" -eq 5 ]; then cp "$5" "$stage/$unit.ads"; fi
+    compile "$stage/$unit.adb" "$stage/$unit.o"
+    link "$3/actor.elf" "$stage/$unit.o" "$unit"
+    exit 0
+fi
 if [ "${1:-}" = --program ]; then
     # The caller supplies a private directory for this launch.
     unit=$(basename "$2" .adb)
@@ -40,4 +55,5 @@ for actor in display clock simulation; do
         simulation) unit=particles ;;
     esac
     link "$d/$actor.elf" "$d/$unit.o" "$unit"
+    cp "display/live/$unit.adb" "$d/$actor.source"
 done

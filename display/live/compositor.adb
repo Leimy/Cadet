@@ -2,7 +2,7 @@ with Registry;
 with Space_Station; use Space_Station;
 with Canvas; use Canvas;
 procedure Compositor with SPARK_Mode, No_Return, Global => (In_Out => Memory) is
-   -- Only this actor can see the issuer. Neither client supplies an
+   -- Only this actor can see the issuer. No client supplies an
    -- address, surface number or destination in its display list.
    Request : constant Word := 16#400C_5000#;
    Reply   : constant Word := 16#400C_4000#;
@@ -13,16 +13,19 @@ procedure Compositor with SPARK_Mode, No_Return, Global => (In_Out => Memory) is
    Sent, Shown, Generation, Asked, Life : Tickets := (others => 0);
    type Source_Kind is (Frame_Only, Local_Time, Gravity, Unix_Time);
    type Profiles is array (Slot) of Source_Kind;
-   Inputs : Profiles := (Local_Time, Gravity);
+   Inputs : Profiles := (Local_Time, Gravity, Frame_Only);
+   -- Private links, in the order granted by the board manifest.
+   Sources : constant Tickets := (Input, 16#400B_3000#, 16#400B_5000#);
+   Targets : constant Tickets := (Output, 16#400B_2000#, 16#400B_4000#);
    Last_Time : Tickets := (others => Word'Last);
    Frame : Word := 0;
    Next, Tick, Seconds, Epoch, Done, V, Current, Requested : Word;
    Good : Boolean;
    Copy : List;
-   Report : constant Word := Reply + 32 + 2*Stride;
+   Report : constant Word := Reply + 32 + 3*Stride;
    -- The issuer appends a destination, a generation-stamped request
    -- number and an eight-byte key only on inspection turns.
-   Inspection : constant Word := 1 + 6*8;
+   Inspection : constant Word := 1 + 7*8;
    Command, Destination, Id, Name, Length : Word;
 
    Frame_Name : constant Word := Key ("frame");
@@ -105,7 +108,7 @@ begin
             Last_Time (I) := Word'Last;
             if Current mod 2 = 0 then Signal (I); end if;
          end if;
-         Registry.Collect_Offer (Spaces, I, (if I = 0 then Input else 16#400B_3000#));
+         Registry.Collect_Offer (Spaces, I, Sources (I));
       end loop;
       Next := Load (Request);
       if Next = Frame + 1 then
@@ -114,10 +117,10 @@ begin
          Tick := Tick mod 2**20;
          Seconds := Tick mod 86_400;
          Command := Load (Request + 8);
-         Length := 2*Stride;
+         Length := 3*Stride;
          Destination := 0;
          if Command = Inspection then
-            Destination := Load (Request + 40);
+            Destination := Load (Request + 48);
             Length := Length + 16 + Bytes;
             for J in 0 .. Integer (Bytes/8) + 1 loop
                Store (Report + Word (J)*8, 0);
@@ -125,16 +128,16 @@ begin
          end if;
          for I in Slot loop
             declare
-               Source : constant Word := (if I = 0 then Input else 16#400B_3000#);
-               Target : constant Word := (if I = 0 then Output else 16#400B_2000#);
+               Source : constant Word := Sources (I);
+               Target : constant Word := Targets (I);
                View   : constant Word := Reply + 32 + Word (I)*Stride;
                Time   : constant Word := (if Inputs (I) = Unix_Time then Epoch else Seconds);
             begin
                Done := Load (Source);
                Requested := Load (Request + 24 + Word (I)*8);
                if Life (I) mod 2 = 0 and then Destination = Word (I) + 1 and then Requested = Generation (I) then
-                  Id := Load (Request + 48);
-                  Name := Load (Request + 56);
+                  Id := Load (Request + 56);
+                  Name := Load (Request + 64);
                   Inspect (I, Source, Target, Id, Name, Time);
                end if;
                -- The first request of a new execution need not wait for
@@ -173,9 +176,9 @@ begin
          end loop;
          -- The issuer reads the second half of the reply page for a
          -- Space snapshot, leaving the last complete pictures intact.
-         if Destination in 3 .. 4 then
-            Id := Load (Request + 48);
-            if Destination = 3 then
+         if Destination in 4 .. 5 then
+            Id := Load (Request + 56);
+            if Destination = 4 then
                Registry.Snapshot (Spaces.Station, Reply + 2048, Destination, Id);
             else
                Registry.Snapshot (Spaces.Outputs, Reply + 2048, Destination, Id);

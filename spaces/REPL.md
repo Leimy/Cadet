@@ -351,8 +351,10 @@ The worker gets 7 and 8. `local` names the product for the duration of the funct
 | `(cadet.connect :hvf)` | Boot the fixed four-CPU [live guest](../formula/LIVE.md) once. Use `:tcg` for emulation. |
 | `(cadet.kill :simulation)` | Retire a [live Drawterm client](../display/README.md#stop-the-physics-demo). Also accepts `:clock` or the [SQL guest's query actor](../sql/README.md#terminate-just-the-query-actor) `:sqlite`. The trusted console has these specific rights. Use `cadet.hide` to pause a view. |
 | `(cadet.display :simulation)` | Save the returned record to address this boot and generation. The name alone always targets the current actor. |
-| `(c.build :zulu "display/utc.adb")` | On the live desktop, compile a trusted SPARK source file on the Mac. Publish the linked AArch64 ELF into the [forked program Space](../display/README.md#load-a-utc-clock-without-rebooting). |
-| `(c.start :utc)` | Send the bound program's current ELF to the guest loader. Use the bound surface and optional input. The new drawing actor needs a separate CPU grant. |
+| `(c.build :zulu "display/utc.adb")` | Import a trusted Ada body and optional third argument for the spec. Your [hosted compiler](../display/README.md#edit-source-in-a-hosted-space) publishes the AArch64 ELF in the program Space. |
+| `(c.text :zulu :source)` | Read the stored text. Pass a third argument to replace it. Use `:interface` for a separate specification. |
+| `(c.build :zulu)` | Recompile from Space objects. Inspect `(c.show :gnat)`, `(c.text :gnat :diagnostics)` and `(c.reads :zulu :elf-aarch64)`. |
+| `(c.start :utc)` | Load the actor's current ELF with its bound surface and input. [Use the free third channel](../display/README.md#load-a-utc-clock-without-rebooting) while the simulation runs. Supply a separate CPU grant. |
 | `(cadet.restart :simulation)` | [Reload a retired client's last program](../display/README.md#restart-without-rebooting) on its bound surface. Refuel with a new grant reference. A kill using the old record returns `:stale`. |
 | `(cadet.connect :hvf :native 10)` | Boot a ten-CPU [native guest](../LOADER.md) with four network actors suspended until you fund them. Choose 4–36 vCPUs. Omit the count for the launch default. The worker opens `sponsors.sqlite` in this collection. For a different ledger, put its path before the optional count. See [who pays](../BUDGETS.md). |
 | `(cadet.surface :sky)` | Create a named destination for a 384 × 240 frame. Bind it with `(cadet.bind :artist :surface :sky)`. |

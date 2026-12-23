@@ -77,6 +77,7 @@ local services={
     sql={"Send application SQL to the guest.","cadet.sql.status"},
     disk={"Edit and publish guest program Spaces.","cadet.disk.status"},
     display={"Inspect the live drawing surfaces.","cadet.display"},
+    compiler={"Build a trusted Ada drawing program on the Mac from a Space.","cadet.build"},
     network={"Inspect the native network stack.","cadet.network"},
     routing={"Choose an approved work destination through a routing slot.","cadet.run"},
     native={"Dispatch native programs.","cadet.spawn"},
@@ -123,6 +124,7 @@ local function directory(actor)
         if connection=="native" and not os.getenv("CADET_NO_NIC_FIXTURE") then profile("network") end
         if os.getenv("CADET_LIVE") then
             profile("display")
+            if caps.compiler and caps.compiler.target=="gnat" then service("compiler").space="gnat" end
             for who,retired in pairs(bridge.retiredViews) do
                 local entry=role(who,"display","refuel","Drawing actor. Read its offer with (c.get :station :"..who..").")
                 if retired then entry.state,entry.access="retired","restart" end

@@ -9,6 +9,8 @@
 (each [_ actor (ipairs [:display :clock :simulation])]
   (c.deposit actor 100 :initial)
   (assert (= :funded (. (c.refuel actor actor 50 :first) :status))))
+(assert (= :sketch (c.get :drawing :unit)))
+(assert (string.find (c.text :drawing :source) "procedure Sketch" 1 true))
 (local mine (c.station))
 (assert (and (= :host mine.source) (= :user mine.actor) mine.services.display))
 (assert (= :sun-x mine.publications.simulation.service))
@@ -85,7 +87,7 @@
 ;; and requires both a vacant execution channel and a free destination.
 (assert (= :timepiece (. (c.bindings :clock) :program)))
 (c.fork-actor :clock :clock-2)
-(assert (= :full (. (c.start :clock-2) :status)))
+(assert (not (pcall c.start :clock-2))) ; :watch is occupied
 (assert (= :retired (c.kill current)))
 (assert (not (pcall c.start :clock-2))) ; :watch already has a writer
 (c.bind :clock-2 :surface :lab)
@@ -95,6 +97,8 @@
 (c.put :other-timepiece :arch :unknown)
 (assert (not (pcall c.start :clock-2)))
 (c.put :other-timepiece :arch :aarch64)
+(assert (not (pcall c.start :clock-2))) ; a restored value has a new version
+(c.build :other-timepiece)
 (local started (c.start :clock-2))
 (assert (and (= :started started.status) (= :other-timepiece started.program)
              (= :unfunded (. (c.display :clock-2) :status))

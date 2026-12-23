@@ -74,7 +74,7 @@ package body Registry with SPARK_Mode is
    end Send;
 
    procedure Snapshot (S : Records.Space; Address, Channel, Request : Word) is
-      A : Word := Address + 48;
+      A : Word := Address + 56;
    begin
       Store (Address, Channel);
       Store (Address + 8, Request);

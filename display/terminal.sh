@@ -8,7 +8,8 @@ case " $* " in
        ! test -f "$d/clock.elf" || ! test -x build/storage/store; then
         ./display/live-build.sh
     else
-        if [ net/launch.c -nt "$d.img" ] || [ net/platform.c -nt "$d.img" ] || [ net/stack.h -nt "$d.img" ]; then
+        if [ kernel/dispatch.c -nt "$d.img" ] || [ kernel/notify.h -nt "$d.img" ] ||
+           [ net/launch.c -nt "$d.img" ] || [ net/platform.c -nt "$d.img" ] || [ net/stack.h -nt "$d.img" ]; then
             ./net/stack-build.sh --fanout
         fi
         for file in display/live/*.ad? display/live-build.sh spaces/guest_spaces.ad?; do
@@ -17,7 +18,7 @@ case " $* " in
                 break
             fi
         done
-        for file in storage/*.inc storage/grants.ad? storage/server.c storage/host.sh; do
+        for file in net/stack.h storage/*.inc storage/grants.ad? storage/server.c storage/host.sh; do
             if [ "$file" -nt build/storage/store ]; then
                 ./storage/host.sh
                 break

@@ -41,7 +41,7 @@ def test(db, mode):
         sim_credit = d.remaining[2]
         assert d.control("inspect clock").startswith("ok\nframe frames 0 Frames issued to this surface\nseconds s ")
         assert d.control("inspect clock gravity") == d.control("inspect clock absent") == "ok"
-        assert d.remaining[2] == sim_credit and d.sequences[1:] == [0, 0]
+        assert d.remaining[2] == sim_credit and d.sequences[1:] == [0, 0, 0]
         print("PASS guest directories, guesses, separate charges and no animation during lookup")
         grant(2, 1, status="duplicate")
         grant(2, 2, status="conflict")
@@ -49,8 +49,8 @@ def test(db, mode):
         ticks(2)
         first_frame = d.frames[2]
         ticks(4)
-        assert all(d.frames[1:]) and d.frames[1]!=d.frames[2]
-        assert all(len(b)==384*240*4 for b in d.frames[1:])
+        assert all(d.frames[1:3]) and d.frames[1]!=d.frames[2]
+        assert all(len(b)==384*240*4 for b in d.frames[1:3])
         exhaust(2)
         assert d.control("inspect simulation") == "refuel simulation"
         # Frozen credit preserves the incarnation and its last result.
@@ -88,7 +88,7 @@ def test(db, mode):
         assert before==(d.sequences,d.remaining)
         grant(0, 25, "resume")
         ticks(6)
-        assert all(t>s for t,s in zip(d.sequences,before[0]))
+        assert all(t>s for t,s in zip(d.sequences[:3],before[0]))
         print("PASS display stops both surfaces and resumes on a separate grant")
     # Replay the same number of simulation steps without pausing it.
     # A grant that restarted the program would give a different image.

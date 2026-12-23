@@ -357,8 +357,10 @@ end
 -- extra input. The issuer passes that selection to the guest compositor.
 local sources={["local-time"]="seconds",["unix-time"]="epoch",gravity="gravity"}
 local buildDirectory
+local compiler=assert(loadfile("spaces/compiler.lua"))(api,open,write,inputs,formulas,save,image,database)
 local function mountPrograms(directory)
     buildDirectory=directory
+    compiler.mount(directory)
     for name,key in pairs(sources) do
         api.new(name)
         api.put(name,"kind","display-input")
@@ -367,29 +369,19 @@ local function mountPrograms(directory)
     for i,name in ipairs({"timepiece","drawing"}) do
         api.new(name)
         api.put(name,"arch","aarch64")
-        api.executable(name,"aarch64",directory.."/"..i..".elf")
+        compiler.seed(name,i)
         local actor=i==1 and "clock" or "simulation"
         api.bind(actor,"program",name)
         api.bind(actor,"input",i==1 and "local-time" or "gravity")
     end
-end
-function api.build(name,path)
-    assert(buildDirectory,"start ./display/terminal.sh --live")
-    assert(type(path)=="string" and path:match("%.adb$") and path:sub(1,1)~="-","expected an Ada source file")
-    local arch=api.get(label(name),"arch")
-    assert(not arch or arch=="aarch64","expected an AArch64 program Space")
-    -- Compile on the Mac while the terminal keeps servicing the guest.
-    -- Publish only after both the compile and the link succeeded.
-    assert(os.execute("./display/live-build.sh --program "..database(path).." "..database(buildDirectory).." >/dev/null"),
-           "build failed. The previous program is unchanged")
-    return api.executable(name,"aarch64",buildDirectory.."/actor.elf")
 end
 function api.start(actor)
     assert(buildDirectory,"start ./display/terminal.sh --live")
     assert(label(actor)~="user" and actor~="display" and actor~="sqlite","choose a drawing actor name")
     local bindings=api.bindings(actor)
     local surface=destination(bindings)
-    local bytes,_,id=resolve(assert(bindings.program,"bind a program first"),bindings.env,"aarch64")
+    compiler.check(assert(bindings.program,"bind a program first"))
+    local bytes,_,id=resolve(bindings.program,bindings.env,"aarch64")
     local input=bindings.input
     assert(not input or sources[input],"bind :input to :local-time, :unix-time or :gravity")
     local request=table.concat({"start",actor,surface,input or "none",#bytes}," ").."\n"

@@ -100,9 +100,7 @@ static void network_command(word hz,word target,word ticks,word command,byte *da
     }
     word exited=0;
     if (display_mode) {
-        exited=s.left[3];
-        if (exited&~6UL) die("invalid exit mask");
-        s.left[3]=0;
+        if (!transfer(guest_fd,&exited,8,0) || (exited&~14UL)) die("invalid exit mask");
     }
     for (unsigned i=0;i<MEMBERS;i++) {
         word limit=i+1==target ? ticks : net.sample.left[i];

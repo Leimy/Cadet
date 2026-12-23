@@ -15,8 +15,8 @@ static NetworkReport net;
 static word cpus=MIN_CPUS;
 static int display_mode,sql_mode,sql_retired;
 static word retired_view[MEMBERS][CLERK_WORDS],view_generation[MEMBERS];
-static unsigned view_input[3]={0,1,2};
-static char view_name[3][41];
+static unsigned view_input[MEMBERS]={0,1,2};
+static char view_name[MEMBERS][41];
 static word view_id(unsigned i) { return view_generation[i]<<32 | (i+1); }
 static const char *disk_path,*display_program;
 static int peripheral(void) { return display_mode || disk_path!=NULL; }
@@ -111,7 +111,8 @@ static void start_actors(void) {
         actor_names[1]="editor";
         actor_names[2]="volume";
     } else if (display_mode) {
-        residents=3;
+        residents=4;
+        actor_names[3]=NULL; // empty until the first successful installation
         actor_names[0]="display";
         actor_names[1]="clock";
         actor_names[2]="simulation";
@@ -121,7 +122,7 @@ static void start_actors(void) {
     if (!transfer(guest_fd,hello,sizeof hello,0) || hello[0]!=STACK_HELLO ||
         hello[1]!=cpus || !hello[2] || !transfer(guest_fd,&option,sizeof option,1))
         die("network bootstrap or online CPU count mismatch");
-    for (unsigned i=0;i<residents;i++) {
+    for (unsigned i=0;i<residents && actor_names[i];i++) {
         char path[128];
         if (sql_mode && (i==1 || i==2)) snprintf(path,sizeof path,"build/sql/start.elf");
         else if (disk_path) snprintf(path,sizeof path,"build/disk/%s.elf",actor_names[i]);
@@ -214,14 +215,15 @@ static void finish_actors(word hz) {
     word stop[5]={0},seen=0;
     word returned[MEMBERS]={0};
     if (!transfer(guest_fd,stop,sizeof stop,1)) die("guest disconnected before retirement, outstanding grants held");
-    for (unsigned k=0;k<residents;k++) {
+    unsigned count=residents-(display_mode && !images[3].size);
+    for (unsigned k=0;k<count;k++) {
         if (sql_mode && k==2) {
             BookReply ack;
             if (!transfer(guest_fd,&ack,sizeof ack,0) || ack.status!=B_OK)
                 die("guest ledger did not confirm retirement, check holds");
         }
         word r[CLERK_WORDS];
-        if (!transfer(guest_fd,r,sizeof r,0) || !(unsigned)r[0] || (unsigned)r[0]>residents)
+        if (!transfer(guest_fd,r,sizeof r,0) || !(unsigned)r[0] || (unsigned)r[0]>count)
             die("missing resident receipt");
         unsigned i=(unsigned)r[0]-1;
         if (r[0]!=view_id(i)) die("stale final receipt");

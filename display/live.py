@@ -11,28 +11,31 @@ import time
 from pathlib import Path
 
 ACTORS = ("display", "clock", "simulation")
+CHANNELS = (1, 2, 3)
+CONTROL = 8
 STATUS = ("ok", "funded", "unfunded", "active", "duplicate", "conflict", "retired", "restarted",
           "stale", "busy", "reserved", "returned", "consumed", "compacted", "full", "rejected")
 FRAME_ONLY, LOCAL, GRAVITY, UNIX = range(4)
 INPUTS = {"none":FRAME_ONLY, "local-time":LOCAL, "gravity":GRAVITY, "unix-time":UNIX}
 DIRECT, RESERVE, GIVE, SURRENDER, COMPACT, INSPECT = range(6)
-COMMAND = struct.Struct("<QQ41s41s6x4Q")
-REPORT = struct.Struct("<11Q40s")
+COMMAND = struct.Struct("<QQ41s41s6x5Q")
+REPORT = struct.Struct("<13Q40s")
 VIEW = struct.Struct("<73Q")
+FRAMES_SIZE = VIEW.size*len(CHANNELS)
 INSPECT_REQUEST = struct.Struct("<3Q")
 INSPECT_HEADER = struct.Struct("<2Q")
 BINDING = struct.Struct("<8s8sQ32s")
 INSPECT_SIZE = INSPECT_HEADER.size + 2*BINDING.size
-SPACES = {"station": 3, "outputs": 4}
-SNAPSHOT = struct.Struct("<6Q")
+SPACES = {"station": 4, "outputs": 5}
+SNAPSHOT = struct.Struct("<7Q")
 EVENT = struct.Struct("<4Q8s8sQ32s")
 HISTORY = 10
-SPACE_SIZE = SNAPSHOT.size + (2+HISTORY)*EVENT.size
+SPACE_SIZE = SNAPSHOT.size + (len(CHANNELS)+HISTORY)*EVENT.size
 
 
 def sample(seconds=None, epoch=None):
     # Both time sources describe the same instant, including at midnight.
-    # Bits 0..19 carry local seconds and the two frame request flags.
+    # Bits 0..19 carry local seconds and the three frame request flags.
     epoch = int(time.time()) if epoch is None else epoch
     if seconds is None:
         now = time.localtime(epoch)
@@ -88,14 +91,33 @@ def guest(ledger, mode="hvf", cpus=None, program=None):
     host, child = socket.socketpair()
     with host, child, tempfile.TemporaryDirectory() as build:
         command = ["build/storage/store", "display", ledger, mode, str(cpus)]
+        directory = Path(build)
+        # Keep the exact boot sources alongside the two images for the REPL.
+        for i, actor, unit in ((1, "clock", "timepiece"), (2, "simulation", "particles")):
+            body = Path(f"build/display/live/{actor}.source")
+            if i==2 and program:
+                body = Path(program).resolve()
+                if body.suffix!=".adb" or not 1<=body.stat().st_size<=65536:
+                    raise ValueError("expected a 1..65536 byte Ada .adb")
+                unit = body.stem
+                spec = body.with_suffix(".ads")
+                if spec.is_file():
+                    if not 1<=spec.stat().st_size<=65536:
+                        raise ValueError("expected a 1..65536 byte Ada .ads")
+                    (directory/"2.ads").write_bytes(spec.read_bytes())
+            (directory/f"{i}.unit").write_text(unit)
+            (directory/f"{i}.adb").write_bytes(body.read_bytes())
         if program:
-            subprocess.run(["./display/live-build.sh", "--program", Path(program).resolve(), build], check=True)
-            command.append(Path(build)/"actor.elf")
+            args = ["./display/live-build.sh", "--space", unit, directory, directory/"2.adb"]
+            if (directory/"2.ads").exists():
+                args.append(directory/"2.ads")
+            subprocess.run(args, check=True)
+            command.append(directory/"actor.elf")
         worker = subprocess.Popen(command, stdin=child)
         child.close()
         host.settimeout(10)
         try:
-            yield Display(host, cpus, Path(build))
+            yield Display(host, cpus, directory)
         finally:
             host.close()  # EOF retires all actors and settles the SQLite holds.
             if worker.wait(timeout=12):
@@ -106,30 +128,30 @@ class Display:
     def __init__(self, link, requested, directory):
         self.link = link
         magic, self.hz, self.pid, self.cpus = struct.unpack("<4Q", read(link, 32))
-        if magic != 0x434144455412 or not self.hz or self.cpus != requested:
+        if magic != 0x434144455413 or not self.hz or self.cpus != requested:
             raise ValueError("unexpected display guest, rebuild with ./storage/host.sh")
         # Seed ordinary program Spaces from the original guest images,
         # including the user's temporary --program build.
         self.images = directory
-        for i in (1, 2):
+        for i in CHANNELS[:2]:
             size, = struct.unpack("<Q", read(link, 8))
             if not 0 < size <= 65536:
                 raise ValueError("invalid display program")
             (directory/f"{i}.elf").write_bytes(read(link, size))
-        self.inputs = [FRAME_ONLY, LOCAL, GRAVITY]
-        self.actors = list(ACTORS)
+        self.inputs = [FRAME_ONLY, LOCAL, GRAVITY, FRAME_ONLY]
+        self.actors = list(ACTORS)+[None]
         # Guest Space events are keyed by (channel, generation). Decode
         # old events with their original names, even after a replacement.
-        self.owners = [[name] for name in ACTORS]
+        self.owners = [[name] for name in self.actors]
         self.ports = {name:i for i,name in enumerate(ACTORS)}
         self.boot = "b" + os.urandom(12).hex()
-        self.retired = set()
-        self.generation = [0, 0, 0]
-        self.sponsors = ["-"]*3
-        self.remaining = [0]*3
-        self.names = [None]*3
-        self.sequences = [0]*3
-        self.frames = [None]*3
+        self.retired = {3}
+        self.generation = [0]*4
+        self.sponsors = ["-"]*4
+        self.remaining = [0]*4
+        self.names = [None]*4
+        self.sequences = [0]*4
+        self.frames = [None]*4
         self.blocked = False
         self.due = None
         self.query_number = 0
@@ -144,10 +166,11 @@ class Display:
         payload = struct.pack("<Q",len(elf)) + elf if slot == 6 else query
         self.link.sendall(COMMAND.pack(slot, value, sponsor.encode(), ref.encode(), *target, op, epoch) + payload)
         self.answer = None
-        status, attempt, blocked, *left, serial, size, clock, simulation, self.epoch, ticket = REPORT.unpack(
+        status, attempt, blocked, *left, serial, size, third_left, first, second, third, self.epoch, ticket = REPORT.unpack(
             read(self.link, REPORT.size))
         self.ticket = ticket.rstrip(b"\0").decode() or "-"
-        actual = [0, clock, simulation]
+        left.append(third_left)
+        actual = [0, first, second, third]
         expected = self.generation.copy()
         if status == 7:
             expected[value] += 1
@@ -155,7 +178,7 @@ class Display:
             raise ValueError("unexpected display generation")
         self.generation = actual
         self.blocked = bool(blocked & 1)
-        for i in (1, 2):
+        for i in CHANNELS:
             if blocked & (1 << i):
                 self.retired.add(i)
                 self.names[i] = self.frames[i] = None
@@ -167,12 +190,12 @@ class Display:
         if size == SPACE_SIZE:
             self.answer = read(self.link, size)
         elif size:
-            if size not in (VIEW.size*2, VIEW.size*2+INSPECT_SIZE):
+            if size not in (FRAMES_SIZE, FRAMES_SIZE+INSPECT_SIZE):
                 raise ValueError("wrong frame length")
             payload = read(self.link, size)
-            if size > VIEW.size*2:
-                self.answer = payload[VIEW.size*2:]
-            for i, (seq, *words) in enumerate(VIEW.iter_unpack(payload[:VIEW.size*2]), 1):
+            if size > FRAMES_SIZE:
+                self.answer = payload[FRAMES_SIZE:]
+            for i, (seq, *words) in enumerate(VIEW.iter_unpack(payload[:FRAMES_SIZE]), 1):
                 if i in self.retired or seq >> 32 != self.generation[i]:
                     continue  # retirement clears the guest view to sequence zero
                 seq &= 0xffffffff
@@ -185,8 +208,8 @@ class Display:
 
     def tick(self, seconds=None, epoch=None):
         started = time.monotonic()
-        mask = int(bool(self.names[1])) + 2*int(bool(self.names[2]))
-        running = any(self.names[i] and self.remaining[i] for i in (1, 2))
+        mask = sum(1 << (i-1) for i in CHANNELS if self.names[i])
+        running = any(self.names[i] and self.remaining[i] for i in CHANNELS)
         self.exchange(4, sample(seconds,epoch) + mask*86400)
         if self.blocked:
             self.due = time.monotonic()+0.2
@@ -195,7 +218,7 @@ class Display:
         else:
             # One extra turn collects the last acknowledged ticket after expiry.
             fast = any(self.names[i] and self.remaining[i] and self.inputs[i] in (FRAME_ONLY,GRAVITY)
-                       for i in (1, 2))
+                       for i in CHANNELS)
             # Count guest + presentation work toward the frame period.
             # A late frame never creates a backlog of missed ticks.
             self.due = started + (1/60 if fast else 0.5)
@@ -214,7 +237,7 @@ class Display:
         if slot in self.retired:
             return "retired"
         if self.blocked:
-            self.exchange(3)
+            self.exchange(CONTROL)
         start = time.monotonic()
         while time.monotonic()-start < 1:
             if self.blocked:
@@ -249,7 +272,7 @@ class Display:
             return "busy"
         query = INSPECT_REQUEST.pack(channel, request, 0)
         if self.blocked:
-            self.exchange(3)
+            self.exchange(CONTROL)
         start = time.monotonic()
         while time.monotonic()-start < 1:
             if self.blocked:
@@ -259,28 +282,29 @@ class Display:
             self.exchange(7, 0, query=query)
             if not self.answer or len(self.answer) != SPACE_SIZE:
                 continue
-            dest, token, cut, cursor, clock, simulation = SNAPSHOT.unpack_from(self.answer)
+            dest, token, cut, cursor, *life = SNAPSHOT.unpack_from(self.answer)
             if (dest, token) != (channel, request):
                 continue
             if not cut <= cursor <= cut + HISTORY:
                 return "invalid"
-            rows = [f"ok {self.boot} {self.actors[1]} {clock} {self.actors[2]} {simulation} {cut} {cursor}"]
+            owners = " ".join(f"{self.actors[i] or '-'} {stamp}" for i, stamp in zip(CHANNELS, life))
+            rows = [f"ok {self.boot} {owners} {cut} {cursor}"]
             for index, event in enumerate(EVENT.iter_unpack(self.answer[SNAPSHOT.size:])):
                 slot, kind, version, stamp, label, unit, value, purpose = event
                 if not kind:
                     continue
-                if slot not in (1, 2) or kind > 3 or not version or version > cursor:
+                if slot not in CHANNELS or kind > 3 or not version or version > cursor:
                     return "invalid"
-                if index < 2:
+                if index < len(CHANNELS):
                     if version > cut or kind == 3:
                         continue
                     action = "snapshot"
                 else:
-                    if version != cut + index - 1:
+                    if version != cut + index + 1 - len(CHANNELS):
                         return "invalid"
                     action = ("", "Create", "Change", "Delete")[kind]
                 generation, seq = (stamp >> 32)+1, stamp & 0xffffffff
-                if generation > len(self.owners[slot]):
+                if generation > len(self.owners[slot]) or not self.owners[slot][generation-1]:
                     return "invalid"
                 row = f"{self.owners[slot][generation-1]} {action} {version} {generation} {seq}"
                 if kind != 3:
@@ -348,13 +372,13 @@ class Display:
                 return "invalid"
         if len(parts) == 2 and parts[0] in ("epoch", "compact"):
             op = INSPECT if parts[0] == "epoch" else COMPACT
-            status, attempt = self.exchange(3, sponsor=parts[1], op=op, epoch=epoch)
+            status, attempt = self.exchange(CONTROL, sponsor=parts[1], op=op, epoch=epoch)
         elif (len(parts) == 4 and parts[0] in ("reserve", "surrender") and
               parts[2].isdigit() and 1 <= int(parts[2]) <= 250):
             op = RESERVE if parts[0] == "reserve" else SURRENDER
-            status, attempt = self.exchange(3, int(parts[2]), parts[1], parts[3], op=op, epoch=epoch)
+            status, attempt = self.exchange(CONTROL, int(parts[2]), parts[1], parts[3], op=op, epoch=epoch)
         elif parts == ["status"]:
-            status, attempt = self.exchange(3)
+            status, attempt = self.exchange(CONTROL)
         elif len(parts)==4 and parts[0]=="start" and parts[3] in INPUTS and elf:
             _, actor, surface, source = parts
             if actor in ("display","user","sqlite") or actor.isdigit() or surface.isdigit():
@@ -412,6 +436,8 @@ class Display:
     def report(self, status, attempt):
         rows = [f"{status} {attempt} {self.pid} {int(self.blocked)} {self.cpus} {self.boot} {self.epoch} {self.ticket}"]
         for i, name in enumerate(self.actors):
+            if name is None:
+                continue
             state = self.state(i)
             us = self.remaining[i]*1000000//self.hz
             rows.append(f"{name} {state} {self.names[i] or '-'} {self.sponsors[i]} {us} {self.sequences[i]} {self.generation[i]+1}")
@@ -428,7 +454,7 @@ class Display:
 
     def views(self):
         tiles = {}
-        for i in (1, 2):
+        for i in CHANNELS:
             if self.names[i] and self.frames[i]:
                 state = self.state(i)
                 if self.state(0) != "active":

@@ -29,7 +29,10 @@ static void retire_client(word i) {
 #ifdef DISPLAY_GUEST
 // High 32 bits identify one execution, low 32 bits the original role.
 // The private UART session scopes these IDs to a single guest boot.
-_Static_assert(RESIDENTS<MEMBERS,"display needs one unmapped test channel");
+// The last channel boots empty. The display profile has no clerk queue,
+// so use one unmapped clerk root for the loader's zero-credit preflight.
+#define VACANT (RESIDENTS-1)
+static int vacant(void) { return !invoke(K_EVENT,STACK_SLOT(VACANT),0); }
 // An issuer-only word per channel. A final receipt seals the current
 // generation even when a provider exits without an explicit kill.
 static int lifecycle(word i,word value,word input) {
@@ -52,12 +55,13 @@ static word restart_client(word old,word request) {
     receive_image(n);
     if (!i || i>=RESIDENTS || (old>>32)==0xffffffffUL) return 0;
     word slot=STACK_SLOT(i);
-    if (invoke(K_FETCH,slot,0)!=old) return 0;
+    int fresh=i==VACANT && vacant();
+    if (fresh ? old!=VACANT+1 : invoke(K_FETCH,slot,0)!=old) return 0;
     // Validate with the actual EL0 loader before consuming the old
     // retirement receipt. The spare has no display pages or CPU grant.
     // FILE_BASE stays exclusively owned by this issuer across both loads.
     word id=old+(1UL<<32),msg[]={id,0,0,0,n};
-    word spare=STACK_SLOT(RESIDENTS);
+    word spare=LIVE_SLOTS-1;
     if (!post(msg,K_RENEWABLE,spare)) __builtin_trap();
     invoke(K_YIELD,spare+1,0);
     word rejected=invoke(K_FETCH,spare,0);
@@ -67,7 +71,7 @@ static word restart_client(word old,word request) {
     // Retirement closed the grant and removed its ready token. Wait for
     // all CPU-local offers to drop their pins before reusing the plan.
     while (__atomic_load_n(&plans[slot].readers,__ATOMIC_ACQUIRE)) invoke(K_YIELD,0,0);
-    if (!invoke(K_RELEASE,slot,0)) __builtin_trap();
+    if (!fresh && !invoke(K_RELEASE,slot,0)) __builtin_trap();
     // No frame in flight, producer retired. A new address space must
     // not inherit any previous sample, query, or partial reply.
     volatile word *pages=(volatile word *)(DISPLAY_LINKS+(i-1)*8192);
@@ -102,6 +106,7 @@ rescan:
     for (word i=0;i<RESIDENTS;i++) {
         s.left[i]=invoke(K_BALANCE,STACK_SLOT(i),0);
 #ifdef DISPLAY_GUEST
+        if (i==VACANT && !s.left[i] && vacant()) continue;
         if (!s.left[i] && i) {
             word id=invoke(K_FETCH,STACK_SLOT(i),0);
             if ((unsigned)id==i+1) {
@@ -141,13 +146,10 @@ rescan:
         word tag[]={0,NETWORK_TICKET};
         send_words(tag,2);
     }
-#ifdef DISPLAY_GUEST
-    // The fourth balance is unused in this three-actor profile.
-    s.left[3]=*pending_exits();
-#endif
     send_words((const word *)&s,SAMPLE_BYTES(CORES)/sizeof(word));
 #ifdef DISPLAY_GUEST
-    for (unsigned i=1;i<RESIDENTS;i++) if (s.left[3]&(1UL<<i)) send_final(i);
+    send_words(pending_exits(),1);
+    for (unsigned i=1;i<RESIDENTS;i++) if (*pending_exits()&(1UL<<i)) send_final(i);
     *pending_exits()=0;
 #endif
     if (collect && s.frames>want) {
@@ -223,6 +225,9 @@ _Noreturn void network_stop(int trace) {
         invoke(K_SIGNAL,0,0);
     }
     word done=0;
+#ifdef DISPLAY_GUEST
+    if (vacant()) done=1UL<<VACANT;
+#endif
 #ifdef EXTENDED_CLIENT
     const word billed=(1UL<<1)|(1UL<<3);
     int settled=0;
@@ -283,6 +288,12 @@ void network_start(word hz) {
     if (period==IPI_TIMED) period=500;
     __atomic_store_n(&state->idle_ticks,hz*period/1000000,__ATOMIC_RELEASE);
     for (word i=0;i<RESIDENTS;i++) {
+#ifdef DISPLAY_GUEST
+        if (i==VACANT) {
+            lifecycle(i,1,0);
+            continue;
+        }
+#endif
         word size;
         receive(&size,sizeof size);
         if (!size || size>FILE_LIMIT) __builtin_trap();

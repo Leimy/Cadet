@@ -36,6 +36,10 @@ static int draw(NSDictionary *s) {
     box(0,0,w,h,paper);
     BOOL side = w>=770 && h>=586;
     int sep = side ? w-416 : w;
+    int panes=(int)[s[@"surfaces"] count];
+    if (panes<2 || panes>3) return 1;
+    int pitch=(h-46)/panes, scale=side ? MIN(48,(pitch-(panes==3 ? 38 : 30))/5) : 0;
+    int tw=scale*8, th=scale*5, left=sep+(416-tw)/2;
     box(0,0,w,46,teal);
     label(17,9,22,white,@"Cadet");
     label(109,15,14,mint,@"Fennel");
@@ -65,15 +69,15 @@ static int draw(NSDictionary *s) {
         else label(w-108,15,14,white,@"VSOCK 9004");
         box(sep,46,416,h-46,0xDDEDE5);
         box(sep,46,1,h-46,edge);
-        for (int n=0;n<2;n++) {
-            int top=46+n*((h-46)/2);
+        for (int n=0;n<panes;n++) {
+            int top=46+n*pitch;
             NSArray *meta=s[@"surfaces"][n];
             label(sep+16,top+7,14,ink,meta[0]);
             label(w-92,top+7,13,[meta[1] isEqual:@"active"] ? green : 0x9F4924,meta[1]);
-            box(sep+15,top+29,386,242,edge);
-            box(sep+16,top+30,384,240,0xC9DFD6);
+            box(left-1,top+29,tw+2,th+2,edge);
+            box(left,top+30,tw,th,0xC9DFD6);
             if ([meta[1] length]==0)
-                label(sep+124,top+140,13,dim,@"Waiting for a frame");
+                label(sep+124,top+20+th/2,13,dim,@"Waiting for a frame");
         }
     }
     box(0,h-34,sep,34,0xDFEDE1);
@@ -81,13 +85,17 @@ static int draw(NSDictionary *s) {
                                   : @"Return  run    ↑ ↓  history    ^D  exit");
     [NSGraphicsContext setCurrentContext:nil];
     unsigned char *data=CGBitmapContextGetData(ctx);
-    for (int n=0;n<2;n++) {
+    for (int n=0;n<panes;n++) {
         if (![s[@"surfaces"][n][1] length]) continue;
         unsigned char row[384*4];
-        int top=76+n*((h-46)/2);
+        int top=76+n*pitch, dest=0;
         for (int y=0;y<240;y++) {
             if (fread(row,1,sizeof row,stdin)!=sizeof row) return 1;
-            if (side) memcpy(data+4*((top+y)*w+sep+16),row,sizeof row);
+            // Consume every native row even when the panel is hidden.
+            if (dest>=th || y!=dest*240/th) continue;
+            unsigned char *out=data+4*((top+dest++)*w+left);
+            if (tw==384) memcpy(out,row,sizeof row);
+            else for (int x=0;x<tw;x++) memcpy(out+4*x,row+4*(x*384/tw),4);
         }
     }
     if ([s[@"save"] boolValue]) {

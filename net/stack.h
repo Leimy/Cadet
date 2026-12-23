@@ -28,6 +28,7 @@ static inline unsigned long grant_ticks(unsigned slot,unsigned long hz) {
 #define SAMPLE_STACK 2
 // The client issuer and driver reuse their existing directional pages.
 // seq publishes a command. frames publishes a validated reply.
+#define DISPLAY_PAYLOAD (2048-4*sizeof(unsigned long))
 #define DISPLAY_RESTART (1UL<<23)
 #define DISPLAY_LINKS 0x400c6000UL
 #define DISPLAY_RETIRE (1UL<<21)
@@ -39,7 +40,11 @@ typedef struct {
 } RequestPage;
 typedef struct {
     unsigned long up,frames,received,len;
+#ifdef DISPLAY_GUEST
+    unsigned char bytes[DISPLAY_PAYLOAD]; // second half holds a Space snapshot
+#else
     unsigned char bytes[1472];
+#endif
 } ReplyPage;
 _Static_assert(sizeof(RequestPage)<=4096 && sizeof(ReplyPage)<=4096,"control pages");
 typedef struct {

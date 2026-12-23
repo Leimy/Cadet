@@ -2,15 +2,18 @@
 // retirement receipts. A resumed transaction can have only one recipient.
 static void resident_session(word hz) {
     _Static_assert(sizeof(Refuel)==104 && MEMBERS==4,"resident control layout");
+    // The display profile uses slot 3 for a client. Its control port
+    // follows the frame, retire, install and inspect commands.
+    const word control=display_mode ? 8 : 3;
     Refuel r;
     ResidentImage candidate;
     while (io(0,&r,sizeof r,0)) {
         word size=0;
-        byte payload[1472];
-        word expected[3]={0};
+        byte payload[DISPLAY_PAYLOAD];
+        word expected[MEMBERS]={0};
         word grant[2]={DIRECT,1}; // operation, epoch captured at the sender
         GrantReply receipt={0};
-        if (display_mode && (!io(0,expected+1,2*sizeof(word),0) ||
+        if (display_mode && (!io(0,expected+1,3*sizeof(word),0) ||
                              !io(0,grant,sizeof grant,0))) break;
         word view=display_mode ? (r.slot==5 || r.slot==6 ? r.ms : r.slot<residents ? r.slot : 0) : 0;
         if (display_mode && (view>=residents || ((r.slot==5 || r.slot==6) && !view)))
@@ -23,14 +26,15 @@ static void resident_session(word hz) {
             if (candidate.size && !io(0,candidate.elf,candidate.size,0)) break;
         }
         if (display_mode && grant[0]!=DIRECT && grant[0]!=GIVE) {
-            if (r.slot!=3) die("invalid grant control");
+            if (r.slot!=control) die("invalid grant control");
             resident_ledger(&r,hz,grant[0],grant[1],&receipt);
         } else if (view && expected[view]!=view_generation[view]) {
             net.status=8; // delayed control for an earlier execution
             net.attempt=0;
         } else if (display_mode && r.slot==6) {
             net.attempt=0;
-            if (!retired_view[view][0]) net.status=STILL_FUNDED;
+            if (images[view].size && !retired_view[view][0]) net.status=STILL_FUNDED;
+            else if (!images[view].size && !candidate.size) net.status=6;
             else if (!net.sample.left[0] || net.pending || net.blocked ||
                      view_generation[view]==UINT32_MAX) net.status=9;
             else {
@@ -52,8 +56,8 @@ static void resident_session(word hz) {
                     view_input[view]=input;
                 }
             }
-        } else if (view && (r.slot==5 || retired_view[view][0])) {
-            if (!retired_view[view][0]) network_command(hz,0,view_id(view),DISPLAY_RETIRE,NULL,0);
+        } else if (view && (r.slot==5 || retired_view[view][0] || !images[view].size)) {
+            if (images[view].size && !retired_view[view][0]) network_command(hz,0,view_id(view),DISPLAY_RETIRE,NULL,0);
             net.status=6;
             net.attempt=net.grants[view].id;
         } else if (view && view_generation[view] && (!net.sample.left[0] || net.blocked)) {
@@ -76,8 +80,8 @@ static void resident_session(word hz) {
             net.status=B_RETIRED;
             net.attempt=0;
         } else if (sql_mode && r.slot==2) die("reserved machine slot");
-        else if (r.slot<residents || r.slot==3) {
-            resident_grant(hz,r.slot==3 ? NULL : &r,grant[0],grant[1],&receipt);
+        else if (r.slot<residents || r.slot==control) {
+            resident_grant(hz,r.slot==control ? NULL : &r,grant[0],grant[1],&receipt);
         } else {
             net.status=net.attempt=0;
             if (disk_path) {
@@ -95,13 +99,13 @@ static void resident_session(word hz) {
                     }
                 } else if (r.slot!=5) die("bad disk control");
             } else {
-                word tick[6]={r.ms,expected[1],expected[2]};
-                size_t length=3*sizeof(word);
+                word tick[7]={r.ms,expected[1],expected[2],expected[3]};
+                size_t length=4*sizeof(word);
                 if (r.slot==7) {
-                    if (!io(0,tick+3,3*sizeof(word),0)) break;
-                    if ((r.ms&0xfffff)>=86400 || tick[3]<1 || tick[3]>4) die("invalid inspection");
+                    if (!io(0,tick+4,3*sizeof(word),0)) break;
+                    if ((r.ms&0xfffff)>=86400 || tick[4]<1 || tick[4]>5) die("invalid inspection");
                     length=sizeof tick;
-                } else if (r.slot!=4 || (r.ms&0xfffff)>=4*86400) die("invalid display tick");
+                } else if (r.slot!=4 || (r.ms&0xfffff)>=8*86400) die("invalid display tick");
                 if (!net.pending && net.sample.left[0] && !net.blocked) {
                     net.pending=1;
                     // Carry the original destinations all the way to the compositor.
@@ -121,7 +125,7 @@ static void resident_session(word hz) {
         word flags=net.blocked;
         if (display_mode) {
             for (unsigned i=1;i<residents;i++)
-                if (retired_view[i][0]) flags|=1UL<<i;
+                if (!images[i].size || retired_view[i][0]) flags|=1UL<<i;
         }
         word reply[]={net.status,net.attempt,flags,net.sample.left[0],
                       net.sample.left[1],net.sample.left[2],packets,size,
@@ -132,7 +136,8 @@ static void resident_session(word hz) {
                       account_reply.held,account_reply.spent,account_reply.available};
         if (sql_mode) reply[3]=net.sample.left[3];
         if (!io(0,reply,disk_path ? sizeof reply : 8*sizeof(word),1) ||
-            (display_mode && (!io(0,view_generation+1,2*sizeof(word),1) ||
+            (display_mode && (!io(0,net.sample.left+3,sizeof(word),1) ||
+                              !io(0,view_generation+1,3*sizeof(word),1) ||
                               !io(0,&receipt,sizeof receipt,1))) ||
             (sql_mode && !io(0,extra,sizeof extra,1)) ||
             (sql_mode && r.slot==BOOK_ACCOUNTS && !io(0,&account_reply.accounts,sizeof(AccountPage),1)) ||
