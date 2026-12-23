@@ -2,9 +2,11 @@
 
 The Fennel prompt sends SQL to a native guest. Two isolated AArch64 actors run SQLite 3.55.0. One executes your SQL. The other owns this guest's sponsor ledger. The Mac relays commands and supplies the raw disk. This guest never opens the Mac's `sponsors.sqlite`.
 
+For [structured state](../REVIEW.md#what-survives-and-where) start with Space operations. The raw SQL examples below exercise the engine and its recovery path. [Remote CPU reservations](../BUDGETS.md#one-job-on-another-machine) use typed operations on the private ledger.
+
 ## Who pays for the first lookup?
 
-The machine owner gives the [ledger](book.c) and the [VirtIO driver](hub.adb) **250 ms each per boot**. Keel meters both. Neither runs while waiting for requests. They can process deposits, reservations and settlements with both application grants empty. The driver also pays the physical cost of ordinary device transfers from its allowance. The reserve is finite. If either machine grant runs dry, reboot to restore it. An interrupted settlement can leave credit held.
+The machine owner gives the [ledger](book.c) and the [VirtIO driver](hub.adb) **250 ms each per boot**. Keel meters both. Neither runs while waiting for requests. They can process deposits, reservations and settlements with both application grants empty. The driver also pays the physical cost of ordinary device transfers from its allowance. The reserve is finite. If either machine grant runs dry, reboot to restore it. An interrupted settlement can leave credit held. [Reproduce exhaustion and recovery](../REVIEW.md#what-if-the-bookkeeper-stops) in a disposable guest.
 
 The application sponsor pays for the query engine and the [block front end](front.adb) separately. A trusted [user-mode issuer](issuer.inc) waits for the ledger to commit a hold before asking Keel to renew an empty continuation. A deposit or grant reference belongs to one payer. Reusing it cannot issue a second grant. A kernel exhaustion sample settles spent time on the next ledger operation. On close the issuer retires both application actors and has the ledger settle their final receipts before retiring the machine actors.
 

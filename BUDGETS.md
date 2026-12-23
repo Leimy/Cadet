@@ -95,13 +95,58 @@ With the SQL guest open, the owner can give a clerk authority to fund a particul
 (cadet.bind-ledger :user :host)
 ```
 
-SQL grants name either the query actor `:sqlite` or its block front end `:driver`. The native clerk profile still draws on the hosted ledger. The two guests cannot transfer grants to one another. Delegation supports the collection's own two ledgers. If a native session uses a custom database, the owner can administer it explicitly but a clerk's existing collection grant cannot follow that switch.
+SQL grants name either the query actor `:sqlite` or its block front end `:driver`. Ordinary native clerk launches draw on the hosted ledger. The guest can also underwrite [one job on another machine](#one-job-on-another-machine). Delegation supports the collection's own two ledgers. If a native session uses a custom database, the owner can administer it explicitly but a clerk's existing collection grant cannot follow that switch.
 
 ### What enforces the rights?
 
 The [Cadet namespace service](spaces/ledgers.lua) saves each grant in the actor's journal. Switching the prompt's selection leaves existing grants pinned. A namespace fork omits grants, a merge reports `:managed` for a grant, and a revoked slot stays absent across compaction and restart. [Inspect a binding](spaces/REPL.md#what-are-the-real-names) to see its version and destination.
 
 The hosted owner prompt, ordinary Space callbacks and the collection files are trusted. Use the restricted `:ledger` callback for a clerk's proposal. The native ELF receives a metered execution grant. It has no console, account database or deposit syscall. Keel enforces the CPU cutoff. The user-space services handle names, rights, persistence and settlement. Run `./spaces/check-ledgers.sh hvf` or `./spaces/check-ledgers.sh tcg` for the [cross-restart test](spaces/ledgers.fnl).
+
+## One job on another machine
+
+The SQL guest can reserve up to 250 ms for one specific remote clerk request. The receiving actor sees a spend-only `:ledger` binding. It cannot inspect the payer's balance, create credit or choose another request. The receiver does not deposit any of this time into a local account. The machine owner still supplies the physical CPU, scheduler and transport.
+
+### Try the disconnect
+
+After [toolchain setup](README.md#reproduce-on-apple-silicon), from the Keel directory run the following. Use a trusted Apple Silicon Mac with Python 3 and existing SSH access. `--portable` includes the local QEMU binary and its Homebrew dependencies in the temporary test bundle.
+
+```sh
+./sql/build.sh
+./spaces/repl.sh --build
+python3 -Bu net/lend.py stud1.local --portable --cpus 10 --peer-cpus 36
+```
+
+For two guests on one Mac run `python3 -Bu net/lend.py --accel tcg` instead. Both tests use fresh collections. Neither reads your daily Spaces or sends the account database to the other machine.
+
+Add `--pause` to end the process after disconnect. To collect later, repeat the command with `--resume /path/printed/by/the/test` in place of `--pause`. Keep the original host argument. The receiver retains the test collection until confirmation. A resumed test leaves the home directory for inspection. For example, run `build/spaces/cadet /path/printed/by/the/test`, then `(cadet.sql.open :hvf)`, `(cadet.loan :compute :invoice)`, `(cadet.balance :compute)` and `(cadet.sql.close)`. Temporary directories can be purged by the OS. Keep both collections on durable storage for long-lived work.
+
+### Follow the binding
+
+[The test bridge](net/lend.py) runs [the home console](net/lender.fnl) and [the receiving console](net/borrow.fnl). It uses SSH for handoff and reconnect. The [native UDP demo](net/PAIR.md) is separate. The following expressions show which side is authorized to perform each operation. `peer`, `grant` and `receipt` are values exchanged by the bridge.
+
+| Where | Operation | Meaning |
+|---|---|---|
+| Receiver | `(cadet.endpoint :worker)` | Obtain the stable destination for this actor in this receiver's native ledger. Recreating the database yields another address. |
+| Home | `(cadet.sql.open :hvf)`, `(cadet.bind-ledger :user :sql)` and `(cadet.deposit :compute 100 :first)` | Create 100 ms of credit in the private guest account database. |
+| Home | `(cadet.lend :compute 20 :invoice peer :worker)` | Reserve 20 ms. The same payer and reference return the original ticket on retry. A different destination, actor or amount conflicts. |
+| Receiver | `(cadet.accept grant)` and `(cadet.resolve :worker :ledger)` | The trusted receiver owner installs and inspects the binding. The worker already has a program and a work fork. Forking the namespace omits the grant. |
+| Receiver | `(cadet.connect :hvf :native)` and `(cadet.run :worker :ledger (fn [book] (book.spend 20 :invoice)))` | Submit the one allowed request. The local native worker records the ticket and immutable inputs. Keel enforces the tick limit. |
+| Receiver | `(cadet.collect grant.ticket)` | Save the answer on the receiver's fork. A new console can collect by **ticket** from the stored execution receipt even after revocation. |
+| Home | `(cadet.loan :compute :invoice)` and `(cadet.settle receipt)` | Check the hold and settle the matching receipt. The home ledger computes the charge itself using the reported tick frequency, rounds up to whole ns once and releases the remainder in the same transaction. |
+
+### Where can we stop safely?
+
+| Interruption | Durable result |
+|---|---|
+| Home committed the reservation but has no terminal receipt | 80 ms available, 20 ms held, zero spent. A timeout cannot release the hold. |
+| Receiver committed the result, connection ended before delivery | Reconnect and fetch that ticket. Only the stored receipt is needed. The receiver can be offline until then. |
+| Home committed settlement but confirmation was lost | Inspect `loan`. An identical receipt returns `:duplicate`. A conflicting receipt is refused. |
+| Receiver was lost permanently, or died without a terminal receipt | The hold remains unresolved. The demo cannot prove non-execution and offers no automatic refund or second execution. |
+
+The test closes the first SSH session deliberately after a commit marker, before the receipt is sent. It opens a fresh session, revokes the binding, collects the saved answer and settles on a rebooted home guest. A second reboot checks duplicate settlement. It verifies one native execution, zero receiver deposits, one home charge and no remaining hold. Only a receipt and the sample value cross back. Merging a remote data Space is a separate operation.
+
+**Trust boundary.** Use paired owner consoles you control. SSH authenticates the channel. The ticket identifies the grant. The guest verifies the tuple and tick arithmetic, and relies on the receiver for honest measurements. The receiver relies on its owner to install only genuine grants. These checks do not attest remote execution or prevent a dishonest owner from cloning a database. Neither Keel kernel knows about remote accounts.
 
 ## Where does the chain end?
 

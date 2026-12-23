@@ -5,6 +5,11 @@ static void ledger_schema(void) {
          " space TEXT NOT NULL,revision INTEGER NOT NULL,ref TEXT NOT NULL,"
          " operation TEXT NOT NULL UNIQUE,PRIMARY KEY(space,revision),UNIQUE(space,ref),"
          " FOREIGN KEY(space,revision) REFERENCES programs(space,revision)) WITHOUT ROWID;"
+         "CREATE TABLE IF NOT EXISTS endpoints("
+         " actor TEXT PRIMARY KEY,peer TEXT NOT NULL UNIQUE);"
+         "CREATE TABLE IF NOT EXISTS escrow("
+         " space TEXT PRIMARY KEY,actor TEXT NOT NULL,peer TEXT NOT NULL,"
+         " payer TEXT NOT NULL,ref TEXT NOT NULL,ms INTEGER NOT NULL);"
          "CREATE TABLE IF NOT EXISTS funding("
          " sponsor TEXT NOT NULL,ref TEXT NOT NULL,ns INTEGER NOT NULL CHECK(ns>0),"
          " PRIMARY KEY(sponsor,ref)) WITHOUT ROWID;"
@@ -17,6 +22,8 @@ static void ledger_schema(void) {
          " CHECK(charge_ns BETWEEN 0 AND grant_ns),"
          " CHECK((state='held')=(charge_ns IS NULL)),"
          " FOREIGN KEY(space,revision) REFERENCES programs(space,revision));"
+         "CREATE UNIQUE INDEX IF NOT EXISTS one_remote_attempt ON attempts(sponsor)"
+         " WHERE substr(sponsor,1,1)='~';"
          "CREATE UNIQUE INDEX IF NOT EXISTS in_flight ON attempts(space,revision)"
          " WHERE state IN ('held','ready','published');"
          "CREATE TABLE IF NOT EXISTS network_grants("
@@ -158,7 +165,13 @@ static word begin_attempt(word hz,word snapshot[3],int native) {
     if (snapshot[1]) { exec("COMMIT"); return 0; }
     publish_ready();
     sqlite3_stmt *q=query(
-        "SELECT p.revision,t.total,p.ms,coalesce(b.available_ns,0),"
+        // A peer may admit only this exact ticket for its original amount.
+        // There is no credit in funding or balances to spend a second time.
+        "SELECT p.revision,t.total,p.ms,CASE WHEN substr(p.sponsor,1,1)='~' THEN "
+        "CASE WHEN p.sponsor='~'||substr(p.space,2) AND EXISTS("
+        "SELECT 1 FROM escrow e JOIN endpoints d USING(actor,peer)"
+        " WHERE e.space=p.space AND e.ms=p.ms) THEN p.ms*1000000 ELSE 0 END "
+        "ELSE coalesce(b.available_ns,0) END,"
         " (SELECT id FROM attempts WHERE space=?1 AND revision=p.revision AND state='held')"
         " FROM programs p LEFT JOIN results t USING(space,revision)"
         " LEFT JOIN balances b ON p.sponsor=b.sponsor"

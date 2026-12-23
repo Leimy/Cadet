@@ -3,7 +3,7 @@
 local api,label=...
 local start,close,exchange=disk_open,disk_close,disk_exchange
 disk_open,disk_close,disk_exchange=nil,nil,nil
-local grants={"ok","funded","unfunded","active","duplicate","conflict","busy","ledger-error","reserve-empty","retired"}
+local grants={"ok","funded","unfunded","active","duplicate","conflict","busy","ledger-error","reserve-empty","retired","reserved","settled","missing"}
 local outcomes={"ok","denied","missing","stale","conflict","exists","invalid","io-error","damaged"}
 local fields="<I8I8I8I8I8c32c32c1024I8"
 local function name(s)
@@ -48,9 +48,13 @@ local function session(kind,filename,actors,decode)
             if kind=="sql" then
                 local hub,book,funded,held,spent,available=string.unpack("<I8I8I8I8I8I8",header,81)
                 if blocked==0 then r.machine_us={hub=hub*1000000//hz,ledger=book*1000000//hz} end
+                if slot>=10 then return r,header:sub(129) end
                 if slot==6 or slot==7 then
                     r.sponsor,r.unit=payer,"ns"
-                    r.funded,r.held,r.spent,r.available=funded,held,spent,available
+                    -- An unavailable bookkeeper has supplied no balance.
+                    if r.status=="ok" or r.status=="duplicate" or r.status=="conflict" then
+                        r.funded,r.held,r.spent,r.available=funded,held,spent,available
+                    end
                     return r
                 end
             end

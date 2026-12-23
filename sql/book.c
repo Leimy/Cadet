@@ -19,7 +19,11 @@ static int install(sqlite3 *db) {
         "CREATE TABLE IF NOT EXISTS grants("
         " id INTEGER PRIMARY KEY,payer TEXT,ref TEXT,actor INTEGER,ns INTEGER,"
         " ticks INTEGER,hz INTEGER,charge INTEGER CHECK(charge BETWEEN 0 AND ns),"
-        " UNIQUE(payer,ref));COMMIT");
+        " UNIQUE(payer,ref));"
+        "CREATE TABLE IF NOT EXISTS loans("
+        " grant_id INTEGER PRIMARY KEY REFERENCES grants(id),"
+        " peer TEXT NOT NULL,worker TEXT NOT NULL,ticket TEXT NOT NULL UNIQUE,"
+        " spent INTEGER);COMMIT");
 }
 
 // Bind numbers separately from names. All SQL is fixed at build time.
@@ -56,6 +60,97 @@ static int balance(sqlite3 *db,const BookRequest *q,BookReply *r) {
     return 1;
 }
 
+// A remote grant participates in the ordinary available/held/spent
+// calculation. It never enters either boot-local active[] slot. Only the
+// original owner bridge can submit a receipt on the private book lane.
+static int loan(sqlite3 *db,const BookRequest *q,BookReply *r) {
+    const BookCommand *c=&q->command;
+    const Loan *in=&q->loan;
+    Loan *out=&r->loan;
+    if (!c->ref[0]) return 0;
+    if (c->slot!=BOOK_LOOKUP &&
+        (!c->ms || c->ms>250 || !in->peer[0] || in->peer[40] ||
+         !in->actor[0] || in->actor[40] || !in->ticket[0] || in->ticket[40])) return 0;
+    sqlite3_stmt *s=NULL;
+    if (sqlite3_prepare_v2(db,
+        "SELECT g.id,g.ns,g.charge,g.ticks,g.hz,l.peer,l.worker,l.ticket,l.spent"
+        " FROM grants g LEFT JOIN loans l ON l.grant_id=g.id"
+        " WHERE g.payer=?1 AND g.ref=?2",-1,&s,NULL)) return 0;
+    int ok=!sqlite3_bind_text(s,1,c->sponsor,-1,SQLITE_STATIC) &&
+           !sqlite3_bind_text(s,2,c->ref,-1,SQLITE_STATIC);
+    int step=ok ? sqlite3_step(s) : SQLITE_ERROR;
+    int closed=0;
+    if (step==SQLITE_ROW && sqlite3_column_type(s,5)!=SQLITE_NULL) {
+        r->id=sqlite3_column_int64(s,0);
+        out->ms=sqlite3_column_int64(s,1)/1000000;
+        closed=sqlite3_column_type(s,2)!=SQLITE_NULL;
+        out->charge=sqlite3_column_int64(s,2);
+        out->hz=sqlite3_column_int64(s,4);
+        out->spent=sqlite3_column_int64(s,8);
+        out->returned=sqlite3_column_int64(s,3)-out->spent;
+        char *fields[]={out->peer,out->actor,out->ticket};
+        for (int i=0;i<3;i++) {
+            int n=sqlite3_column_bytes(s,5+i);
+            if (n<=0 || n>40) { ok=0; break; }
+            memcpy(fields[i],sqlite3_column_text(s,5+i),n);
+            fields[i][n]=0;
+        }
+    }
+    if (sqlite3_finalize(s) || !ok || (step!=SQLITE_DONE && step!=SQLITE_ROW)) return 0;
+    r->status=B_CONFLICT;
+    if (step==SQLITE_ROW && !r->id) return 1; // local grant with the same reference
+    if (!r->id) {
+        if (c->slot!=BOOK_LEND) { r->status=B_MISSING; return 1; }
+        if (!balance(db,q,r)) return 0;
+        uint64_t ns=c->ms*1000000;
+        if (ns>r->available) { r->status=B_UNFUNDED; return 1; }
+        if (!run(db,"INSERT INTO grants(payer,ref,actor,ns,ticks,hz) VALUES(?3,?4,2,?1,0,0)",
+                 q,ns,0,NULL,0)) return 0;
+        r->id=sqlite3_last_insert_rowid(db);
+        if (sqlite3_prepare_v2(db,"INSERT INTO loans VALUES(?1,?2,?3,?4,NULL)",-1,&s,NULL)) return 0;
+        ok=!sqlite3_bind_int64(s,1,r->id) &&
+           !sqlite3_bind_text(s,2,in->peer,-1,SQLITE_STATIC) &&
+           !sqlite3_bind_text(s,3,in->actor,-1,SQLITE_STATIC) &&
+           !sqlite3_bind_text(s,4,in->ticket,-1,SQLITE_STATIC) && sqlite3_step(s)==SQLITE_DONE;
+        if (sqlite3_finalize(s) || !ok) return 0;
+        *out=*in;
+        out->ms=c->ms;
+        out->spent=out->returned=out->hz=out->charge=0;
+        r->status=B_RESERVED;
+        return 1;
+    }
+    if (c->slot==BOOK_LOOKUP) {
+        r->status=closed ? B_SETTLED : B_RESERVED;
+        return 1;
+    }
+    if (out->ms!=c->ms || strcmp(in->peer,out->peer) || strcmp(in->actor,out->actor)) return 1;
+    if (c->slot==BOOK_LEND) {
+        r->status=closed ? B_SETTLED : B_DUPLICATE; // return the original ticket
+        return 1;
+    }
+    if (strcmp(in->ticket,out->ticket) || !in->hz || in->hz>10000000000UL) return 1;
+    uint64_t ticks=c->ms*in->hz/1000;
+    if (!ticks || in->spent>ticks || in->returned!=ticks-in->spent) return 1;
+    if (closed) {
+        if (in->spent==out->spent && in->hz==out->hz) r->status=B_DUPLICATE;
+        return 1;
+    }
+    out->spent=in->spent;
+    out->returned=in->returned;
+    out->hz=in->hz;
+    out->charge=(in->spent*1000000000+in->hz-1)/in->hz;
+    if (!run(db,"UPDATE loans SET spent=?2 WHERE grant_id=?1 AND spent IS NULL",
+             NULL,r->id,in->spent,NULL,0) || sqlite3_changes(db)!=1) return 0;
+    if (sqlite3_prepare_v2(db,"UPDATE grants SET charge=?1,ticks=?2,hz=?3"
+                              " WHERE id=?4 AND charge IS NULL",-1,&s,NULL)) return 0;
+    ok=!sqlite3_bind_int64(s,1,out->charge) && !sqlite3_bind_int64(s,2,ticks) &&
+       !sqlite3_bind_int64(s,3,out->hz) && !sqlite3_bind_int64(s,4,r->id) &&
+       sqlite3_step(s)==SQLITE_DONE && sqlite3_changes(db)==1;
+    if (sqlite3_finalize(s) || !ok) return 0;
+    r->status=B_SETTLED;
+    return 1;
+}
+
 static int transaction(sqlite3 *db,const BookRequest *q,BookReply *r,uint64_t active[2]) {
     const BookCommand *c=&q->command;
     for (unsigned i=0;i<2;i++) {
@@ -75,6 +170,7 @@ static int transaction(sqlite3 *db,const BookRequest *q,BookReply *r,uint64_t ac
     }
     if (!c->sponsor[0] || c->sponsor[40] || c->ref[40]) return 0;
     if (c->slot==BOOK_BALANCE) return balance(db,q,r);
+    if (loan_command(c->slot)) return loan(db,q,r);
     if (!c->ref[0] || !c->ms || c->ms>1000000000UL) return 0;
     uint64_t ns=c->ms*1000000;
     if (c->slot==BOOK_DEPOSIT) {

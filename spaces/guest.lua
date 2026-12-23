@@ -524,7 +524,7 @@ end
 -- Capture both candidate input histories. The native read mask determines
 -- which ones matter, possibly in a completely different REPL session.
 local manifest="<s4s4s4s4s4s4s4"
-local function stage(actor,sponsor,ms,ref,path,live)
+local function stage(actor,sponsor,ms,ref,path,live,escrow)
     local b=api.bindings(actor)
     assert(type(b.work)=="string" and type(b.program)=="string" and
            (b.env==nil or type(b.env)=="string"),"bind work and program to Spaces, with an optional env Space")
@@ -538,6 +538,11 @@ local function stage(actor,sponsor,ms,ref,path,live)
     metadata=prefix..metadata
     local command=("build/storage/store stage %s %s %d %d %s %d %s"):format(
         database(path),target,args[1],args[2],sponsor,ms,label(ref))
+    if escrow then
+        command=("build/storage/store escrow %s %s %d %d '~%s' %d %s %s %s %s %s"):format(
+            database(path),target,args[1],args[2],label(ref),ms,ref,label(actor),
+            label(escrow.peer),label(sponsor),label(escrow.ref))
+    end
     if live then command=command.." >/dev/null" end
     local pipe=assert(io.popen(command,"w"))
     local ok,err=pipe:write(string.pack("<s4s4",metadata,bytes))
@@ -616,6 +621,14 @@ local function recover(name,ref,path)
         assert(sponsor,"invalid sponsor receipt")
         out.sponsor,out.ticket,out.arch,out.output=sponsor,ref,"aarch64","total"
         out.spent,out.returned,out.frequency,out.charge_ns=tonumber(spent),tonumber(left),tonumber(freq),tonumber(ns)
+        -- A receipt must still identify its home reservation after a
+        -- namespace rebind or revocation. Read the durable admission record.
+        if tail:sub(1,5)=="loan " then
+            local peer,actor,id,ms,body=tail:match("^loan ([%w-]+) ([%w-]+) ([%w-]+) (%d+)\n(.*)$")
+            assert(peer,"invalid loan receipt")
+            out.peer,out.actor,out.ref,out.ms=peer,actor,id,tonumber(ms)
+            tail=body
+        end
         if status=="fault" then out.status=out.spent==0 and "invalid-elf" or "failed" end
         local bootId,cpu,asid,started,finished,count,body=tail:match(
             "^run (%d+) (%d+) (%d+) (%d+) (%d+) (%d+)\n(.*)$")
@@ -737,4 +750,16 @@ local function withdraw(actor,slot)
     end
 end
 
-return withdraw,account_path
+local function endpoint(actor)
+    local command=("build/storage/store endpoint %s %s"):format(database(account_path()),label(actor))
+    local pipe=assert(io.popen(command,"r"))
+    local peer=pipe:read("l")
+    assert(pipe:close() and peer,"cannot read destination")
+    return label(peer)
+end
+local function remote(actor,b)
+    assert(arch and not job,"connect the native guest first")
+    assert(endpoint(actor)==b.peer,"wrong receiving ledger")
+    return admit(stage(actor,b.sponsor,b.max_ms,b.ticket,ledger,true,b),false)
+end
+return withdraw,account_path,{endpoint=endpoint,issue=remote,id=new_id}

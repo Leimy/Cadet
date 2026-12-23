@@ -20,7 +20,8 @@ static void account(int closing) {
     if (closing) c->slot=BOOK_CLOSE;
     else {
         receive(c,sizeof *c);
-        if (c->slot==BOOK_KILL) retire_client(1);
+        if (loan_command(c->slot)) receive(&q->loan,sizeof q->loan);
+        else if (c->slot==BOOK_KILL) retire_client(1);
         else if (c->slot>1 && c->slot!=BOOK_DEPOSIT && c->slot!=BOOK_BALANCE) __builtin_trap();
     }
     q->hz=state->hz;
@@ -30,7 +31,7 @@ static void account(int closing) {
     word seq=base[0]+1;
     __atomic_store_n(base,seq,__ATOMIC_RELEASE);
     invoke(K_SIGNAL,0,0);
-    BookReply empty={.status=B_EMPTY};
+    static const BookReply empty={.status=B_EMPTY};
     const BookReply *r=(const BookReply *)(answer+4);
     while (__atomic_load_n(answer+1,__ATOMIC_ACQUIRE)!=seq) {
         if (invoke(K_BALANCE,STACK_SLOT(0),0)==K_EMPTY ||

@@ -1,5 +1,7 @@
 # Cadet on your Mac
 
+[Create, fund and reopen a native actor](../REVIEW.md#create-an-actor-and-give-it-something-to-do) to see which commands run here and which run in Keel.
+
 New to Spaces? [Why work in a Space?](SPACES.md) starts with an empty Space and a shop preparing a quote. It explains how to choose where work happens, what a fork buys you and who pays to keep a calculation current.
 
 The hosted edition lets you try Spaces, run Fennel functions and merge work without booting a virtual machine. You type an expression, Fennel evaluates it, prints the result and waits for the next expression. That's the read–eval–print loop, or REPL.
@@ -83,6 +85,7 @@ In the demo the first command returns `"ns_worker"`. The second shows the local 
 | An actor | The actor label, such as `worker`, names its namespace Space `ns_worker`. An actor and a program Space can both be called `clerk`. |
 | A binding | The actor and its local slot. We write `worker/work` in prose. In Fennel pass `:worker :work` as two arguments. |
 | A version | A binding version identifies one edit to that slot. Use `cadet.info` on the target for the target Space's own cursor and generation. |
+| A remote grant | The receiving ledger identifies the actor with `(cadet.endpoint :worker)`. The home ledger names a reservation by sponsor and reference. A unique ticket connects them. [Follow the exchange](../BUDGETS.md#one-job-on-another-machine). |
 | A sponsor account | The ledger and a literal payer name, such as `compute`. Inspect `:path` and `:ledger` on the resolved binding. The guest account lives in the private ledger region of `sqlite.raw`. |
 | A specific execution | Use a display record's boot and generation, or a native job's ledger and request ID. The actor name can outlive a run. |
 
@@ -256,7 +259,7 @@ The worker gets 7 and 8. `local` names the product for the duration of the funct
 | `(cadet.deposit :compute 100 :first)` | Credit 100 ms on the selected ledger. Repeating the same account and ID returns `:duplicate` for the same amount or `:conflict` for a different one. |
 | `(cadet.balance :compute)` | Read the selected ledger in nanoseconds. |
 | `(cadet.grant-ledger :worker :compute [:spend] 20)` | Bind that account to the worker. Allow up to 20 ms per grant. Choose any combination of `:balance`, `:deposit` and `:spend`. For SQL spending append `:sqlite` or `:driver`. |
-| `(cadet.spend :worker 20 :invoice)` | Use the worker's bound spending right. A hosted grant launches that worker. A guest grant refuels its approved recipient. |
+| `(cadet.spend :worker 20 :invoice)` | Use the worker's bound spending right. A hosted grant launches that worker. A guest grant refuels its approved recipient. A remote grant requires the exact amount and reference. Collect by ticket. |
 | `(cadet.revoke :worker :ledger)` | Stop new use of this grant. Admitted work keeps its original reservation and settles normally. |
 | `(cadet.bindings :worker)` | Shows this actor's saved bindings and grants. |
 | `(cadet.delegate :supervisor :desk :worker [:trial :estimate])` | Allows one supervisor slot to redirect the worker's `work` among approved Spaces. |
@@ -287,7 +290,7 @@ The worker gets 7 and 8. `local` names the product for the duration of the funct
 | `(cadet.udp 7001 "Hello, Keel!")` | Send 0–1,472 bytes over the private Ethernet link and return the guest’s reply. Port 7000 echoes. Port 7001 uppercases ASCII. The [two-guest test](../net/PAIR.md) uses a separate asynchronous client mode. An exhausted actor returns a table naming the actor and whether the request is pending. |
 | `(cadet.udp)` | [Collect a pending reply](../net/STACK.md#run-out-of-credit-and-resume-a-packet) after refueling. Returns `nil` if there is no outstanding packet. |
 | `(cadet.spawn :worker :billing 50 :invoice)` | Reserve 50 ms from billing's persistent account and dispatch the bound actor. Omit the request ID to generate one. [Two clerks can run concurrently](../LOADER.md#run-two-clerks-concurrently) with separate sponsors. An unfunded request runs nothing. |
-| `(cadet.spawn-all [[:a :red 250 :first] [:b :blue 125 :second]])` | [Time-slice up to eight clerks](../LOADER.md#eight-clerks-on-four-cpus). Each row supplies actor, sponsor, grant in ms and optional ID. Each receipt records its own slices and migrations. |
+| `(cadet.spawn-all [[:a :red 250 :first] [:b :blue 125 :second]])` | [Time-slice up to eight clerks](../LOADER.md#eight-clerks-across-cpus). Each row supplies actor, sponsor, grant in ms and optional ID. Each receipt records its own slices and migrations. |
 | `(cadet.spawn-all [[:worker :billing 250 :invoice]] {:steal-ms 3})` | [Allow idle CPUs to take queued turns](../LOADER.md#work-stealing) after 3 ms. Accepts 1–250 whole ms. Omit the option to keep the original assignments. Collect by ID and inspect `steals`, `claim_misses` and each slice's `source`, `cpu`, `generation` and `miss_mask`. |
 | `(cadet.spawn-all [[:worker :billing 250 :protected]] {:recovery-grace-ms 12})` | [Checkpoint before each turn](../LOADER.md#recovering-a-running-clerk). Allow a peer to revoke a turn 12 ms past its timer limit. Accepts 1–250 whole ms. On recovery inspect `r.recovery` on the collected receipt. If quarantined slots prevent admission, retry a `busy` ticket later using the same ID. |
 | `(cadet.scheduler-on 2 :forward :ops2 100 3)` | [Install a private scheduler on CPU 2](../LOADER.md#one-scheduler-per-cpu). Give it 100 ms in total and 3 ms per decision. CPUs are numbered 0 through `cpus - 1`. The ten loaded policy slots are shared by primaries and standbys. A new installation can return `full` without reserving credit. |

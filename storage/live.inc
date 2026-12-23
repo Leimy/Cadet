@@ -525,9 +525,9 @@ static void live(const char *mode) {
 // Only the REPL decodes the version sets. Never copy the ELF to list jobs.
 static void jobs(void) {
     sqlite3_stmt *q=query(
-        "SELECT n.ref,coalesce(a.state,'pending'),p.sponsor,coalesce(a.charge_ns,0),p.source"
+        "SELECT n.ref,coalesce(a.state,'pending'),coalesce(e.payer,p.sponsor),coalesce(a.charge_ns,0),p.source"
         " FROM native_jobs n JOIN programs p USING(space,revision)"
-        " LEFT JOIN attempts a USING(space,revision) WHERE n.space='@'||n.ref"
+        " LEFT JOIN escrow e USING(space) LEFT JOIN attempts a USING(space,revision) WHERE n.space='@'||n.ref"
         " AND substr(p.source,5,length(cast(?1 AS blob)))=cast(?1 AS blob)"
         " ORDER BY a.id DESC,n.ref");
     while (row(q)) {

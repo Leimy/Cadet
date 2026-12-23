@@ -1,8 +1,13 @@
--- Hosted namespace policy. A journal row describes one authority. A table
--- returned to the prompt is only a description, never accepted as a grant.
+-- Hosted namespace policy. Each journal row records one authority.
+-- Only the trusted owner may install a grant, including a remote reservation.
 local M={}
 local bits={balance=1,deposit=2,spend=4}
 function M.decode(token)
+    local peer,ticket,sponsor,ref,ms=token:match("^loan_([a-z0-9-]+)_([a-z0-9-]+)_([a-z0-9-]+)_([a-z0-9-]+)_(%d+)$")
+    if peer then
+        return {kind="ledger",ledger="remote",peer=peer,ticket=ticket,sponsor=sponsor,
+                ref=ref,max_ms=tonumber(ms),recipient="self",rights={spend=true}}
+    end
     local backend=token:match("^ledger_(%a+)_owner$")
     if backend then
         return {kind="ledger",ledger=backend,rights={balance=true,deposit=true,spend=true}}
@@ -17,7 +22,7 @@ function M.decode(token)
             max_ms=max~="0" and tonumber(max) or nil,recipient=target~="none" and target or nil}
 end
 
-function M.install(api,open,write,label,exists,namespaceOf,limited,accountPath,caller)
+function M.install(api,open,write,label,exists,namespaceOf,limited,accountPath,caller,bridge)
     local host={deposit=api.deposit,balance=api.balance,refuel=api.refuel,spawn=api.spawn}
     local sql={deposit=api.sql.deposit,balance=api.sql.balance,refuel=api.sql.refuel}
     local default=api.where().."/sponsors.sqlite"
@@ -28,7 +33,7 @@ function M.install(api,open,write,label,exists,namespaceOf,limited,accountPath,c
         local s=open(namespaceOf(actor))
         local row=s.state().rows.ledger
         local b=row and M.decode(row.value)
-        assert(b and (b.ledger=="host" or b.ledger=="sql"),"no ledger capability for "..actor)
+        assert(b and (b.ledger=="host" or b.ledger=="sql" or b.ledger=="remote"),"no ledger capability for "..actor)
         assert((actor=="user")==(b.sponsor==nil),"wrong ledger principal")
         return b,row.version
     end
@@ -48,8 +53,8 @@ function M.install(api,open,write,label,exists,namespaceOf,limited,accountPath,c
             r={kind="space",target=dest,path=api.where(dest).directory}
         elseif dest.kind=="ledger" then
             r=lookup(actor)
-            r.path=path(r)
-            r.target=r.ledger
+            if r.ledger~="remote" then r.path=path(r) end
+            r.target=r.ticket or r.ledger
             if r.recipient=="self" then r.recipient=actor end
         else
             r={kind="route",target=api.namespace(dest.worker),field=dest.slot,targets=dest.targets}
@@ -104,6 +109,45 @@ function M.install(api,open,write,label,exists,namespaceOf,limited,accountPath,c
         return save(actor,table.concat({"ledger",b.ledger,payer,mask,max or 0,target or "none"},"_"))
     end
 
+    -- Only the paired owner consoles exchange these messages. Labels and
+    -- tickets correlate requests. SSH authenticates the other console.
+    function api.endpoint(actor)
+        owner()
+        return bridge.endpoint(label(actor))
+    end
+    local function sqlOwner()
+        owner()
+        assert(lookup("user").ledger=="sql","select the guest ledger first")
+    end
+    local function amount(ms)
+        assert(math.type(ms)=="integer" and ms>=1 and ms<=250,"choose 1..250 ms")
+        return ms
+    end
+    function api.lend(payer,ms,ref,peer,actor)
+        sqlOwner()
+        local t={peer=label(peer),actor=label(actor),ticket=bridge.id()}
+        return bridge.book(10,label(payer),amount(ms),label(ref),t)
+    end
+    function api.loan(payer,ref)
+        sqlOwner()
+        return bridge.book(12,label(payer),0,label(ref),{})
+    end
+    function api.settle(t)
+        sqlOwner()
+        label(t.peer); label(t.actor); label(t.ticket)
+        for _,k in ipairs({"spent","returned","frequency"}) do
+            assert(math.type(t[k])=="integer" and t[k]>=0,"missing receipt field "..k)
+        end
+        return bridge.book(11,label(t.sponsor),amount(t.ms),label(t.ref),t)
+    end
+    function api.accept(t)
+        owner()
+        assert(label(t.actor)~="user" and t.peer==api.endpoint(t.actor),"wrong receiving actor")
+        assert((t.status=="reserved" or t.status=="duplicate") and not t.frequency,"expected an open reservation")
+        assert(label(t.ticket):match("^job%-%x+$") and #t.ticket==36,"bad ticket")
+        return save(t.actor,table.concat({"loan",t.peer,t.ticket,label(t.sponsor),label(t.ref),amount(t.ms)},"_"))
+    end
+
     local function authorize(actor,op,payer)
         local b=lookup(actor)
         assert(b.rights[op],"ledger right denied: "..op)
@@ -145,6 +189,10 @@ function M.install(api,open,write,label,exists,namespaceOf,limited,accountPath,c
         assert(b.sponsor and b.rights.spend,"expected a delegated spend right")
         assert(math.type(ms)=="integer" and ms>=1 and ms<=b.max_ms,"over per-grant limit")
         label(ref)
+        if b.ledger=="remote" then
+            assert(ref==b.ref and ms==b.max_ms,"loan covers one exact request")
+            return bridge.issue(actor,b)
+        end
         if b.ledger=="sql" then return sql.refuel(b.recipient,b.sponsor,ms,ref) end
         assert(accountPath()==path(b),"native guest is using a different ledger")
         return host.spawn(actor,b.sponsor,ms,ref)

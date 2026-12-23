@@ -62,15 +62,46 @@ static void bind_program(sqlite3_stmt *q,char **a,const char *source,int ns,
     sql(sqlite3_bind_text(q,6,a[2],-1,SQLITE_STATIC));
     number(q,7,ms);
 }
+// A new database or actor gets a different destination. Never recreate
+// an old endpoint from a loan supplied by the sender.
+static void endpoint(void) {
+    sqlite3_stmt *q=query("INSERT INTO endpoints VALUES(?1,'peer-'||lower(hex(randomblob(16))))"
+                          " ON CONFLICT(actor) DO NOTHING");
+    row(q);
+    sql(sqlite3_finalize(q));
+    q=query("SELECT peer FROM endpoints WHERE actor=?1");
+    if (!row(q)) die("missing remote endpoint");
+    puts((const char *)sqlite3_column_text(q,0));
+    sql(sqlite3_finalize(q));
+}
+static void bind_escrow(char **a,word ms) {
+    if (space[0]!='@' || strcmp(space+1,a[4]) || a[2][0]!='~' || strcmp(a[2]+1,a[4]))
+        die("wrong escrow ticket");
+    sqlite3_stmt *q=query(
+        "INSERT INTO escrow SELECT ?1,actor,peer,?4,?5,?6 FROM endpoints"
+        " WHERE actor=?2 AND peer=?3 ON CONFLICT(space) DO NOTHING");
+    for (int i=2;i<=5;i++) sql(sqlite3_bind_text(q,i,a[i+3],-1,SQLITE_STATIC));
+    number(q,6,ms);
+    row(q);
+    sql(sqlite3_finalize(q));
+    q=query("SELECT 1 FROM escrow JOIN endpoints USING(actor,peer)"
+            " WHERE space=?1 AND actor=?2 AND peer=?3 AND payer=?4 AND ref=?5 AND ms=?6");
+    for (int i=2;i<=5;i++) sql(sqlite3_bind_text(q,i,a[i+3],-1,SQLITE_STATIC));
+    number(q,6,ms);
+    if (!row(q)) die("wrong remote destination or conflicting grant");
+    sql(sqlite3_finalize(q));
+}
 // Fennel revisions store source + bytecode. Native revisions store the
 // fork's version manifest + the actual ELF, independent of the build output.
-static void install(char **a,const char *ref) {
+static void install(char **a,const char *ref,int remote) {
     word ms=integer(a[3]);
     if (!*a[2] || !ms || ms>250) die("expected sponsor and 1..250 ms");
     char source[8192],chunk[FILE_LIMIT];
     int ns=read_blob(source,ref ? sizeof source : 120);
     int nc=read_blob(chunk,ref ? sizeof chunk : 448);
     exec("BEGIN IMMEDIATE");
+    if (remote) bind_escrow(a,ms);
+    else if (a[2][0]=='~') die("reserved sponsor");
     sqlite3_stmt *q;
     if (ref) {
         if (!*ref) die("missing request ID");
@@ -120,9 +151,10 @@ static void fetch(const char *ref) {
     sqlite3_stmt *q=query(
         "SELECT CASE WHEN p.revision!=(SELECT max(revision) FROM programs WHERE space=?1)"
         " THEN 'stale' ELSE coalesce(a.state,'pending') END,p.revision,n.operation,"
-        " r.total,r.reads,a.charge_ns,p.source,p.sponsor,a.spent,a.returned,a.hz,"
-        " g.boot,g.cpu,g.asid,g.started,g.finished,a.id,coalesce(b.cpus,4) FROM programs p"
-        " JOIN native_jobs n USING(space,revision) LEFT JOIN results r USING(space,revision)"
+        " r.total,r.reads,a.charge_ns,p.source,coalesce(e.payer,p.sponsor),a.spent,a.returned,a.hz,"
+        " g.boot,g.cpu,g.asid,g.started,g.finished,a.id,coalesce(b.cpus,4),"
+        " e.peer,e.actor,e.ref,e.ms FROM programs p"
+        " LEFT JOIN escrow e USING(space) JOIN native_jobs n USING(space,revision) LEFT JOIN results r USING(space,revision)"
         " LEFT JOIN attempts a USING(space,revision)"
         " LEFT JOIN native_runs g ON g.attempt=a.id LEFT JOIN native_boots b ON b.boot=g.boot"
         " WHERE p.space=?1 AND n.ref=?2"
@@ -135,6 +167,9 @@ static void fetch(const char *ref) {
         printf("%s %lld %lld %lld %lld\n",sqlite3_column_text(q,7),
                sqlite3_column_int64(q,8),sqlite3_column_int64(q,9),
                sqlite3_column_int64(q,10),sqlite3_column_int64(q,5));
+        if (sqlite3_column_type(q,18)!=SQLITE_NULL)
+            printf("loan %s %s %s %lld\n",sqlite3_column_text(q,18),sqlite3_column_text(q,19),
+                   sqlite3_column_text(q,20),sqlite3_column_int64(q,21));
         if (sqlite3_column_type(q,11)!=SQLITE_NULL) {
             printf("run %lld %lld %lld %lld %lld %lld\n",sqlite3_column_int64(q,11),
                    sqlite3_column_int64(q,12),sqlite3_column_int64(q,13),
@@ -303,21 +338,24 @@ int main(int argc,char **argv) {
     int policies=argc==4 && !strcmp(argv[1],"schedulers");
     int listing=argc==4 && !strcmp(argv[1],"jobs");
     int installing=argc==8 && !strcmp(argv[1],"install");
-    int staging=argc==9 && !strcmp(argv[1],"stage");
+    int remote=argc==13 && !strcmp(argv[1],"escrow");
+    int address=argc==4 && !strcmp(argv[1],"endpoint");
+    int staging=remote || (argc==9 && !strcmp(argv[1],"stage"));
     int fetching=argc==5 && !strcmp(argv[1],"fetch");
     int receipt=argc==7 && !strcmp(argv[6],"--receipt");
     int funding=(argc==6 || receipt) && !strcmp(argv[1],"fund");
     int showing=argc==4 && !strcmp(argv[1],"balance");
     int closing=argc==5 && !strcmp(argv[1],"forfeit");
-    if (!(worker || policies || listing || installing || staging || fetching || funding || showing || closing ||
+    if (!(worker || address || policies || listing || installing || staging || fetching || funding || showing || closing ||
           ((argc==5 || argc==6) && !strcmp(argv[1],"serve"))))
         die("store live DB MODE [CPUS] | display DB MODE [CPUS] | disk DB MODE IMAGE [CPUS] | sql IMAGE MODE [CPUS] | jobs DB COLLECTION | schedulers DB COLLECTION\n"
             "store stage DB SPACE UNITS RATE SPONSOR MS ID < packet | fetch DB SPACE ID\n"
             "store fund DB SPONSOR MS ID [--receipt] | balance DB SPONSOR | forfeit DB SPONSOR ATTEMPT\n"
+            "store endpoint DB ACTOR | escrow DB SPACE UNITS RATE ~ID MS ID ACTOR PEER PAYER REF < packet\n"
             "store install DB SPACE UNITS RATE SPONSOR MS < packet | serve DB SPACE SOCKET [before|after|lost|pause]");
     space=argv[3];
     if (!*space) die("empty Space name");
-    sql(sqlite3_open_v2(argv[2],&db,SQLITE_OPEN_READWRITE|((worker||installing||staging||funding) ? SQLITE_OPEN_CREATE : 0),NULL));
+    sql(sqlite3_open_v2(argv[2],&db,SQLITE_OPEN_READWRITE|((worker||address||installing||staging||funding) ? SQLITE_OPEN_CREATE : 0),NULL));
     sql(sqlite3_busy_timeout(db,3000));
     exec("PRAGMA journal_mode=WAL; PRAGMA synchronous=FULL; PRAGMA foreign_keys=ON;"
          "CREATE TABLE IF NOT EXISTS programs(space TEXT,revision INTEGER,source BLOB NOT NULL,"
@@ -330,7 +368,8 @@ int main(int argc,char **argv) {
     if (worker) live(argv[3]);
     else if (listing) jobs();
     else if (policies) schedulers();
-    else if (installing || staging) install(argv+4,staging ? argv[8] : NULL);
+    else if (address) endpoint();
+    else if (installing || staging) install(argv+4,staging ? argv[8] : NULL,remote);
     else if (fetching) fetch(argv[4]);
     else if (funding) fund(integer(argv[4]),argv[5],receipt);
     else if (showing) balance();

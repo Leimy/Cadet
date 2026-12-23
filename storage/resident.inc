@@ -30,8 +30,15 @@ static void resident_session(word hz) {
         } else if (view && view_generation[view] && (!net.sample.left[0] || net.blocked)) {
             net.status=9;
             net.attempt=0;
-        } else if (sql_mode && (r.slot<2 || r.slot==BOOK_DEPOSIT || r.slot==BOOK_BALANCE || r.slot==BOOK_KILL)) {
-            network_command(hz,0,0,BOOK_CONTROL,(byte *)&r,sizeof r);
+        } else if (sql_mode && (r.slot<2 || r.slot==BOOK_DEPOSIT || r.slot==BOOK_BALANCE || r.slot==BOOK_KILL ||
+                               loan_command(r.slot))) {
+            memcpy(payload,&r,sizeof r);
+            unsigned len=sizeof r;
+            if (loan_command(r.slot)) {
+                if (!io(0,payload+len,sizeof(Loan),0)) break;
+                len+=sizeof(Loan);
+            }
+            network_command(hz,0,0,BOOK_CONTROL,payload,len);
             if (r.slot==BOOK_KILL) {
                 // A pending command can no longer be collected. An
                 // in-flight device completion may still reach the hub.
@@ -91,6 +98,7 @@ static void resident_session(word hz) {
         if (!io(0,reply,disk_path ? sizeof reply : 8*sizeof(word),1) ||
             (display_mode && !io(0,view_generation+1,2*sizeof(word),1)) ||
             (sql_mode && !io(0,extra,sizeof extra,1)) ||
+            (sql_mode && loan_command(r.slot) && !io(0,&account_reply.loan,sizeof(Loan),1)) ||
             (size && !io(0,payload,size,1))) break;
     }
 }

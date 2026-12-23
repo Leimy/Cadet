@@ -15,7 +15,7 @@ with tempfile.TemporaryDirectory(prefix="keel-pair-") as root:
     subprocess.run(["tar","-xzf","-"], cwd=root, input=data, check=True)
     os.chdir(root)
     os.environ["PATH"] = root+"/bin:/opt/homebrew/bin:/usr/local/bin:"+os.environ["PATH"]
-    sys.argv = ["net/pair.py", "--server", "--accel", sys.argv[1]]
+    sys.argv = ["net/"+sys.argv[2]+".py", "--server", "--accel", sys.argv[1]]
     runpy.run_path(sys.argv[0], run_name="__main__")
 """
 
@@ -54,20 +54,22 @@ exec "$dir/qemu" -L "$dir/share" "$@"
     bundle.addfile(entry, io.BytesIO(wrapper))
 
 
-def deploy(host, accel, portable):
+def deploy(host, accel, portable, *, loan=False):
     files = ["net/pair.py", "net/pair.fnl", "disk/api.lua", "sql/api.lua", "build/policy/fennel", "build/spaces/cadet",
              "build/storage/store", "build/native/guest.img", "build/native/clerk.elf"]
     files += ["spaces/" + name + ".lua" for name in
               ("records", "inputs", "space", "desk", "formulas", "guest", "supervision", "ledgers")]
     files += ["build/net/stack/" + name + ".elf" for name in ("nic", "ipv4", "udp", "busy")]
+    if loan:
+        files += ["net/lend.py", "net/borrow.fnl", "build/net/stack/service.elf"]
     buf = io.BytesIO()
     with tarfile.open(fileobj=buf, mode="w:gz", dereference=True, compresslevel=2) as bundle:
         for path in files:
             bundle.add(path, recursive=False)
         if portable:
             add_qemu(bundle)
-    # Use the SSH connection's IPv4 addresses for the two UDP endpoints.
-    command = "python3 -u -c " + shlex.quote(BOOTSTRAP) + " " + shlex.quote(accel)
+    # The UDP pair also uses the SSH connection's IPv4 addresses.
+    command = "python3 -u -c " + shlex.quote(BOOTSTRAP) + " " + shlex.quote(accel) + (" lend" if loan else " pair")
     process = subprocess.Popen(["ssh", "-4", "-T", "-o", "BatchMode=yes",
                                 "-o", "ConnectTimeout=8", "--", host, command],
                                stdin=subprocess.PIPE, stdout=subprocess.PIPE)

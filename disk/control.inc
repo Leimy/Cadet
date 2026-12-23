@@ -1,3 +1,4 @@
+#include "../sql/book.h"
 // The disk guest has its own connection, independent of a calculation
 // guest. Only this trusted console can choose the owner endpoint.
 static int disk_fd=-1,sql_guest;
@@ -46,9 +47,15 @@ static int disk_exchange(lua_State *L) {
     if (disk_fd<0) return luaL_error(L,"open the disk guest first");
     size_t n;
     const char *data=luaL_checklstring(L,1,&n);
-    if (n!=sizeof(Refuel) && n!=sizeof(Refuel)+1144) return luaL_error(L,"bad disk command");
-    uint64_t report[16];
+    if (n<sizeof(Refuel)) return luaL_error(L,"short disk command");
+    uint64_t slot;
+    memcpy(&slot,data,sizeof slot);
+    int loan=sql_guest && loan_command(slot);
+    if (n!=sizeof(Refuel)+(loan ? sizeof(Loan) : slot==4 ? 1144 : 0))
+        return luaL_error(L,"bad disk command");
+    uint64_t report[16+sizeof(Loan)/8];
     size_t bytes=(sql_guest ? 16 : 10)*sizeof(uint64_t);
+    if (loan) bytes+=sizeof(Loan);
     char reply[1136];
     Refuel collect={.slot=5};
     for (unsigned i=0;;i++) {

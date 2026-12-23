@@ -235,8 +235,8 @@ formulas=assert(loadfile("spaces/formulas.lua"))(api,dataSpace,write,value,keyna
 local function slotVersion(actor,slot)
     return inputs.version(open(api.namespace(actor)).state(),slot)
 end
-local withdraw,accountPath=assert(loadfile("spaces/guest.lua"))(api,dataSpace,write,value,keyname,label,inputs,formulas,slotVersion)
-api.disk,api.sql=assert(loadfile("disk/api.lua"))(api,label)
+local withdraw,accountPath,bridge=assert(loadfile("spaces/guest.lua"))(api,dataSpace,write,value,keyname,label,inputs,formulas,slotVersion)
+api.disk,api.sql,bridge.book=assert(loadfile("disk/api.lua"))(api,label)
 -- Install the bundled example once per collection. An existing executable
 -- may be a user's custom build, so never replace it during setup.
 local function sample(name)
@@ -303,7 +303,7 @@ local function caller()
     local job=running[coroutine.running()]
     return job and job.actor or "user"
 end
-local request=books.install(api,open,write,label,exists,namespaceOf,limited,accountPath,caller)
+local request=books.install(api,open,write,label,exists,namespaceOf,limited,accountPath,caller,bridge)
 local function loop(...)
     local args=table.pack(...)
     while true do
@@ -439,7 +439,12 @@ local commands={
     {"resolve"," :worker :work","Inspect the collection, namespace, binding version and actual target. Use :ledger to inspect the payer and rights."},
     {"bind-ledger"," :user :sql","Select the prompt's ledger. Use :host for the Mac or :sql for the private SQL guest ledger. Selection survives restart."},
     {"grant-ledger"," :worker :billing [:spend] 20","Grant rights on one account in the selected ledger. Choose :balance, :deposit and/or :spend. The per-grant limit is in ms. For SQL spending append :sqlite or :driver."},
-    {"spend"," :worker 20 :invoice","Use the worker's ledger grant. On :host launch its own native program. On :sql fund its approved recipient."},
+    {"spend"," :worker 20 :invoice","Use the worker's ledger grant. On :host launch its own native program. On :sql fund its approved recipient. For a remote grant use its exact amount and reference, then collect by ticket."},
+    {"endpoint"," :worker","Receiver owner obtains the worker address for this native ledger. Use a trusted channel to send it home."},
+    {"lend"," :compute 20 :invoice peer :worker","Home SQL owner reserves 20 ms for one job at the receiving endpoint. A retry returns the same ticket."},
+    {"loan"," :compute :invoice","Inspect the home reservation or settled receipt, including its original ticket."},
+    {"accept"," grant","Receiving owner installs a trusted home grant as a spend-only ledger binding. See net/lend.py for the SSH handoff."},
+    {"settle"," receipt","Home SQL owner submits a trusted receipt. Replaying it cannot charge twice."},
     {"delegate"," :supervisor :desk :worker [:quote :estimate]","Allow only worker/work redirects. Try (cadet.run :supervisor :desk (fn [n] (n.put :work :estimate)))"},
     {"router","","Install the sample supervisor ELF in the router program Space."},
     {"supervise"," :supervisor :desk :estimate :ops 250","Run the bound supervisor on ops credit. Revoke during execution or collect the decision."},

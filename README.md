@@ -1,5 +1,7 @@
 # Keel · Cadet’s AArch64 microkernel prototype
 
+**[Review Keel and Cadet](REVIEW.md)** · Trace the kernel boundary, create and fund an actor, reopen its saved state and see what happens when the bookkeeper stops. [Run a remote clerk and recover a missing receipt](BUDGETS.md#one-job-on-another-machine).
+
 **[Kernel source and privilege boundary](kernel/README.md)** · Start at [entry.S](kernel/entry.S) for boot and traps or [handle in dispatch.c](kernel/dispatch.c) for system calls and interrupts. The live native guest supports 4–36 virtual CPUs in one image.
 
 Keel protects address spaces, passes messages, enforces CPU grants and decides whether a permit is still valid. Keep application policy in user space. Changing how a quote is calculated, how a Space merges or how a sponsor pays should require no change to Keel.
