@@ -355,6 +355,8 @@ int main(int argc,char **argv) {
             "store install DB SPACE UNITS RATE SPONSOR MS < packet | serve DB SPACE SOCKET [before|after|lost|pause]");
     space=argv[3];
     if (!*space) die("empty Space name");
+    if ((installing || staging || !strcmp(argv[1],"serve")) && !strncmp(space,":display:",9))
+        die("display receipts belong to the live worker");
     sql(sqlite3_open_v2(argv[2],&db,SQLITE_OPEN_READWRITE|((worker||address||installing||staging||funding) ? SQLITE_OPEN_CREATE : 0),NULL));
     sql(sqlite3_busy_timeout(db,3000));
     exec("PRAGMA journal_mode=WAL; PRAGMA synchronous=FULL; PRAGMA foreign_keys=ON;"

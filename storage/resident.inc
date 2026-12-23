@@ -7,11 +7,17 @@ static void resident_session(word hz) {
         word size=0;
         byte payload[1472];
         word expected[3]={0};
-        if (display_mode && !io(0,expected+1,2*sizeof(word),0)) break;
+        word grant[2]={DIRECT,1}; // operation, epoch captured at the sender
+        GrantReply receipt={0};
+        if (display_mode && (!io(0,expected+1,2*sizeof(word),0) ||
+                             !io(0,grant,sizeof grant,0))) break;
         word view=display_mode ? (r.slot==5 || r.slot==6 ? r.ms : r.slot<residents ? r.slot : 0) : 0;
         if (display_mode && (view>=residents || ((r.slot==5 || r.slot==6) && !view)))
             die("invalid display client");
-        if (view && expected[view]!=view_generation[view]) {
+        if (display_mode && grant[0]!=DIRECT && grant[0]!=GIVE) {
+            if (r.slot!=3) die("invalid grant control");
+            resident_ledger(&r,hz,grant[0],grant[1],&receipt);
+        } else if (view && expected[view]!=view_generation[view]) {
             net.status=8; // delayed control for an earlier execution
             net.attempt=0;
         } else if (display_mode && r.slot==6) {
@@ -51,7 +57,7 @@ static void resident_session(word hz) {
             net.attempt=0;
         } else if (sql_mode && r.slot==2) die("reserved machine slot");
         else if (r.slot<residents || r.slot==3) {
-            resident_grant(hz,r.slot==3 ? NULL : &r);
+            resident_grant(hz,r.slot==3 ? NULL : &r,grant[0],grant[1],&receipt);
         } else {
             net.status=net.attempt=0;
             if (disk_path) {
@@ -96,7 +102,8 @@ static void resident_session(word hz) {
                       account_reply.held,account_reply.spent,account_reply.available};
         if (sql_mode) reply[3]=net.sample.left[3];
         if (!io(0,reply,disk_path ? sizeof reply : 8*sizeof(word),1) ||
-            (display_mode && !io(0,view_generation+1,2*sizeof(word),1)) ||
+            (display_mode && (!io(0,view_generation+1,2*sizeof(word),1) ||
+                              !io(0,&receipt,sizeof receipt,1))) ||
             (sql_mode && !io(0,extra,sizeof extra,1)) ||
             (sql_mode && loan_command(r.slot) && !io(0,&account_reply.loan,sizeof(Loan),1)) ||
             (size && !io(0,payload,size,1))) break;

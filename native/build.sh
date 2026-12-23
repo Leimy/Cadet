@@ -8,8 +8,7 @@ if [ "${1:-}" = --initial ]; then exec sh native/initial/build.sh; fi
 d=build/native
 mkdir -p "$d" build/storage build/rts/adainclude build/rts/adalib
 cp "$KEEL_TOOLS/system.ads" build/rts/adainclude/
-cc -std=c17 -Wall -Wextra -Werror -O2 storage/server.c -lsqlite3 -o build/storage/store.$$
-mv build/storage/store.$$ build/storage/store
+./storage/host.sh
 cc=aarch64-elf-gcc
 for unit in mmu/pages mux/mapping budget/credit kernel/fuel; do
     "$cc" --RTS=build/rts -gnat2022 -mgeneral-regs-only -O2 -fno-pie \

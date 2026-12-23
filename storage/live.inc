@@ -442,6 +442,7 @@ static void live(const char *mode) {
     number(boot,2,cpus);
     row(boot);
     sql(sqlite3_finalize(boot));
+    if (display_mode) hello[0]=0x434144455410UL; // private display protocol with ledger epochs
     if (!io(0,hello,sizeof hello,1) || !io(0,&cpus,sizeof cpus,1)) return;
     if (peripheral()) {
         resident_session(hz);

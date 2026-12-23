@@ -7,6 +7,13 @@ case " $* " in
     if ! test -f "$d.img" || ! test -f "$d/simulation.elf" || ! test -f "$d/display.elf" ||
        ! test -f "$d/clock.elf" || ! test -x build/storage/store; then
         ./display/live-build.sh
+    else
+        for file in storage/*.inc storage/grants.ad? storage/server.c storage/host.sh; do
+            if [ "$file" -nt build/storage/store ]; then
+                ./storage/host.sh
+                break
+            fi
+        done
     fi ;;
 *)
     if ! test -f build/display/vz.img || ! test -f build/display/scene.elf; then

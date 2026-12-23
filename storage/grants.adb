@@ -1,0 +1,68 @@
+package body Grants with SPARK_Mode is
+   function Phase_Of (Ticket, Recipient, Open, Refunded : Word) return Word is
+     (if Ticket /= 1 then Immediate
+      elsif Recipient /= 0 then Assigned
+      elsif Open = 1 and Refunded = 0 then Held
+      elsif Open = 0 and Refunded = 1 then Released
+      else Lost);
+
+   function Decide
+     (Op, Epoch, Seen, Phase, Matches, Blocked, Available, Cost : Word)
+      return Word
+   is
+   begin
+      if Seen /= Epoch or Epoch not in 1 .. Last_Epoch then
+         return Stale;
+      elsif Op = Compact then
+         if Blocked /= 0 then
+            return Busy;
+         elsif Epoch = Last_Epoch then
+            return Full;
+         end if;
+         return Compacted;
+      elsif Cost not in 1 .. 250_000_000 then
+         return Conflict;
+      elsif Op in Direct | Reserve then
+         if Phase /= Vacant then
+            if Matches /= 1 then
+               return Conflict;
+            elsif (Op = Direct and Phase = Immediate)
+              or (Op = Reserve and Phase = Held)
+            then
+               return Duplicate;
+            elsif Op = Reserve and Phase in Assigned | Released | Lost then
+               return Consumed;
+            end if;
+            return Conflict;
+         elsif Op = Direct and Blocked /= 0 then
+            return Active;
+         elsif Cost > Available then
+            return Unfunded;
+         end if;
+         return (if Op = Reserve then Reserved else Funded);
+      elsif Op in Give | Surrender then
+         if Phase = Vacant then
+            return Stale;
+         elsif Phase /= Held then
+            if Matches = 1 and
+              ((Op = Give and Phase = Assigned)
+               or (Op = Surrender and Phase = Released))
+            then
+               return Duplicate;
+            end if;
+            return Consumed;
+         elsif Matches /= 1 then
+            return Conflict;
+         elsif Op = Surrender then
+            return Returned;
+         elsif Blocked /= 0 then
+            return Active;
+         end if;
+         return Funded;
+      end if;
+      return Conflict;
+   end Decide;
+
+   function Advance (Epoch : Word) return Word is
+     (if Epoch in 1 .. Last_Epoch - 1 then Epoch + 1 else Epoch);
+end Grants;

@@ -2,6 +2,8 @@
 // owns QEMU and keeps the serial link open through settlement after EOF.
 #include <pthread.h>
 #include <stdio.h>
+#include <sys/un.h>
+#include <sys/time.h>
 #include <stdlib.h>
 #include <lua.h>
 #include <lauxlib.h>
@@ -114,6 +116,37 @@ static int connect_guest(lua_State *L) {
     if (native) lua_pushliteral(L,"aarch64"); else lua_pushnil(L);
     lua_pushinteger(L,cpus);
     return 4;
+}
+// Send bearer tickets directly over the terminal's private socket. They
+// must not appear in an external command line or in the REPL transcript.
+static int desktop_request(lua_State *L) {
+    const char *path=getenv("CADET_LIVE");
+    size_t n;
+    const char *request=luaL_checklstring(L,1,&n);
+    struct sockaddr_un addr={.sun_family=AF_UNIX};
+    if (!path || strlen(path)>=sizeof addr.sun_path || !n || n>255)
+        return luaL_error(L,"start ./display/terminal.sh --live");
+    strcpy(addr.sun_path,path);
+    int fd=socket(AF_UNIX,SOCK_STREAM,0),yes=1;
+    if (fd<0) return luaL_error(L,"cannot open display socket");
+    struct timeval timeout={12,0};
+    char buf[1024];
+    size_t size=0;
+    int ok=!setsockopt(fd,SOL_SOCKET,SO_NOSIGPIPE,&yes,sizeof yes) &&
+           !setsockopt(fd,SOL_SOCKET,SO_RCVTIMEO,&timeout,sizeof timeout) &&
+           !connect(fd,(struct sockaddr *)&addr,sizeof addr) &&
+           transfer(fd,(void *)request,n,1);
+    while (ok) {
+        ssize_t got=read(fd,buf+size,sizeof buf-size);
+        if (got<0 && errno==EINTR) continue;
+        if (got<=0) { ok=got==0; break; }
+        size+=got;
+        if (size==sizeof buf) ok=0;
+    }
+    close(fd);
+    if (!ok || !size) return luaL_error(L,"display controller stopped");
+    lua_pushlstring(L,buf,size);
+    return 1;
 }
 static int request_id(lua_State *L) {
     unsigned char bytes[16];
@@ -400,4 +433,5 @@ void guest_api(lua_State *L) {
     lua_register(L,"collect_guest",collect);
     lua_register(L,"disconnect_guest",disconnect_guest);
     lua_register(L,"native_request_id",request_id);
+    lua_register(L,"desktop_request",desktop_request);
 }

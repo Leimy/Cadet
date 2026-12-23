@@ -385,11 +385,18 @@ def desktop(t, check):
         t.enter("(cadet.kill old)")
         if '"stale"' not in t.text[-40:] or d.state(2) != "unfunded":
             raise RuntimeError(t.text[-500:])
-        t.enter("(. (cadet.refuel :simulation :physics 30 :replacement) :status)")
+        t.enter("(. (cadet.compact-ledger :physics 1) :status)")
+        if '"compacted"' not in t.text[-40:]:
+            raise RuntimeError(t.text[-500:])
+        t.enter("(global grant (cadet.reserve :physics 30 :first))")
+        t.enter("(. (cadet.give :simulation grant) :status)")
+        t.enter("(. (cadet.refuel :simulation :physics 20 :first 1) :status)")
+        if '"stale"' not in t.text[-40:]:
+            raise RuntimeError(t.text[-500:])
         wait_for(lambda: "bench" in t.surfaces and d.sequences[2]>0)
         if "lab" in t.surfaces or d.generation[2]!=1 or d.pid!=pid:
             raise RuntimeError("bad restart")
-        print(f"PASS new surface, stale kill refused, same {d.cpus}-CPU guest")
+        print(f"PASS new surface, stale kill and grant refused, same {d.cpus}-CPU guest")
 
 
 def main():

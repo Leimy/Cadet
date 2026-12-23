@@ -6,13 +6,14 @@ import re
 import socket
 import struct
 import subprocess
-import sys
 import time
 
 ACTORS = ("display", "clock", "simulation")
-STATUS = ("ok", "funded", "unfunded", "active", "duplicate", "conflict", "retired", "restarted", "stale", "busy")
-COMMAND = struct.Struct("<QQ41s41s6x2Q")
-REPORT = struct.Struct("<10Q")
+STATUS = ("ok", "funded", "unfunded", "active", "duplicate", "conflict", "retired", "restarted",
+          "stale", "busy", "reserved", "returned", "consumed", "compacted", "full")
+DIRECT, RESERVE, GIVE, SURRENDER, COMPACT, INSPECT = range(6)
+COMMAND = struct.Struct("<QQ41s41s6x4Q")
+REPORT = struct.Struct("<11Q40s")
 VIEW = struct.Struct("<73Q")
 
 
@@ -76,8 +77,8 @@ class Display:
     def __init__(self, link, requested):
         self.link = link
         magic, self.hz, self.pid, self.cpus = struct.unpack("<4Q", read(link, 32))
-        if magic != 0x43414445540f or not self.hz or self.cpus != requested:
-            raise ValueError("unexpected display guest")
+        if magic != 0x434144455410 or not self.hz or self.cpus != requested:
+            raise ValueError("unexpected display guest, rebuild with ./storage/host.sh")
         self.boot = "b" + os.urandom(12).hex()
         self.retired = set()
         self.generation = [0, 0, 0]
@@ -89,10 +90,12 @@ class Display:
         self.blocked = False
         self.due = None
 
-    def exchange(self, slot, value=0, sponsor="", ref="", generations=None):
+    def exchange(self, slot, value=0, sponsor="", ref="", generations=None, op=DIRECT, epoch=1):
         target = self.generation[1:] if generations is None else generations
-        self.link.sendall(COMMAND.pack(slot, value, sponsor.encode(), ref.encode(), *target))
-        status, attempt, blocked, *left, serial, size, clock, simulation = REPORT.unpack(read(self.link, REPORT.size))
+        self.link.sendall(COMMAND.pack(slot, value, sponsor.encode(), ref.encode(), *target, op, epoch))
+        status, attempt, blocked, *left, serial, size, clock, simulation, self.epoch, ticket = REPORT.unpack(
+            read(self.link, REPORT.size))
+        self.ticket = ticket.rstrip(b"\0").decode() or "-"
         actual = [0, clock, simulation]
         expected = self.generation.copy()
         if status == 7:
@@ -146,13 +149,32 @@ class Display:
                    re.fullmatch("[0-9]{1,3}", p) for p in parts):
             return "invalid"
         status, attempt = "ok", 0
-        if parts == ["status"]:
+        self.epoch, self.ticket = 0, "-"
+        # A legacy grant belongs to epoch 1 forever. Never stamp an old
+        # message with the ledger's current epoch on arrival.
+        epoch = 1
+        if parts and parts[0] in ("grant", "give", "reserve", "surrender", "compact"):
+            pos = {"grant": 5, "give": 5, "reserve": 4, "surrender": 4, "compact": 2}[parts[0]]
+            if len(parts) > pos and re.fullmatch("e[1-9][0-9]{0,18}", parts[pos]):
+                epoch = int(parts.pop(pos)[1:])
+                if epoch >= 1 << 63:
+                    return "invalid"
+            elif parts[0] != "grant":
+                return "invalid"
+        if len(parts) == 2 and parts[0] in ("epoch", "compact"):
+            op = INSPECT if parts[0] == "epoch" else COMPACT
+            status, attempt = self.exchange(3, sponsor=parts[1], op=op, epoch=epoch)
+        elif (len(parts) == 4 and parts[0] in ("reserve", "surrender") and
+              parts[2].isdigit() and 1 <= int(parts[2]) <= 250):
+            op = RESERVE if parts[0] == "reserve" else SURRENDER
+            status, attempt = self.exchange(3, int(parts[2]), parts[1], parts[3], op=op, epoch=epoch)
+        elif parts == ["status"]:
             status, attempt = self.exchange(3)
         elif len(parts) >= 2 and parts[1] in ACTORS:
             slot = ACTORS.index(parts[1])
             # A saved display record addresses one execution, even across
             # socket reconnects. A bare name deliberately follows the slot.
-            arity = {"grant": 5, "kill": 2, "hide": 2, "restart": 3, "present": 3}.get(parts[0])
+            arity = {"grant": 5, "give": 5, "kill": 2, "hide": 2, "restart": 3, "present": 3}.get(parts[0])
             if arity and len(parts) == arity + 2:
                 address, parts = parts[-2:], parts[:-2]
                 if address != [self.boot, f"g{self.generation[slot]+1}"]:
@@ -185,8 +207,10 @@ class Display:
                 self.names[slot] = parts[2]
             elif parts[0] == "hide" and len(parts)==2 and slot:
                 self.names[slot] = None
-            elif parts[0] == "grant" and len(parts)==5 and parts[3].isdigit() and 1 <= int(parts[3]) <= 250:
-                status, attempt = self.exchange(slot, int(parts[3]), parts[2], parts[4])
+            elif (parts[0] in ("grant", "give") and len(parts)==5 and
+                  parts[3].isdigit() and 1 <= int(parts[3]) <= 250):
+                op = DIRECT if parts[0] == "grant" else GIVE
+                status, attempt = self.exchange(slot, int(parts[3]), parts[2], parts[4], op=op, epoch=epoch)
             else:
                 return "invalid"
             self.due = time.monotonic()
@@ -195,7 +219,7 @@ class Display:
         return self.report(status, attempt)
 
     def report(self, status, attempt):
-        rows = [f"{status} {attempt} {self.pid} {int(self.blocked)} {self.cpus} {self.boot}"]
+        rows = [f"{status} {attempt} {self.pid} {int(self.blocked)} {self.cpus} {self.boot} {self.epoch} {self.ticket}"]
         for i, name in enumerate(ACTORS):
             state = self.state(i)
             us = self.remaining[i]*1000000//self.hz
@@ -220,13 +244,3 @@ class Display:
                     state = "paused"
                 tiles[self.names[i]] = (state, self.frames[i])
         return tiles
-
-
-if __name__ == "__main__":
-    # Trusted collection owner in the Fennel shell. No guest sees this socket.
-    with socket.socket(socket.AF_UNIX) as link:
-        link.settimeout(12)
-        link.connect(os.environ["CADET_LIVE"])
-        link.sendall((" ".join(sys.argv[1:])+"\n").encode())
-        with link.makefile("r") as reply:
-            sys.stdout.write(reply.read())

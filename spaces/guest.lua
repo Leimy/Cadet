@@ -99,17 +99,18 @@ end
 -- The live desktop owns its guest independently of the native REPL
 -- connection. Only validated Cadet labels and whole milliseconds go to
 -- the private control socket. Guest actors cannot invoke these operations.
+local displayRequest=desktop_request
+desktop_request=nil
 local function desktop(...)
-    assert(os.getenv("CADET_LIVE"),"start ./display/terminal.sh --live")
-    local pipe=assert(io.popen("python3 -B display/live.py "..table.concat({...}," "),"r"))
-    local header=pipe:read("l")
-    local rows=pipe:read("a")
-    assert(pipe:close() and header,"display controller stopped")
+    local header,rows=displayRequest(table.concat({...}," ").."\n"):match("^([^\n]+)\n(.*)$")
     assert(header~="occupied","surface already in use")
-    local status,id,pid,blocked,online,session=header:match("^(%a+) (%d+) (%d+) (%d) (%d+) (b%x+)$")
+    local status,id,pid,blocked,online,session,epoch,ticket=header:match(
+        "^(%a+) (%d+) (%d+) (%d) (%d+) (b%x+) (%d+) (%S+)$")
     assert(status,"invalid display request")
     local r={status=status,pid=tonumber(pid),cpus=tonumber(online),actors={}}
     if id~="0" then r.attempt=tonumber(id) end
+    if epoch~="0" then r.epoch=tonumber(epoch) end
+    if ticket~="-" then r.ticket=ticket end
     if blocked=="1" then r.waiting=true end
     for name,state,surface,payer,us,frame,generation in rows:gmatch("(%a+) (%a+) (%S+) (%S+) (%d+) (%d+) (%d+)") do
         local a={actor=name,boot=session,status=state,frame=tonumber(frame),generation=tonumber(generation)}
@@ -164,13 +165,55 @@ function api.hide(actor)
     client(actor)
     return addressed("hide",actor).status
 end
-function api.refuel(actor,sponsor,ms,ref)
+-- The printable record is a receipt. Possession of the original Lua
+-- object selects a private ticket. Copies of its fields convey no rights.
+local grants=setmetatable({},{__mode="k"})
+local function milliseconds(ms)
+    assert(math.type(ms)=="integer" and ms>=1 and ms<=250,"grant 1..250 milliseconds")
+    return tostring(ms)
+end
+local function ledgerEpoch(sponsor,seen)
+    assert(account_path()==api.where().."/sponsors.sqlite","select the desktop's hosted ledger")
+    if seen==nil then return assert(desktop("epoch",label(sponsor)).epoch) end
+    assert(math.type(seen)=="integer" and seen>0,"expected a positive ledger epoch")
+    return seen
+end
+api["ledger-epoch"]=function(sponsor) return ledgerEpoch(sponsor) end
+api["compact-ledger"]=function(sponsor,seen)
+    seen=ledgerEpoch(sponsor,seen)
+    local r=desktop("compact",label(sponsor),"e"..seen)
+    return {status=r.status,sponsor=sponsor,previous=seen,epoch=r.epoch}
+end
+function api.reserve(sponsor,ms,ref,seen)
+    ref=label(ref or new_id())
+    seen=ledgerEpoch(sponsor,seen)
+    local r=desktop("reserve",label(sponsor),milliseconds(ms),ref,"e"..seen)
+    local receipt={status=r.status,sponsor=sponsor,ms=ms,ref=ref,epoch=seen,attempt=r.attempt}
+    if r.ticket then
+        grants[receipt]={sponsor=sponsor,ms=ms,ticket=r.ticket,epoch=seen}
+    end
+    return receipt
+end
+function api.give(actor,grant)
+    local g=assert(grants[grant],"expected a reserved CPU grant")
+    local name=type(actor)=="table" and actor.actor or actor
+    assert(name=="display" or name=="clock" or name=="simulation","choose a display actor")
+    local r=addressed("give",actor,g.sponsor,tostring(g.ms),g.ticket,"e"..g.epoch)
+    return {status=r.status,attempt=r.attempt,actor=name,waiting=r.waiting,epoch=g.epoch}
+end
+function api.surrender(grant)
+    local g=assert(grants[grant],"expected a reserved CPU grant")
+    local r=desktop("surrender",g.sponsor,tostring(g.ms),g.ticket,"e"..g.epoch)
+    return {status=r.status,attempt=r.attempt,sponsor=g.sponsor,epoch=g.epoch}
+end
+function api.refuel(actor,sponsor,ms,ref,seen)
     local name=type(actor)=="table" and actor.actor or actor
     if name=="display" or name=="clock" or name=="simulation" then
-        assert(math.type(ms)=="integer" and ms>=1 and ms<=250,"grant 1..250 milliseconds")
-        local r=addressed("grant",actor,label(sponsor),tostring(ms),label(ref))
-        return {status=r.status,attempt=r.attempt,actor=name,waiting=r.waiting}
+        seen=ledgerEpoch(sponsor,seen)
+        local r=addressed("grant",actor,label(sponsor),milliseconds(ms),label(ref),"e"..seen)
+        return {status=r.status,attempt=r.attempt,actor=name,waiting=r.waiting,epoch=seen}
     end
+    assert(seen==nil,"epochs require a live display grant")
     assert(arch and not job,"connect a native guest and finish any supervisor first")
     assert(actor=="nic" or actor=="ipv4" or actor=="udp" or actor=="application",
            "choose :nic, :ipv4, :udp or :application")

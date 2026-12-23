@@ -178,11 +178,26 @@ function M.install(api,open,write,label,exists,namespaceOf,limited,accountPath,c
     function api.balance(payer,override)
         return account(caller(),"balance",payer,nil,nil,override)
     end
-    function api.refuel(target,payer,ms,ref)
+    -- Only the owner can draw from a sponsor or retire a whole epoch.
+    -- A holder can pass a particular reservation to give/surrender without
+    -- acquiring the owner's ledger binding or any deposit authority.
+    for _,name in ipairs({"ledger-epoch","compact-ledger","reserve"}) do
+        local method=api[name]
+        api[name]=function(payer,...)
+            owner()
+            local b=authorize("user","spend",payer)
+            assert(b.ledger=="host","select the desktop's hosted ledger")
+            return method(payer,...)
+        end
+    end
+    function api.refuel(target,payer,ms,ref,epoch)
         owner()
         local b=authorize("user","spend",payer)
-        if b.ledger=="sql" then return sql.refuel(target,payer,ms,ref) end
-        return host.refuel(target,payer,ms,ref)
+        if b.ledger=="sql" then
+            assert(epoch==nil,"epochs require a live display grant")
+            return sql.refuel(target,payer,ms,ref)
+        end
+        return host.refuel(target,payer,ms,ref,epoch)
     end
     local function spend(actor,ms,ref)
         local b=lookup(actor)

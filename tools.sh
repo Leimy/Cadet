@@ -17,6 +17,7 @@ while read -r digest file release; do
     tar -xzf "$file"
 done <<'PACKAGES'
 24772f112dd7a0baf40333e9142922b30ccdd19b8f70441eac8006b78cdfd90d gnatprove-aarch64-darwin-16.1.0-1.tar.gz gnatprove-16.1.0-1
+657cf254323eb91f79768918e8bd8887d6da7ac6056732a38f21e2848267da18 gnat-aarch64-darwin-16.1.0-1.tar.gz gnat-16.1.0-1
 0fd804a9dcdf58f1382648dbfe76b4c2a4c348554ac3967f66de95c824fff090 gnat-aarch64-elf-darwin-aarch64-16.1.0-1.tar.gz gnat-16.1.0-1
 6bf7d80c8a9702d851c5b992d7c72a07a9dbf13e8de9947b80927ea2667b6be8 gprbuild-aarch64-darwin-26.0.0-1.tar.gz gprbuild-26.0.0-1
 PACKAGES

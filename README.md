@@ -107,7 +107,7 @@ For a live view, add `--drawterm "$HOME/srcs/drawterm/drawterm"` with the [Cocoa
 
 The [Alire GNAT FSF releases](https://github.com/alire-project/GNAT-FSF-builds/releases) supply GNAT and GNATprove 16.1.0 and GPRbuild 26. The bare-metal compiler needs a System declaration. This subset needs only the [Light profile's system.ads](https://github.com/AdaCore/bb-runtimes/blob/854b50ec30e7abb1874e56e0a1c5b32b76d40137/aarch64/__init__.py#L71-L76). Using additional Ada facilities may require more runtime units. [GCC's general-registers-only flag](https://gcc.gnu.org/onlinedocs/gcc/AArch64-Options.html) applies to compiler output. Inspect hand assembly separately.
 
-Run in this directory with Python 3, QEMU and optionally the signed 9vz launcher. The tool script checks SHA-256 digests and extracts to `.tools/` by default. Set `KEEL_TOOLS` to an absolute directory to use an external cache. The tests on this Mac used a temporary cache. No system toolchain installation is needed.
+Run in this directory with Python 3, QEMU and optionally the signed 9vz launcher. The tool script checks SHA-256 digests and extracts to `.tools/` by default. Set `KEEL_TOOLS` to an absolute directory to use an external cache. The tests on this Mac used a temporary cache. No system toolchain installation is needed. If you already have the cross compiler, rerun `./tools.sh` once to add the macOS GNAT compiler for the hosted SPARK grant policy.
 
 For the [native guest](LOADER.md), install the system SQLite development headers and run
 
@@ -147,6 +147,7 @@ Run `./clean.sh` to preview disposable test directories. Stop tests before using
 
 ### CPU grants and call chains
 
+- [One-use CPU grants](display/README.md#reuse-a-reference-without-replaying-a-grant) let a holder spend or surrender one reservation. Compact a sponsor's display receipts and reuse a label while delayed requests remain stale.
 - [Revocable budget capabilities](budget/README.md) interrupt a child or grandchild, reclaim unused ticks once and test a separate sibling grant. A TLA+ model explores remote stop acknowledgement.
 - [Changing a parked actor’s sponsor](refuel/README.md) resumes one interrupted child on a different actor’s budget and checks the return address, registers, stack and both accounts.
 - [Changing sponsors during nested IPC](relay/README.md) preserves both reply tickets, measures blocked time separately from donated execution and tests cancellation after funding.

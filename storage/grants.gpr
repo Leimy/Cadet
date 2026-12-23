@@ -1,0 +1,7 @@
+project Grants is
+   for Source_Files use ("grants.ads", "grants.adb");
+   for Object_Dir use "../build/storage/proof";
+   package Compiler is
+      for Default_Switches ("Ada") use ("-gnat2022");
+   end Compiler;
+end Grants;

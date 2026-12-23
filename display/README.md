@@ -49,7 +49,7 @@ Watch the lower view. Its sponsor gives the simulation **one millisecond of gues
 (cadet.refuel :simulation :physics 50 :second)
 ```
 
-The arguments name the actor, the payer, a limit in milliseconds and a receipt reference. An early request returns `:active`. Try again after exhaustion. A successful reference is single-use. Up recalls the command for editing. Use a new reference for another grant.
+The arguments name the actor, the payer, a limit in milliseconds and a receipt reference. An early request returns `:active`. Try again after exhaustion. Up recalls the command for editing. Within one ledger epoch, an exact retry returns `:duplicate`. Changing the amount or recipient under the same reference returns `:conflict`. Use another reference or [close the epoch](#reuse-a-reference-without-replaying-a-grant).
 
 | Actor | Output | Initial grant | Payer |
 |---|---|---|---|
@@ -58,6 +58,49 @@ The arguments name the actor, the payer, a limit in milliseconds and a receipt r
 | `:display` | Collects both lists and publishes the pair | 250 ms | `:desktop` |
 
 Each payer starts with 500 ms in the demo's temporary SQLite ledger. Run `(cadet.display)` for the guest PID, frame numbers and remaining microseconds, or `(cadet.balance :physics)` for the ledger in nanoseconds. A live grant stays held until exhaustion, retirement or shutdown. This profile still uses the Mac ledger. If the display itself stops, both views freeze. Run `(cadet.refuel :display :desktop 250 :second)` to resume. The terminal runs independently on the Mac. **Persistent here means one resident guest for the window's lifetime.** Closing it retires the actors, settles their receipts and discards the demo collection.
+
+### Reuse a reference without replaying a grant
+
+In a fresh live window, press **Escape** to clear the prefilled command. Wait for the simulation to exhaust its initial credit. Here `1` is a millisecond of guest CPU time, `:physics` pays and `:second` names the request. The last argument pins the sponsor's **epoch**, a generation number stored in SQLite.
+
+```fennel
+(global old-epoch (cadet.ledger-epoch :physics))
+(cadet.refuel :simulation :physics 1 :second old-epoch)  ; funded
+(cadet.refuel :simulation :physics 1 :second old-epoch)  ; duplicate
+(cadet.refuel :simulation :physics 5 :second old-epoch)  ; conflict
+(cadet.compact-ledger :physics old-epoch)                ; busy while running
+```
+
+Wait for `(cadet.balance :physics)` to show `:held 0`. If compaction already returned `:compacted`, skip the first line below.
+
+```fennel
+(cadet.compact-ledger :physics old-epoch)               ; compacted
+(cadet.refuel :simulation :physics 1 :second)           ; funded in the new epoch
+(cadet.refuel :simulation :physics 1 :second old-epoch) ; stale
+```
+
+**Repeating a four-argument form starts a request in the current epoch.** To retry after a lost reply, save the epoch before sending and pass it again. The wire message always retains the epoch chosen by its sender. An old message with no epoch belongs to epoch 1. A saved actor record separately pins the recipient's boot and execution.
+
+### Hand someone one CPU grant
+
+`refuel` reserves and gives in one operation. To let another holder decide where to spend a fixed amount, split the steps. Start with an exhausted simulation.
+
+```fennel
+(global g (cadet.reserve :physics 1 :trial))
+(cadet.balance :physics)       ; one more millisecond held
+(cadet.give :simulation g)     ; funded
+(cadet.give :simulation g)     ; duplicate
+(cadet.give :clock g)          ; consumed
+(cadet.surrender g)            ; consumed
+```
+
+A grant is **affine**. Its holder may give it once or give it up unused. `(cadet.surrender g)` **before** transfer returns the entire hold. A busy recipient returns `:active` and leaves the grant usable. After transfer, Keel meters the actor and the ledger settles its receipt. The holder cannot take that credit back. A fresh `(cadet.reserve :physics 1)` generates its own reference.
+
+You can pass `g` as an argument to a hosted `cadet.run` callback without giving that actor access to the sponsor account. The callback can choose any live display recipient. A copy of the printed fields carries no authority. Two aliases to the original object share one right. Dropping the object leaves the durable hold in place. Repeat `reserve` with the same payer, amount, reference and epoch to recover an open grant in the same ledger.
+
+Only the live desktop's **hosted** display, clock and simulation grants use these epochs. Compaction returns `:busy` while that sponsor has open display grants. Once they close, one transaction replaces old receipts, tickets and ELF images with accounting totals and advances the epoch. It preserves deposits, other sponsors, other devices and clerk jobs. It refuses to wrap the counter. `cadet.compact` on a Space has no effect on CPU grants.
+
+The [SPARK policy](../storage/grants.ads) checks the grant state and epoch. The [hosted SQLite adapter](../storage/affine.inc) serializes claims and commits before dispatch. If the worker dies between commit and delivery, credit remains held for reconciliation. Replaying the request cannot issue a second allowance. The proof covers the decision functions. The database, transport and guest are tested together.
 
 ### Who may draw where?
 
@@ -162,6 +205,9 @@ For a clean build, use the [AArch64 toolchain](../README.md#reproduce-on-apple-s
 
 ```sh
 ./display/live-build.sh     # native guest, storage worker and three ELFs
+./spaces/repl.sh --build
+./storage/prove.sh          # hosted SPARK grant policy
+python3 -B display/check-grants.py hvf  # or tcg
 python3 -B display/check-live.py hvf    # or tcg
 ./display/terminal.sh --check-live
 ./display/build.sh          # landscape board
