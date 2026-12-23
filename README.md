@@ -13,8 +13,8 @@ Keel protects address spaces, passes messages, enforces CPU grants and decides w
 | Where it runs | Where to look |
 |---|---|
 | Guest kernel (EL1) | [Kernel source map](kernel/README.md) including shared AArch64 and SPARK code |
-| Guest user mode (EL0) | [Loadable policy](native/choose.c), [dispatcher and fallback](native/scheduler.c), [serial I/O](native/transport.c), [ELF loader](native/loader.c), [supervisor](native/router.c), [clerk](native/clerk.c), [linkable runtime](native/runtime.c) and [SQLite actor](sql/engine.c) |
-| Mac | [Fennel REPL](spaces/REPL.md), [Spaces](spaces/SPACES.md) and [SQLite storage and sponsor ledger](storage/README.md) |
+| Guest user mode (EL0) | [Loadable policy](native/choose.c), [dispatcher and fallback](native/scheduler.c), [serial I/O](native/transport.c), [ELF loader](native/loader.c), [display compositor](display/live/compositor.adb), [supervisor](native/router.c), [clerk](native/clerk.c), [linkable runtime](native/runtime.c) and [SQLite actor](sql/engine.c) |
+| Mac | [Fennel REPL](spaces/REPL.md), [hosted Spaces](spaces/SPACES.md), [compiler service](spaces/compiler.lua) and [SQLite storage and sponsor ledger](storage/README.md) |
 
 The repository contains many independently bootable experiments. [The original SPARK probe](PROBE.md) in [src/keel.adb](src/keel.adb) demonstrates budget transfer on one CPU. See [Cadet design principles](CADET.md), [language choices](LANGUAGE.md) and [verification scope](VERIFICATION.md) for how that work fits together.
 
@@ -51,7 +51,7 @@ Build with `./sql/build.sh` and [send SQL from Fennel](sql/README.md). Separate 
 
 ## Draw on Keel
 
-Run `./display/terminal.sh --live` for a clock and particle simulation in [the Drawterm Fennel terminal](display/README.md). [Add a third surface and load a UTC clock](display/README.md#load-a-utc-clock-without-rebooting) while both keep running. The [hosted compiler Space](display/README.md#edit-source-in-a-hosted-space) accepts stored source or a file and returns an AArch64 ELF. You can also [move the clock](display/README.md#move-the-clock-or-run-two-clocks) or [restart the simulation and try sending a late message](display/README.md#restart-without-rebooting).
+Run `./display/terminal.sh --live` for a clock and particle simulation in [the Drawterm Fennel terminal](display/README.md). This opens a temporary collection. Closing the window discards live edits. [Add a third surface and load a UTC clock](display/README.md#load-a-utc-clock-without-rebooting) while both keep running. The [hosted compiler Space](display/README.md#edit-source-in-a-hosted-space) accepts stored source or a file and returns an AArch64 ELF. You can also [move the clock](display/README.md#move-the-clock-or-run-two-clocks) or [restart the simulation and try sending a late message](display/README.md#restart-without-rebooting).
 
 For the single-CPU Apple Virtualization painter, run `./display/terminal.sh --demo` and press **Return** to repaint the sky over VirtIO vsock.
 

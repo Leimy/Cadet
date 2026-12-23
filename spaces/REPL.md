@@ -28,13 +28,15 @@ Try these commands without starting a guest.
 (cadet.describe :work)
 ```
 
-A fresh session has one saved actor, `:user`, and two services, `:spaces` and `:ledger`. The account list starts empty. `:work` is a local slot pointing to the `:main` Space. `:ledger` initially selects the Mac ledger. Use `(cadet.resolve :user :ledger)` for the backing path and rights.
+A new, empty hosted collection has one saved actor, `:user`, and two services, `:spaces` and `:ledger`. The account list starts empty. `:work` is a local slot pointing to the `:main` Space. `:ledger` initially selects the Mac ledger. Use `(cadet.resolve :user :ledger)` for the backing path and rights.
 
 **Where did the answer come from?** `:source "host"` means the [Mac console](discovery.lua) assembled the overview from saved bindings, connected profiles and the selected ledger. That includes the role names for SQL, disk and networking. A SQL ledger answers account requests in the guest. `(c.describe :refuel)` also explains a command when no visible resource has that name.
 
 **The Station is itself a Space.** On the [live desktop](../display/README.md#watch-a-service-through-a-space), `(c.show :station)` reads published descriptions and `(c.show :outputs)` reads the results. Both are boot-local, versioned guest Spaces with separate read permissions. The host overview includes a copy of the current publications.
 
-For the inputs of one guest actor, try `(c.station :simulation)`. `:source "guest"` means the running SPARK client supplied the directory. On this desktop the owner's `station`, `services` and `describe` previews for `:clock` and `:simulation` address the guest clients. Use `(c.capabilities :simulation)` for the saved surface binding. A hosted callback with the same name retains only its hosted view.
+For the inputs of one guest actor, try `(c.station :simulation)`. `:source "guest"` means the running SPARK client supplied the directory. You can ask any live drawing actor, including one you start later. Use `(c.capabilities :simulation)` for its namespace bindings. A hosted callback with the same name retains only its hosted view.
+
+**Where is the compiler?** On the live desktop, `(c.describe :compiler)` shows the service and your binding. `(c.resolve :user :compiler)` identifies its target, `:gnat`. The Mac runs GNAT. In a program Space, `:source` has a different meaning from the field in a Station reply. Try `(c.get :timepiece :source)` for the object name and `(c.text :timepiece :source)` for the Ada code. [Build and run a third actor](../display/README.md#load-a-utc-clock-without-rebooting).
 
 ### Try a worker's view
 
@@ -95,20 +97,23 @@ Try these read-only expressions in any session, one at a time.
 (cadet.get :main :rate)
 ```
 
-- `spaces` lists the names you can open. `where` prints the absolute storage directory or the files for one Space.
+- `spaces` lists the names you can open. `where` prints the collection directory or the files for one hosted Space. For guest Spaces such as `:outputs` it reports the source, access and lifetime.
 - `info` reports the **cursor**, the number of the last accepted event, and the **generation**, which advances when Cadet compacts the log. A fork also reports its parent and the cursor and generation it started from.
 - `show` returns a table of the current records. `get` returns one value, or `nil` when that name is absent.
 
 | Terminal command from Keel | Storage and lifetime |
 |---|---|
 | `./spaces/repl.sh` | Opens saved Spaces under `.cadet/`. Creates `main` on first use. |
+| `./display/terminal.sh` | Opens the same saved collection in Drawterm. The prompt runs on the Mac. |
+| `./display/terminal.sh --live` | Boots a guest with a clock and simulation. Mounts the hosted compiler, guest Station and outputs. Closing the window deletes this temporary collection, including edits and grants. |
+| `./display/terminal.sh --program display/sketch.adb` | Same temporary desktop with the sketch in the simulation's place. Importing the file leaves the original on disk unchanged. |
 | `./spaces/repl.sh --fresh` | Starts with an empty `main` in a new directory under `build/spaces/`. Add a Fennel file name to run a script there and exit. |
 | `./spaces/repl.sh --demo` | Creates an isolated example under `build/spaces/demo.XXXXXX/`. |
 | `./spaces/repl.sh --archive` | Moves the whole saved collection into a new Git-ignored `.cadet-archive/session.…/.cadet` directory and prints the path. Requires the saved session to be closed. The next launch creates an empty `main`. |
 | `./spaces/repl.sh program.fnl` | Runs a trusted Fennel file against saved Spaces and exits. Paths are relative to Keel or absolute. |
 | `./spaces/repl.sh --check` | Runs tests in fresh directories under `build/spaces/`. |
 
-For example, the persistent Space `main` lives in `.cadet/main/space.log`. A fork named `experiment` has its own `.cadet/experiment/space.log` and an `origin` file containing the parent's name and a copy of the starting records. One writer can use the persistent directory at a time. Do not edit these files by hand. Git ignores `.cadet/` and `build/`. To back up your data, exit the REPL and copy the whole `.cadet/` directory, including fork origins.
+For example, the persistent Space `main` lives in `.cadet/main/space.log`. A fork named `experiment` has its own `.cadet/experiment/space.log` and an `origin` file containing the parent's name and a copy of the starting records. One writer can use the persistent directory at a time. Do not edit these files by hand. Git ignores `.cadet/` and `build/`. To back up your data, exit the REPL and copy the whole `.cadet/` directory, including fork origins and hidden `.txt-*` and `.elf-*` objects.
 
 ## Two meanings of namespace
 
@@ -155,7 +160,7 @@ In the demo the first command returns `"ns_worker"`. The second shows the local 
 | A sponsor account | The ledger and a literal payer name, such as `compute`. Inspect `:path` and `:ledger` on the resolved binding. The guest account lives in the private ledger region of `sqlite.raw`. |
 | A specific execution | Use a display record's boot and generation, or a native job's ledger and request ID. The actor name can outlive a run. |
 
-By convention, `work` selects data, `program` selects code, `env` selects settings, `surface` selects a drawing destination and `ledger` selects accounting authority. The APIs determine when a name is looked up. In `(cadet.get :trial :rate)`, both the Space name and key are literal. In `(cadet.deposit :compute 100 :first)`, Cadet resolves `user/ledger`. The payer `compute` and deposit ID `first` are literal strings. [Try a spend-only clerk](../BUDGETS.md#give-a-clerk-spending-rights).
+By convention, `work` selects data, `program` selects code, `env` selects settings, `surface` selects a drawing destination and `ledger` selects accounting authority. On the live desktop, `user/compiler` selects the build service and a drawing actor's `input` selects its extra guest input. The APIs determine when a name is looked up. In `(cadet.get :trial :rate)`, both the Space name and key are literal. In `(cadet.deposit :compute 100 :first)`, Cadet resolves `user/ledger`. The payer `compute` and deposit ID `first` are literal strings. [Try a spend-only clerk](../BUDGETS.md#give-a-clerk-spending-rights).
 
 ### Fork a namespace
 
@@ -308,7 +313,7 @@ The worker gets 7 and 8. `local` names the product for the duration of the funct
 | Expression | What it does |
 |---|---|
 | `(cadet.help)` | Lists the commands. Pass a command name such as `:bind` to see its example. |
-| `(c.station)` | Show your overview and a suggested expression. In a live desktop, append `:clock` or `:simulation` to query that guest client. |
+| `(c.station)` | Show your overview and a suggested expression. On the live desktop, pass a running actor's name to query its guest input directory. |
 | `(c.ask :clock :seconds)` | Read a guest input in a live desktop. Hidden and missing names return `nil`. |
 | `(cadet.actors)` | Lists visible saved actors and guest roles. |
 | `(cadet.services)` | Lists visible services. |
@@ -351,11 +356,14 @@ The worker gets 7 and 8. `local` names the product for the duration of the funct
 | `(cadet.connect :hvf)` | Boot the fixed four-CPU [live guest](../formula/LIVE.md) once. Use `:tcg` for emulation. |
 | `(cadet.kill :simulation)` | Retire a [live Drawterm client](../display/README.md#stop-the-physics-demo). Also accepts `:clock` or the [SQL guest's query actor](../sql/README.md#terminate-just-the-query-actor) `:sqlite`. The trusted console has these specific rights. Use `cadet.hide` to pause a view. |
 | `(cadet.display :simulation)` | Save the returned record to address this boot and generation. The name alone always targets the current actor. |
-| `(c.build :zulu "display/utc.adb")` | Import a trusted Ada body and optional third argument for the spec. Your [hosted compiler](../display/README.md#edit-source-in-a-hosted-space) publishes the AArch64 ELF in the program Space. |
+| `(c.build :zulu "display/utc.adb")` | After `(c.fork :timepiece :zulu)`, import the Ada body. A third argument can supply a matching specification file. Your [hosted compiler](../display/README.md#edit-source-in-a-hosted-space) publishes the AArch64 ELF in the fork. |
 | `(c.text :zulu :source)` | Read the stored text. Pass a third argument to replace it. Use `:interface` for a separate specification. |
 | `(c.build :zulu)` | Recompile from Space objects. Inspect `(c.show :gnat)`, `(c.text :gnat :diagnostics)` and `(c.reads :zulu :elf-aarch64)`. |
 | `(c.start :utc)` | Load the actor's current ELF with its bound surface and input. [Use the free third channel](../display/README.md#load-a-utc-clock-without-rebooting) while the simulation runs. Supply a separate CPU grant. |
-| `(cadet.restart :simulation)` | [Reload a retired client's last program](../display/README.md#restart-without-rebooting) on its bound surface. Refuel with a new grant reference. A kill using the old record returns `:stale`. |
+| `(c.refuel :utc :time 50 :world)` | Give the new clock 50 ms of guest CPU from the desktop's `:time` account. Use a fresh reference for a new grant and the same reference for a retry in this epoch. |
+| `(c.hide :utc)` | Release the visible surface. The actor keeps its channel, execution state and credit. |
+| `(c.present :utc)` | Show the running actor on its currently bound surface. Use this after hiding or rebinding the surface. |
+| `(cadet.restart :simulation)` | [Replay a retired client's last accepted ELF and input](../display/README.md#restart-without-rebooting) on its current surface. Use `start` for newly built code. Both require fresh credit. |
 | `(cadet.connect :hvf :native 10)` | Boot a ten-CPU [native guest](../LOADER.md) with four network actors suspended until you fund them. Choose 4–36 vCPUs. Omit the count for the launch default. The worker opens `sponsors.sqlite` in this collection. For a different ledger, put its path before the optional count. See [who pays](../BUDGETS.md). |
 | `(cadet.surface :sky)` | Create a named destination for a 384 × 240 frame. Bind it with `(cadet.bind :artist :surface :sky)`. |
 | `(cadet.painter)` | Install the example SPARK program after `./display/build.sh`. Bind it with `(cadet.bind :artist :program :painter)`. |
@@ -436,7 +444,7 @@ The [host](desk.lua) records the bound Space reads made during each `cadet.run`.
 
 Tracking covers the bound view and the equivalent named reads on that Space during the invocation. It cannot infer dependencies from values captured before the job, other Spaces, files, time or arbitrary Lua operations. A direct `cadet.put` outside a job is a manual write. A multi-key merge can accept one key and reject another. A job error does not roll back earlier writes.
 
-The hosted actors are Lua coroutines in one trusted macOS process. They share a runtime. There is no guest scheduler, kernel-enforced isolation or virtual NIC involved. Use trusted Fennel code. Values support integers and single tokens containing letters, digits, underscores or hyphens. The example journal accepts eight writes between compactions. An encoded record including its reads must fit in 448 bytes. An oversized write fails before appending.
+The hosted actors are Lua coroutines in one trusted macOS process. They share a runtime. There is no guest scheduler, kernel-enforced isolation or virtual NIC involved. Use trusted Fennel code. `put` accepts integers and single tokens containing letters, digits, underscores or hyphens. `text` writes a short object name to the journal and stores the text separately. It accepts 1 to 65,536 bytes without NUL characters. The example journal accepts eight writes between compactions. An encoded record including its reads must fit in 448 bytes. An oversized write fails before appending.
 
 ## Setup and verification
 

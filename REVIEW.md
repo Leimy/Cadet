@@ -15,12 +15,13 @@ The distinction is the authority required to do a job. Only privileged code can 
 | Who stops a turn and counts it? | The timer traps into Keel. It saves registers, accounts for the elapsed interval with [SPARK credit routines](budget/credit.adb) and returns a continuation or final receipt. |
 | Who should run next? | The [user-mode dispatcher](native/scheduler.c) and optional [loadable policy](native/choose.c) select work and placement. Keel enforces the claim, deadline and remaining credit. |
 | What wakes a quiet CPU? | Keel [latches notifications](kernel/notify.inc), handles interrupts and can wake another CPU. The dispatcher chooses a deadline or indefinite sleep. A wakeup grants no credit. |
+| Who builds and loads a drawing program? | The [hosted compiler](spaces/compiler.lua) runs GNAT on the Mac. The [guest issuer](net/launch.c) asks the [EL0 loader](native/loader.c) to validate the ELF. The owner selects the surface and funds the execution separately. |
 | What does a message mean? | Guest user-mode programs implement [networking](net/STACK.md), [display](display/README.md), [storage](disk/README.md) and [bookkeeping](sql/book.c). |
 | Who owns the names and decides who pays? | The hosted [namespace service](spaces/desk.lua), [ledger bindings](spaces/ledgers.lua), owner console and the selected account service. The remote test uses two trusted consoles. |
 
 **Where to read the actual kernel.** Start with [entry.S](kernel/entry.S) and `handle` in [dispatch.c](kernel/dispatch.c). Follow the [kernel map](kernel/README.md) for IPC, preemption and rights. EL1 is privileged kernel mode. EL0 is guest user mode. The Mac is a third environment, outside both.
 
-**Where the prototype still specializes.** The native profile fixes 23 execution contexts, including eight clerk or supervisor slots. It knows about dispatcher and issuer roles. Board setup wires permitted channels, memory and devices at boot. There is no general operation to invent an arbitrary new address space and set of endpoints from the prompt. Some trusted services still run on the Mac. The code combines assembly, C and Ada/SPARK with [limited proof coverage](VERIFICATION.md).
+**Where the prototype still specializes.** The native profile fixes 23 execution contexts, including eight clerk or supervisor slots. It knows about dispatcher and issuer roles. Board setup wires permitted channels, memory and devices at boot. There is no general operation to invent an arbitrary new address space and set of endpoints from the prompt. For example, the [live desktop](display/README.md#load-a-utc-clock-without-rebooting) lets you name surfaces at runtime. Its compositor has three private client channels wired at boot, so adding vCPUs does not increase the number of simultaneous drawing actors. The code combines assembly, C and Ada/SPARK with [limited proof coverage](VERIFICATION.md).
 
 The network, display, disk and SQL builds use the same runtime `kernel.bin`. Their boot layouts and user programs vary. Comparing those bytes is a useful check on the boundary. It does not prove the boundary correct.
 
@@ -88,6 +89,8 @@ An ordinary `cadet.run` callback executes hosted Fennel. A restricted `:ledger` 
 | Native jobs, local sponsor accounts and remote execution receipts | `spend`, `collect`, `balance` | [Hosted SQLite](storage/README.md) in `sponsors.sqlite` |
 | Guest sponsor accounts and outstanding remote reservations | `deposit`, `lend`, `loan`, `settle` | Private SQLite database in the second MiB of `sqlite.raw` on the guest's VirtIO disk |
 | Application SQL experiments | `cadet.sql.exec` | Separate SQLite engine and first MiB of `sqlite.raw` |
+| Live desktop source, ELFs, bindings and grants | `text`, `build`, `resolve`, `refuel` | A temporary Mac collection holds the program and bindings across actor replacement. The ledger settles the old grant. Closing the window deletes the collection. |
+| Service descriptions and latest measurements | `show :station`, `show :outputs` | [Guest Spaces](display/live/registry.adb) in compositor memory. A provider's retirement withdraws its entries. A guest reboot clears the history. |
 | Native program editing | `cadet.disk.*` | [Program disk](disk/README.md) in `programs.raw` with a specialized parent and fork |
 
 **The application interface should be structured.** The guest bookkeeper is an example. A caller asks for a reservation by payer, amount and ID. Only the service knows about SQL rows and transactions. The SQL prompt is useful for testing the engine and crash recovery. Ordinary Spaces still use hosted journals.

@@ -6,9 +6,11 @@ Cadet is a distributed operating system experiment. Keel is its small AArch64 ke
 
 Unix gives many resources a common file interface. Cadet's design goal is that **even observable computation is a Space**. Ask what the current records say, what changed since a version, whose execution produced a result and who may see it. The same operations should work for a document, a namespace, a service directory and a calculation in progress.
 
-The [live desktop](display/README.md#watch-a-service-through-a-space) exercises this twice. Programs describe themselves in `:station` and publish measurements in `:outputs`. One clock reading can change every second while its description stays unchanged. Each Space has its own cursor. Publishing a result makes that result observable and leaves the actor's registers and private state private.
+On the [live desktop](display/README.md#watch-a-service-through-a-space), guest programs describe themselves in `:station` and publish measurements in `:outputs`. One clock reading can change every second while its description stays unchanged. Each Space has its own cursor. Publishing a result makes that result observable and leaves the actor's registers and private state private.
 
-This principle also applies to the boundaries. Copying a service description preserves information about a computation. Authority to call it comes from a binding. A record may be historical, an execution may be suspended, and a new execution may have the same local name. A saved reference must distinguish those cases.
+The [hosted compiler](display/README.md#edit-source-in-a-hosted-space) applies the same idea to building a program. The owner's `compiler` binding selects `gnat`, a Space holding the latest request and result. Forking `gnat` copies its records. Only the original mount serves `c.build` requests. Each program Space keeps its own source, executable and input versions.
+
+Copying a service description preserves information about a computation. Authority to call it comes from a binding. A record may be historical, an execution may be suspended, and a new execution may have the same local name. A saved reference must distinguish those cases.
 
 ## Design choices to carry forward
 

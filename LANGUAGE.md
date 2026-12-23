@@ -57,6 +57,8 @@ The [EL0 trap](el0/README.md), [synchronous IPC](ipc/README.md), [memory protect
 
 ## A language for Cadet programs
 
+The live desktop runs Fennel on the Mac. Its [hosted compiler Space](display/README.md#edit-source-in-a-hosted-space) accepts an Ada procedure body under `:source` and an optional specification under `:interface`. [GNAT and the linker](display/live-build.sh) produce the AArch64 ELF on the Mac. The [SPARK actor](display/utc.adb) runs in guest user mode. A successful build checks compilation and linking. [GNATprove](display/prove.sh) is a separate step for the sources in the display project.
+
 Keep Fennel as the interactive shell while exploring an actor language. A useful first test is to express a program that takes a read-only input, writes one surface, suspends on an empty grant and resumes with its state intact. Make authority visible in the interface. Passing a smaller set of rights to a helper should be easy. Guessing another actor's local name must give it nothing.
 
 Try the same example in Nervous before deciding whether to port it or design a language. Compare the generated ELF, runtime footprint, failure reporting and how clearly the source describes ownership, sharing and revocation. This is an open question independent of the choice of SPARK for Keel.
@@ -65,7 +67,7 @@ Try the same example in Nervous before deciding whether to port it or design a l
 
 For Nervous, first try the interpreter as an ordinary actor with a read-only program input and one writable fork. Check suspension, renewal and revocation before introducing a JIT. Generated code would need a deliberate transition from writable to executable memory.
 
-SQLite could run inside a storage service. [SQLITE_OS_OTHER](https://www.sqlite.org/compile.html#os_other) allows a custom [VFS](https://www.sqlite.org/vfs.html). Start by measuring the engine and heap against the [current 32 KiB code and data windows](kernel/layout.h). A single-owner prototype would still need page I/O, sync, locking and recovery for the database and its journal. Keep those responsibilities outside Keel.
+The [SQL guest](sql/README.md#where-does-sqlite-run) already runs two isolated SQLite actors with a [Cadet VFS](sql/vfs.c). One serves application queries and the other keeps the guest's CPU accounts. The live desktop uses a separate, temporary Mac ledger.
 
 ## Someday · Pre-Scheme and Cmm
 

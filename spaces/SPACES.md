@@ -184,6 +184,8 @@ The first result is `managed`. The second installs 10 and wakes the shop's own c
 
 ## What survives a restart?
 
+This table assumes you reopen the same collection. The [live drawing desktop](../display/README.md#run-a-clock-and-a-simulation) uses a temporary collection. Its program Spaces and namespaces survive replacing one actor, but closing the window discards them.
+
 | Saved in each Space | Local to this running session |
 |---|---|
 | Actor namespaces and their bindings | Running coroutines and guest connections |
