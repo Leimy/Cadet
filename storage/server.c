@@ -282,8 +282,14 @@ int main(int argc,char **argv) {
     umask(0077);
     setvbuf(stdout,NULL,_IOLBF,0);
     display_mode=argc==4 && !strcmp(argv[1],"display");
-    sql_mode=argc==5 && !strcmp(argv[1],"sql");
-    if (sql_mode || (argc==5 && !strcmp(argv[1],"disk"))) disk_path=argv[4];
+    sql_mode=argc==4 && !strcmp(argv[1],"sql");
+    if (sql_mode) {
+        // Guest-funded board. Never open or initialize a hosted ledger.
+        disk_path=argv[2];
+        live(argv[3]);
+        return 0;
+    }
+    if (argc==5 && !strcmp(argv[1],"disk")) disk_path=argv[4];
     int worker=peripheral() || ((argc==4 || argc==5) && !strcmp(argv[1],"live"));
     int policies=argc==4 && !strcmp(argv[1],"schedulers");
     int listing=argc==4 && !strcmp(argv[1],"jobs");
@@ -295,7 +301,7 @@ int main(int argc,char **argv) {
     int closing=argc==5 && !strcmp(argv[1],"forfeit");
     if (!(worker || policies || listing || installing || staging || fetching || funding || showing || closing ||
           ((argc==5 || argc==6) && !strcmp(argv[1],"serve"))))
-        die("store live DB MODE [CPUS] | display DB MODE | disk|sql DB MODE IMAGE | jobs DB COLLECTION | schedulers DB COLLECTION\n"
+        die("store live DB MODE [CPUS] | display DB MODE | disk DB MODE IMAGE | sql IMAGE MODE | jobs DB COLLECTION | schedulers DB COLLECTION\n"
             "store stage DB SPACE UNITS RATE SPONSOR MS ID < packet | fetch DB SPACE ID\n"
             "store fund DB SPONSOR MS ID | balance DB SPONSOR | forfeit DB SPONSOR ATTEMPT\n"
             "store install DB SPACE UNITS RATE SPONSOR MS < packet | serve DB SPACE SOCKET [before|after|lost|pause]");

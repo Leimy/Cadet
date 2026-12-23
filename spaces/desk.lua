@@ -400,6 +400,8 @@ function api.painter()
 end
 local commands={
     {"sql.open"," :hvf","Boot SQLite with its own block device. Call (cadet.sql.fund :first) once. See sql/README.md."},
+    {"sql.deposit"," :compute 50 :first","Credit the SQL guest's private ledger. Grant credit with (cadet.sql.refuel :sqlite :compute 50 :run)."},
+    {"sql.balance"," :compute","Read the guest account in ns. (cadet.sql.status) shows separate application and machine CPU time."},
     {"sql.exec",' "SELECT sqlite_version()"',"Run SQL inside the guest. Results are in :text. Use (cadet.sql.collect) for a pending reply."},
     {"disk.open"," :hvf","Boot the four-CPU program disk. Use (cadet.disk.fund :first) for a demo grant. See disk/README.md."},
     {"disk.edit"," :editor :draft 3 9 1 \"*\"","Replace bytes at a zero-based offset on revision 3 of a granted fork."},

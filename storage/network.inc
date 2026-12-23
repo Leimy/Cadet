@@ -8,7 +8,7 @@ static void reserve_network(Refuel *r,word hz) {
     unsigned i=r->slot;
     const char *saved=space;
     char key[92];
-    snprintf(key,sizeof key,":%s:%s:%s",sql_mode ? "sql" : disk_path ? "disk" : display_mode ? "display" : "network",r->sponsor,r->ref);
+    snprintf(key,sizeof key,":%s:%s:%s",disk_path ? "disk" : display_mode ? "display" : "network",r->sponsor,r->ref);
     space=key;
     exec("BEGIN IMMEDIATE");
     sqlite3_stmt *q=query("SELECT a.id,n.actor,a.grant_ns FROM attempts a JOIN network_grants n"
@@ -91,6 +91,11 @@ static void network_command(word hz,word target,word ticks,word command,byte *da
     word msg[5]={NETWORK_TICKET,(paired || peripheral()) ? packets : packets+net.pending,target,ticks,command};
     if (!transfer(guest_fd,msg,sizeof msg,1) || !transfer(guest_fd,data,len,1))
         die("missing network session");
+    if (sql_mode && command==BOOK_CONTROL) {
+        if (!transfer(guest_fd,&account_reply,sizeof account_reply,0)) die("guest ledger offline");
+        net.status=account_reply.status;
+        net.attempt=account_reply.id;
+    }
     int reply;
     do { reply=progress(hz,0); } while (reply!=3 && reply!=5);
     net.blocked=reply==5;
@@ -105,6 +110,11 @@ static void network_command(word hz,word target,word ticks,word command,byte *da
         s.received<net.sample.received || s.frames>s.received ||
         ((!paired || initiator) && s.frames>packets+net.pending))
         die("invalid network sample");
+    if (sql_mode) {
+        // The guest issuer and ledger own all grants and receipts.
+        net.sample=s;
+        return;
+    }
     for (unsigned i=0;i<MEMBERS;i++) {
         word limit=i+1==target ? ticks : net.sample.left[i];
         if (s.left[i]>limit) die("network grant mismatch");

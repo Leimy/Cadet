@@ -22,7 +22,7 @@ Run `./disk/build.sh`, then `./spaces/repl.sh --fresh`. [Grant the editor a fork
 
 ## Run SQLite inside Keel
 
-Build with `./sql/build.sh` and [send SQL from Fennel](sql/README.md). The guest runs SQLite on a dedicated VirtIO disk. Run `python3 -Bu sql/check.py hvf` to crash disposable guests before and after commit and check recovery.
+Build with `./sql/build.sh` and [send SQL from Fennel](sql/README.md). Separate SQLite actors store application data and [guest CPU accounts](sql/README.md#who-pays-for-the-first-lookup) on a dedicated VirtIO disk. Run `python3 -Bu sql/check.py hvf` to crash disposable guests before and after commit and check recovery.
 
 ## Draw on Keel
 

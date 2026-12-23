@@ -1,9 +1,13 @@
 // Resident EL0 SQLite actor. The console sends SQL, never page operations.
 #include <string.h>
 #include "channel.h"
+#include "book.h"
+void book(sqlite3 *,const BookRequest *,BookReply *);
 
 typedef union {
     uint64_t w[142];
+    BookRequest account;
+    BookReply receipt;
     struct {
         uint64_t code,size,autocommit,changes;
         Stats stats;
@@ -50,8 +54,31 @@ static int connect(void) {
     return rc;
 }
 
+static void execute_query(Message *input,Message *output,int rc) {
+    Message q=*input,r={0};
+    if (!rc) {
+        if (q.code==2) rc=sqlite3_db_cacheflush(db);
+        else if (q.code==1 && q.size<=1024) {
+            q.text[q.size]=0;
+            rc=sqlite3_exec(db,q.text,row,&r,NULL);
+        } else rc=SQLITE_MISUSE;
+        r.autocommit=sqlite3_get_autocommit(db);
+        r.changes=sqlite3_total_changes(db);
+    }
+    if (rc) {
+        r.size=0;
+        const char *why=rc==SQLITE_ABORT ? "reply exceeds 1024 bytes" :
+            db ? sqlite3_errmsg(db) : sqlite3_errstr(rc);
+        if (append(&r,why)) append(&r,sqlite3_errstr(rc));
+    }
+    r.code=rc;
+    r.stats=io;
+    *output=r;
+}
+
 __attribute__((section(".text.main_entry"),noreturn))
-void sql_main(void) {
+void sql_main(const Startup *start) {
+    const int accounting=start->ticket==3;
     uint64_t ticket=0;
     int initialized=0,ready=0;
     for (;;) {
@@ -60,26 +87,14 @@ void sql_main(void) {
         ticket=next;
         Message q,r={0};
         for (unsigned i=0;i<142;i++) q.w[i]=acquire_word(IN+8+i*8);
-        epoch=q.w[2];
+        epoch=accounting ? 0 : q.w[2];
         if (!initialized) { ready=connect(); initialized=1; }
-        int rc=ready;
-        if (!rc) {
-            if (q.code==2) rc=sqlite3_db_cacheflush(db);
-            else if (q.code==1 && q.size<=1024) {
-                q.text[q.size]=0;
-                rc=sqlite3_exec(db,q.text,row,&r,NULL);
-            } else rc=SQLITE_MISUSE;
-            r.autocommit=sqlite3_get_autocommit(db);
-            r.changes=sqlite3_total_changes(db);
+        if (accounting) {
+            if (ready) r.receipt.status=B_FAILED;
+            else book(db,&q.account,&r.receipt);
+        } else {
+            execute_query(&q,&r,ready);
         }
-        if (rc) {
-            r.size=0;
-            const char *why=rc==SQLITE_ABORT ? "reply exceeds 1024 bytes" :
-                db ? sqlite3_errmsg(db) : sqlite3_errstr(rc);
-            if (append(&r,why)) append(&r,sqlite3_errstr(rc));
-        }
-        r.code=rc;
-        r.stats=io;
         for (unsigned i=0;i<142;i++) release_word(OUT+8+i*8,r.w[i]);
         release_word(OUT,ticket);
         cadet_signal(0);

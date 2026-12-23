@@ -22,7 +22,9 @@ A **sponsor** is the account that pays. A **deposit** adds credit. A **grant** r
 
 At 24 MHz the [issuer](net/launch.c) receives a grant worth 24,000 counter ticks. [Keel](kernel/dispatch.c) caps a turn at the smaller of the requested quantum and remaining grant. It charges elapsed guest counter time across dispatched intervals. Time asleep between turns costs zero. A migration takes the same remaining grant to the new CPU. A host delay during a running interval can count against the grant, so the bill cannot tell you how many physical CPU cycles the program executed.
 
-The [SQLite ledger](storage/ledger.inc) holds the reservation until settlement. A live network sample can show fewer ticks remaining while the ledger still holds the full grant. Finishing early releases unused credit. A lost receipt can leave a hold requiring [explicit recovery](storage/README.md#does-a-retry-cost-another-grant). For each sponsor, `funded = available + held + spent + forfeited`.
+The [native SQL profile](sql/README.md#who-pays-for-the-first-lookup) keeps its own ledger inside Keel. Use `cadet.sql.deposit` and `cadet.sql.balance` for that volume. The machine owner pays for the ledger and device separately. Other profiles use `cadet.deposit` and `cadet.balance` on the Mac.
+
+The [hosted SQLite ledger](storage/ledger.inc) holds the reservation until settlement. A live network sample can show fewer ticks remaining while the ledger still holds the full grant. Finishing early releases unused credit. A lost receipt can leave a hold requiring [explicit recovery](storage/README.md#does-a-retry-cost-another-grant). For each sponsor, `funded = available + held + spent + forfeited`.
 
 ## Where does the chain end?
 

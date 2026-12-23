@@ -3,7 +3,7 @@
 local api,label=...
 local start,close,exchange=disk_open,disk_close,disk_exchange
 disk_open,disk_close,disk_exchange=nil,nil,nil
-local grants={"ok","funded","unfunded","active","duplicate","conflict","busy"}
+local grants={"ok","funded","unfunded","active","duplicate","conflict","busy","ledger-error","reserve-empty"}
 local outcomes={"ok","denied","missing","stale","conflict","exists","invalid","io-error","damaged"}
 local fields="<I8I8I8I8I8c32c32c1024I8"
 local function name(s)
@@ -25,7 +25,7 @@ local function session(kind,filename,actors,decode)
         mode=mode or "hvf"
         assert(mode=="hvf" or mode=="tcg","choose :hvf or :tcg")
         local file=api.where()..filename
-        hz,pid=start(ledger(),mode,file,kind=="sql")
+        hz,pid=start(kind=="sql" and file or ledger(),mode,file,kind=="sql")
         active=service
         return {pid=pid,cpus=4,path=file,frequency=hz}
     end
@@ -44,6 +44,15 @@ local function session(kind,filename,actors,decode)
         if #reply==0 then
             local r={pid=pid,status=assert(grants[status+1]),pending=pending==1,requests=count,interrupts=irqs}
             if id~=0 then r.attempt=id end
+            if kind=="sql" then
+                local hub,book,funded,held,spent,available=string.unpack("<I8I8I8I8I8I8",header,81)
+                if blocked==0 then r.machine_us={hub=hub*1000000//hz,ledger=book*1000000//hz} end
+                if slot==6 or slot==7 then
+                    r.sponsor,r.unit=payer,"ns"
+                    r.funded,r.held,r.spent,r.available=funded,held,spent,available
+                    return r
+                end
+            end
             if blocked==0 then
                 local ticks={a,b,c}
                 r.remaining_us={}
@@ -63,12 +72,22 @@ local function session(kind,filename,actors,decode)
         end
         error("choose "..table.concat(actors,", "))
     end
+    if kind=="sql" then
+        function service.deposit(sponsor,ms,ref)
+            assert(number(ms)>=1 and ms<=1000000000,"deposit 1..1000000000 ms")
+            return command(6,ms,label(sponsor),label(ref))
+        end
+        function service.balance(sponsor) return command(7,0,label(sponsor)) end
+    end
     function service.fund(ref)
         assert(active==service,"open the disk first")
         local report={}
         for _,actor in ipairs(actors) do
             local sponsor=kind.."-"..actor
-            api.deposit(sponsor,100,label(ref),ledger())
+            if kind=="sql" then
+                local d=service.deposit(sponsor,100,ref)
+                assert(d.status=="ok" or d.status=="duplicate",d.status)
+            else api.deposit(sponsor,100,label(ref),ledger()) end
             report[actor]=service.refuel(actor,sponsor,100,ref).status
         end
         return report

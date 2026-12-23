@@ -429,6 +429,12 @@ static void live(const char *mode) {
     hello[2]=guest_pid;
     guest_idle=1;
     if (wire<0 && !peripheral()) kill(guest_pid,SIGSTOP);
+    if (sql_mode) {
+        if (!io(0,hello,sizeof hello,1) || !io(0,&cpus,sizeof cpus,1)) return;
+        resident_session(hz);
+        finish_actors(hz);
+        return;
+    }
     arc4random_buf(&boot_id,sizeof boot_id);
     boot_id &= INT64_MAX;
     sqlite3_stmt *boot=query("INSERT INTO native_boots(boot,cpus) VALUES(?1,?2)");

@@ -35,7 +35,7 @@ if [ "$fanout" != no ]; then
     if [ "$fanout" = --block ]; then live=build/disk/board; set -- "$@" -DBLOCK_DEVICE; fi
     if [ "$fanout" = --extended ]; then
         live=build/sql/board
-        residents=2
+        residents=4
         set -- "$@" -DBLOCK_DEVICE -DEXTENDED_CLIENT
     fi
     mkdir -p "$live"

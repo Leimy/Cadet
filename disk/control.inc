@@ -22,6 +22,7 @@ static int disk_open(lua_State *L) {
     sql_guest=lua_toboolean(L,4);
     char *args[]={"build/storage/store",sql_guest ? "sql" : "disk",(char *)luaL_checkstring(L,1),
                   (char *)luaL_checkstring(L,2),(char *)luaL_checkstring(L,3),NULL};
+    if (sql_guest) args[4]=NULL;  // The SQL profile needs only an image and acceleration mode.
     if (sql_guest && access("build/sql/engine.elf",R_OK)) return luaL_error(L,"run ./sql/build.sh first");
     if (!sql_guest && access("build/disk/volume.elf",R_OK)) return luaL_error(L,"run ./disk/build.sh first");
     int err=start_child(args,1,&disk_child,&disk_fd);
@@ -41,12 +42,13 @@ static int disk_exchange(lua_State *L) {
     size_t n;
     const char *data=luaL_checklstring(L,1,&n);
     if (n!=sizeof(Refuel) && n!=sizeof(Refuel)+1144) return luaL_error(L,"bad disk command");
-    uint64_t report[10];
+    uint64_t report[16];
+    size_t bytes=(sql_guest ? 16 : 10)*sizeof(uint64_t);
     char reply[1136];
     Refuel collect={.slot=5};
     for (unsigned i=0;;i++) {
         if (!transfer(disk_fd,(void *)data,n,1) ||
-            !transfer(disk_fd,report,sizeof report,0) ||
+            !transfer(disk_fd,report,bytes,0) ||
             (report[7] && (report[7]!=sizeof reply ||
                            !transfer(disk_fd,reply,sizeof reply,0)))) {
             disk_exit();
@@ -60,7 +62,7 @@ static int disk_exchange(lua_State *L) {
         data=(const char *)&collect;
         n=sizeof collect;
     }
-    lua_pushlstring(L,(char *)report,sizeof report);
+    lua_pushlstring(L,(char *)report,bytes);
     lua_pushlstring(L,reply,report[7]);
     return 2;
 }

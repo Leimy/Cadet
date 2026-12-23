@@ -3,7 +3,6 @@ import os
 from pathlib import Path
 import selectors
 import signal
-import sqlite3
 import struct
 import subprocess
 import sys
@@ -13,11 +12,12 @@ import time
 
 def inspect(image, phase):
     data = image.read_bytes()
-    assert len(data) == 1024*1024
+    assert len(data) == 2*1024*1024
+    assert data[1024*1024+512:1024*1024+528] == b"SQLite format 3\0"
     size = struct.unpack_from("<Q", data, 8)[0]
     main = data[512:512+size]
     assert main.startswith(b"SQLite format 3\0")
-    half = len(data)//2
+    half = 512*1024
     if phase == "spill":
         # Distinguish hot-journal recovery from simply losing a dirty RAM cache.
         length = struct.unpack_from("<Q", data, half+8)[0]
@@ -60,14 +60,11 @@ def boot(root, mode, phase, disk=None):
         finally:
             if repl.poll() is None:
                 repl.kill()
-    # Only inspect the host sponsor ledger. It is never reused on reboot.
-    with sqlite3.connect(collection/"sponsors.sqlite") as ledger:
-        held, = ledger.execute("SELECT sum(held_ns) FROM balances").fetchone()
-        assert held==(200_000_000 if phase in ("spill","commit") else 0)
+    assert not (collection/"sponsors.sqlite").exists(), "unexpected hosted ledger"
     if phase=="budget":
         return
     if phase=="damaged":
-        assert image.read_bytes()==disk
+        assert image.read_bytes()[:1024*1024]==disk[:1024*1024]
         return
     result = inspect(image, phase)
     if phase in ("spill", "commit"):
@@ -89,10 +86,13 @@ def main():
         print("PASS uncommitted row on disk, rollback restored paid-before, integrity_check ok")
         boot(root,mode,"verify",committed)
         print("PASS acknowledged paid-after! survived, integrity_check ok")
+        upgraded = boot(root,mode,"upgrade",committed[:1024*1024])
+        assert upgraded[:1024*1024]==committed[:1024*1024]
+        print("PASS existing 1 MiB database preserved, separate ledger initialized")
         damaged = bytearray(hot)
         damaged[512*1024+16] ^= 1
         boot(root,mode,"damaged",damaged)
-        print("PASS corrupt journal metadata refused without changing either file")
+        print("PASS corrupt journal metadata refused without changing application data")
 
 
 if __name__ == "__main__":

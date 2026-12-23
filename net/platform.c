@@ -106,30 +106,36 @@ void __wrap_map_policy(u64 *first,u64 base) {
     }
 #ifdef FANOUT
 #ifdef EXTENDED_CLIENT
-    // A single service with a boot-loaded extension. Two private 2 MiB
-    // blocks, RX and RW/NX. No other user or loader root maps either.
-    u64 *l2=actors[1]+512;
-    check(!l2[4] && !l2[5],0x70a);
-    l2[4]=0x40800000UL|((RW|READ_ONLY)&~(2UL|(1UL<<54)));
-    l2[5]=0x40a00000UL|(RW&~2UL);
-    enum { first_port=1 };  // Only the driver's upper endpoint issues block requests.
+    // Two SQLite instances share code. Copy the ELF's initialized data
+    // before either can run, then map private writable blocks at the same VA.
+    for (unsigned j=0;j<0x200000/8;j++)
+        ((u64 *)0x40c00000UL)[j]=((u64 *)0x40a00000UL)[j];
+    for (unsigned i=1;i<=2;i++) {
+        u64 *l2=actors[i]+512;
+        check(!l2[4] && !l2[5],0x70a);
+        l2[4]=0x40800000UL|((RW|READ_ONLY)&~(2UL|(1UL<<54)));
+        l2[5]=(i==1 ? 0x40a00000UL : 0x40c00000UL)|(RW&~2UL);
+    }
+    // Device -> billed front end -> query engine. The other device
+    // endpoint goes straight to the machine's private bookkeeper.
+    const unsigned clients[]={3,2,1};
 #else
-    enum { first_port=0 };
+    const unsigned clients[]={1,2};
 #endif
     // Each client has its own pages at identical virtual addresses.
     // No client has device or DMA mappings.
-    for (unsigned i=0;i<2-first_port;i++) {
-        unsigned port=first_port+i;
-        notices.bell[STACK_SLOT(0)].peer[port]=STACK_SLOT(i+1)+1;
-        notices.bell[STACK_SLOT(i+1)].peer[0]=STACK_SLOT(0)+1;
+    for (unsigned i=0;i<sizeof clients/sizeof *clients;i++) {
+        unsigned port=i!=0,src=i==2 ? 3 : 0,dst=clients[i];
+        notices.bell[STACK_SLOT(src)].peer[port]=STACK_SLOT(dst)+1;
+        notices.bell[STACK_SLOT(dst)].peer[0]=STACK_SLOT(src)+1;
         u64 out=LINKS+2*i*STRIDE,in=out+STRIDE;
         for (unsigned j=0;j<2*STRIDE/8;j++) ((u64 *)out)[j]=0;
-        grant(actors[0],port ? ABOVE_OUT : BELOW_OUT,out,0);
-        grant(actors[0],port ? ABOVE_IN : BELOW_IN,in,READ_ONLY);
-        grant(actors[i+1],BELOW_IN,out,READ_ONLY);
-        grant(actors[i+1],BELOW_OUT,in,0);
+        grant(actors[src],port ? ABOVE_OUT : BELOW_OUT,out,0);
+        grant(actors[src],port ? ABOVE_IN : BELOW_IN,in,READ_ONLY);
+        grant(actors[dst],BELOW_IN,out,READ_ONLY);
+        grant(actors[dst],BELOW_OUT,in,0);
         // Check the final leaf permissions before enabling translation.
-        u64 *leaf=actors[i+1]+1024;
+        u64 *leaf=actors[dst]+1024;
         check(leaf[(BELOW_IN>>12)&511]==(out|RW|READ_ONLY) &&
               leaf[(BELOW_OUT>>12)&511]==(in|RW) &&
               !leaf[(ABOVE_IN>>12)&511] && !leaf[(ABOVE_OUT>>12)&511] &&

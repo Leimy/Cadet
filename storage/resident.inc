@@ -6,7 +6,10 @@ static void resident_session(word hz) {
     while (io(0,&r,sizeof r,0)) {
         word size=0;
         byte payload[1472];
-        if (r.slot<residents || r.slot==3) {
+        if (sql_mode && (r.slot<2 || r.slot==BOOK_DEPOSIT || r.slot==BOOK_BALANCE)) {
+            network_command(hz,0,0,BOOK_CONTROL,(byte *)&r,sizeof r);
+        } else if (sql_mode && r.slot==2) die("reserved machine slot");
+        else if (r.slot<residents || r.slot==3) {
             resident_grant(hz,r.slot==3 ? NULL : &r);
         } else {
             net.status=net.attempt=0;
@@ -44,7 +47,13 @@ static void resident_session(word hz) {
         word reply[]={net.status,net.attempt,net.blocked,net.sample.left[0],
                       net.sample.left[1],net.sample.left[2],packets,size,
                       net.pending,net.sample.interrupts};
+        // The query front end occupies guest slot 3. The application
+        // console keeps driver and SQLite in its usual first two columns.
+        word extra[]={net.sample.left[0],net.sample.left[2],account_reply.funded,
+                      account_reply.held,account_reply.spent,account_reply.available};
+        if (sql_mode) reply[3]=net.sample.left[3];
         if (!io(0,reply,disk_path ? sizeof reply : 8*sizeof(word),1) ||
+            (sql_mode && !io(0,extra,sizeof extra,1)) ||
             (size && !io(0,payload,size,1))) break;
     }
 }

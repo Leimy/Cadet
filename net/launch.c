@@ -10,6 +10,10 @@
 #endif
 _Static_assert(RESIDENTS>=2 && RESIDENTS<=MEMBERS,"invalid resident count");
 
+#ifdef EXTENDED_CLIENT
+#include "../sql/issuer.inc"
+#endif
+
 void send_system_report(const SystemReport *r) {
     word tag[]={0,SYSTEM_TICKET};
     send_words(tag,2);
@@ -62,6 +66,11 @@ rescan:
 }
 
 void network_sample(const word *msg,word quiet) {
+#ifdef EXTENDED_CLIENT
+    if (msg[2] || msg[3]) __builtin_trap();  // no host-issued CPU grants
+    if (msg[4]==BOOK_CONTROL) account(0);
+    else
+#endif
     if (msg[4] && msg[4]!=CLIENT_READ) {
         RequestPage *request=(RequestPage *)LINK_STOP;
         word len=(msg[4]&~CLIENT_UPPER)-1;
@@ -71,11 +80,13 @@ void network_sample(const word *msg,word quiet) {
         __atomic_store_n(&request->seq,msg[1]+1,__ATOMIC_RELEASE);
         invoke(K_SIGNAL,0,0);
     }
+#ifndef EXTENDED_CLIENT
     if (msg[2]) {
         word slot=STACK_SLOT(msg[2]-1);
         if (msg[2]>RESIDENTS || !invoke(K_RENEW,slot,msg[3])) __builtin_trap();
         invoke(K_YIELD,slot+1,0);
     }
+#endif
     while (!sample(msg[1],1,quiet,msg[4]==CLIENT_READ)) {
         // A ready but throttled actor has no parked balance. Hand the
         // UART back so this same REPL can request an early refill.
@@ -96,8 +107,21 @@ _Noreturn void network_stop(int trace) {
         invoke(K_SIGNAL,0,0);
     }
     word done=0;
+#ifdef EXTENDED_CLIENT
+    const word billed=(1UL<<1)|(1UL<<3);
+    int settled=0;
+#endif
     while (done!=(1UL<<RESIDENTS)-1) {
+#ifdef EXTENDED_CLIENT
+        if (!settled && done==billed) {
+            account(1);
+            settled=1;
+        }
+#endif
         for (word i=0;i<RESIDENTS;i++) {
+#ifdef EXTENDED_CLIENT
+            if (!settled && !(billed&(1UL<<i))) continue;
+#endif
             word slot=STACK_SLOT(i);
             Plan *p=&plans[slot];
             if ((done>>i)&1) continue;
@@ -116,6 +140,9 @@ _Noreturn void network_stop(int trace) {
             }
             done|=1UL<<i;
         }
+#ifdef EXTENDED_CLIENT
+        if (done==billed && !settled) continue;
+#endif
         if (done!=(1UL<<RESIDENTS)-1) invoke(K_YIELD,0,0);
     }
     for (word i=0;i<RESIDENTS;i++) invoke(K_RELEASE,STACK_SLOT(i),0);
@@ -155,6 +182,9 @@ void network_start(word hz) {
         if (ack!=i+1) __builtin_trap();
     }
     invoke(K_YIELD,RELEASE_TICKET,0);
+#ifdef EXTENDED_CLIENT
+    machine_start(hz);
+#endif
     while (!interactive && !__atomic_load_n((word *)LINK_UP,__ATOMIC_ACQUIRE)) invoke(K_YIELD,0,0);
     word ready=STACK_READY;
     send_words(&ready,1);

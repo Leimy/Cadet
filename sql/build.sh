@@ -50,11 +50,11 @@ for f in adddf3 divdf3 comparedf2 fixdfdi fixdfsi fixunsdfdi floatdidf floatundi
     objects="$objects $d/rt-$f.o"
     clang "$@" -c "$d/$rt/lib/builtins/$f.c" -o "$d/rt-$f.o"
 done
-for f in engine vfs libc; do
+for f in engine book vfs libc; do
     clang "$@" -Wall -Wextra -Werror -c "sql/$f.c" -o "$d/$f.o"
 done
 aarch64-elf-ld -z max-page-size=4096 --gc-sections -T sql/engine.ld \
-    "$d/engine.o" "$d/vfs.o" "$d/libc.o" "$d/sqlite3.o" $objects \
+    "$d/engine.o" "$d/book.o" "$d/vfs.o" "$d/libc.o" "$d/sqlite3.o" $objects \
     build/native/libcadet.a -o "$d/engine.elf"
 # The sponsor receipt pins this small entry ELF, including the build's
 # engine identity. The large ELF itself is part of the trusted boot profile.

@@ -27,10 +27,10 @@ package body Virtblk with SPARK_Mode is
    procedure Rearm with Import, Convention => C, Always_Terminates,
      External_Name => "cadet_rearm", Global => (In_Out => Bus);
 
-   procedure Start (Q : out Queue) is
+   procedure Start (Q : out Queue; Split : Boolean := False) is
       V, High : Word;
    begin
-      Q := (False, 0, 0);
+      Q := (False, Split, 0, 0);
       W8 (BAR+20, 0);
       for I in 1 .. 1024 loop
          V := R8 (BAR+20);
@@ -55,7 +55,7 @@ package body Virtblk with SPARK_Mode is
       if V /= 11 then return; end if;
       V := R32 (BAR+16#2000#);
       High := R32 (BAR+16#2004#);
-      if High /= 0 or V /= 2048 then return; end if;
+      if High /= 0 or V /= (if Split then 4096 else 2048) then return; end if;
       for I in 0 .. 1023 loop
          W64 (Pool + 8*Word (I), 0);
       end loop;
@@ -86,7 +86,7 @@ package body Virtblk with SPARK_Mode is
    end Descriptor;
 
    procedure Transfer (Q : in out Queue; Op, Sector, Count : Word;
-                       Success : out Boolean) is
+                       Success : out Boolean; Lower : Boolean := False) is
       Size : constant Word := Count*512;
       Pos : constant Word := Used + 4 + (Q.Head mod 8)*8;
       V, Len, Id, Completion : Word;
@@ -101,14 +101,16 @@ package body Virtblk with SPARK_Mode is
          return;
       end if;
       W64 (Header, Op);
-      W64 (Header+8, Sector);
+      -- A split device has two non-overlapping 1 MiB capabilities.
+      -- The channel, never the client, selects the extent. FLUSH is global.
+      W64 (Header+8, Sector + (if Q.Split and not Lower and Op /= Flush then 2048 else 0));
       W8 (Status, 255);
       Descriptor (0, Header, 16, 1, (if Op = Flush then 2 else 1));
       if Op /= Flush then
          if Op = Disk_Write then
             for I in Page_Index loop
                exit when Word (I)*8 >= Size;
-               V := Load (Up_In + IO_Offset + 32 + Word (I)*8);
+               V := Load ((if Lower then Down_In else Up_In) + IO_Offset + 32 + Word (I)*8);
                Store (Data + Word (I)*8, V);
             end loop;
          end if;
@@ -143,7 +145,7 @@ package body Virtblk with SPARK_Mode is
          for I in Page_Index loop
             exit when Word (I)*8 >= Size;
             V := Load (Data + Word (I)*8);
-            Store (Up_Out + IO_Offset + 32 + Word (I)*8, V);
+            Store ((if Lower then Down_Out else Up_Out) + IO_Offset + 32 + Word (I)*8, V);
          end loop;
       end if;
       Success := True;

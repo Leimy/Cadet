@@ -3,6 +3,8 @@
 #include <arpa/inet.h>
 typedef uint8_t byte;
 #include "../net/datagram.h"
+#include "../sql/book.h"
+static BookReply account_reply;
 static int wire=-1;
 static int paired,initiator;
 static word packets;
@@ -18,13 +20,21 @@ static unsigned residents=MEMBERS;
 // The collection owns one dedicated image. Only create a missing file.
 // QEMU supplies a block device, never a host filesystem or a SQL connection.
 static int start_disk(int hvf) {
+    const off_t mb=1024*1024,capacity=sql_mode ? 2*mb : mb;
     int fd=open(disk_path,O_RDWR|O_CREAT|O_EXCL|O_NOFOLLOW,0600);
     if (fd>=0) {
-        if (ftruncate(fd,1024*1024) || fsync(fd)) die("cannot allocate block image");
+        if (ftruncate(fd,capacity) || fsync(fd)) die("cannot allocate block image");
     } else if (errno==EEXIST) fd=open(disk_path,O_RDWR|O_NOFOLLOW|O_NONBLOCK);
     struct stat st;
-    if (fd<0 || fstat(fd,&st) || !S_ISREG(st.st_mode) || st.st_nlink!=1 ||
-        st.st_size!=1024*1024) die("expected a dedicated 1 MiB block image");
+    if (fd<0 || fstat(fd,&st) || !S_ISREG(st.st_mode) || st.st_nlink!=1)
+        die("expected a dedicated block image");
+    if (sql_mode && st.st_size==mb) {
+        // Grow only a recognized old Cadet SQL image, preserving its
+        // application and rollback journal exactly in the lower extent.
+        word magic;
+        if (pread(fd,&magic,sizeof magic,0)!=sizeof magic || magic!=0x3153465654444343ULL ||
+            ftruncate(fd,capacity) || fsync(fd)) die("cannot extend Cadet SQLite image");
+    } else if (st.st_size!=capacity) die("wrong block image size");
     close(fd);
     char path[PATH_MAX],drive[PATH_MAX+80];
     if (!realpath(disk_path,path) || strchr(path,',')) die("invalid block image path");
@@ -84,9 +94,11 @@ static int start_network(int hvf) {
 static void start_actors(void) {
     const char *names[]={"nic","ipv4","udp","service"};
     if (sql_mode) {
-        residents=2;
-        actor_names[0]="driver";
+        residents=4;
+        actor_names[0]="hub";
         actor_names[1]="sqlite";
+        actor_names[2]="book";
+        actor_names[3]="front";
     } else if (disk_path) {
         residents=3;
         actor_names[0]="driver";
@@ -105,7 +117,7 @@ static void start_actors(void) {
         die("network bootstrap or online CPU count mismatch");
     for (unsigned i=0;i<residents;i++) {
         char path[128];
-        if (sql_mode && i==1) snprintf(path,sizeof path,"build/sql/start.elf");
+        if (sql_mode && (i==1 || i==2)) snprintf(path,sizeof path,"build/sql/start.elf");
         else if (disk_path) snprintf(path,sizeof path,"build/disk/%s.elf",actor_names[i]);
         else if (display_mode) snprintf(path,sizeof path,"build/display/live/%s.elf",actor_names[i]);
         else snprintf(path,sizeof path,"build/net/stack/%s%s.elf",initiator ? "client-" : "",names[i]);
@@ -196,10 +208,21 @@ static void finish_actors(word hz) {
     word returned[MEMBERS]={0};
     if (!transfer(guest_fd,stop,sizeof stop,1)) die("guest disconnected before retirement, outstanding grants held");
     for (unsigned k=0;k<residents;k++) {
+        if (sql_mode && k==2) {
+            BookReply ack;
+            if (!transfer(guest_fd,&ack,sizeof ack,0) || ack.status!=B_OK)
+                die("guest ledger did not confirm retirement, check holds");
+        }
         word r[CLERK_WORDS];
         if (!transfer(guest_fd,r,sizeof r,0) || !r[0] || r[0]>residents)
             die("missing resident receipt");
         unsigned i=r[0]-1;
+        if (sql_mode) {
+            if (r[1] || (seen&(1UL<<i)) || (k<2)!=(i==1 || i==3))
+                die("invalid SQL retirement receipt");
+            seen|=1UL<<i;
+            continue;
+        }
         word left=net.sample.left[i];
         if (seen&(1UL<<i) || r[1] || r[5]>left ||
             (left && r[7]!=ACTOR_ID(STACK_SLOT(i))) ||
@@ -209,10 +232,12 @@ static void finish_actors(word hz) {
         seen|=1UL<<i;
     }
     // All frames have retired. Return every unused allowance atomically.
-    exec("BEGIN IMMEDIATE");
-    for (unsigned i=0;i<MEMBERS;i++)
-        if (net.sample.left[i]) settle_network(i,returned[i],hz);
-    exec("COMMIT");
+    if (!sql_mode) {
+        exec("BEGIN IMMEDIATE");
+        for (unsigned i=0;i<MEMBERS;i++)
+            if (net.sample.left[i]) settle_network(i,returned[i],hz);
+        exec("COMMIT");
+    }
     int status;
     if (waitpid(guest_pid,&status,0)!=guest_pid || !WIFEXITED(status) || WEXITSTATUS(status))
         die("resident guest exit");
