@@ -16,6 +16,10 @@ The repository contains many independently bootable experiments. [The original S
 
 For a hosted session on the Mac, run `./policy/host.sh` once, then `./spaces/repl.sh --demo`. Follow [Why work in a Space?](spaces/SPACES.md) to fork a quote and publish selected changes. Omit `--demo` to use your saved collection.
 
+## Edit a program on a native disk
+
+Run `./disk/build.sh`, then `./spaces/repl.sh --fresh`. [Grant the editor a fork](disk/README.md), change the program and reopen it after a four-CPU guest reboot. The storage service checks publication rights. The Mac still hosts the CPU ledger.
+
 ## Draw on Keel
 
 Run `./display/terminal.sh --live` for a clock and particle simulation in [the Drawterm Fennel terminal](display/README.md). Each has one surface and its own sponsor. Wait for the simulation to pause and press **Return** to refuel it. The four-CPU QEMU display and networking profiles share the same Keel runtime kernel.

@@ -133,9 +133,9 @@ static Switch transition;
 static int policy_message(word hz) {
     word marker;
     if (!transfer(guest_fd,&marker,sizeof marker,0)) die("missing policy frame");
-    if (marker==NETWORK_TICKET && (wire>=0 || display_mode)) return 3;
-    if (marker==SYSTEM_TICKET && (wire>=0 || display_mode)) return 4;
-    if (marker==SYSTEM_BLOCKED && (wire>=0 || display_mode)) return 5;
+    if (marker==NETWORK_TICKET && (wire>=0 || peripheral())) return 3;
+    if (marker==SYSTEM_TICKET && (wire>=0 || peripheral())) return 4;
+    if (marker==SYSTEM_BLOCKED && (wire>=0 || peripheral())) return 5;
     if (marker==POLICY_ACK) {
         if (!transfer(guest_fd,&transition,sizeof transition,0))
             die("missing scheduler acknowledgement");
@@ -405,7 +405,7 @@ static int system_command(const char *key,word hz) {
     return io(0,&boot_id,sizeof boot_id,1) && io(0,&r,sizeof r,1);
 }
 
-#include "display.inc"
+#include "resident.inc"
 
 static void live(const char *mode) {
     if (strcmp(mode,"hvf") && strcmp(mode,"tcg")) die("choose hvf or tcg");
@@ -415,12 +415,12 @@ static void live(const char *mode) {
         die("missing REPL control socket");
     int hvf=!strcmp(mode,"hvf");
     // The display and the deterministic fixtures need only a private UART.
-    int err=display_mode ?
+    int err=disk_path ? start_disk(hvf) : display_mode ?
         start_qemu(hvf,"build/display/live.img",&guest_pid,&guest_fd) : getenv("CADET_NO_NIC_FIXTURE") ?
         start_qemu(hvf,"build/native/guest.img",&guest_pid,&guest_fd) : start_network(hvf);
     if (err) die("cannot start native guest");
     atexit(stop_live);
-    if (wire>=0 || display_mode) start_actors();
+    if (wire>=0 || peripheral()) start_actors();
     word hello[3];
     if (!transfer(guest_fd,hello,sizeof hello,0) || hello[0]!=NATIVE_HELLO ||
         hello[1]<1000 || hello[1]>10000000000ULL || hello[2]!=183)
@@ -428,7 +428,7 @@ static void live(const char *mode) {
     word hz=hello[1];
     hello[2]=guest_pid;
     guest_idle=1;
-    if (wire<0 && !display_mode) kill(guest_pid,SIGSTOP);
+    if (wire<0 && !peripheral()) kill(guest_pid,SIGSTOP);
     arc4random_buf(&boot_id,sizeof boot_id);
     boot_id &= INT64_MAX;
     sqlite3_stmt *boot=query("INSERT INTO native_boots(boot,cpus) VALUES(?1,?2)");
@@ -437,8 +437,8 @@ static void live(const char *mode) {
     row(boot);
     sql(sqlite3_finalize(boot));
     if (!io(0,hello,sizeof hello,1) || !io(0,&cpus,sizeof cpus,1)) return;
-    if (display_mode) {
-        display_session(hz);
+    if (peripheral()) {
+        resident_session(hz);
         finish_actors(hz);
         return;
     }

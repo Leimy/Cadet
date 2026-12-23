@@ -1,4 +1,4 @@
-// Boot-only QEMU virt platform, linked exclusively into stack.img.
+// Boot-only QEMU virt platform, shared by the native guest profiles.
 // No network code runs here after the MMU is enabled.
 #include "../kernel/layout.h"
 #include "../kernel/notify.h"
@@ -24,7 +24,7 @@ extern void __real_map_policy(u64 *,u64);
 extern u64 tables[],report[];
 extern _Noreturn void report_failure(u64);
 static void check(int ok,u64 code) { if (!ok) report_failure(code); }
-#ifndef FANOUT
+#if !defined(FANOUT) || defined(BLOCK_DEVICE)
 #include "device.inc"
 #endif
 
@@ -75,7 +75,7 @@ void __wrap_map_policy(u64 *first,u64 base) {
         wr8(GIC+0x400+id,0xc0); // below the virtual timer's priority
         wr64(GIC+0x6000+id*8,0);
     }
-#ifndef FANOUT
+#if !defined(FANOUT) || defined(BLOCK_DEVICE)
     pci_prepare();
     protect_dma(1);
     check(dma_tables[0]==(u64)(dma_tables+512)+3 &&
@@ -106,7 +106,7 @@ void __wrap_map_policy(u64 *first,u64 base) {
     }
 #ifdef FANOUT
     // Two independent endpoints. The same VAs in the clients name
-    // different physical pages. No device or DMA mappings in this profile.
+    // different physical pages. Neither client has device or DMA mappings.
     for (unsigned i=0;i<2;i++) {
         notices.bell[STACK_SLOT(0)].peer[i]=STACK_SLOT(i+1)+1;
         notices.bell[STACK_SLOT(i+1)].peer[0]=STACK_SLOT(0)+1;
@@ -122,7 +122,20 @@ void __wrap_map_policy(u64 *first,u64 base) {
               leaf[(BELOW_OUT>>12)&511]==(in|RW) &&
               !leaf[(ABOVE_IN>>12)&511] && !leaf[(ABOVE_OUT>>12)&511] &&
               !leaf[(LINK_UP>>12)&511] && !leaf[(LINK_STOP>>12)&511],0x708);
+        for (unsigned p=NIC_POOL;p<LINK_UP;p+=STRIDE)
+            check(!leaf[(p>>12)&511],0x709);
     }
+#ifdef BLOCK_DEVICE
+    // Close the triangle with an independent client-to-service channel.
+    // Only root 0 can submit DMA. Only root 1 writes the second input of 2.
+    for (unsigned i=0;i<2;i++) {
+        u64 pa=LINKS+(4+i)*STRIDE;
+        for (unsigned j=0;j<STRIDE/8;j++) ((u64 *)pa)[j]=0;
+        grant(actors[1+i],ABOVE_OUT,pa,0);
+        grant(actors[2-i],ABOVE_IN,pa,READ_ONLY);
+        notices.bell[STACK_SLOT(1+i)].peer[1]=STACK_SLOT(2-i)+1;
+    }
+#endif
 #else
     for (unsigned i=0;i<MEMBERS-1;i++) {
         notices.bell[STACK_SLOT(i)].peer[1]=STACK_SLOT(i)+2;
@@ -137,6 +150,8 @@ void __wrap_map_policy(u64 *first,u64 base) {
         grant(actors[i+1],BELOW_OUT,down,0);
         grant(actors[i],ABOVE_IN,down,READ_ONLY);
     }
+#endif
+#if !defined(FANOUT) || defined(BLOCK_DEVICE)
     barrier();
     wr16(PCI+4,0x006);  // INTx, memory and bus mastering enabled
 #endif

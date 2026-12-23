@@ -2,7 +2,11 @@
 // Runs at EL1 with stage 1 off and the device unable to DMA until bound.
 extern void build_dma(u64 *,u64);
 static void pci_prepare(void) {
+#ifdef BLOCK_DEVICE
+    check(REG32(PCI)==0x10421af4,1);
+#else
     check(REG32(PCI)==0x10411af4,1);
+#endif
     wr16(PCI+4,0);               // bus mastering off while binding
     // Require the modern QEMU BAR4 layout, four separate 4 KiB windows.
     unsigned caps=0, ptr=REG8(PCI+0x34);

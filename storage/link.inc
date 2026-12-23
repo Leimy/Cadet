@@ -11,7 +11,31 @@ static struct { word size; char elf[FILE_LIMIT]; } images[MEMBERS];
 static NetworkReport net;
 static word cpus=4;
 static int display_mode;
+static const char *disk_path;
+static int peripheral(void) { return display_mode || disk_path!=NULL; }
 static unsigned residents=MEMBERS;
+
+// The collection owns one dedicated image. Only create a missing file.
+// QEMU supplies a block device, never a host filesystem or a SQL connection.
+static int start_disk(int hvf) {
+    int fd=open(disk_path,O_RDWR|O_CREAT|O_EXCL|O_NOFOLLOW,0600);
+    if (fd>=0) {
+        if (ftruncate(fd,1024*1024) || fsync(fd)) die("cannot allocate program disk");
+    } else if (errno==EEXIST) fd=open(disk_path,O_RDWR|O_NOFOLLOW|O_NONBLOCK);
+    struct stat st;
+    if (fd<0 || fstat(fd,&st) || !S_ISREG(st.st_mode) || st.st_nlink!=1 ||
+        st.st_size!=1024*1024) die("expected a dedicated 1 MiB program disk");
+    close(fd);
+    char path[PATH_MAX],drive[PATH_MAX+80];
+    if (!realpath(disk_path,path) || strchr(path,',')) die("invalid program disk path");
+    snprintf(drive,sizeof drive,"if=none,id=programs,format=raw,cache=writeback,file=%s",path);
+    char *args[]={"qemu-system-aarch64","-machine","virt,gic-version=3,highmem=off,iommu=smmuv3",
+        "-smp","4","-m","1G","-nodefaults","-display","none","-no-reboot","-nic","none",
+        "-serial","stdio","-cpu",hvf?"host":"cortex-a53","-accel",hvf?"hvf":"tcg",
+        "-drive",drive,"-device","virtio-blk-pci,addr=1.0,drive=programs,iommu_platform=on,"
+        "disable-legacy=on,vectors=0","-kernel","build/disk/board.img",NULL};
+    return start_child(args,0,&guest_pid,&guest_fd);
+}
 
 static int start_network(int hvf) {
     int link[2],yes=1;
@@ -51,7 +75,12 @@ static int start_network(int hvf) {
 
 static void start_actors(void) {
     const char *names[]={"nic","ipv4","udp","service"};
-    if (display_mode) {
+    if (disk_path) {
+        residents=3;
+        actor_names[0]="driver";
+        actor_names[1]="editor";
+        actor_names[2]="volume";
+    } else if (display_mode) {
         residents=3;
         actor_names[0]="display";
         actor_names[1]="clock";
@@ -64,7 +93,8 @@ static void start_actors(void) {
         die("network bootstrap or online CPU count mismatch");
     for (unsigned i=0;i<residents;i++) {
         char path[128];
-        if (display_mode) snprintf(path,sizeof path,"build/display/live/%s.elf",actor_names[i]);
+        if (disk_path) snprintf(path,sizeof path,"build/disk/%s.elf",actor_names[i]);
+        else if (display_mode) snprintf(path,sizeof path,"build/display/live/%s.elf",actor_names[i]);
         else snprintf(path,sizeof path,"build/net/stack/%s%s.elf",initiator ? "client-" : "",names[i]);
         FILE *f=fopen(path,"rb");
         if (!f) die("missing resident actor, rebuild the boot profile");

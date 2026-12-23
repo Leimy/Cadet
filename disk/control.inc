@@ -1,0 +1,64 @@
+// The disk guest has its own connection, independent of a calculation
+// guest. Only this trusted console can choose the owner endpoint.
+static int disk_fd=-1;
+static pid_t disk_child;
+
+static int finish_disk(void) {
+    if (disk_fd<0) return 1;
+    close(disk_fd);
+    disk_fd=-1;
+    int status;
+    pid_t result;
+    do { result=waitpid(disk_child,&status,0); } while (result<0 && errno==EINTR);
+    return result==disk_child && WIFEXITED(status) && WEXITSTATUS(status)==0;
+}
+static void disk_exit(void) { (void)finish_disk(); }
+static int disk_close(lua_State *L) {
+    if (!finish_disk()) return luaL_error(L,"disk shutdown unconfirmed, check sponsor holds");
+    return 0;
+}
+static int disk_open(lua_State *L) {
+    if (disk_fd>=0) return luaL_error(L,"disk guest already open");
+    char *args[]={"build/storage/store","disk",(char *)luaL_checkstring(L,1),
+                  (char *)luaL_checkstring(L,2),(char *)luaL_checkstring(L,3),NULL};
+    if (access("build/disk/volume.elf",R_OK)) return luaL_error(L,"run ./disk/build.sh first");
+    int err=start_child(args,1,&disk_child,&disk_fd);
+    if (err) return luaL_error(L,"disk worker startup failed: %s",strerror(err));
+    uint64_t hello[4];
+    if (!transfer(disk_fd,hello,sizeof hello,0) || hello[0]!=NATIVE_HELLO ||
+        !hello[1] || hello[3]!=4) {
+        disk_exit();
+        return luaL_error(L,"disk guest did not start");
+    }
+    lua_pushinteger(L,hello[1]);
+    lua_pushinteger(L,hello[2]);
+    return 2;
+}
+static int disk_exchange(lua_State *L) {
+    if (disk_fd<0) return luaL_error(L,"open the disk guest first");
+    size_t n;
+    const char *data=luaL_checklstring(L,1,&n);
+    if (n!=sizeof(Refuel) && n!=sizeof(Refuel)+1144) return luaL_error(L,"bad disk command");
+    uint64_t report[10];
+    char reply[1136];
+    Refuel collect={.slot=5};
+    for (unsigned i=0;;i++) {
+        if (!transfer(disk_fd,(void *)data,n,1) ||
+            !transfer(disk_fd,report,sizeof report,0) ||
+            (report[7] && (report[7]!=sizeof reply ||
+                           !transfer(disk_fd,reply,sizeof reply,0)))) {
+            disk_exit();
+            return luaL_error(L,"disk disconnected, check committed revision before retry");
+        }
+        if (report[7] || !report[8] || report[0] || i==100 ||
+            (data[0]!=4 && data[0]!=5) || !report[3] || !report[5]) break;
+        // The guest can sleep while the block device finishes. A late
+        // completion is collected, never resubmitted.
+        poll(NULL,0,1);
+        data=(const char *)&collect;
+        n=sizeof collect;
+    }
+    lua_pushlstring(L,(char *)report,sizeof report);
+    lua_pushlstring(L,reply,report[7]);
+    return 2;
+}

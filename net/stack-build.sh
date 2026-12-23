@@ -6,7 +6,7 @@ cd "$(dirname "$0")/.."
 . ./env.sh
 case "${1:-}" in
     --link) fanout=no; ./net/build.sh ;;
-    --fanout) fanout=yes ;;
+    --fanout|--block) fanout=$1 ;;
     *) exec ./native/build.sh ;;
 esac
 n=build/native
@@ -28,9 +28,10 @@ link_profile() {
     sh kernel/check-layout.sh "$dest"
     aarch64-elf-objcopy -O binary "$dest.elf" "$dest.img"
 }
-if [ "$fanout" = yes ]; then
+if [ "$fanout" != no ]; then
     # A separate boot manifest and EL0 launcher reuse the exact runtime kernel.
     live=build/display/live
+    if [ "$fanout" = --block ]; then live=build/disk/board; set -- "$@" -DBLOCK_DEVICE; fi
     mkdir -p "$live"
     "$cc" "$@" -DFANOUT -c net/platform.c -o "$live/platform.o"
     "$cc" "$@" -DRESIDENTS=3 -c net/launch.c -o "$live/bootstrap.o"

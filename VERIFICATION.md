@@ -83,6 +83,12 @@ The [scheduler experiment](policy/README.md) adds a sixth address space and an i
 
 [External supervision](relief/README.md) joins a replacement template and its grant in a single conditional store. The [Relief model](relief/model/Relief.tla) checks 72 states and finds [four expected counterexamples](build/verification/relief.log). [GNATprove](build/relief/proof.log) discharged 93 checks including shared service and page code. The [hosted TCP test](spaces/README.md) exercises event delivery separately. It uses a single log authority and makes no distributed election claim.
 
+## Native program disk
+
+[GNATprove](build/disk/checked.log) discharged **113 checks**. The [transition contract](disk/programs.ads) protects parent data, fork ancestry and grant state from editor writes. A refused editor request outside the grant returns no program data. These statements assume the correct endpoint classification. Proofs leave the boot mappings, imported assembly, concurrent device behavior and persistent write ordering outside their scope.
+
+[HVF and TCG](build/disk/check.log) passed the [disk tests](disk/check.py). The test copies the raw image at acknowledgement while the guest is running, then boots a new collection with only those bytes. The [Fennel test](disk/check.fnl) exercises denied access, stale writes, persistent revocation, owner publication and a parent conflict. The recovered program returns 42 in a separate formula guest. The interruption test combines two real snapshots to model the point between flushes. Corruption tests clear or damage the selector and damage the active payload. These tests do not simulate physical media failure or guarantee recovery of a torn selector.
+
 ## Live surfaces
 
 The [display project](display/display.gpr) discharged **308 GNATprove checks** across both profiles. These cover data flow, initialization, bounds, arithmetic and contracts including the SPARK drawing primitives. Imported memory operations and calls into the native runtime are assumed. The proof leaves concurrent publication, boot mappings, device behavior, visual output, timekeeping and the host outside its scope.

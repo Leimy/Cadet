@@ -383,7 +383,12 @@ static int system_guest(lua_State *L) {
     field(L,"quiet_ticks",r.quiet);
     return 1;
 }
+#include "../disk/control.inc"
 void guest_api(lua_State *L) {
+    atexit(disk_exit);
+    lua_register(L,"disk_open",disk_open);
+    lua_register(L,"disk_close",disk_close);
+    lua_register(L,"disk_exchange",disk_exchange);
     atexit(shutdown_guest);
     lua_register(L,"network_guest",network_guest);
     lua_register(L,"system_guest",system_guest);

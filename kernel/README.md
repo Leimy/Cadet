@@ -17,6 +17,10 @@ This directory is the starting point for the configurable native image used by `
 | Charge elapsed ticks and return unused credit | [SPARK credit book](../budget/credit.adb), [Ada adapter](fuel.adb) |
 | Arbitrate a single-use conditional operation against withdrawal | [delegation.inc](delegation.inc) |
 
+## Where is the disk driver?
+
+[The storage profile](../disk/README.md) uses the PCI and SMMU setup in [board code](../net/platform.c). The [block queue](../disk/virtblk.adb), [on-disk commits](../disk/journal.adb), [access policy](../disk/programs.ads) and [editor](../disk/editor.adb) all run in user mode. The build requires the same runtime kernel bytes as the network profile. Keel sees page rights, interrupts, notifications and CPU grants.
+
 ## Where is the display driver?
 
 The [live display](../display/README.md#run-a-clock-and-a-simulation) uses the native kernel. A [boot manifest](../net/platform.c) maps two pairs of directional pages and signal selectors. The display, clock and simulation are separate EL0 programs loaded after boot. [The link step](../net/stack-build.sh) compares the complete `.kernel` section with the network profile. No new system call is required.

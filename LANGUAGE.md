@@ -57,6 +57,12 @@ Keep Fennel as the interactive shell while exploring an actor language. A useful
 
 Try the same example in Nervous before deciding whether to port it or design a language. Compare the generated ELF, runtime footprint, failure reporting and how clearly the source describes ownership, sharing and revocation. This is an open question independent of the choice of SPARK for Keel.
 
+## Two runtime experiments
+
+For Nervous, first try the interpreter as an ordinary actor with a read-only program input and one writable fork. Check suspension, renewal and revocation before introducing a JIT. Generated code would need a deliberate transition from writable to executable memory.
+
+SQLite could run inside a storage service. [SQLITE_OS_OTHER](https://www.sqlite.org/compile.html#os_other) allows a custom [VFS](https://www.sqlite.org/vfs.html). Start by measuring the engine and heap against the [current 32 KiB code and data windows](kernel/layout.h). A single-owner prototype would still need page I/O, sync, locking and recovery for the database and its journal. Keep those responsibilities outside Keel.
+
 ## Someday · Pre-Scheme and Cmm
 
 Revisit a small language combining Pre-Scheme's partial evaluation with the explicit data layout, calling conventions and control flow of C-- or GHC Cmm. Keep allocation explicit. A good trigger would be a measured IPC cost we cannot remove in SPARK, or a proof we cannot carry across the assembly boundary.

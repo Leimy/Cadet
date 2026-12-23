@@ -32,4 +32,4 @@ For every new service, describe the issuer, recipient, object, operations, lifet
 
 Start with [Spaces](spaces/SPACES.md), [the terminal](display/README.md) or the [experiment index](README.md#experiment-index). The experiments use different boot profiles. [Verification](VERIFICATION.md) records which properties each check covers.
 
-A useful next milestone is editing a program, saving a revision and reopening it after reboot. Today the [SQLite server](storage/README.md) runs on the Mac. A native storage actor could own a block device, give an editor access to one program fork and require a separate right to publish to its parent. Test crash recovery and stale writes before moving the editor's only copy there. Keep filesystem and merge policy outside Keel.
+The [native program disk](disk/README.md) tests this division of authority. A grant lets an editor change a fork across reboots. Publication requires the owner's separate endpoint and an unchanged parent. A useful next step is to generalize that service to multiple programs while preserving the same rights. The [SQLite server](storage/README.md) still runs on the Mac.

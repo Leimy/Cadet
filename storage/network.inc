@@ -8,7 +8,7 @@ static void reserve_network(Refuel *r,word hz) {
     unsigned i=r->slot;
     const char *saved=space;
     char key[92];
-    snprintf(key,sizeof key,":%s:%s:%s",display_mode ? "display" : "network",r->sponsor,r->ref);
+    snprintf(key,sizeof key,":%s:%s:%s",disk_path ? "disk" : display_mode ? "display" : "network",r->sponsor,r->ref);
     space=key;
     exec("BEGIN IMMEDIATE");
     sqlite3_stmt *q=query("SELECT a.id,n.actor,a.grant_ns FROM attempts a JOIN network_grants n"
@@ -88,7 +88,7 @@ static unsigned blocked_actor(void) {
 static void network_command(word hz,word target,word ticks,word command,byte *data,unsigned len) {
     // A remote peer can be offline or unfunded indefinitely. A paired
     // sample must never hold the serial endpoint waiting for a response.
-    word msg[5]={NETWORK_TICKET,(paired || display_mode) ? packets : packets+net.pending,target,ticks,command};
+    word msg[5]={NETWORK_TICKET,(paired || peripheral()) ? packets : packets+net.pending,target,ticks,command};
     if (!transfer(guest_fd,msg,sizeof msg,1) || !transfer(guest_fd,data,len,1))
         die("missing network session");
     int reply;

@@ -1,6 +1,7 @@
 // SQLite owns immutable program revisions and one committed total per revision.
 // A socket is bound to one Space by the host, never selected by the guest.
 #include <errno.h>
+#include <limits.h>
 #include <inttypes.h>
 #include <signal.h>
 #include <stdio.h>
@@ -281,7 +282,8 @@ int main(int argc,char **argv) {
     umask(0077);
     setvbuf(stdout,NULL,_IOLBF,0);
     display_mode=argc==4 && !strcmp(argv[1],"display");
-    int worker=display_mode || ((argc==4 || argc==5) && !strcmp(argv[1],"live"));
+    if (argc==5 && !strcmp(argv[1],"disk")) disk_path=argv[4];
+    int worker=peripheral() || ((argc==4 || argc==5) && !strcmp(argv[1],"live"));
     int policies=argc==4 && !strcmp(argv[1],"schedulers");
     int listing=argc==4 && !strcmp(argv[1],"jobs");
     int installing=argc==8 && !strcmp(argv[1],"install");
@@ -292,11 +294,11 @@ int main(int argc,char **argv) {
     int closing=argc==5 && !strcmp(argv[1],"forfeit");
     if (!(worker || policies || listing || installing || staging || fetching || funding || showing || closing ||
           ((argc==5 || argc==6) && !strcmp(argv[1],"serve"))))
-        die("store live DB MODE [CPUS] | display DB MODE | jobs DB COLLECTION | schedulers DB COLLECTION\n"
+        die("store live DB MODE [CPUS] | display DB MODE | disk DB MODE IMAGE | jobs DB COLLECTION | schedulers DB COLLECTION\n"
             "store stage DB SPACE UNITS RATE SPONSOR MS ID < packet | fetch DB SPACE ID\n"
             "store fund DB SPONSOR MS ID | balance DB SPONSOR | forfeit DB SPONSOR ATTEMPT\n"
             "store install DB SPACE UNITS RATE SPONSOR MS < packet | serve DB SPACE SOCKET [before|after|lost|pause]");
-    if (worker && argc==5) {
+    if (worker && !disk_path && argc==5) {
         cpus=integer(argv[4]);
         if (cpus<MIN_CPUS || cpus>MAX_CPUS || (getenv("CADET_NO_NIC_FIXTURE") && cpus!=4))
             die("unsupported guest CPU count");

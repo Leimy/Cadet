@@ -1,0 +1,10 @@
+project Disk is
+   for Target use "aarch64-elf";
+   for Runtime ("Ada") use Disk'Project_Dir & "../build/rts";
+   for Source_Dirs use (".");
+   for Object_Dir use "../build/disk/proof";
+   package Builder is
+      for Global_Compilation_Switches ("Ada") use
+        ("-gnateT=" & Disk'Project_Dir & "../build/disk/target.atp", "-gnat2022");
+   end Builder;
+end Disk;
