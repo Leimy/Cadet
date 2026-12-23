@@ -1,4 +1,5 @@
 /build/
 /.tools/
 /.cadet/
+/.cadet-live/
 /.cadet-archive/

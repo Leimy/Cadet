@@ -1,6 +1,6 @@
 # Draw on Keel from a Fennel terminal
 
-**Want both clocks and the simulation?** Start with `./display/terminal.sh --live`, then [add the UTC clock](#load-a-utc-clock-without-rebooting) and [edit its source in Fennel](#edit-source-in-a-hosted-space). The live window uses a temporary collection. Keep a copy of any edits you want to save before closing it.
+**Want both clocks and the simulation?** Start with `./display/terminal.sh --live`, then [add the UTC clock](#load-a-utc-clock-without-rebooting) and [edit its source in Fennel](#edit-source-in-a-hosted-space). Next time, [reopen your saved clock](#reopen-a-saved-clock) with two Fennel commands.
 
 ## Run your own program
 
@@ -10,7 +10,7 @@ From `keel-spark` on a [prepared Mac](#build-and-check), run
 ./display/terminal.sh --program display/sketch.adb
 ```
 
-A clock appears above a sun moving over water. **The lower view is your program.** Press Return to read the sun's position from the guest. Then try the Space Station commands below. Press Ctrl-D on an empty line to close the session.
+A clock appears above a sun moving over water. **The lower view is your program.** This preview is disposable. Use the [saved live desktop](#run-a-clock-and-a-simulation) to keep edits you make in the REPL. Press Return to read the sun's position from the guest. Then try the Space Station commands below. Press Ctrl-D on an empty line to close the session.
 
 Open [sketch.adb](sketch.adb). Change the sun's color from `16#FFB650#` to `16#76E6CE#` and save. The number is hexadecimal red, green and blue. Press Escape to clear the prefilled line. To rebuild while the guest runs, enter
 
@@ -26,7 +26,7 @@ To start your own file, copy it to `display/orbit.adb`, change both occurrences 
 ### What did the launcher give me?
 
 - **A place to run.** The guest loads your ELF as `:simulation`, in a different address space from the clock. Its `:program` binding names the `:drawing` Space. This launcher takes one trusted SPARK procedure with the [Canvas](live/canvas.ads) and [Space Station](live/space_station.ads) libraries. The guest has three drawing channels. [Add a UTC clock](#load-a-utc-clock-without-rebooting) while both programs run.
-- **A place to draw.** The [launcher](terminal.py) runs `(c.surface :lab)`, `(c.bind :simulation :surface :lab)` and `(c.present :simulation)`. They create a drawing destination, give the actor's local name `:surface` that meaning and connect the output. The program draws into a 384 × 240 rectangle. Only the owner chooses its destination.
+- **A place to draw.** The [desktop setup](../spaces/guest.lua) creates a drawing destination, binds the actor's local name `:surface` to it and connects the output. You can do the same with `(c.surface :lab)`, `(c.bind :simulation :surface :lab)` and `(c.present :simulation)`. The program draws into a 384 × 240 rectangle. Only the owner chooses its destination.
 - **CPU time.** The launcher deposits 500 milliseconds into the temporary Mac account `:physics` and grants your program 150 ms of guest CPU. Sleeping costs no CPU grant. The clock and display have their own grants. `(c.display :simulation)` shows the remaining microseconds. If it runs out, `(c.refuel :simulation :physics 50 :next)` requests 50 ms. Pick a new reference for each new grant.
 - **An input directory.** `Next_Frame` waits for work and gives you the inputs for one frame and a ticket. `Read (Inputs, "frame")` is this surface's frame number. Draw with `Clear`, `Box` and `Disc`, then `Publish` your picture with that ticket. The compositor checks it and the Mac draws it in the window. Edit between `Next_Frame` and `Publish`.
 
@@ -113,7 +113,27 @@ Each client sees `:frame` and at most one extra input selected by the owner. Ser
 ./display/terminal.sh --live
 ```
 
-This opens a temporary collection on the Mac and boots the native guest with [the default CPU count](../README.md#choose-a-cpu-count). Use `./display/terminal.sh --live --cpus 10` for ten CPUs. To use your saved Spaces, run `./display/terminal.sh` with no arguments. That opens the regular Fennel terminal. The Mac hosts the prompt in both cases. Only `--live` and `--program` attach the drawing guest and compiler. Neither requires a separate `c.connect` call.
+This opens the **saved live desktop** in `.cadet-live/` on the Mac and boots a native guest with [the default CPU count](../README.md#choose-a-cpu-count). Use `./display/terminal.sh --live --cpus 10` for ten CPUs. The Mac hosts the Fennel prompt and compiler. The guest runs the drawing actors. You can start typing without a separate `c.connect` call.
+
+Use `--live --fresh` for a disposable desktop, for example to repeat a tutorial with names you already used. `--program FILE.adb` always opens a disposable preview. With no arguments the terminal opens your separate `.cadet/` collection without a drawing guest.
+
+### Reopen a saved clock
+
+If you already created `:zulu` and `:utc`, close Drawterm with **Ctrl-D** at an empty prompt. Run `./display/terminal.sh --live` again. Once the local clock and simulation appear, enter these two forms in order.
+
+```fennel
+(c.start :utc)
+(c.refuel :utc :time 50)
+```
+
+1. `start` follows the saved namespace to the `:zulu` program, `:unix-time` input and `:sky` surface. It checks the build inputs and loads the saved ELF into a new address space. Look for `"started"` and an image name. If Cadet reports `source changed`, rebuild the saved text with `(c.build :zulu)` and retry `start`. Passing a file path again would replace your edits.
+2. `refuel` gives the new execution 50 ms of CPU time. With no fourth argument, a live display request gets a fresh `:ref`. To retry a specific request use its original reference and epoch. [Check the balance](#frame-rate-and-credit) if credit is low.
+
+Use `(c.bindings :utc)` to inspect the three names, `(c.where :zulu)` to locate the Space and `(c.text :zulu :source)` to read your saved source. Fennel variables such as `edited` live only in the prompt that defined them. Save the text into the Space before closing.
+
+The desktop remembers forks, drafts, executable bytes, bindings, surface names and the sponsor ledger. The launcher checks the two built-in clients against their saved programs and inputs before granting them credit. A changed program or missing binding can leave a client paused for you to inspect. Other actors wait for an explicit `start`. Use `restart` only to replay a retired actor from the **current boot**.
+
+Each boot gets new actor identities, memory, pixels, Station offers and output samples. Closing the window settles active grants and returns unused credit. Cadet handles this in the Mac launcher and hosted Spaces. Keel only sees the existing guest loading, scheduling and retirement operations.
 
 ### Stop the physics demo
 
@@ -121,7 +141,7 @@ Type `(cadet.kill :simulation)` and press **Return**. The simulation disappears.
 
 - **Pause** with `(cadet.hide :simulation)`. One frame may finish, then the actor sleeps. Resume with `(cadet.present :simulation)`.
 - **Terminate** with `(cadet.kill :simulation)` or `(cadet.kill :clock)`. Keel retires the execution context and the controller settles its final receipt. Repeating the command is safe. The namespace survives. A retired actor cannot present or receive another grant. Restart creates a fresh execution.
-- **Exit** with **Ctrl-D** at an empty prompt. This closes the whole temporary session.
+- **Exit** with **Ctrl-D** at an empty prompt. This shuts down the guest. The saved desktop reopens with `--live`.
 
 ### Move the clock or run two clocks
 
@@ -143,7 +163,7 @@ The upper pane clears. The clock continues below on its existing grant. Move it 
 (c.present :simulation)
 ```
 
-**To run two copies of the same clock**, start with a fresh live desktop. Leave the simulation on `:lab`. Create a new destination, fork the clock's namespace and redirect the copy's `:surface`. Both actors will read the same `:timepiece` program Space and local time input.
+**To run two copies of the same clock**, start with a fresh live desktop (`--live --fresh`). Leave the simulation on `:lab`. Create a new destination, fork the clock's namespace and redirect the copy's `:surface`. Both actors will read the same `:timepiece` program Space and local time input.
 
 ```fennel
 (c.surface :sky)
@@ -157,7 +177,7 @@ Each clock has its own memory, frame counter, CPU grant and Station entry. Compa
 
 ### Load a UTC clock without rebooting
 
-In `./display/terminal.sh --live`, leave the local clock and simulation running. The guest has one free drawing channel.
+In `./display/terminal.sh --live`, leave the local clock and simulation running. The guest has one free drawing channel. If you already created `:zulu` and `:utc`, [reopen them](#reopen-a-saved-clock) instead of repeating the forks.
 
 **Why two forks?** Forking the program gives you a place to change the code. Forking the actor's namespace gives you a separate set of names for its resources. The new clock initially inherits the original bindings. Redirect `:program` to your build, `:input` to Unix time and `:surface` to a new destination called `:sky`. The original clock keeps all three of its bindings.
 
@@ -280,7 +300,7 @@ The [host worker](../storage/resident.inc) retains the last accepted image per c
 
 The terminal requests up to 60 simulation updates per second. Guest and drawing time count toward that interval. When a frame runs late the terminal skips the wait, without queuing catch-up work. A clock alone needs only two requests per second. Reopen the terminal to pick up a change to this pacing.
 
-The simulation starts with **50 milliseconds of guest CPU time** so you have time to type the example. It can take many minutes of wall time to spend that grant. When the label changes to **exhausted**, the last complete picture stays put. The clock keeps time and the prompt still works. Enter this to resume it.
+On a new live desktop the simulation starts with **50 milliseconds of guest CPU time** so you have time to type the example. It can take many minutes of wall time to spend that grant. When the label changes to **exhausted**, the last complete picture stays put. The clock keeps time and the prompt still works. Enter this to resume it.
 
 ```fennel
 (cadet.refuel :simulation :physics 50 :second)
@@ -294,11 +314,17 @@ The arguments name the actor, the payer, a limit in milliseconds and a receipt r
 | `:simulation` | Bouncing particles on `:lab` | 50 ms | `:physics` |
 | `:display` | Validates and publishes the frame lists | 250 ms | `:desktop` |
 
-Each payer starts with 500 ms in the demo's temporary SQLite ledger. Run `(cadet.display)` for the guest PID, frame numbers and remaining microseconds, or `(cadet.balance :physics)` for the ledger in nanoseconds. A live grant stays held until exhaustion, retirement or shutdown. This profile still uses the Mac ledger. If the display itself stops, all views freeze. Run `(cadet.refuel :display :desktop 250 :second)` to resume. The terminal runs independently on the Mac. **Persistent here means one resident guest for the window's lifetime.** Closing it retires the actors, settles their receipts and discards the demo collection.
+**How much can `:time` give out?** Each sponsor gets an initial **500 ms once** in `.cadet-live/sponsors.sqlite`. A grant can be **1–250 whole ms**, up to the available balance. At first the local clock holds 50 ms, leaving 450 ms. A 50 ms UTC grant leaves 400 ms. Both clocks spend CPU only when running. Their grants stay held until exhaustion, retirement or shutdown. The next boot carries forward the actual charges and issues fresh grants up to the amounts above, limited by each account's remaining whole milliseconds.
+
+- `(c.balance :time)` reports **nanoseconds**. Divide `:available` by 1,000,000 to get milliseconds.
+- `(c.display :utc)` reports **microseconds** left on the current grant.
+- `(c.deposit :time 500 :topup)` adds 500 ms. Repeating `:topup` retries the same deposit. Choose a new reference to add more. A deposit funds the account. Use `refuel` to give credit to an unfunded or exhausted actor.
+
+If the display itself stops, all views freeze. The prompt stays live on the Mac. Check `(c.balance :desktop)`, deposit if necessary and run `(c.refuel :display :desktop 250)` to resume.
 
 ### Reuse a reference without replaying a grant
 
-Start in a fresh live window so the reference `:second` is unused. For a quick test, use `(c.kill :simulation)` followed by `(c.restart :simulation)` to start at zero credit. Here `1` is a millisecond of guest CPU time, `:physics` pays and `:second` names the request. The last argument pins the sponsor's **epoch**, a generation number stored in SQLite.
+Start in a disposable live window (`--live --fresh`) so the reference `:second` is unused. For a quick test, use `(c.kill :simulation)` followed by `(c.restart :simulation)` to start at zero credit. Here `1` is a millisecond of guest CPU time, `:physics` pays and `:second` names the request. The last argument pins the sponsor's **epoch**, a generation number stored in SQLite.
 
 ```fennel
 (global old-epoch (cadet.ledger-epoch :physics))
@@ -447,6 +473,7 @@ For a clean build, use the [AArch64 toolchain](../README.md#reproduce-on-apple-s
 python3 -B display/check-grants.py hvf  # or tcg
 python3 -B display/check-live.py hvf    # or tcg
 ./display/terminal.sh --check-live
+python3 -Bu display/check-reopen.py    # two boots, compiler blocked on the second
 ./display/terminal.sh --check-live --program display/sketch.adb
 ./display/build.sh          # landscape board
 ./display/prove.sh

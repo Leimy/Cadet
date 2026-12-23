@@ -105,15 +105,16 @@ Try these read-only expressions in any session, one at a time.
 |---|---|
 | `./spaces/repl.sh` | Opens saved Spaces under `.cadet/`. Creates `main` on first use. |
 | `./display/terminal.sh` | Opens the same saved collection in Drawterm. The prompt runs on the Mac. |
-| `./display/terminal.sh --live` | Boots a guest with a clock and simulation. Mounts the hosted compiler, guest Station and outputs. Closing the window deletes this temporary collection, including edits and grants. |
-| `./display/terminal.sh --program display/sketch.adb` | Same temporary desktop with the sketch in the simulation's place. Importing the file leaves the original on disk unchanged. |
+| `./display/terminal.sh --live` | Reopens `.cadet-live/` on the Mac and boots a new guest. [Load a saved clock](../display/README.md#reopen-a-saved-clock) from its program Space. Station and outputs start fresh. |
+| `./display/terminal.sh --live --fresh` | Opens a disposable live desktop. Closing the window discards this collection. |
+| `./display/terminal.sh --program display/sketch.adb` | Disposable preview with the sketch in the simulation's place. Importing the file leaves the original on disk unchanged. |
 | `./spaces/repl.sh --fresh` | Starts with an empty `main` in a new directory under `build/spaces/`. Add a Fennel file name to run a script there and exit. |
 | `./spaces/repl.sh --demo` | Creates an isolated example under `build/spaces/demo.XXXXXX/`. |
 | `./spaces/repl.sh --archive` | Moves the whole saved collection into a new Git-ignored `.cadet-archive/session.…/.cadet` directory and prints the path. Requires the saved session to be closed. The next launch creates an empty `main`. |
 | `./spaces/repl.sh program.fnl` | Runs a trusted Fennel file against saved Spaces and exits. Paths are relative to Keel or absolute. |
 | `./spaces/repl.sh --check` | Runs tests in fresh directories under `build/spaces/`. |
 
-For example, the persistent Space `main` lives in `.cadet/main/space.log`. A fork named `experiment` has its own `.cadet/experiment/space.log` and an `origin` file containing the parent's name and a copy of the starting records. One writer can use the persistent directory at a time. Do not edit these files by hand. Git ignores `.cadet/` and `build/`. To back up your data, exit the REPL and copy the whole `.cadet/` directory, including fork origins and hidden `.txt-*` and `.elf-*` objects.
+For example, the persistent Space `main` lives in `.cadet/main/space.log`. A fork named `experiment` has its own `.cadet/experiment/space.log` and an `origin` file containing the parent's name and a copy of the starting records. One writer can use the persistent directory at a time. Do not edit these files by hand. Git ignores `.cadet/`, `.cadet-live/` and `build/`. To back up your data, exit the relevant window and copy its entire collection, including fork origins, hidden `.txt-*` and `.elf-*` objects and the SQLite ledger. The `--archive` option only moves `.cadet/`.
 
 ## Two meanings of namespace
 

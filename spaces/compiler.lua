@@ -57,22 +57,22 @@ local function send(s,unit,body,spec)
     elseif s.state().rows.interface then api.remove(s.name,"interface") end
 end
 
-function M.mount(dir)
+function M.mount(dir,seed)
     directory=dir
-    api.new("gnat")
+    seed("gnat",{host="macos",language="ada",arch="aarch64",format="elf"})
     service=open("gnat")
-    api.put("gnat","host","macos")
-    api.put("gnat","language","ada")
-    api.put("gnat","arch","aarch64")
-    api.put("gnat","format","elf")
-    api.bind("user","compiler","gnat")
+    seed(api.namespace("user"),{compiler="gnat"})
 end
 
 function M.seed(name,index)
+    local s=open(name)
+    local state=s.state()
+    -- Reopening a desktop must preserve both a compiled revision and
+    -- any unbuilt edit. Never recopy the shipping ELF over either one.
+    if state.rows[output] or state.removed[output] or state.rows.source or state.removed.source then return end
     local base=directory.."/"..index
     local spec=io.open(base..".ads","rb")
     if spec then spec:close() end
-    local s=open(name)
     send(s,read(base..".unit"),save(read(base..".adb"),true),spec and save(read(base..".ads"),true))
     return publish(s,output,save(read(base..".elf")),versions(s))
 end

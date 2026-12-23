@@ -67,7 +67,7 @@ Try the same example in Nervous before deciding whether to port it or design a l
 
 For Nervous, first try the interpreter as an ordinary actor with a read-only program input and one writable fork. Check suspension, renewal and revocation before introducing a JIT. Generated code would need a deliberate transition from writable to executable memory.
 
-The [SQL guest](sql/README.md#where-does-sqlite-run) already runs two isolated SQLite actors with a [Cadet VFS](sql/vfs.c). One serves application queries and the other keeps the guest's CPU accounts. The live desktop uses a separate, temporary Mac ledger.
+The [SQL guest](sql/README.md#where-does-sqlite-run) already runs two isolated SQLite actors with a [Cadet VFS](sql/vfs.c). One serves application queries and the other keeps the guest's CPU accounts. The [live desktop](display/README.md#reopen-a-saved-clock) keeps its own persistent Mac ledger in `.cadet-live/sponsors.sqlite`.
 
 ## Someday · Pre-Scheme and Cmm
 

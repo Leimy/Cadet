@@ -184,7 +184,7 @@ The first result is `managed`. The second installs 10 and wakes the shop's own c
 
 ## What survives a restart?
 
-This table assumes you reopen the same collection. The [live drawing desktop](../display/README.md#run-a-clock-and-a-simulation) uses a temporary collection. Its program Spaces and namespaces survive replacing one actor, but closing the window discards them.
+This table assumes you reopen the same collection. The [live drawing desktop](../display/README.md#reopen-a-saved-clock) reopens `.cadet-live/` on the Mac. Its program Spaces, compiled images, namespaces, surface names and sponsor accounts survive closing Drawterm. Each guest boot starts new executions and empty `:station` and `:outputs` Spaces.
 
 | Saved in each Space | Local to this running session |
 |---|---|

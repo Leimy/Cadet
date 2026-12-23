@@ -248,8 +248,10 @@ function api.refuel(actor,sponsor,ms,ref,seen)
     local name=type(actor)=="table" and actor.actor or actor
     if name=="display" or clients[name] then
         seen=ledgerEpoch(sponsor,seen)
+        -- As with reserve, omitting the reference means a new request.
+        if ref==nil then ref=new_id() end
         local r=addressed("grant",actor,label(sponsor),milliseconds(ms),label(ref),"e"..seen)
-        return {status=r.status,attempt=r.attempt,actor=name,waiting=r.waiting,epoch=seen}
+        return {status=r.status,attempt=r.attempt,actor=name,waiting=r.waiting,epoch=seen,ref=ref}
     end
     assert(seen==nil,"epochs require a live display grant")
     assert(arch and not job,"connect a native guest and finish any supervisor first")
@@ -358,21 +360,61 @@ end
 local sources={["local-time"]="seconds",["unix-time"]="epoch",gravity="gravity"}
 local buildDirectory
 local compiler=assert(loadfile("spaces/compiler.lua"))(api,open,write,inputs,formulas,save,image,database)
-local function mountPrograms(directory)
+local clientsAtBoot={
+    {actor="clock",program="timepiece",input="local-time",surface="watch",payer="time"},
+    {actor="simulation",program="drawing",input="gravity",surface="lab",payer="physics"}
+}
+
+-- A new guest boots with two known, unfunded images. Only pay them
+-- automatically if they still match the owner's saved program and input.
+local function presentBootImage(i,client)
+    local b=api.bindings(client.actor)
+    if b.program~=client.program or b.input~=client.input then return false end
+    compiler.check(b.program)
+    local bytes=resolve(b.program,b.env,"aarch64")
+    if bytes~=image(buildDirectory.."/"..i..".elf") then return false end
+    return api.present(client.actor)
+end
+
+local function mountPrograms(directory,seed,physics_ms)
     buildDirectory=directory
-    compiler.mount(directory)
+    compiler.mount(directory,seed)
     for name,key in pairs(sources) do
-        api.new(name)
-        api.put(name,"kind","display-input")
-        api.put(name,"service",key)
+        seed(name,{kind="display-input",service=key})
     end
-    for i,name in ipairs({"timepiece","drawing"}) do
-        api.new(name)
-        api.put(name,"arch","aarch64")
-        compiler.seed(name,i)
-        local actor=i==1 and "clock" or "simulation"
-        api.bind(actor,"program",name)
-        api.bind(actor,"input",i==1 and "local-time" or "gravity")
+    for i,client in ipairs(clientsAtBoot) do
+        seed(client.program,{arch="aarch64"})
+        compiler.seed(client.program,i)
+        seed(api.namespace(client.actor),{program=client.program,input=client.input})
+        if physics_ms then
+            seed(client.surface,{kind="draw-v1"})
+            seed(api.namespace(client.actor),{surface=client.surface})
+        end
+    end
+    -- Scripted consoles can drive their own grants and routes.
+    if not physics_ms then return end
+    local ledger=api.bindings("user").ledger
+    local host=ledger and ledger.ledger=="host"
+    local ref="boot-"..api.display("display").boot
+    local function fund(actor,payer,ms)
+        if not host then return end
+        -- The initial deposit is idempotent across boots. Never top up
+        -- an exhausted account or reuse a previous execution's grant.
+        local account=api.deposit(payer,500,"initial")
+        local amount=math.min(ms,account.available//1000000)
+        if amount>0 and api.refuel(actor,payer,amount,ref).status=="funded" then return end
+        print(":"..actor.." needs credit. Check (c.balance :"..payer..") and (c.help :refuel).")
+    end
+    if not host then print("Automatic grants paused. Check (c.resolve :user :ledger).") end
+    fund("display","desktop",250)
+    for i,client in ipairs(clientsAtBoot) do
+        local ok,shown=pcall(presentBootImage,i,client)
+        if ok and shown then
+            fund(client.actor,client.payer,i==1 and 50 or physics_ms)
+        else
+            api.kill(client.actor)
+            print(":"..client.actor.." paused. Check saved bindings and program before (c.start :"..client.actor..").")
+        end
     end
 end
 function api.start(actor)

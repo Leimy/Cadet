@@ -23,7 +23,7 @@ do
     for dir in "build/$stem".??????; do
         test -d "$dir" && test ! -L "$dir" || continue
         case "${dir##*.}" in *[!A-Za-z0-9]*) continue ;; esac
-        if test -e "$dir/.git" || test -e "$dir/.cadet" || test -e "$dir/.cadet-archive"; then
+        if test -e "$dir/.git" || test -e "$dir/.cadet" || test -e "$dir/.cadet-live" || test -e "$dir/.cadet-archive"; then
             continue
         fi
         case "$opened" in *"n$root/$dir"*) echo "In use: $dir" >&2; continue ;; esac

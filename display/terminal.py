@@ -3,6 +3,7 @@ import argparse
 from collections import deque
 import codecs
 import contextlib
+import fcntl
 import json
 import os
 from pathlib import Path
@@ -355,25 +356,22 @@ def verify_views(t, expected=None):
 
 def desktop(t, check, program=None):
     t.wait_prompt()
-    for actor, name in ROUTES:
-        t.enter(f"(cadet.surface :{name})")
-        t.enter(f"(cadet.bind :{actor} :surface :{name})")
-        t.enter(f"(cadet.present :{actor})")
-    # Let the two-second measurement run to completion even under TCG.
-    # Leave time to type a build and add a third surface interactively.
-    physics_ms = 150 if program else 20 if check else 50
-    for actor, payer, ms in (("display","desktop",250), ("clock","time",50), ("simulation","physics",physics_ms)):
-        t.enter(f"(. (cadet.deposit :{payer} 500 :initial) :sponsor)")
-        t.enter(f"(. (cadet.refuel :{actor} :{payer} {ms} :first) :status)")
     d = t.display
+    # A saved desktop may have different routes, invalidated inputs or no
+    # machine credit. Keep the console available for repairs and deposits.
+    if not check:
+        t.enter("(c.actors)")
+        if not all(d.remaining[:3]) or d.names[1:3]!=[name for _,name in ROUTES]:
+            t.enter("(c.display)")
+            return
     def wait_for(test):
         end = time.monotonic()+8
         while t.running and not test() and time.monotonic()<end:
             t.step(0.2)
         if not test() or "error:" in t.text:
             raise RuntimeError(t.text[-1600:])
-    wait_for(lambda: set(t.surfaces)=={"watch","lab"})
     if check:
+        wait_for(lambda: set(t.surfaces)=={"watch","lab"})
         first = d.sequences[2]
         start = time.monotonic()
         while t.running and time.monotonic()-start < 2:
@@ -535,36 +533,63 @@ def desktop(t, check, program=None):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     options = parser.add_mutually_exclusive_group()
-    for mode in ("demo","check","fresh","live","check-live"):
+    for mode in ("demo","check","live","check-live"):
         options.add_argument("--"+mode, action="store_true")
+    parser.add_argument("--fresh", action="store_true",
+                         help="use a disposable collection, including with --live")
     parser.add_argument("--program", type=Path, metavar="FILE.adb",
-                         help="run a SPARK drawing program in the simulation slot")
+                         help="preview a SPARK drawing program in a disposable desktop")
     parser.add_argument("--cpus", type=int, metavar="N", help="4..36 vCPUs for native guests (default CADET_CPUS or 4)")
     args = parser.parse_args()
-    if args.program and (args.demo or args.check or args.fresh):
+    if args.program and (args.demo or args.check):
         parser.error("--program runs on the live desktop")
     if args.cpus is not None:
         if not 4 <= args.cpus <= 36:
             parser.error("choose 4..36 CPUs")
         os.environ["CADET_CPUS"] = str(args.cpus)
-    live = args.live or args.check_live or args.program is not None
-    saved = not (args.demo or args.check or args.fresh or live)
     os.chdir(HERE.parent)
+    live = args.live or args.check_live or args.program is not None
+    saved = not (args.demo or args.check or args.fresh or args.check_live or args.program)
+    root = Path(".cadet-live" if live else ".cadet") if saved else None
+    try:
+        with session(root, live, args.program, args.check_live) as t:
+            if args.demo or args.check:
+                demo(t,args.check)
+            if live:
+                desktop(t,args.check_live,args.program)
+            while t.running and not (args.check or args.check_live):
+                t.step()
+    except (EOFError, BrokenPipeError, ConnectionResetError):
+        if args.check or args.check_live:
+            raise
+
+
+@contextlib.contextmanager
+def session(root, live, program=None, check=False):
     with contextlib.ExitStack() as stack:
         tmp = Path(stack.enter_context(tempfile.TemporaryDirectory(prefix="cadet-",dir="/tmp")))
         listener = stack.enter_context(socket.socket(socket.AF_UNIX))
         endpoint = str(tmp/"display")
         listener.bind(endpoint)
         listener.listen(1)
-        collection = Path(".cadet") if saved else tmp/"collection"
-        collection.mkdir(exist_ok=True)
+        collection = root if root is not None else tmp/"collection"
+        collection.mkdir(mode=0o700,exist_ok=True)
+        if root is not None and live:
+            # Keep the window exclusive until the guest has returned its
+            # final receipts, even after the Fennel writer has exited.
+            lock = stack.enter_context((collection/".desktop").open("a"))
+            try:
+                fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            except BlockingIOError:
+                raise SystemExit("Live desktop already open. Use --live --fresh for a temporary window.")
         env = dict(os.environ, TERM="dumb")
         display = None
         if live:
             display = stack.enter_context(guest(collection/"sponsors.sqlite",os.getenv("CADET_ACCEL","hvf"),
-                                                program=args.program))
+                                                program=program))
             env["CADET_LIVE"] = endpoint
             env["CADET_IMAGES"] = str(display.images)
+            env["CADET_DESKTOP_PHYSICS_MS"] = str(150 if program else 20 if check else 50)
         else:
             env["CADET_DISPLAY"] = endpoint
         desk = stack.enter_context(window(drawterm(), Desk))
@@ -572,17 +597,9 @@ def main():
         shell = subprocess.Popen(["build/spaces/cadet", collection], env=env,
                                  stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
         try:
-            t = Terminal(desk,shell,paper,listener,"saved" if saved else "temporary",display)
+            t = Terminal(desk,shell,paper,listener,"saved" if root is not None else "temporary",display)
             t.paint()
-            if args.demo or args.check:
-                demo(t,args.check)
-            if live:
-                desktop(t,args.check_live,args.program)
-            while t.running and not (args.check or args.check_live):
-                t.step()
-        except (EOFError, BrokenPipeError, ConnectionResetError):
-            if args.check or args.check_live:
-                raise
+            yield t
         finally:
             for proc in (shell,paper):
                 proc.stdin.close()

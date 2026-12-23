@@ -436,9 +436,9 @@ local commands={
     {"display"," :clock","Inspect a live desktop actor, or omit the name for all current actors. Use ./display/terminal.sh --live."},
     {"present"," :clock","Move or resume the running actor on its current :surface binding. Its program, inputs and grant stay the same. Only one writer per surface."},
     {"build",' :zulu "display/utc.adb"',"In --live, first (c.fork :timepiece :zulu). Import the Ada body and optionally a matching .ads path. The Mac builds an ELF. Use (c.build :zulu) to rebuild saved text, or (c.text :gnat :diagnostics) for messages."},
-    {"text"," :timepiece :source","Read the text behind a record. To replace it in your fork, use (c.text :zulu :source edited). An optional Ada specification goes under :interface. Live edits last until the window closes."},
-    {"start"," :utc","Load the current :program and :input on the bound :surface. The live guest has three drawing channels. A new execution needs a grant, e.g. (c.refuel :utc :time 50 :world)."},
-    {"restart"," :simulation","Replay the retired actor's last accepted ELF and input on its current surface. Use start for rebuilt code. Both need fresh CPU credit."},
+    {"text"," :timepiece :source","Read the text behind a record. To replace it in your fork, use (c.text :zulu :source edited). An optional Ada specification goes under :interface. The --live desktop saves edits across launches."},
+    {"start"," :utc","Load the saved :program and :input on the bound :surface, including after a guest reboot. A new execution needs a grant, e.g. (c.refuel :utc :time 50)."},
+    {"restart"," :simulation","Replay a retired actor's last accepted ELF and input from this boot. Use start after rebooting or rebuilding. Both need fresh CPU credit."},
     {"kill"," :simulation","Retire a drawing actor or the :sqlite query actor. Keep the namespace. A saved display record targets one execution."},
     {"hide"," :simulation","Withdraw the current display route. The actor keeps its state and grant."},
     {"surface"," :sky","Create a destination. Bind it with (c.bind :utc :surface :sky). Use start for a new actor or present for a running one."},
@@ -497,7 +497,7 @@ local commands={
     {"network","","Read the connected native guest's boot, packet and IRQ counters, last all-CPU idle interval and network grants."},
     {"system-budget","","Read dispatch and recovery credit. Configure once per native boot with {:period-ms 2000 :service-us 50000 :reserve-us 5000 :initial-ticks 1}."},
     {"refuel-system"," (cadet.system-budget)","Restore exhausted dispatch credit once this period. The recovery reserve pays for this operation. Use (cadet.udp) to collect a waiting reply."},
-    {"refuel"," :simulation :physics 1 :second","Grant :simulation 1 ms of guest CPU from :physics. Use 1..250 ms and a fresh reference per grant. For a retry reuse the reference and, on SQL or the live desktop, append the original epoch."},
+    {"refuel"," :simulation :physics 1 :second","Grant :simulation 1 ms of guest CPU from :physics. Use 1..250 ms and a fresh reference per grant. Live display actors generate a new :ref if omitted. For a retry reuse the reference and, on SQL or the live desktop, append the original epoch."},
     {"reserve"," :physics 1 :second","Hold 1..250 ms for :sqlite or :driver on :sql, or a live display actor on :host. Save the grant. Optional reference and epoch."},
     {"give"," :simulation grant","Transfer once. An active actor leaves a new reservation usable. For a prepared guest grant retry the same recipient."},
     {"surrender"," grant","Return a reserved grant to the payer before transfer."},
@@ -532,7 +532,20 @@ if not user.rows.ledger and not user.removed.ledger then api["bind-ledger"]("use
 liveSpaces=assert(loadfile("spaces/live_spaces.lua"))(api,bridge.desktop)
 bridge.liveSpaces=liveSpaces
 if os.getenv("CADET_LIVE") and os.getenv("CADET_IMAGES") then
-    bridge.mountPrograms(os.getenv("CADET_IMAGES"))
+    -- Apply defaults only to names that have never been set. A missing
+    -- binding with a deletion record is an intentional revocation.
+    local function seed(name,fields)
+        if not exists(name) then api.new(name) end
+        local s=open(name)
+        for key,v in pairs(fields) do
+            local state=s.state()
+            if not state.rows[key] and not state.removed[key] then
+                if s.actor then api.bind(s.actor,key,v)
+                else api.put(name,key,v) end
+            end
+        end
+    end
+    bridge.mountPrograms(os.getenv("CADET_IMAGES"),seed,tonumber(os.getenv("CADET_DESKTOP_PHYSICS_MS")))
 end
 cadet=assert(loadfile("spaces/discovery.lua"))(api,caller,bridge,actorOf,exists,commands)
 if arg[#arg]=="--repl" then
