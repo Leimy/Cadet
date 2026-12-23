@@ -17,6 +17,10 @@ This directory is the starting point for the configurable native image used by `
 | Charge elapsed ticks and return unused credit | [SPARK credit book](../budget/credit.adb), [Ada adapter](fuel.adb) |
 | Arbitrate a single-use conditional operation against withdrawal | [delegation.inc](delegation.inc) |
 
+## Where is the display driver?
+
+The [Apple Virtualization drawing board](../display/README.md) uses the single-CPU [trap entry](../ipc/entry.S), [SPARK rendezvous](../ipc/rendezvous.adb) and [split roots](../mmu/pages.adb). Its [boot extension](../display/board.adb) maps the painter and device service separately. [VirtIO](../display/virtio.adb) and [vsock and libdraw](../display/surface.adb) execute at EL0. The [link check](../display/build.sh) rejects either unit in privileged code. No runtime display policy lives in Keel.
+
 ## Where is the network stack?
 
 The [native REPL and network test peer](../net/STACK.md#use-the-repl-and-the-nic-together) boot the same image with [generic notifications](notify.inc). Before enabling the MMU, [board setup](../net/platform.c) configures PCI and the SMMU, grants one actor the registers and DMA pool, binds separate peripheral interrupts to the driver and the issuer, and maps one-way pages and matching signal selectors between neighbors. Boot code in `.board` includes the initial page builder. The [link and dependency check](check-layout.sh) separates the issuer extension from the kernel and board code.

@@ -16,6 +16,10 @@ The repository contains many independently bootable experiments. [The original S
 
 For a hosted session on the Mac, run `./policy/host.sh` once, then `./spaces/repl.sh --demo`. Follow [Why work in a Space?](spaces/SPACES.md) to fork a quote and publish selected changes. Omit `--demo` to use your saved collection.
 
+## Draw on Keel
+
+Run `./display/terminal.sh --demo` and press **Return** to repaint the sky. [The Fennel terminal](display/README.md) binds two surfaces to different actors. The same SPARK painter runs in a single-CPU Keel guest on Apple Virtualization and sends its pixels over VirtIO vsock. This uses the existing 9vz launcher and Cocoa Drawterm. The multicore networking image below runs on QEMU.
+
 ## Try native networking
 
 The Fennel REPL and the Ethernet test peer use **one native guest image**. Build it with the toolchain below, then try the [interactive walkthrough](net/STACK.md#use-the-repl-and-the-nic-together).

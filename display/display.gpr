@@ -1,0 +1,13 @@
+project Display is
+   for Target use "aarch64-elf";
+   for Runtime ("Ada") use Display'Project_Dir & "../build/rts";
+   for Source_Dirs use (".", "../mmu");
+   for Source_Files use ("pages.ads", "pages.adb", "board.ads", "board.adb",
+      "registers.ads", "surface.ads", "surface.adb", "virtio.ads", "virtio.adb",
+      "scene.ads", "scene.adb");
+   for Object_Dir use "../build/display/proof";
+   package Builder is
+      for Global_Compilation_Switches ("Ada") use
+        ("-gnateT=" & Display'Project_Dir & "../build/display/target.atp", "-gnat2022");
+   end Builder;
+end Display;

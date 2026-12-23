@@ -35,16 +35,16 @@ This first client is a **hosted observer**. The Mac pays for graphics. No new gu
 |---|---|---|
 | 9front on Apple Virtualization | 9front's `devvsock` is the guest driver. Its `vzcons` program dials `vsock!2!9004`. The 9vz launcher passes the stream to `drawterm -0`, which uses the Plan 9 remote CPU startup protocol and serves 9P. | With `9vz -audio`, the guest's `audiovz` driver exposes `/dev/audio` on a separate VirtIO sound device routed to the Mac. |
 | Native Active Oberon | A private socket pair connects a 9P client to `drawterm -D`. This path skips the Plan 9 shell handshake. | `DarwinSound` uses AudioQueue on macOS. The Cocoa Drawterm build has `AUDIO=none`. |
-| Cadet today | The hosted monitor uses the second path. The guest's existing VirtIO NIC carries test traffic between the two guests. | No Keel audio driver yet. |
+| Cadet | The painter uses VZ vsock to deliver a frame to the Mac. The hosted monitor uses the direct 9P path. The guest's existing VirtIO NIC carries test traffic between the two guests. | No Keel audio driver yet. |
 
 Implementation references in the sibling checkouts are `9vz/console.go`, `9vz/main.go`, `drawterm/cpu.c`, `drawterm/kern/devdraw.c`, `oberon/scripts/probe-drawterm-9p.py` and `oberon/README-native-desktop.md`.
 
-## How could an actor draw?
+## How can an actor draw?
 
-A useful first guest API would bind one drawable surface into an actor's namespace. A sponsored EL0 display service could accept a bounded rectangle and pixels, coalesce damage and wait on notifications when idle. The host would keep its private 9P session and translate only commands for that surface. A client could hold drawing rights without seeing the host's files, keyboard or clipboard. Input and audio would require separate bindings.
+[Run the SPARK painter](../display/README.md) with `./display/terminal.sh --demo`. The actor gets one callable pixel sink. The guest service sends bounded libdraw rows over vsock and the host keeps the private 9P session. The left-hand Fennel prompt receives keyboard events in the host, independently of the painting guest.
 
-**9front already has vsock.** Both `devvsock` and `audiovz` appear in this machine's `9vz.bin`. In `9vz/main.go`, Apple Virtualization supplies the VirtIO socket device. The listener in `9vz/console.go` accepts connections on port 9004. In a Keel port to that backend, I would use a vsock actor and keep the shell-free `-D` session protocol.
+**9front already has vsock.** Both `devvsock` and `audiovz` appear in this machine's `9vz.bin`. In `9vz/main.go`, Apple Virtualization supplies the VirtIO socket device. The listener in `9vz/console.go` accepts connections on port 9004. Keel's single-CPU drawing board now uses that backend. The receiver accepts a frame on the stream and the Mac uses a shell-free `-D` session.
 
 Keel's current network tests use QEMU with HVF or TCG. This installation lists `virtio-serial-pci` and `virtserialport` and has no vsock device in `qemu-system-aarch64 -device help`. A dedicated VirtIO serial port is a candidate for the same guest display stream on this backend. The REPL should keep its own UART so a blocked display cannot strand recovery.
 
-For sound, QEMU lists `virtio-sound-pci` and the CoreAudio and WAV backends. A separate output actor could start with bounded PCM buffers and verify a known waveform through WAV output. Keel would still handle only generic mappings, notifications and CPU grants. These guest device paths remain proposals.
+For sound, QEMU lists `virtio-sound-pci` and the CoreAudio and WAV backends. A separate output actor could start with bounded PCM buffers and verify a known waveform through WAV output. Keel would still handle only generic mappings, notifications and CPU grants. Guest audio and the QEMU display path remain proposals.

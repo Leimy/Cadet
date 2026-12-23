@@ -239,6 +239,9 @@ The worker gets 7 and 8. `local` names the product for the duration of the funct
 | `(cadet.history :trial :total)` | What values and deletions survive in the snapshot and subsequent journal entries? |
 | `(cadet.connect :hvf)` | Boot the [live guest](../formula/LIVE.md) once. Use `:tcg` for emulation. |
 | `(cadet.connect :hvf :native 10)` | Boot a ten-CPU [native guest](../LOADER.md) with four network actors suspended until you fund them. Choose 4–36 vCPUs. Omit the count for four. The worker opens `sponsors.sqlite` in this collection. For a different ledger, put its path before the optional count. See [who pays](../BUDGETS.md). |
+| `(cadet.surface :sky)` | Create a named destination for a 384 × 240 frame. Bind it with `(cadet.bind :artist :surface :sky)`. |
+| `(cadet.painter)` | Install the example SPARK program after `./display/build.sh`. Bind it with `(cadet.bind :artist :program :painter)`. |
+| `(cadet.draw :artist :dusk)` | Draw on the bound surface through a single-CPU Apple Virtualization guest. Choose `:dawn`, `:dusk` or `:night`. [Open the graphical Fennel terminal](../display/README.md). |
 | `(cadet.clerk)` | Installs the [native example](../LOADER.md) in the current collection after `./native/build.sh`. Preserves an installed executable. |
 | `(cadet.executable :clerk :aarch64 "build/native/clerk.elf")` | Save a copy of the file and publish its object name under `:elf-aarch64` in the clerk Space. |
 | `(cadet.network)` | Read this VM’s boot ID, PID, CPU count, timestamp, interrupts, frames and grants. `ipis` starts at index 1 for CPU 0. Inspect `actors` for sponsors, attempt IDs and ticks. `quiet_us` covers every online CPU. [Try it](../net/STACK.md#use-the-repl-and-the-nic-together). |

@@ -83,6 +83,12 @@ The [scheduler experiment](policy/README.md) adds a sixth address space and an i
 
 [External supervision](relief/README.md) joins a replacement template and its grant in a single conditional store. The [Relief model](relief/model/Relief.tla) checks 72 states and finds [four expected counterexamples](build/verification/relief.log). [GNATprove](build/relief/proof.log) discharged 93 checks including shared service and page code. The [hosted TCP test](spaces/README.md) exercises event delivery separately. It uses a single log authority and makes no distributed election claim.
 
+## Drawing over vsock
+
+The [display project](display/display.gpr) discharged **200 GNATprove checks** with no unproved checks. They cover shared Pages, the [boot extension](display/board.ads), pixel generation, ticket-to-coordinate bounds, queue arithmetic and checks in the vsock service. The proof assumes the [assembly interface](display/registers.ads) and hardware read widths. It does not establish device behavior, DMA confinement, progress, the meaning of the color bytes or correctness of the host. [Proof output](build/display/checked.log).
+
+The [boundary tests](display/check.py) reject malformed rows and ELF segments. The [interactive test](display/terminal.py) checks the actual VZ stream, two surfaces and full-screen readback. A separate local test linked an app-local Cocoa Return event into a temporary Drawterm build and observed `(* 6 7)` produce 42 through `/dev/kbd` and the Fennel REPL. [The two-Mac monitor](build/net/display-pair.log) also passed after sharing the 9P connection code.
+
 ## Tickless dispatch credit
 
 [Allowance.tla](net/model/Allowance.tla) explores three arrivals, one ordinary unit of credit, two reserve units and up to three elapsed periods per observation. [TLC](build/net/model/Allowance.log) checked **261 distinct states**. [Five mutations](build/verification/net.log) arm an idle tick, spend reserve on dispatch, refill twice, bank missed periods or omit the alarm. Progress assumes weak fairness of the next action. The model treats wakeup and accounting as atomic and abstracts the counter, multiple dispatchers, timer delivery and time spent in a scan.

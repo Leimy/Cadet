@@ -189,6 +189,25 @@ local function resolve(name,env,machine)
     return image(api.where().."/."..id),deps,id
 end
 
+-- Apple Virtualization uses a separate, single-call Keel board. The
+-- trusted launcher binds only a pixel sink, never a Drawterm file tree.
+function api.draw(actor,theme)
+    local slots=api.bindings(actor)
+    assert(type(slots.surface)=="string","bind a surface to this actor first")
+    local name=label(slots.surface)
+    assert(api.get(name,"kind")=="draw-v1","expected a drawing surface")
+    assert(type(slots.program)=="string","bind a painter program first")
+    theme=theme or "dusk"
+    assert(theme=="dusk" or theme=="night" or theme=="dawn","choose :dusk, :night or :dawn")
+    local bytes=resolve(slots.program,slots.env,"aarch64")
+    local pipe=assert(io.popen("python3 -B display/host.py "..name.." "..theme,"w"))
+    local sent,err=pipe:write(bytes)
+    local done=pipe:close()
+    assert(sent,err)
+    assert(done,"drawing failed. Check the display build, 9vz and Drawterm")
+    return {surface=name,theme=theme,pixels=384*240}
+end
+
 -- Each installation gets its own image snapshot and sponsor reservation.
 -- Pin the per-call deadline and role alongside the executable.
 local function configure(scope,backup,program,sponsor,ms,deadline)

@@ -1,0 +1,314 @@
+"""Drawterm text window for the real Cadet Fennel REPL."""
+import argparse
+from collections import deque
+import codecs
+import contextlib
+import json
+import os
+from pathlib import Path
+import re
+import select
+import socket
+import struct
+import subprocess
+import sys
+import tempfile
+import time
+
+from host import BUILD, HERE, W, H, drawterm
+sys.path.insert(0, str(HERE.parent/"net"))
+from drawterm import Screen, window
+
+
+class Desk(Screen):
+    """Tags 4 and 5 are always available for mouse and keyboard reads."""
+    def __init__(self, sock):
+        self.events = deque()
+        super().__init__(sock)
+        for fid, name in ((4, "mouse"), (5, "kbd")):
+            self.open(fid, "dev/"+name, 0)
+            self.arm(fid)
+
+    def arm(self, fid):
+        self.send(116, struct.pack("<IQI", fid, 0, 49 if fid == 4 else 256), fid)
+
+    def event(self, fid, kind, data):
+        if fid not in (4, 5) or kind != 117 or len(data) < 5 or \
+                len(data)-4 != struct.unpack_from("<I", data)[0]:
+            raise ValueError("bad input device read")
+        self.events.append((fid, data[4:]))
+        self.arm(fid)
+
+    def reply(self):
+        while True:
+            msg = super().reply()
+            if msg[0] not in (4, 5):
+                return msg
+            self.event(*msg)
+
+    def resize(self):
+        for fid in (3, 2):
+            self.rpc(120, struct.pack("<I", fid))
+        self.attach()
+
+
+class Terminal:
+    def __init__(self, desk, shell, paper, listener, mode):
+        self.desk, self.shell, self.paper, self.listener = desk, shell, paper, listener
+        self.mode = mode
+        self.text = self.line = ""
+        self.history, self.index, self.pos, self.scroll = [], 0, 0, 0
+        self.surfaces = {}
+        self.decode = codecs.getincrementaldecoder("utf-8")("replace")
+        self.buffer = b""
+        self.ctrl = self.down = False
+        self.visible = []
+        self.running = True
+
+    def replace(self, line):
+        self.line, self.pos = line, len(line)
+        self.scroll = 0
+
+    def key(self, ch):
+        if ch in ("\r", "\n"):
+            self.text += self.line + "\n"
+            if self.line:
+                self.history.append(self.line)
+            self.index = len(self.history)
+            self.shell.stdin.write((self.line+"\n").encode())
+            self.shell.stdin.flush()
+            self.replace("")
+        elif ch == "\x04" and not self.line:
+            self.running = False
+        elif ch in ("\x15", "\x1b"):
+            self.replace("")
+        elif ch in ("\uf00e", "\uf800"):
+            self.index = max(0, min(len(self.history), self.index+(-1 if ch=="\uf00e" else 1)))
+            self.replace(self.history[self.index] if self.index<len(self.history) else "")
+        elif ch in ("\uf00f", "\uf013"):
+            self.scroll = max(0, self.scroll + (10 if ch=="\uf00f" else -10))
+        elif ch in ("\x01", "\uf00d"):
+            self.pos = 0
+        elif ch in ("\x05", "\uf018"):
+            self.pos = len(self.line)
+        elif ch == "\uf011":
+            self.pos = max(0, self.pos-1)
+        elif ch == "\uf012":
+            self.pos = min(len(self.line), self.pos+1)
+        elif ch in ("\b", "\x7f") and self.pos:
+            self.line = self.line[:self.pos-1] + self.line[self.pos:]
+            self.pos -= 1
+        elif ch.isprintable():
+            self.line = self.line[:self.pos] + ch + self.line[self.pos:]
+            self.pos += 1
+            self.scroll = 0
+
+    def keyboard(self, data):
+        self.buffer += data
+        while b"\0" in self.buffer:
+            record, self.buffer = self.buffer.split(b"\0", 1)
+            ch = record[1:].decode("utf-8", "replace")
+            if ch == "\uf017":
+                self.ctrl = record[:1] == b"r"
+            elif record[:1] == b"r" and len(ch)==1:
+                if self.ctrl and ch.isascii() and ch.isalpha():
+                    ch = chr(ord(ch.upper())-64)
+                self.key(ch)
+
+    def mouse(self, data):
+        if data[:1] == b"r":
+            self.desk.resize()
+            return True
+        x, y, buttons = map(int, data[1:].split()[:3])
+        x -= self.desk.x
+        y -= self.desk.y
+        pressed, self.down = not self.down and buttons & 1, bool(buttons & 1)
+        if buttons & 24:
+            self.scroll = max(0, self.scroll+(3 if buttons & 8 else -3))
+            return True
+        row = (y-59)//21
+        if pressed and x < self.split and 0 <= row < len(self.visible):
+            prompt = self.visible[row][2]
+            if prompt:
+                self.replace(prompt)
+                return True
+        return False
+
+    def paint(self, save=False):
+        w, h = self.desk.w, self.desk.h
+        self.split = w-416 if w>=770 and h>=586 else w
+        columns = max(4, int((self.split-46)/9.04))
+        height = max(1, (h-94)//21)
+        lines = self.text.expandtabs(4).split("\n")
+        before = len(lines[-1])+self.pos
+        lines[-1] += self.line
+        rows = []
+        for line in lines:
+            command = line.startswith((">> ", ".. "))
+            for start in range(0, max(1, len(line)), columns):
+                rows.append((line[start:start+columns],command,line[3:] if command else ""))
+        if before == len(lines[-1]) and before and before%columns==0:
+            rows.append(("",True,""))
+        total = max(0, len(rows)-height)
+        self.scroll = min(total, self.scroll)
+        start = total-self.scroll
+        self.visible = rows[start:start+height]
+        cursor_row = sum(max(1,(len(s)+columns-1)//columns) for s in lines[:-1])+before//columns-start
+        views = list(self.surfaces.items())[-2:]
+        names = [[":"+name, theme] for name,(theme,_) in views]
+        while len(names)<2:
+            names.append(["Surface "+str(len(names)+1),""])
+        state = dict(w=w,h=h,mode=self.mode,rows=self.visible,surfaces=names,save=save,
+                     thumb=46+max(0,h-106)*start//max(1,total),
+                     cursor=before%columns if 0 <= cursor_row < height else -1, cursorRow=cursor_row)
+        blob = json.dumps(state).encode()
+        self.paper.stdin.write(struct.pack("<I", len(blob))+blob)
+        for _,(_,frame) in views:
+            self.paper.stdin.write(frame)
+        self.paper.stdin.flush()
+        pixels = self.paper.stdout.read(w*h*4)
+        try:
+            self.desk.present(pixels)
+        except RuntimeError as err:
+            if "outside" not in str(err) and "deleted" not in str(err):
+                raise
+            self.desk.resize()
+
+    def surface(self):
+        with self.listener.accept()[0] as link:
+            link.settimeout(5)
+            with link.makefile("rb") as stream:
+                header = stream.readline(64)
+                if not re.fullmatch(rb"[a-z][a-z0-9-]{0,39} (dusk|night|dawn)\n", header):
+                    raise ValueError("bad surface delivery")
+                name, theme = header.decode().split()
+                frame = stream.read(W*H*4)
+                if len(frame) != W*H*4:
+                    raise EOFError("short surface")
+                if name not in self.surfaces and len(self.surfaces)==2:
+                    del self.surfaces[next(iter(self.surfaces))]
+                self.surfaces[name] = (theme, frame)
+                self.paint()
+                link.sendall(b"\x06")
+
+    def step(self, timeout=None):
+        desk = self.desk
+        ready,_,_ = select.select([desk.sock,self.shell.stdout,self.listener],[],[],
+                                  0 if desk.events else timeout)
+        changed = False
+        if self.listener in ready:
+            self.surface()
+        if self.shell.stdout in ready:
+            data = os.read(self.shell.stdout.fileno(), 65536)
+            if not data:
+                self.running = False
+                return
+            self.text = (self.text + self.decode.decode(data))[-65536:]
+            changed = True
+        if desk.sock in ready:
+            desk.event(*Screen.reply(desk))
+        while desk.events:
+            fid, data = desk.events.popleft()
+            if fid == 5:
+                self.keyboard(data)
+                changed = True
+            elif self.mouse(data):
+                changed = True
+        if changed:
+            self.paint()
+
+    def wait_prompt(self, prompt=">> "):
+        deadline = time.monotonic()+15
+        while self.running and not self.text.endswith(prompt) and time.monotonic()<deadline:
+            self.step(0.2)
+        if not self.text.endswith(prompt):
+            raise RuntimeError("Fennel did not prompt\n"+self.text[-1000:])
+
+    def enter(self, line, prompt=">> "):
+        self.replace(line)
+        self.keyboard(b"r\r\0R\r\0")
+        self.wait_prompt(prompt)
+
+
+def demo(t, check):
+    t.wait_prompt()
+    t.enter("(cadet.painter)")
+    t.enter("(cadet.surface :sky)")
+    t.enter("(cadet.surface :harbor)")
+    t.enter("(cadet.bind :artist :program :painter)")
+    t.enter("(cadet.bind :artist :surface :sky)")
+    t.enter("(cadet.draw :artist :dusk)")
+    t.enter("(. (cadet.fork-actor :artist :other) :name)")
+    t.enter("(cadet.bind :other :surface :harbor)")
+    t.enter("(cadet.draw :other :night)")
+    if set(t.surfaces) != {"sky","harbor"} or "error:" in t.text:
+        raise RuntimeError(t.text[-2000:])
+    if check:
+        first = t.surfaces["sky"]
+        t.enter("(+ 20", ".. ")
+        t.enter("   22)")
+        if not t.text.endswith("42\n>> "):
+            raise RuntimeError(t.text[-500:])
+        t.enter("(cadet.draw :other :dawn)")
+        if first != t.surfaces["sky"] or t.surfaces["harbor"][0] != "dawn":
+            raise RuntimeError("wrong surface changed")
+        t.enter("(cadet.draw :other :night)")
+        if t.surfaces["harbor"][1] == first[1] or t.surfaces["harbor"][0] != "night":
+            raise RuntimeError("missing guest palette change")
+        print("PASS Return, multiline input, two bound surfaces and isolated repaint")
+    t.replace("(cadet.draw :artist :dawn)")
+    t.paint(save=check)
+    if check:
+        desk = t.desk
+        if t.split == desk.w:
+            raise RuntimeError("enlarge the window to show both surfaces")
+        for i, (_, frame) in enumerate(t.surfaces.values()):
+            top = 76+i*((desk.h-46)//2)
+            for y in range(H):
+                offset = 4*((top+y)*desk.w+t.split+16)
+                if desk.last[offset:offset+W*4] != frame[y*W*4:(y+1)*W*4]:
+                    raise RuntimeError("surface differs from guest row")
+        t.desk.verify()
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    options = parser.add_mutually_exclusive_group()
+    for mode in ("demo","check","fresh"):
+        options.add_argument("--"+mode, action="store_true")
+    args = parser.parse_args()
+    saved = not (args.demo or args.check or args.fresh)
+    os.chdir(HERE.parent)
+    with contextlib.ExitStack() as stack:
+        tmp = Path(stack.enter_context(tempfile.TemporaryDirectory(prefix="cadet-",dir="/tmp")))
+        listener = stack.enter_context(socket.socket(socket.AF_UNIX))
+        endpoint = str(tmp/"display")
+        listener.bind(endpoint)
+        listener.listen(1)
+        desk = stack.enter_context(window(drawterm(), Desk))
+        paper = subprocess.Popen([BUILD/"paper"],stdin=subprocess.PIPE,stdout=subprocess.PIPE)
+        shell = subprocess.Popen(["build/spaces/cadet",".cadet" if saved else tmp/"collection"],
+                                 env=dict(os.environ, TERM="dumb", CADET_DISPLAY=endpoint),
+                                 stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
+        try:
+            t = Terminal(desk,shell,paper,listener,"saved" if saved else "temporary")
+            t.paint()
+            if args.demo or args.check:
+                demo(t,args.check)
+            while t.running and not args.check:
+                t.step()
+        except (EOFError, BrokenPipeError, ConnectionResetError):
+            if args.check:
+                raise
+        finally:
+            for proc in (shell,paper):
+                proc.stdin.close()
+                try:
+                    proc.wait(timeout=3)
+                except subprocess.TimeoutExpired:
+                    proc.terminate()
+                    proc.wait(timeout=3)
+
+
+if __name__ == "__main__":
+    main()

@@ -381,7 +381,26 @@ function api.merge(name,keys)
     if needed>0 then formulas.refresh(parent) end
     return results
 end
+function api.surface(name)
+    label(name)
+    if not exists(name) then
+        api.new(name)
+        api.put(name,"kind","draw-v1")
+    end
+    assert(api.get(name,"kind")=="draw-v1","already a different kind of Space")
+    return name
+end
+function api.painter()
+    if not exists("painter") then api.new("painter") end
+    if not api.get("painter","elf-aarch64") then
+        api.executable("painter","aarch64","build/display/scene.elf")
+    end
+    return "painter"
+end
 local commands={
+    {"surface"," :sky","Create a named drawing surface. Bind it with (cadet.bind :artist :surface :sky)."},
+    {"painter","","Install the SPARK painter in a program Space. Run ./display/build.sh first."},
+    {"draw"," :artist :dusk","Boot the bound painter on Keel and send :dawn, :dusk or :night to its surface over vsock."},
     {"new"," :clerk","Create an empty Space with no parent."},
     {"spaces","","List saved Spaces."},
     {"where"," :main","Show files for a Space. Omit the name for the storage directory."},
