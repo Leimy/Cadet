@@ -433,7 +433,7 @@ local commands={
     {"sql.exec",' "SELECT sqlite_version()"',"Run SQL inside the guest. Results are in :text. Use (cadet.sql.collect) for a pending reply."},
     {"disk.open"," :hvf [cpus]","Boot the program disk. Use (cadet.disk.fund :first) for a demo grant. See disk/README.md."},
     {"disk.edit"," :editor :draft 3 9 1 \"*\"","Replace bytes at a zero-based offset on revision 3 of a granted fork."},
-    {"display"," :clock","Inspect a live desktop actor, or omit the name for all current actors. A paused client has credit but needs :display to draw. Check (c.balance :desktop) and grant up to 250 available ms with (c.refuel :display :desktop 250)."},
+    {"display"," :clock","Inspect a live desktop actor, or omit the name for all current actors. A paused client has credit but needs :display to draw. Click Funding in Drawterm or check (c.balance :desktop) before (c.refuel :display :desktop 250)."},
     {"present"," :clock","Move or resume the running actor on its current :surface binding. Its program, inputs and grant stay the same. Only one writer per surface."},
     {"build",' :zulu "display/utc.adb"',"In --live, first (c.fork :timepiece :zulu). Import the Ada body and optionally a matching .ads path. The Mac builds an ELF. Use (c.build :zulu) to rebuild saved text, or (c.text :gnat :diagnostics) for messages."},
     {"text"," :timepiece :source","Read the text behind a record. To replace it in your fork, use (c.text :zulu :source edited). An optional Ada specification goes under :interface. The --live desktop saves edits across launches."},
@@ -550,6 +550,9 @@ end
 cadet=assert(loadfile("spaces/discovery.lua"))(api,caller,bridge,actorOf,exists,commands)
 if arg[#arg]=="--repl" then
     c=cadet  -- interactive shorthand with exactly the same caller checks
+    if os.getenv("CADET_LIVE") and os.getenv("CADET_DESKTOP_PHYSICS_MS") then
+        assert(loadfile("display/funding.lua"))(cadet,bridge,caller)
+    end
     local work=api.bindings("user").work or "(unbound)"
     if type(work)=="table" then work="(delegated)" end
     print("Cadet  |  "..root.."  |  user/work -> "..work.."  |  c = cadet  |  (c.station)  (c.help)")

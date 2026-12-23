@@ -16,6 +16,24 @@ def enter(t, form, expected=None):
     return reply
 
 
+def click(t, button):
+    panel = t.funding
+    assert button in panel.buttons, (button, panel.buttons, panel.message)
+    x,y,w,h = panel.buttons[button]
+    for held in (1,1,0):
+        event = f"m{t.desk.x+x+w//2} {t.desk.y+y+h//2} {held} 0".encode()
+        if t.mouse(event):
+            t.paint()
+    wait_panel(t)
+
+
+def wait_panel(t):
+    limit = time.monotonic()+8
+    while t.funding.pending and time.monotonic()<limit:
+        t.step(0.1)
+    assert not t.funding.pending, (t.funding.pending, t.text[-500:])
+
+
 def show(t, previous=None):
     enter(t, "(. (c.start :utc) :status)", '"started"')
     enter(t, "(. (c.display :utc) :status)", '"unfunded"')
@@ -36,13 +54,14 @@ def show(t, previous=None):
     return ref
 
 
-def balance(root):
+def balance(root, desktop_ms=500):
     with sqlite3.connect(root/"sponsors.sqlite") as db:
         rows = db.execute("SELECT sponsor,funded_ns,held_ns,spent_ns,forfeited_ns,available_ns "
                           "FROM balances").fetchall()
         spent = {}
         for payer,funded,held,charged,lost,available in rows:
-            assert funded==500_000_000 and held==lost==0 and available+charged==funded, rows
+            assert funded==(desktop_ms if payer=="desktop" else 500)*1_000_000, rows
+            assert held==lost==0 and available+charged==funded, rows
             spent[payer] = charged
         assert set(spent)=={"time","desktop","physics"}
         return spent["time"]
@@ -109,7 +128,7 @@ def test(tmp):
         assert receipts[0][1]==receipts[1][1]==(root/("."+image.strip('"'))).read_bytes()
     print("PASS distinct guest boots, no replayed grant, stale handle refused, all holds settled")
     paused_display(root)
-    balance(root)
+    balance(root, desktop_ms=750)
 
 
 def paused_display(root):
@@ -117,6 +136,9 @@ def paused_display(root):
         desktop(t, False)
         d = t.display
         assert not any(d.remaining)
+        click(t, "open")
+        assert not t.funding.offer and "apply" not in t.funding.buttons
+        click(t, "close")
         enter(t, "(c.bind-ledger :user :host)")
         enter(t, "(. (c.refuel :display :desktop 1) :status)", '"funded"')
         enter(t, "(. (c.start :utc) :status)", '"started"')
@@ -144,7 +166,34 @@ def paused_display(root):
         banner = 4*(t.split+1)
         assert t.desk.last[banner:banner+4]==bytes.fromhex("203d85ff")
         t.desk.verify()
-        enter(t, "(. (c.refuel :display :desktop 250) :status)", '"funded"')
+        # Hold the remaining whole milliseconds so the panel needs a deposit.
+        enter(t, "(global one (c.reserve :desktop 250))")
+        enter(t, "(global two (c.reserve :desktop (math.floor (/ (. (c.balance :desktop) :available) 1000000))))")
+        t.enter("(+ 40", ".. ")
+        t.replace(" 2)")
+        before = t.text,t.line,t.pos
+        click(t, "open-banner")
+        panel = t.funding
+        assert (panel.actor,panel.payer,panel.amount)==("display","desktop",250), panel.message
+        assert panel.available<1_000_000 and "apply" not in panel.buttons
+        original = panel.available
+        click(t, "deposit")
+        click(t, "250")
+        click(t, "apply")
+        assert panel.done and "apply" not in panel.buttons and panel.available==original+250_000_000
+        assert d.state(0)=="exhausted" and d.sequences==stopped
+        click(t, "grant")
+        t.paint(save=True)
+        t.desk.verify()
+        click(t, "apply")
+        assert panel.done and "apply" not in panel.buttons, panel.message
+        click(t, "close")
+        assert (t.text,t.line,t.pos)==before
+        t.key("\r")
+        t.wait_prompt()
+        assert t.text.endswith("42\n>> ")
+        enter(t, "(. (c.surrender one) :status)", '"returned"')
+        enter(t, "(. (c.surrender two) :status)", '"returned"')
         limit = time.monotonic()+8
         while not all(a>b for a,b in zip(d.sequences,stopped)) and time.monotonic()<limit:
             t.step(0.1)
@@ -155,6 +204,32 @@ def paused_display(root):
         enter(t, "(. (c.balance :time) :held)", "150000000")
         verify_views(t, ("watch","lab","sky"))
         print("PASS display exhaustion explained, three surfaces and Station resumed on one grant")
+        enter(t, "(c.kill :utc)")
+        enter(t, "(. (c.start :utc) :status)", '"started"')
+        click(t, "open")
+        assert panel.actor=="utc" and panel.payer=="time"
+        click(t, "close")
+        enter(t, "(c.kill :utc)")
+        enter(t, "(. (c.start :utc) :status)", '"started"')
+        # Deliver the old selection after replacement, bypassing the UI guard.
+        panel.send("grant")
+        wait_panel(t)
+        assert not panel.offer and "changed" in panel.message
+        assert d.state(3)=="unfunded"
+        click(t, "open")
+        click(t, "prev")
+        assert panel.payer=="physics"
+        click(t, "10")
+        click(t, "apply")
+        assert panel.done and panel.held==10_000_000 and d.state(3)=="active"
+        click(t, "row1")
+        assert panel.payer=="time" and "apply" not in panel.buttons
+        click(t, "next")
+        assert panel.payer=="desktop"
+        t.key("\x1b")
+        assert not panel.open
+        enter(t, "(. (c.display :utc) :sponsor)", '"physics"')
+        print("PASS separate deposit and grant, preserved draft, account choice and loaded UTC client")
 
 
 if __name__=="__main__":

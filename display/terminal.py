@@ -17,6 +17,7 @@ import tempfile
 import time
 
 from live import guest
+from funding import Funding
 
 from host import BUILD, HERE, W, H, drawterm
 sys.path.insert(0, str(HERE.parent/"net"))
@@ -62,6 +63,7 @@ class Terminal:
         self.desk, self.shell, self.paper, self.listener = desk, shell, paper, listener
         self.mode = mode
         self.display = display
+        self.funding = Funding(self) if display else None
         self.text = self.line = self.killed = ""
         if paper:
             self.cell, = struct.unpack("<I", paper.stdout.read(4))
@@ -78,6 +80,10 @@ class Terminal:
         self.scroll = 0
 
     def key(self, ch):
+        if self.funding and self.funding.open:
+            if ch=="\x1b":
+                self.funding.open = False
+            return
         if ch in ("\r", "\n"):
             self.text += self.line + "\n"
             if self.line:
@@ -139,6 +145,11 @@ class Terminal:
         x -= self.desk.x
         y -= self.desk.y
         pressed, self.down = not self.down and buttons & 1, bool(buttons & 1)
+        if self.funding:
+            if pressed and self.funding.click(x,y):
+                return True
+            if self.funding.open:
+                return False
         if buttons & 24:
             self.scroll = max(0, self.scroll+(3 if buttons & 8 else -3))
             return True
@@ -207,6 +218,8 @@ class Terminal:
         active = self.visible[cursor_row][0] if 0 <= cursor_row < len(self.visible) else ""
         pos = before % columns
         state = dict(w=w,h=h,mode=self.mode,meter=meter,rows=self.visible,surfaces=names,save=save,
+                     controls=self.funding.layout(self.split,h) if self.funding else [],
+                     funding=bool(self.funding and self.funding.open),
                      needsDisplay=bool(self.display and self.display.state(0) in ("exhausted","unfunded")),
                      thumb=46+max(0,h-106)*start//max(1,total),
                      before=active[:pos], after=active[pos:], cursorRow=cursor_row)
@@ -229,7 +242,7 @@ class Terminal:
             link.settimeout(5)
             if self.display:
                 with link.makefile("rb") as stream:
-                    reply = self.display.request(stream)
+                    reply = self.display.request(stream,self.funding)
                     self.surfaces = self.display.views()
                     link.sendall((reply+"\n").encode())
                 return

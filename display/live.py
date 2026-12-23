@@ -336,8 +336,11 @@ class Display:
             self.inputs[slot] = source
         return status, attempt
 
-    def request(self, stream):
+    def request(self, stream, funding=None):
         line = stream.readline(256).decode("ascii")
+        if funding and line.startswith("funding "):
+            funding.reply(line[8:].strip())
+            return "ok"
         if not line.startswith("start "):
             return self.control(line)
         header, _, count = line.rstrip().rpartition(" ")

@@ -117,6 +117,17 @@ This opens the **saved live desktop** in `.cadet-live/` on the Mac and boots a n
 
 Use `--live --fresh` for a disposable desktop, for example to repeat a tutorial with names you already used. `--program FILE.adb` always opens a disposable preview. With no arguments the terminal opens your separate `.cadet/` collection without a drawing guest.
 
+### Fund an actor with the mouse
+
+Click **Funding** above the prompt, or click the orange banner when drawing stops. The panel opens on the Mac, so it can restore an exhausted guest display. **Done** or **Esc** brings back your unfinished Fennel input.
+
+1. Pick a running actor. **CPU left** shows its remaining grant. If everything is paused, choose `:display` first.
+2. Use the arrows beside **Payer** to choose an account. **Available** is free credit, **Held** covers outstanding grants and **Spent** records settled charges. All figures are in milliseconds. **Refresh** reads the ledger again.
+3. If the account needs credit, choose **Deposit to payer**, pick an amount and click **Deposit**. This funds the account once.
+4. Choose **Grant to actor**, pick an amount and click **Grant**. A client with credit keeps its grant while the display is paused. After the display resumes, only unfunded or exhausted clients need a grant.
+
+For example, **Grant 250 ms to :display** with `:desktop` selected has the same effect as `(c.refuel :display :desktop 250)`. For an exact amount outside the presets you can use the REPL. The [panel](funding.py) uses the [owner's Cadet session](funding.lua) and its hosted ledger binding. Switching to the SQL guest or removing the binding disables the controls. A click for an old execution cannot fund its replacement.
+
 ### Reopen a saved clock
 
 If you already created `:zulu` and `:utc`, close Drawterm with **Ctrl-D** at an empty prompt. Run `./display/terminal.sh --live` again. Once the local clock and simulation appear, enter these two forms in order.
@@ -325,7 +336,7 @@ The arguments name the actor, the payer, a limit in milliseconds and a receipt r
 
 The Fennel prompt runs on the Mac. It can still list actors, describe a mounted Space and issue CPU grants. The **guest** actor `:display` asks clients for each frame and serves `:station` and `:outputs`. When it runs out of CPU time those operations stop together.
 
-Use `(c.display :display)` to check the shared actor. If it reports `exhausted` or `unfunded`, check `(c.balance :desktop)`. With 250 ms available, run
+Click the [Funding panel](#fund-an-actor-with-the-mouse) or use `(c.display :display)` to check the shared actor. If it reports `exhausted` or `unfunded`, check `(c.balance :desktop)`. With 250 ms available, run
 
 ```fennel
 (c.refuel :display :desktop 250)
@@ -486,7 +497,7 @@ For a clean build, use the [AArch64 toolchain](../README.md#reproduce-on-apple-s
 python3 -B display/check-grants.py hvf  # or tcg
 python3 -B display/check-live.py hvf    # or tcg
 ./display/terminal.sh --check-live
-python3 -Bu display/check-reopen.py    # saved clock, compiler blocked, display recovery
+python3 -Bu display/check-reopen.py    # saved clock, compiler blocked, funding controls
 ./display/terminal.sh --check-live --program display/sketch.adb
 ./display/build.sh          # landscape board
 ./display/prove.sh

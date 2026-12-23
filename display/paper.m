@@ -44,8 +44,9 @@ static int draw(NSDictionary *s) {
     int tw=scale*8, th=scale*5, left=sep+(416-tw)/2;
     box(0,0,w,46,teal);
     label(17,9,22,white,@"Cadet");
-    label(109,15,14,mint,@"Fennel");
-    label(sep-116,15,13,white,s[@"mode"]);
+    if (sep>=300 || ![s[@"controls"] count]) label(109,15,14,mint,@"Fennel");
+    if (![s[@"controls"] count] || sep>412)
+        label(sep-([s[@"controls"] count] ? 212 : 116),15,13,white,s[@"mode"]);
     box(0,46,9,h-80,0xD0E1D4);
     box(1,[s[@"thumb"] intValue],7,26,0x719D8C);
     int i=0;
@@ -67,7 +68,7 @@ static int draw(NSDictionary *s) {
     if (side) {
         if (paused) {
             box(sep,0,416,46,0x853D20);
-            label(sep+16,5,13,white,@"Drawing paused. The display needs CPU time.");
+            label(sep+16,5,13,white,@"Drawing paused. Click to fund :display.");
             label(sep+16,23,14,white,resume);
         } else {
             box(sep,0,416,46,0x153C40);
@@ -95,6 +96,23 @@ static int draw(NSDictionary *s) {
         label(17,h-25,13,dim,sep>545 ? @"Return  run     ↑ ↓  history     Click  recall     ^D  exit"
                                       : @"Return  run    ↑ ↓  history    ^D  exit");
     }
+    // The hosted controls stay on the console side. The guest's pictures
+    // below are still copied byte for byte into the drawing panes.
+    for (NSArray *item in s[@"controls"]) {
+        int x=[item[0] intValue], y=[item[1] intValue];
+        int width=[item[2] intValue], height=[item[3] intValue];
+        int pt=[item[6] intValue];
+        NSString *title=item[7];
+        if (width) {
+            box(x,y,width,height,[item[4] intValue]);
+            if (!pt) continue;
+            while (pt>8 && [title sizeWithAttributes:@{NSFontAttributeName:mono(pt)}].width>width-4) pt--;
+            CGFloat advance=[title sizeWithAttributes:@{NSFontAttributeName:mono(pt)}].width;
+            x+=(width-(int)ceil(advance))/2;
+            y+=(height-pt-3)/2;
+        }
+        label(x,y,pt,[item[5] intValue],title);
+    }
     [NSGraphicsContext setCurrentContext:nil];
     unsigned char *data=CGBitmapContextGetData(ctx);
     for (int n=0;n<panes;n++) {
@@ -115,7 +133,8 @@ static int draw(NSDictionary *s) {
         NSBitmapImageRep *rep=[[NSBitmapImageRep alloc] initWithCGImage:image];
         CGImageRelease(image);
         NSData *png=[rep representationUsingType:NSBitmapImageFileTypePNG properties:@{}];
-        NSString *path=[s[@"meter"] length] ? @"build/display/live.png" : @"build/display/terminal.png";
+        NSString *path=[s[@"funding"] boolValue] ? @"build/display/funding.png" :
+                       [s[@"meter"] length] ? @"build/display/live.png" : @"build/display/terminal.png";
         if (![png writeToFile:path atomically:YES]) return 1;
     }
     size_t count=fwrite(data,4,w*h,stdout);
