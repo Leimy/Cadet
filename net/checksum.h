@@ -1,5 +1,7 @@
 #pragma once
 #include "net.h"
+// SPARK receive check on a private Message.bytes with IPv4 addresses.
+extern unsigned udp_length(const u8 bytes[1514],unsigned size,unsigned require_sum);
 static inline unsigned get(const u8 *p) { return (p[0]<<8)|p[1]; }
 static inline void put(u8 *p,unsigned n) { p[0]=n>>8; p[1]=n; }
 static inline int equal(const u8 *a,const u8 *b,unsigned n) {

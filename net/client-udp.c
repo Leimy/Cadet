@@ -12,9 +12,9 @@ long actor(const Startup *start) {
         receive_msg(BELOW_IN,seq,&m);
         u8 *p=m.bytes;
         if (m.len<8 || m.len>1488) __builtin_trap();
-        unsigned pseudo=17;
-        for (unsigned i=0;i<8;i+=2) pseudo+=get(p+i);
         if ((m.kind==ECHO || m.kind==UPPER) && m.len<=1480) {
+            unsigned pseudo=17;
+            for (unsigned i=0;i<8;i+=2) pseudo+=get(p+i);
             body.kind=m.kind;
             body.len=m.len-8;
             copy(body.bytes,p+8,body.len);
@@ -31,9 +31,8 @@ long actor(const Startup *start) {
             copy(p+8,body.bytes,body.len);
             unsigned c=finish_sum(p,m.len,pseudo+m.len);
             put(p+6,c ? c : 0xffff);
-        } else if (m.kind==DATA && m.len>=16 && get(p+8)==remote && get(p+10)==local &&
-                   get(p+12)==m.len-8 && get(p+14) &&
-                   !finish_sum(p+8,m.len-8,pseudo+m.len-8)) {
+        } else if (m.kind==DATA && udp_length(p,m.len,1) &&
+                   get(p+8)==remote && get(p+10)==local) {
             m.len-=16;
             copy(p,p+16,m.len);
             ask(++calls,&m);

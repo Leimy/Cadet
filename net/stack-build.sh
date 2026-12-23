@@ -33,9 +33,12 @@ if aarch64-elf-nm "$d/stack.elf" | grep -Eq ' [Tt] (actor|ip_actor|driver)$'; th
     exit 1
 fi
 aarch64-elf-objcopy -O binary "$d/stack.elf" "$d/stack.img"
-for actor in nic ipv4 udp service; do
+for actor in nic ipv4 service; do
     ./native/link.sh "$d/stack/$actor.elf" "net/$actor.c"
     ./native/link.sh "$d/stack/client-$actor.elf" "net/client-$actor.c"
+done
+for actor in udp client-udp; do
+    ./native/link.sh "$d/stack/$actor.elf" "net/$actor.c" "$d/datagrams.o"
 done
 ./native/link.sh "$d/stack/busy.elf" net/service.c -DPAIR_WORK
 # Keep the old entry points pointing to the same native image.

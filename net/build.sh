@@ -9,6 +9,8 @@ cc=aarch64-elf-gcc
 "$cc" --RTS=build/rts -gnat2022 -mgeneral-regs-only -O2 -fno-pie \
     -ffunction-sections -fdata-sections -fno-tree-loop-distribute-patterns \
     -Immu -Inet -gnatet="$d/target.atp" -c net/lease.adb -o "$d/lease.o"
+"$cc" --RTS=build/rts -gnat2022 -mgeneral-regs-only -Os -fno-pie \
+    -Inet -c net/datagrams.adb -o "$d/datagrams.o"
 "$cc" -c net/entry.S -o "$d/entry.o"
 set -- -std=gnu17 -O2 -Wall -Wextra -Werror -fno-pie -ffreestanding -mgeneral-regs-only \
     -fno-tree-loop-distribute-patterns -fno-stack-protector -fno-asynchronous-unwind-tables -fstack-usage

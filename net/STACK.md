@@ -171,7 +171,7 @@ Mac peer  ⇄  QEMU virtio-net-pci
 
 1. The [driver](nic.c) negotiates the device and posts four receive buffers. The card writes a frame into one of them. An interrupt wakes the driver, which copies the frame into a message for the IPv4 actor.
 2. The [IPv4 actor](ipv4.c) [validates the headers](ethernet.h), answers ARP and ICMP Echo itself, and passes UDP traffic up without Ethernet padding. It remembers where to send the reply.
-3. The [UDP actor](udp.c) checks the ports, length and checksum. Its two fixed bindings select `ECHO` on port 7000 and `UPPER` on 7001. The [application](service.c) receives just that operation and the data. It returns the bytes unchanged or converts ASCII lowercase to uppercase.
+3. The [UDP actor](udp.c) calls the same [SPARK receive check](datagrams.adb) as the [client](client-udp.c) for lengths, source port and checksum. Its two fixed bindings select `ECHO` on port 7000 and `UPPER` on 7001. The [application](service.c) receives just that operation and the data. It returns the bytes unchanged or converts ASCII lowercase to uppercase.
 4. UDP builds a checksummed reply. IPv4 adds the return addresses and Ethernet envelope. The driver transmits it and waits for completion before recycling the buffer.
 
 To change the application, edit [service.c](service.c) and run `./native/link.sh build/net/stack/service.elf net/service.c`. The next boot loads that file. The peer checks the expected answer, so change its [expectation](stack-peer.inc) too if you change the protocol.

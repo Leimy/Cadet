@@ -10,10 +10,10 @@ static unsigned udp_sum(const u8 *pair,const u8 *p,unsigned n) {
 }
 
 static int datagram(Message *segment,unsigned *calls) {
-    if (segment->kind!=DATA || segment->len<16 || segment->len>1488) return 0;
+    unsigned n=segment->kind==DATA ? udp_length(segment->bytes,segment->len,0) : 0;
+    if (!n) return 0;
     u8 *pair=segment->bytes,*udp=pair+8;
-    unsigned n=segment->len-8,src=get(udp),dst=get(udp+2);
-    if (get(udp+4)!=n || !src || (get(udp+6) && udp_sum(pair,udp,n))) return 0;
+    unsigned src=get(udp),dst=get(udp+2);
     Message payload;
     if (dst==7000) payload.kind=ECHO;
     else if (dst==7001) payload.kind=UPPER;

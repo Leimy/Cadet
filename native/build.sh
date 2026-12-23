@@ -58,7 +58,8 @@ done
 cmp "$d/fixture/kernel.bin" "$d/race/kernel.bin"
 "$cc" "$@" -c native/crt0.c -o "$d/crt0.o"
 "$cc" "$@" -c native/runtime.c -o "$d/runtime.o"
-aarch64-elf-ar rcs "$d/libcadet.a" "$d/runtime.o"
+"$cc" "$@" -c native/ada.c -o "$d/ada.o"
+aarch64-elf-ar rcs "$d/libcadet.a" "$d/runtime.o" "$d/ada.o"
 "$cc" -E -P native/actor.ld.S -o "$d/actor.ld"
 ./native/link.sh "$d/clerk.elf" native/clerk.c
 ./native/link.sh "$d/router.elf" native/router.c

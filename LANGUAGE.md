@@ -60,3 +60,11 @@ Try one transition first. Compare generated instructions, stack use and the evid
 ## Freestanding userspace
 
 The [mixed-language experiment](coalesce/USERSPACE.md) ran C17 clients and a scheduler alongside a C++20 actor. The entry points share a [small C interface](coalesce/cadet.h) with integer arguments and two-word results. The SPARK verification boundary ends at the kernel operations it covers. Each language remains responsible for safety and resource management inside its own domain.
+
+## Why is some networking in C?
+
+The first network actors could reuse the existing [ELF build](native/link.sh), [actor ABI](native/actor.h), MMIO accessors and shared-page operations. That made C a convenient way to get the devices and IPC working. We have no benchmark showing that C was necessary for packet processing. SPARK already builds the [DMA tables](net/lease.ads) for the live board. The earlier packet loan experiment also uses SPARK to check grant and loan transitions.
+
+The [server](net/udp.c) and [client](net/client-udp.c) now link the same [SPARK parser](net/datagrams.adb) **inside their own EL0 programs**. It checks a private message containing the IPv4 address pair followed by UDP. It rejects a mismatched length, a zero source port and an incorrect nonzero checksum. The server accepts an omitted checksum for IPv4. The client requires one. C handles port bindings, IPC, reply construction, IPv4 and the device interface.
+
+This is a useful division of work. The C caller must copy the published bytes into a private 1,514-byte buffer and supply the true initialized length. The [contract](net/datagrams.ads) guarantees that an accepted segment fits the message and includes the full header. GNATprove checks the bounds, arithmetic and contract. The [packet tests](net/stack-peer.inc) independently check the wire checksum and resulting bytes. The proof does not establish checksum equivalence or verify the C caller. Run `./native/build.sh`, then `./net/prove.sh`. The [freestanding runtime](native/ada.c) keeps GNAT checks enabled and traps the actor on a failed runtime check.
