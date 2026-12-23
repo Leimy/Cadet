@@ -104,6 +104,7 @@ class Display:
         return STATUS[status], attempt
 
     def tick(self, seconds=None):
+        started = time.monotonic()
         if seconds is None:
             now = time.localtime()
             seconds = now.tm_hour*3600 + now.tm_min*60 + min(now.tm_sec, 59)
@@ -117,7 +118,9 @@ class Display:
         else:
             # One extra turn collects the last acknowledged ticket after expiry.
             fast = self.names[2] and self.remaining[2]
-            self.due = time.monotonic() + (0.08 if fast else 0.5)
+            # Count guest + presentation work toward the frame period.
+            # A late frame never creates a backlog of missed ticks.
+            self.due = started + (1/60 if fast else 0.5)
 
     def control(self, text):
         parts = text.split()

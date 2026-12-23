@@ -6,6 +6,8 @@
 ./display/terminal.sh --live
 ```
 
+The terminal requests up to 60 simulation updates per second. Guest and drawing time count toward that interval. When a frame runs late the terminal skips the wait, without queuing catch-up work. A clock alone needs only two requests per second. Reopen the terminal to pick up a change to this pacing.
+
 Watch the lower view. Its sponsor gives the simulation **one millisecond of guest CPU time**. It can take many seconds of wall time to spend that grant. When the label changes to **exhausted**, the last complete picture stays put. The clock keeps time and the prompt still works. Press **Return** to run the prefilled line.
 
 ```fennel

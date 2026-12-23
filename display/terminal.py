@@ -323,7 +323,10 @@ def desktop(t, check):
         t.enter(f"(cadet.surface :{name})")
         t.enter(f"(cadet.bind :{actor} :surface :{name})")
         t.enter(f"(cadet.present :{actor})")
-    for actor, payer, ms in (("display","desktop",250), ("clock","time",50), ("simulation","physics",1)):
+    # Let the two-second measurement run to completion even under TCG.
+    # Interactive sessions still demonstrate exhaustion of a 1 ms grant.
+    physics_ms = 20 if check else 1
+    for actor, payer, ms in (("display","desktop",250), ("clock","time",50), ("simulation","physics",physics_ms)):
         t.enter(f"(. (cadet.deposit :{payer} 500 :initial) :sponsor)")
         t.enter(f"(. (cadet.refuel :{actor} :{payer} {ms} :first) :status)")
     d = t.display
@@ -335,6 +338,12 @@ def desktop(t, check):
             raise RuntimeError(t.text[-1600:])
     wait_for(lambda: set(t.surfaces)=={"watch","lab"})
     if check:
+        first = d.sequences[2]
+        start = time.monotonic()
+        while t.running and time.monotonic()-start < 2:
+            t.step(0.1)
+        elapsed = time.monotonic()-start
+        print(f"Simulation through Drawterm: {(d.sequences[2]-first)/elapsed:.1f} frames/s")
         before = d.frames[1:]
         wait_for(lambda: all(a!=b for a,b in zip(before,d.frames[1:])))
         t.enter("(cadet.bind :simulation :surface :watch)")
