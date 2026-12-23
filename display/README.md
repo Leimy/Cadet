@@ -1,5 +1,47 @@
 # Draw on Keel from a Fennel terminal
 
+## Run your own program
+
+From `keel-spark` on a [prepared Mac](#build-and-check), run
+
+```sh
+./display/terminal.sh --program display/sketch.adb
+```
+
+A clock appears above a sun moving over water. **The lower view is your program.** Press Return to read its frame number, then try the Space Station commands below. Press Ctrl-D on an empty line to close the session.
+
+Open [sketch.adb](sketch.adb). Change the sun's color from `16#FFB650#` to `16#76E6CE#`, save and rerun the same command. The number is hexadecimal red, green and blue. To start your own file, copy it to `display/orbit.adb`, change both occurrences of `Sketch` to `Orbit` and pass that file to `--program`. Use one lowercase file name matching the procedure. The launcher compiles your source each time and links a temporary AArch64 ELF. The normal physics program stays intact.
+
+### What did the launcher give me?
+
+- **A place to run.** The guest loads your ELF into the `:simulation` slot, in a different address space from the clock. That name identifies the role even when the program changes. This launcher takes one trusted SPARK procedure with the [Canvas](live/canvas.ads) and [Space Station](live/space_station.ads) libraries. The guest still has two drawing slots.
+- **A place to draw.** The [launcher](terminal.py) runs `(c.surface :lab)`, `(c.bind :simulation :surface :lab)` and `(c.present :simulation)`. They create a drawing destination, give the actor's local name `:surface` that meaning and connect the output. The program draws into a 384 × 240 rectangle. Only the owner chooses its destination.
+- **CPU time.** The launcher deposits 500 milliseconds into the temporary Mac account `:physics` and grants your program 150 ms of guest CPU. Sleeping costs no CPU grant. The clock and display have their own grants. `(c.display :simulation)` shows the remaining microseconds. If it runs out, `(c.refuel :simulation :physics 50 :next)` requests 50 ms. Pick a new reference for each new grant.
+- **An input directory.** `Next_Frame` waits for work and gives you the inputs for one frame and a ticket. `Read (Inputs, "frame")` is this surface's frame number. Draw with `Clear`, `Box` and `Disc`, then `Publish` your picture with that ticket. The compositor checks it and the Mac draws it in the window. Edit between `Next_Frame` and `Publish`.
+
+The [physics program](live/particles.adb) uses this same loop. Each ball keeps a position and a velocity. On each frame `Advance` moves the ball, applies the `gravity` input, bounces it off a wall or relaunches it from the floor. Those records live in the actor's private memory. Pausing preserves them. Killing and restarting the actor initializes them again.
+
+### Ask the Space Station
+
+At the Fennel prompt `c` is short for `cadet`. The prompt belongs to the owner on the Mac. The owner can ask a running client to report its own view.
+
+```fennel
+(c.station)                     ; owner overview, source "host"
+(c.station :clock)              ; descriptions from the guest
+(c.services :clock)             ; ["frame" "seconds"]
+(c.services :simulation)        ; ["frame" "gravity"]
+(c.describe :gravity :simulation)
+(c.ask :simulation :gravity)    ; 1 pixel per step squared
+(c.ask :simulation :seconds)    ; nil
+(c.ask :simulation :cabbage)    ; nil
+```
+
+The guest's [SPARK compositor](live/compositor.adb) puts only the permitted **read-only values** and descriptions on each client's input page. The clock receives local seconds since midnight, sampled on the Mac. The simulation receives downward acceleration. Both get their own frame number. The [client library](live/space_station.adb) searches that page. Even a program that ignores the library has only its own mapped input. A missing name and a name private to another client produce the same empty answer. Zero is a valid reading. In SPARK use `Find (Inputs, Key ("seconds")) = Missing` to check absence explicitly.
+
+The inspection request wakes the chosen client and the compositor on their own budgets. It never requests a new drawing. An exhausted or retired client cannot answer. The console reports that state separately from a missing service. Restart changes the generation so a late query for the old client cannot run on its replacement.
+
+This first guest Station describes two inputs per client with names up to eight bytes. Its bindings are set by the display program. There is no global catalog or independent registry process. [Saved namespaces and other guest profiles](../spaces/REPL.md#what-can-i-see) still have a hosted overview.
+
 ## Run a clock and a simulation
 
 ```sh
@@ -113,7 +155,7 @@ The shell owns the routes. Binding a name selects a destination for the next `pr
 (cadet.present :simulation)
 ```
 
-Hiding withdraws the view immediately. One outstanding request can finish. Further requests stop until presentation resumes. The actor keeps its state, last picture and credit. Rebinding or removing a name alone leaves the issued route intact. Hiding does not revoke the actor's private guest pages. Those mappings end with the guest.
+Hiding withdraws the view immediately. One outstanding request can finish. Further drawing requests stop until presentation resumes. Explicit Station queries can still wake a hidden client. The actor keeps its state, last picture and credit. Rebinding or removing a name alone leaves the issued route intact. Hiding does not revoke the actor's private guest pages. Those mappings end with the guest.
 
 The [boot profile](../net/platform.c) gives each client a read-only request page and a writable reply page. The addresses are identical in each actor, backed by different memory. Only the [display actor](live/compositor.adb) can read both replies. It copies and validates each list before publishing, keeps the previous complete image if the next one is pending, and never takes a destination from a client. Each actor parks between turns. Keel's timer can preempt any of them and preserve its continuation for renewal.
 
@@ -210,12 +252,13 @@ For a clean build, use the [AArch64 toolchain](../README.md#reproduce-on-apple-s
 python3 -B display/check-grants.py hvf  # or tcg
 python3 -B display/check-live.py hvf    # or tcg
 ./display/terminal.sh --check-live
+./display/terminal.sh --check-live --program display/sketch.adb
 ./display/build.sh          # landscape board
 ./display/prove.sh
 python3 -B display/check.py
 ./display/terminal.sh --check
 ```
 
-[Live checks](check-live.py) exhaust each actor, verify independent progress, compare the resumed simulation with an uninterrupted replay, restart both clients and check the SQLite receipts. The regression sends a stale kill, grant and four frame requests while the new client is funded. Its frame count and credit must stay unchanged until a correctly addressed request arrives. [Live window](../build/display/live.png).
+[Live checks](check-live.py) exhaust each actor, verify independent progress, compare the resumed simulation with an uninterrupted replay, restart both clients and check the SQLite receipts. The regression sends a stale kill, grant, Station query and four frame requests while the new client is funded. Its frame count and credit must stay unchanged until a correctly addressed request arrives. [Live window](../build/display/live.png).
 
 The [landscape tests](check.py) exercise malformed frames, ELF layout, forked namespaces, compaction, removal and reopening. The window test submits actual Fennel forms, checks multiline Return, repaints one destination, compares both rectangles with the guest buffers and reads back the entire screen through `/dev/draw`. See [the last verified frame](../build/display/terminal.png) and [proof scope](../VERIFICATION.md#drawing-over-vsock).

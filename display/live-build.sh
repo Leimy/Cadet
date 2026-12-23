@@ -2,16 +2,34 @@
 set -eu
 cd "$(dirname "$0")/.."
 . ./env.sh
-if [ "${1:-}" != --actors ]; then
+if [ "$#" -eq 0 ]; then
     ./native/build.sh
     ./net/stack-build.sh --fanout
 fi
 d=build/display/live
 cc=aarch64-elf-gcc
-for unit in canvas compositor timepiece particles; do
+compile() {
     "$cc" --RTS=build/rts -gnat2022 -mgeneral-regs-only -Os -fno-pie \
         -fno-tree-loop-distribute-patterns -fstack-usage -Idisplay/live \
-        -gnatet=build/display/target.atp -c "display/live/$unit.adb" -o "$d/$unit.o"
+        -gnatet=build/display/target.atp -c "$1" -o "$2"
+}
+link() {
+    ./native/link.sh "$1" "$2" "$d/canvas.o" "$d/space_station.o" \
+        "-Wl,--defsym=actor=_ada_$3"
+    aarch64-elf-size "$1"
+}
+if [ "${1:-}" = --program ]; then
+    # The caller supplies a private directory for this launch.
+    unit=$(basename "$2" .adb)
+    case "$unit" in
+        [!a-z]*|*[!a-z0-9_]*|'') echo "Use a simple lowercase Ada procedure name" >&2; exit 2 ;;
+    esac
+    compile "$2" "$3/$unit.o"
+    link "$3/actor.elf" "$3/$unit.o" "$unit"
+    exit 0
+fi
+for unit in canvas space_station compositor timepiece particles; do
+    compile "display/live/$unit.adb" "$d/$unit.o"
 done
 for actor in display clock simulation; do
     case "$actor" in
@@ -19,7 +37,5 @@ for actor in display clock simulation; do
         clock) unit=timepiece ;;
         simulation) unit=particles ;;
     esac
-    ./native/link.sh "$d/$actor.elf" "$d/$unit.o" "$d/canvas.o" \
-        "-Wl,--defsym=actor=_ada_$unit"
-    aarch64-elf-size "$d/$actor.elf"
+    link "$d/$actor.elf" "$d/$unit.o" "$unit"
 done

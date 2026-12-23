@@ -15,7 +15,7 @@ static word cpus=MIN_CPUS;
 static int display_mode,sql_mode,sql_retired;
 static word retired_view[MEMBERS][CLERK_WORDS],view_generation[MEMBERS];
 static word view_id(unsigned i) { return view_generation[i]<<32 | (i+1); }
-static const char *disk_path;
+static const char *disk_path,*display_program;
 static int peripheral(void) { return display_mode || disk_path!=NULL; }
 static unsigned residents=MEMBERS;
 
@@ -124,7 +124,8 @@ static void start_actors(void) {
         else if (disk_path) snprintf(path,sizeof path,"build/disk/%s.elf",actor_names[i]);
         else if (display_mode) snprintf(path,sizeof path,"build/display/live/%s.elf",actor_names[i]);
         else snprintf(path,sizeof path,"build/net/stack/%s%s.elf",initiator ? "client-" : "",names[i]);
-        FILE *f=fopen(path,"rb");
+        // The owner may supply a different ELF for the second surface.
+        FILE *f=fopen(display_program && i==2 ? display_program : path,"rb");
         if (!f) die("missing resident actor, rebuild the boot profile");
         word size=images[i].size=fread(images[i].elf,1,FILE_LIMIT,f);
         if (!size || fgetc(f)!=EOF || ferror(f)) die("bad network actor");

@@ -16,7 +16,11 @@ The hosted REPL saves [each actor's namespace](spaces/REPL.md#fork-a-namespace) 
 
 ## Who can do what?
 
-**Discovery follows authority.** An actor can discover its own slots, their targets and the names needed to use a grant. A grant to pay one actor reveals the authorized recipient and payer. It confers no general right to list accounts, inspect another namespace or read a balance. Unknown and hidden names give the same answer. [The REPL](spaces/REPL.md#what-can-i-see) builds this view from current bindings and attached services. Keel has no system-wide name directory.
+**The Space Station describes an actor's environment.** Ask “what can I use here?” Each answer should explain a local name, operations, units, provider and a small example. The useful shared artifact is a service description. The right to invoke the service stays with the binding. A copied description, a stale answer or a guessed name never conveys that right.
+
+The [live desktop](display/README.md#ask-the-space-station) gives each client a read-only directory through its own channel. Its SPARK client library answers from that directory. The hosted Station also describes saved namespaces. A future registry could publish descriptions as versioned records in a Space. A provider would still check the actual capability on each operation. Listing services should never require a global directory in Keel.
+
+**Discovery follows authority.** An actor can discover its own slots, their targets and the names needed to use a grant. A grant to pay one actor reveals the authorized recipient and payer. It confers no general right to list accounts, inspect another namespace or read a balance. Unknown and hidden names give the same answer. [The REPL](spaces/REPL.md#what-can-i-see) labels each Station overview with its source.
 
 A name such as `:work` belongs to one actor's namespace. It helps the launcher find a resource. A capability limits the operations a particular actor can perform on that resource. The host currently owns the collection and is trusted to install bindings. An arbitrary Fennel expression at the owner's prompt has that owner's authority.
 

@@ -6,7 +6,7 @@ import subprocess
 import sys
 import tempfile
 
-from live import guest, raster, ACTORS
+from live import guest, raster, ACTORS, INSPECT_REQUEST, INSPECT_SIZE
 
 
 def test(db, mode):
@@ -32,7 +32,17 @@ def test(db, mode):
             raise AssertionError((slot,d.sequences,d.remaining))
         grant(0, 100)
         grant(1, 40)
+        assert d.control("inspect simulation") == "refuel simulation"
         grant(2, 1)
+        clock_credit = d.remaining[1]
+        assert d.control("inspect simulation") == "ok\nframe frames 0 Frames issued to this surface\ngravity px/tick2 1 Downward acceleration per step"
+        assert d.control("inspect simulation seconds") == d.control("inspect simulation nope") == "ok"
+        assert d.remaining[1] == clock_credit
+        sim_credit = d.remaining[2]
+        assert d.control("inspect clock").startswith("ok\nframe frames 0 Frames issued to this surface\nseconds s ")
+        assert d.control("inspect clock gravity") == d.control("inspect clock absent") == "ok"
+        assert d.remaining[2] == sim_credit and d.sequences[1:] == [0, 0]
+        print("PASS guest directories, guesses, separate charges and no animation during lookup")
         grant(2, 1, status="duplicate")
         grant(2, 2, status="conflict")
         grant(2, 2, "next", "active")
@@ -42,6 +52,8 @@ def test(db, mode):
         assert all(d.frames[1:]) and d.frames[1]!=d.frames[2]
         assert all(len(b)==384*240*4 for b in d.frames[1:])
         exhaust(2)
+        assert d.control("inspect simulation") == "refuel simulation"
+        assert d.control("inspect clock frame").startswith("ok\nframe frames ")
         ticks(3)
         frozen = d.sequences[2], d.frames[2]
         clock = d.frames[1]
@@ -99,6 +111,7 @@ def test(db, mode):
         print("PASS identical simulation after resume and uninterrupted replay, clock can stop alone")
         before = d.sequences[1]
         assert d.control("kill simulation").startswith("retired ")
+        assert d.control("inspect simulation") == "retired"
         gone = d.sequences[2]
         assert "lab" not in d.views() and not d.remaining[2]
         assert d.control("kill simulation").startswith("retired ")
@@ -126,6 +139,11 @@ def test(db, mode):
         grant(2, 100, "third", "duplicate")
         grant(2, 50, "reborn")
         credit, clock = d.remaining[2], d.sequences[1]
+        # Even a current envelope cannot deliver an earlier execution's query.
+        d.exchange(7, 0, query=INSPECT_REQUEST.pack(2, 17, 0))
+        assert d.answer == bytes(INSPECT_SIZE) and d.remaining[2] == credit
+        assert d.control("inspect simulation frame") == "ok\nframe frames 0 Frames issued to this surface"
+        credit = d.remaining[2]
         # Send the old generation with real drawing requests to the guest.
         for n in range(4):
             d.exchange(4, 42+n+3*86400, generations=old)

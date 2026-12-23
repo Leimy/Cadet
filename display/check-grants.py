@@ -12,7 +12,7 @@ import threading
 from live import guest
 
 
-def console(folder, d):
+def console(folder, d, script):
     # Same owner protocol as the Drawterm window. Keep the display still
     # during the Fennel assertions, then drive the funded guest below.
     endpoint = str(folder/"control")
@@ -20,7 +20,7 @@ def console(folder, d):
         listener.bind(endpoint)
         listener.listen()
         listener.settimeout(0.1)
-        with subprocess.Popen(["build/spaces/cadet", folder, "display/grants.fnl"],
+        with subprocess.Popen(["build/spaces/cadet", folder, script],
                               env=dict(os.environ, CADET_LIVE=endpoint)) as shell:
             while shell.poll() is None:
                 try:
@@ -52,7 +52,7 @@ def balance(db):
 def test(folder, mode):
     db = folder/"sponsors.sqlite"
     with guest(db, mode) as d:
-        console(folder, d)
+        console(folder, d, "display/grants.fnl")
         print("PASS Fennel console on", d.cpus, "CPUs")
         for _ in range(10000):
             if not d.remaining[2] and not d.blocked:
@@ -138,5 +138,15 @@ def test(folder, mode):
 
 if __name__ == "__main__":
     os.chdir(Path(__file__).resolve().parents[1])
+    with tempfile.TemporaryDirectory(dir="/tmp") as root:
+        folder = Path(root)
+        with guest(folder/"sponsors.sqlite", sys.argv[1] if len(sys.argv)>1 else "hvf",
+                   program="display/sketch.adb") as d:
+            console(folder, d, "display/discovery.fnl")
+            for _ in range(4):
+                d.tick(42)
+            assert d.frames[2][:4] == bytes.fromhex("492523ff")
+            assert d.control("inspect simulation gravity") == "ok\ngravity px/tick2 1 Downward acceleration per step"
+            print("PASS separately linked sketch, guest service and first sky pixel")
     with tempfile.TemporaryDirectory(dir="/tmp") as root:
         test(Path(root), sys.argv[1] if len(sys.argv)>1 else "hvf")

@@ -16,7 +16,9 @@ The demo starts in a new directory each time. It leaves your saved Spaces alone.
 
 ## What can I see?
 
-At the prompt you are `:user`, the collection owner. Try these commands without starting a guest.
+At the prompt you are `:user`, the collection owner. **Start with `(c.station)`.** This is your Space Station, a description of the services you can use. The prompt makes `c` an alias for `cadet`. In a Fennel file, add `(local c cadet)` if you want the same shorthand.
+
+Try these commands without starting a guest.
 
 ```fennel
 (cadet.actors)
@@ -27,6 +29,10 @@ At the prompt you are `:user`, the collection owner. Try these commands without 
 ```
 
 A fresh session has one saved actor, `:user`, and two services, `:spaces` and `:ledger`. The account list starts empty. `:work` is a local slot pointing to the `:main` Space. `:ledger` initially selects the Mac ledger. Use `(cadet.resolve :user :ledger)` for the backing path and rights.
+
+**Where did the answer come from?** `:source "host"` means the [Mac console](discovery.lua) assembled the overview from saved bindings, connected profiles and the selected ledger. That includes the role names for SQL, disk and networking. A SQL ledger answers account requests in the guest. `(c.describe :refuel)` also explains a command when no visible resource has that name.
+
+In the [live desktop](../display/README.md#ask-the-space-station), try `(c.station :simulation)`. `:source "guest"` means the running SPARK client supplied the directory. On this desktop the owner's `station`, `services` and `describe` previews for `:clock` and `:simulation` address the guest clients. Use `(c.capabilities :simulation)` for the saved surface binding. A hosted callback with the same name retains only its hosted view.
 
 ### Try a worker's view
 
@@ -300,6 +306,8 @@ The worker gets 7 and 8. `local` names the product for the duration of the funct
 | Expression | What it does |
 |---|---|
 | `(cadet.help)` | Lists the commands. Pass a command name such as `:bind` to see its example. |
+| `(c.station)` | Show your overview and a suggested expression. In a live desktop, append `:clock` or `:simulation` to query that guest client. |
+| `(c.ask :clock :seconds)` | Read a guest input in a live desktop. Hidden and missing names return `nil`. |
 | `(cadet.actors)` | Lists visible saved actors and guest roles. |
 | `(cadet.services)` | Lists visible services. |
 | `(cadet.accounts)` | Lists sponsor names in the selected ledger, or the payer on a delegate's grant. |

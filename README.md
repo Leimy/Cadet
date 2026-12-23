@@ -1,5 +1,7 @@
 # Keel · Cadet’s AArch64 microkernel prototype
 
+**[Run your first SPARK program](display/README.md#run-your-own-program)** · `./display/terminal.sh --program display/sketch.adb` opens a clock, your drawing and a Fennel prompt. Try `(c.station :simulation)` to ask your running program what it can see.
+
 **[Review Keel and Cadet](REVIEW.md)** · Trace the kernel boundary, create and fund an actor, reopen its saved state and see what happens when the bookkeeper stops. [Run a remote clerk and recover a missing receipt](BUDGETS.md#one-job-on-another-machine).
 
 **[Kernel source and privilege boundary](kernel/README.md)** · Start at [entry.S](kernel/entry.S) for boot and traps or [handle in dispatch.c](kernel/dispatch.c) for system calls and interrupts. The live native guest supports 4–36 virtual CPUs in one image.
@@ -20,7 +22,7 @@ The repository contains many independently bootable experiments. [The original S
 
 For a hosted session on the Mac, run `./policy/host.sh` once, then `./spaces/repl.sh --demo`. Follow [Why work in a Space?](spaces/SPACES.md) to fork a quote and publish selected changes. Omit `--demo` to use your saved collection.
 
-The prompt acts as `:user`. Start with `(cadet.actors)`, `(cadet.services)` and `(cadet.accounts)`. [Explore what a worker can see](spaces/REPL.md#what-can-i-see) and try `(cadet.describe :driver)` in the SQL guest. Inspect `(cadet.resolve :user :work)` to see the actual Space behind a [local name](spaces/REPL.md#what-are-the-real-names). Use `(cadet.resolve :user :ledger)` to see which ledger receives deposits. [Give a native clerk permission to spend](BUDGETS.md#give-a-clerk-spending-rights) without letting it create credit or inspect the balance.
+The prompt acts as `:user`. Start with `(c.station)`. Here `c` is short for `cadet`. The `:source` field tells you whether the overview came from the host or a running guest client. [Explore what a worker can see](spaces/REPL.md#what-can-i-see) and try `(cadet.describe :driver)` in the SQL guest. Inspect `(cadet.resolve :user :work)` to see the actual Space behind a [local name](spaces/REPL.md#what-are-the-real-names). Use `(cadet.resolve :user :ledger)` to see which ledger receives deposits. [Give a native clerk permission to spend](BUDGETS.md#give-a-clerk-spending-rights) without letting it create credit or inspect the balance.
 
 ## Choose a CPU count
 

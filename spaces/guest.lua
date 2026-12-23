@@ -137,6 +137,26 @@ local function client(actor)
     assert(actor=="clock" or actor=="simulation","choose :clock or :simulation")
     return actor
 end
+-- The owner can ask either running client to inspect its own input
+-- page. Never derive this list from the hosted namespace or a profile.
+local function inspect(actor,name)
+    local request="inspect "..client(actor)..(name and " "..label(name) or "").."\n"
+    local status,rows=displayRequest(request):match("^([^\n]+)\n(.*)$")
+    local stopped=status:match("^refuel (%a+)$")
+    if stopped then error("guest discovery needs CPU credit for :"..stopped.." (c.help :refuel)",0) end
+    assert(status=="ok","guest discovery unavailable ("..status..")")
+    local out={}
+    for key,unit,v,purpose in rows:gmatch("([%w-]+) ([%w/]+) (%d+) ([^\n]+)") do
+        out[key]={kind="service",name=key,source="guest",actor=actor,access="read",
+                  unit=unit,value=tonumber(v),purpose=purpose,example="(c.ask :"..actor.." :"..key..")"}
+    end
+    return out
+end
+function api.ask(actor,name)
+    assert(type(actor)=="string" and type(name)=="string","use (c.ask :clock :seconds)")
+    local item=inspect(actor,name)[name]
+    return item and item.value
+end
 function api.display(actor)
     local r=desktop("status")
     if actor then return (assert(r.actors[actor],"unknown display actor")) end
@@ -822,4 +842,4 @@ local function connection()
     if hz then return arch and "native" or "lua" end
 end
 return withdraw,account_path,{endpoint=endpoint,issue=remote,id=new_id,
-                              accounts=accounts,connection=connection,retiredViews=retiredViews}
+                              accounts=accounts,connection=connection,retiredViews=retiredViews,inspect=inspect}

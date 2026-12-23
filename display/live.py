@@ -6,7 +6,9 @@ import re
 import socket
 import struct
 import subprocess
+import tempfile
 import time
+from pathlib import Path
 
 ACTORS = ("display", "clock", "simulation")
 STATUS = ("ok", "funded", "unfunded", "active", "duplicate", "conflict", "retired", "restarted",
@@ -15,6 +17,15 @@ DIRECT, RESERVE, GIVE, SURRENDER, COMPACT, INSPECT = range(6)
 COMMAND = struct.Struct("<QQ41s41s6x4Q")
 REPORT = struct.Struct("<11Q40s")
 VIEW = struct.Struct("<73Q")
+INSPECT_REQUEST = struct.Struct("<3Q")
+INSPECT_HEADER = struct.Struct("<2Q")
+BINDING = struct.Struct("<8s8sQ32s")
+INSPECT_SIZE = INSPECT_HEADER.size + 2*BINDING.size
+
+
+def seconds_today():
+    now = time.localtime()
+    return now.tm_hour*3600 + now.tm_min*60 + min(now.tm_sec, 59)
 
 
 def read(sock, size):
@@ -55,14 +66,18 @@ def raster(commands):
 
 
 @contextmanager
-def guest(ledger, mode="hvf", cpus=None):
+def guest(ledger, mode="hvf", cpus=None, program=None):
     if cpus is None:
         cpus = int(os.getenv("CADET_CPUS", "4"))
     if not 4 <= cpus <= 36:
         raise ValueError("choose 4..36 CPUs")
     host, child = socket.socketpair()
-    with host, child:
-        worker = subprocess.Popen(["build/storage/store", "display", ledger, mode, str(cpus)], stdin=child)
+    with host, child, tempfile.TemporaryDirectory() as build:
+        command = ["build/storage/store", "display", ledger, mode, str(cpus)]
+        if program:
+            subprocess.run(["./display/live-build.sh", "--program", Path(program).resolve(), build], check=True)
+            command.append(Path(build)/"actor.elf")
+        worker = subprocess.Popen(command, stdin=child)
         child.close()
         host.settimeout(10)
         try:
@@ -89,10 +104,15 @@ class Display:
         self.frames = [None]*3
         self.blocked = False
         self.due = None
+        self.query_number = 0
+        self.answer = None
 
-    def exchange(self, slot, value=0, sponsor="", ref="", generations=None, op=DIRECT, epoch=1):
+    def exchange(self, slot, value=0, sponsor="", ref="", generations=None, op=DIRECT, epoch=1, query=b""):
         target = self.generation[1:] if generations is None else generations
-        self.link.sendall(COMMAND.pack(slot, value, sponsor.encode(), ref.encode(), *target, op, epoch))
+        if len(query) != (INSPECT_REQUEST.size if slot == 7 else 0):
+            raise ValueError("invalid inspection request")
+        self.link.sendall(COMMAND.pack(slot, value, sponsor.encode(), ref.encode(), *target, op, epoch) + query)
+        self.answer = None
         status, attempt, blocked, *left, serial, size, clock, simulation, self.epoch, ticket = REPORT.unpack(
             read(self.link, REPORT.size))
         self.ticket = ticket.rstrip(b"\0").decode() or "-"
@@ -110,10 +130,12 @@ class Display:
             self.sponsors[slot] = sponsor
         self.sequences[0] = serial
         if size:
-            if size != VIEW.size*2:
+            if size not in (VIEW.size*2, VIEW.size*2+INSPECT_SIZE):
                 raise ValueError("wrong frame length")
             payload = read(self.link, size)
-            for i, (seq, *words) in enumerate(VIEW.iter_unpack(payload), 1):
+            if size > VIEW.size*2:
+                self.answer = payload[VIEW.size*2:]
+            for i, (seq, *words) in enumerate(VIEW.iter_unpack(payload[:VIEW.size*2]), 1):
                 if seq >> 32 != self.generation[i]:
                     continue  # a late frame can never repaint a new execution
                 seq &= 0xffffffff
@@ -127,8 +149,7 @@ class Display:
     def tick(self, seconds=None):
         started = time.monotonic()
         if seconds is None:
-            now = time.localtime()
-            seconds = now.tm_hour*3600 + now.tm_min*60 + min(now.tm_sec, 59)
+            seconds = seconds_today()
         mask = int(bool(self.names[1])) + 2*int(bool(self.names[2]))
         running = any(self.names[i] and self.remaining[i] for i in (1, 2))
         self.exchange(4, seconds + mask*86400)
@@ -143,11 +164,52 @@ class Display:
             # A late frame never creates a backlog of missed ticks.
             self.due = started + (1/60 if fast else 0.5)
 
+    def inspect(self, slot, name=None):
+        # Only relay the guest's answer. No service names or access rules
+        # are known here. Zero enumerates and long names cannot alias a key.
+        key = 0 if name is None else int.from_bytes(name.encode("ascii"), "little")
+        if key >= 1 << 64:
+            key = (1 << 64)-1
+        self.query_number += 1
+        if self.query_number >= 1 << 32:
+            return "busy"
+        token = self.generation[slot] << 32 | self.query_number
+        query = INSPECT_REQUEST.pack(slot, token, key)
+        if slot in self.retired:
+            return "retired"
+        if self.blocked:
+            self.exchange(3)
+        start = time.monotonic()
+        while time.monotonic()-start < 1:
+            if self.blocked:
+                return "waiting"
+            for i in (0, slot):
+                if not self.remaining[i]:
+                    return "refuel "+ACTORS[i]
+            self.exchange(7, seconds_today(), query=query)
+            if self.answer and INSPECT_HEADER.unpack_from(self.answer) == (slot, token):
+                rows = ["ok"]
+                for label, unit, value, purpose in BINDING.iter_unpack(self.answer[INSPECT_HEADER.size:]):
+                    label, unit, purpose = (s.rstrip(b"\0") for s in (label, unit, purpose))
+                    if not label:
+                        continue
+                    # A broken drawing program must not break the owner console.
+                    if (not re.fullmatch(rb"[a-z][a-z0-9-]{0,7}", label)
+                            or not re.fullmatch(rb"[a-z0-9/]{1,8}", unit)
+                            or not re.fullmatch(rb"[ -~]+", purpose)):
+                        return "invalid"
+                    rows.append(f"{label.decode()} {unit.decode()} {value} {purpose.decode()}")
+                return "\n".join(rows)
+            time.sleep(0.001)
+        return "busy"
+
     def control(self, text):
         parts = text.split()
         if not all(re.fullmatch("[a-z][a-z0-9-]{0,39}", p) or
                    re.fullmatch("[0-9]{1,3}", p) for p in parts):
             return "invalid"
+        if len(parts) in (2, 3) and parts[0] == "inspect" and parts[1] in ACTORS[1:]:
+            return self.inspect(ACTORS.index(parts[1]), *parts[2:])
         status, attempt = "ok", 0
         self.epoch, self.ticket = 0, "-"
         # A legacy grant belongs to epoch 1 forever. Never stamp an old

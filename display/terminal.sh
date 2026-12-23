@@ -2,12 +2,18 @@
 set -eu
 cd "$(dirname "$0")/.."
 case " $* " in
-*" --live "*|*" --check-live "*)
+*" --live "*|*" --check-live "*|*" --program "*|*" --program="*)
     d=build/display/live
     if ! test -f "$d.img" || ! test -f "$d/simulation.elf" || ! test -f "$d/display.elf" ||
        ! test -f "$d/clock.elf" || ! test -x build/storage/store; then
         ./display/live-build.sh
     else
+        for file in display/live/*.ad? display/live-build.sh; do
+            if [ "$file" -nt "$d/simulation.elf" ]; then
+                ./display/live-build.sh --actors
+                break
+            fi
+        done
         for file in storage/*.inc storage/grants.ad? storage/server.c storage/host.sh; do
             if [ "$file" -nt build/storage/store ]; then
                 ./storage/host.sh

@@ -1,6 +1,6 @@
 -- Names describe authority already held. Only the owner enumerates a
 -- collection, probes its attached profiles or asks a ledger for a directory.
-local api,caller,bridge,actorOf,exists=...
+local api,caller,bridge,actorOf,exists,commands=...
 local function names(set)
     local out={}
     for k in pairs(set) do out[#out+1]=k end
@@ -152,9 +152,51 @@ local function directory(actor)
     return {actors=actors,services=available,spaces=spaces,caps=caps}
 end
 function api.actors(actor) return names(directory(subject(actor)).actors) end
-function api.services(actor) return names(directory(subject(actor)).services) end
+-- A live actor and a saved namespace may share a name. Only the desktop
+-- owner can address the live clients. Hosted callbacks stay in their view.
+local function live(actor)
+    return caller()=="user" and os.getenv("CADET_LIVE") and
+           (actor=="clock" or actor=="simulation")
+end
+function api.services(actor)
+    if live(actor) then return names(bridge.inspect(actor)) end
+    return names(directory(subject(actor)).services)
+end
+-- A Station describes this caller's view. An overview asks a live
+-- client once, so names and purposes come from a single snapshot.
+function api.station(actor)
+    local guest=live(actor)
+    local entries,view
+    if guest then
+        entries=bridge.inspect(actor)
+        view={source="guest",actor=actor,services={}}
+    else
+        actor=subject(actor)
+        local d=directory(actor)
+        entries=d.services
+        view={source="host",actor=actor,services={},actors=names(d.actors)}
+        if entries.ledger and entries.ledger.state=="closed" then
+            view.ledger="closed"
+        else
+            local ok,list=pcall(accounts,actor,d.caps.ledger)
+            if ok then view.accounts=list else view.ledger="unavailable" end
+        end
+    end
+    for key,entry in pairs(entries) do view.services[key]=entry.purpose end
+    if guest then
+        local first=names(entries)[1]
+        if first then view.example=entries[first].example end
+    elseif actor=="user" then
+        view.example=os.getenv("CADET_LIVE") and "(c.station :clock)" or "(c.describe :work)"
+    end
+    return view
+end
 function api.describe(name,actor)
     assert(type(name)=="string","expected a name")
+    if live(actor) then
+        local item=bridge.inspect(actor,name)[name]
+        return item and {item}
+    end
     actor=subject(actor)
     local d=directory(actor)
     local out={}
@@ -175,6 +217,14 @@ function api.describe(name,actor)
         for _,sponsor in ipairs(ok and payers or {}) do
             if name==sponsor then
                 add({kind="account",ledger=ledger.ledger,rights=ledger.rights,unit="ns"})
+            end
+        end
+    end
+    if actor=="user" and #out==0 then
+        for _,item in ipairs(commands) do
+            if item[1]==name then
+                add({kind="command",purpose=item[3],example="(cadet."..name..item[2]..")"})
+                break
             end
         end
     end
@@ -233,7 +283,7 @@ function scoped.run(actor,slot,...)
     if slot=="ledger" then return receipt(api.run(actor,slot,...)) end
     return api.run(actor,slot,...)
 end
-for _,key in ipairs({"actors","services","accounts","capabilities","describe","namespace"}) do
+for _,key in ipairs({"station","actors","services","accounts","capabilities","describe","namespace"}) do
     scoped[key]=api[key]
 end
 local function expose(method,worker)

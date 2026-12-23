@@ -72,12 +72,17 @@ static void resident_session(word hz) {
                     }
                 } else if (r.slot!=5) die("bad disk control");
             } else {
-                if (r.slot!=4 || r.ms>=4*86400) die("invalid display tick");
+                word tick[6]={r.ms,expected[1],expected[2]};
+                size_t length=3*sizeof(word);
+                if (r.slot==7) {
+                    if (!io(0,tick+3,3*sizeof(word),0)) break;
+                    if (r.ms>=86400 || tick[3]<1 || tick[3]>2) die("invalid inspection");
+                    length=sizeof tick;
+                } else if (r.slot!=4 || r.ms>=4*86400) die("invalid display tick");
                 if (!net.pending && net.sample.left[0] && !net.blocked) {
                     net.pending=1;
                     // Carry the original destinations all the way to the compositor.
-                    word tick[]={r.ms,expected[1],expected[2]};
-                    network_command(hz,0,0,1+sizeof tick,(byte *)tick,sizeof tick);
+                    network_command(hz,0,0,1+length,(byte *)tick,length);
                 }
             }
             if (net.pending && !net.status) {

@@ -413,11 +413,13 @@ function api.painter()
     return "painter"
 end
 local commands={
+    {"station","","Show the Space Station for this actor. On a live desktop try (c.station :clock) or (c.station :simulation)."},
     {"actors","","List visible actor names. Saved namespaces can outlive executions. The owner may append an actor to preview its view."},
-    {"services","","List visible services. Use cadet.describe to see what each one does."},
+    {"services","","List visible services. In the live desktop, append :clock or :simulation to query that guest actor."},
+    {"ask"," :simulation :gravity","Read a live guest service through that client. Missing or inaccessible names return nil."},
     {"accounts","","List funded sponsor names on the selected ledger. A delegate sees only its own grant's payer, even before a deposit."},
     {"capabilities"," :user","Inspect the named actor's namespace rights. Omit the actor for your own. Results cannot be spent."},
-    {"describe"," :driver","Show every visible meaning of a name, including service roles, slots and accounts. The owner can append an actor to preview its view."},
+    {"describe"," :driver","Describe a visible name or command. In the live desktop try (c.describe :seconds :clock)."},
     {"sql.open"," :hvf [cpus]","Boot SQLite with its own block device. Call (cadet.sql.fund :first) once. See sql/README.md."},
     {"sql.deposit"," :compute 50 :first","Owner shortcut to the guest ledger. For ordinary deposits select it with (cadet.bind-ledger :user :sql)."},
     {"sql.balance"," :compute","Read the guest account in ns. (cadet.sql.status) shows separate application and machine CPU time."},
@@ -516,9 +518,10 @@ if not exists(api.namespace("user")) then api.bind("user","work","main") end
 -- Upgrade a pre-ledger collection once. A tombstone is a revocation.
 local user=open(api.namespace("user")).state()
 if not user.rows.ledger and not user.removed.ledger then api["bind-ledger"]("user","host") end
-cadet=assert(loadfile("spaces/discovery.lua"))(api,caller,bridge,actorOf,exists)
+cadet=assert(loadfile("spaces/discovery.lua"))(api,caller,bridge,actorOf,exists,commands)
 if arg[#arg]=="--repl" then
+    c=cadet  -- interactive shorthand with exactly the same caller checks
     local work=api.bindings("user").work or "(unbound)"
     if type(work)=="table" then work="(delegated)" end
-    print("Cadet  |  "..root.."  |  user/work -> "..work.."  |  (cadet.actors)  (cadet.services)  (cadet.help)")
+    print("Cadet  |  "..root.."  |  user/work -> "..work.."  |  c = cadet  |  (c.station)  (c.help)")
 end

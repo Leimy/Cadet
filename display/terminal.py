@@ -317,15 +317,15 @@ def verify_views(t):
     t.desk.verify()
 
 
-def desktop(t, check):
+def desktop(t, check, program=None):
     t.wait_prompt()
     for actor, name in (("clock","watch"), ("simulation","lab")):
         t.enter(f"(cadet.surface :{name})")
         t.enter(f"(cadet.bind :{actor} :surface :{name})")
         t.enter(f"(cadet.present :{actor})")
     # Let the two-second measurement run to completion even under TCG.
-    # Interactive sessions still demonstrate exhaustion of a 1 ms grant.
-    physics_ms = 20 if check else 1
+    # The default demo shows exhaustion. Give an edited program longer.
+    physics_ms = 150 if program else 20 if check else 1
     for actor, payer, ms in (("display","desktop",250), ("clock","time",50), ("simulation","physics",physics_ms)):
         t.enter(f"(. (cadet.deposit :{payer} 500 :initial) :sponsor)")
         t.enter(f"(. (cadet.refuel :{actor} :{payer} {ms} :first) :status)")
@@ -361,8 +361,20 @@ def desktop(t, check):
         if not t.text.endswith("42\n>> "):
             raise RuntimeError(t.text[-500:])
         print("PASS live guest, exclusive routes, withdrawal and Ctrl-K during animation")
-    t.enter("(cadet.display :simulation)")
-    t.replace("(cadet.refuel :simulation :physics 50 :second)")
+    t.enter("(c.display :simulation)")
+    t.enter("(c.services :clock)")
+    t.enter("(c.station :simulation)")
+    if check:
+        if "Downward acceleration per step" not in t.text[-420:]:
+            raise RuntimeError("missing guest directory: "+t.text[-500:])
+        t.enter("(c.ask :simulation :seconds)")
+        if not t.text.endswith("nil\n>> "):
+            raise RuntimeError("guessed service returned data: "+t.text[-200:])
+        print("PASS Space Station and hidden guest service through the Fennel prompt")
+    if program:
+        t.replace("(c.ask :simulation :frame)")
+    else:
+        t.replace("(c.refuel :simulation :physics 50 :second)")
     t.paint(save=check)
     if check:
         if len(t.surfaces)!=2:
@@ -404,13 +416,17 @@ def main():
     options = parser.add_mutually_exclusive_group()
     for mode in ("demo","check","fresh","live","check-live"):
         options.add_argument("--"+mode, action="store_true")
+    parser.add_argument("--program", type=Path, metavar="FILE.adb",
+                         help="run a SPARK drawing program in the simulation slot")
     parser.add_argument("--cpus", type=int, metavar="N", help="4..36 vCPUs for native guests (default CADET_CPUS or 4)")
     args = parser.parse_args()
+    if args.program and (args.demo or args.check or args.fresh):
+        parser.error("--program runs on the live desktop")
     if args.cpus is not None:
         if not 4 <= args.cpus <= 36:
             parser.error("choose 4..36 CPUs")
         os.environ["CADET_CPUS"] = str(args.cpus)
-    live = args.live or args.check_live
+    live = args.live or args.check_live or args.program is not None
     saved = not (args.demo or args.check or args.fresh or live)
     os.chdir(HERE.parent)
     with contextlib.ExitStack() as stack:
@@ -424,7 +440,8 @@ def main():
         env = dict(os.environ, TERM="dumb")
         display = None
         if live:
-            display = stack.enter_context(guest(collection/"sponsors.sqlite",os.getenv("CADET_ACCEL","hvf")))
+            display = stack.enter_context(guest(collection/"sponsors.sqlite",os.getenv("CADET_ACCEL","hvf"),
+                                                program=args.program))
             env["CADET_LIVE"] = endpoint
         else:
             env["CADET_DISPLAY"] = endpoint
@@ -438,7 +455,7 @@ def main():
             if args.demo or args.check:
                 demo(t,args.check)
             if live:
-                desktop(t,args.check_live)
+                desktop(t,args.check_live,args.program)
             while t.running and not (args.check or args.check_live):
                 t.step()
         except (EOFError, BrokenPipeError, ConnectionResetError):

@@ -330,7 +330,8 @@ int main(int argc,char **argv) {
         sql(sqlite3_close(db));
         return 0;
     }
-    display_mode=(argc==4 || argc==5) && !strcmp(argv[1],"display");
+    display_mode=argc>=4 && argc<=6 && !strcmp(argv[1],"display");
+    if (display_mode && argc==6) display_program=argv[5];
     sql_mode=(argc==4 || argc==5) && !strcmp(argv[1],"sql");
     int disk_mode=(argc==5 || argc==6) && !strcmp(argv[1],"disk");
     int worker=display_mode || disk_mode || sql_mode || ((argc==4 || argc==5) && !strcmp(argv[1],"live"));

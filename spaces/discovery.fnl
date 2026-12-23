@@ -3,6 +3,7 @@
   (assert (= (table.concat actual " ") (table.concat expected " ")) (table.concat actual " ")))
 (fn denied [f ...] (assert (not (pcall f ...)) "expected a restricted operation"))
 (same (cadet.actors) [:user])
+(assert (= :host (. (cadet.station) :source)))
 (same (cadet.services) [:ledger :spaces])
 (same (cadet.accounts) [])
 (assert (not (io.open (.. (cadet.where) "/sponsors.sqlite") :rb)))
@@ -20,6 +21,10 @@
 (local show cadet.show)
 (fn restricted [s]
   (same (names) [:worker])
+  (local view (cadet.station))
+  (same view.actors [:worker])
+  (same view.accounts [:pizza])
+  (assert (and view.services.ledger (not view.services.sql) (not view.example)))
   (same (cadet.accounts) [:pizza])
   (same (cadet.spaces) [:draft])
   (same (cadet.services) [:ledger :spaces])
@@ -32,7 +37,7 @@
   (assert (and (= nil (cadet.describe :secret)) (= nil (cadet.describe :admin))
                (= nil (cadet.describe :unknown))))
   (each [_ other (ipairs [:user :admin :unknown])]
-    (each [_ f (ipairs [names cadet.services cadet.accounts cadet.capabilities cadet.bindings])]
+    (each [_ f (ipairs [names cadet.station cadet.services cadet.accounts cadet.capabilities cadet.bindings])]
       (denied f other))
     (denied cadet.describe :secret other)
     (denied inspect other :work))

@@ -4,6 +4,20 @@ The Fennel prompt sends SQL to a native guest. Two isolated AArch64 actors run S
 
 For [structured state](../REVIEW.md#what-survives-and-where) start with Space operations. The raw SQL examples below exercise the engine and its recovery path. [Remote CPU reservations](../BUDGETS.md#one-job-on-another-machine) use typed operations on the private ledger.
 
+## Where does SQLite run?
+
+Follow the call in [engine.c](engine.c). On each actor's first request, `sql_main` calls `connect`. It uses SQLite's open routine that takes a VFS name.
+
+```c
+sqlite3_open_v2("main.db",&db,SQLITE_OPEN_READWRITE|SQLITE_OPEN_CREATE,"cadet")
+```
+
+1. [The build](build.sh) compiles upstream `build/sql/sqlite-amalgamation-3550000/sqlite3.c` for `aarch64-none-elf` and links it into `build/sql/engine.elf`. The two actors share this code and have private heaps.
+2. [The Cadet VFS](vfs.c) implements the SQLite file API for the database and rollback journal. It translates reads, writes and flushes into messages. The [application front end](front.adb) and private bookkeeper use separate channels to the [SPARK hub](hub.adb).
+3. The hub selects the disk region by channel. The [VirtIO block driver](../disk/virtblk.adb) talks to the virtual device. QEMU backs the device with `sqlite.raw` on the Mac.
+
+The Mac also has an independent [SQLite connection](../storage/server.c) for hosted work including the live desktop. Selecting a guest ledger in one session does not relocate that desktop database.
+
 ## Who pays for the first lookup?
 
 The machine owner gives the [ledger](book.c) and the [VirtIO driver](hub.adb) **250 ms each per boot**. Keel meters both. Neither runs while waiting for requests. They can process deposits, reservations and settlements with both application grants empty. The driver also pays the physical cost of ordinary device transfers from its allowance. The reserve is finite. If either machine grant runs dry, reboot to restore it. An interrupted settlement can leave credit held. [Reproduce exhaustion and recovery](../REVIEW.md#what-if-the-bookkeeper-stops) in a disposable guest.
