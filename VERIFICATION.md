@@ -87,7 +87,7 @@ The [scheduler experiment](policy/README.md) adds a sixth address space and an i
 
 [Allowance.tla](net/model/Allowance.tla) explores three arrivals, one ordinary unit of credit, two reserve units and up to three elapsed periods per observation. [TLC](build/net/model/Allowance.log) checked **261 distinct states**. [Five mutations](build/verification/net.log) arm an idle tick, spend reserve on dispatch, refill twice, bank missed periods or omit the alarm. Progress assumes weak fairness of the next action. The model treats wakeup and accounting as atomic and abstracts the counter, multiple dispatchers, timer delivery and time spent in a scan.
 
-[The native experiment](native/system.fnl) checks stale and repeated requests, all eight suspended grants, exhaustion of both accounts, UDP recovery and sleeping through three periods with an unchanged timed-wait count. [HVF and TCG](build/net/system-suite.log) passed on 4 and 36 CPUs. The [two-Mac run](build/net/system-stud1-final.log) used a 10-CPU sender and a 36-CPU receiver and checked delivery across both budget stops.
+[The native experiment](native/system.fnl) checks stale and repeated requests, all eight suspended grants, exhaustion of both accounts, UDP recovery and sleeping through three periods with an unchanged timed-wait count. [HVF and TCG](build/net/system-suite.log) passed on 4 and 36 CPUs. The [two-Mac run](build/net/system-drawterm.log) used a 10-CPU sender and a 36-CPU receiver, checked delivery across both budget stops and compared the full final Drawterm framebuffer with the Mac renderer's bytes.
 
 ## Configurable CPUs and interrupt targeting
 

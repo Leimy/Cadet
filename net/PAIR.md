@@ -21,6 +21,7 @@ python3 net/pair.py stud1.local --portable --cpus 10 --peer-cpus 36 --drop \
 * `--cpus` sets the sender size and `--peer-cpus` sets the receiver size. Both accept 4–36. Each guest boots the same image once. The Mac schedules the QEMU threads and can run other work on the same cores.
 * `--portable` includes a temporary copy of the local Homebrew QEMU, its device ROMs and libraries. Omit this flag when the remote Mac already has a suitable QEMU. The [bundle](pair_bundle.py) contains the test runtime, guest image, receiver programs and test scripts. Each session creates its own temporary Space collection and SQLite ledger. Saved Spaces stay on their original machines. The remote process removes its temporary directory on normal exit.
 * `--system` also [exhausts dispatch credit](#exhaust-the-receivers-dispatch-credit) before the application gets the packet.
+* `--drawterm PATH` displays [both guests on the sending Mac](DRAWTERM.md) using a Cocoa Drawterm with `-D`.
 * `--pause` lets you decide when to renew the frozen application. Press Return after seeing both quiet readings. Add it to the command above to leave both guests sleeping while you decide.
 * `--drop` discards a third request at the receiving Mac before delivery to the guest NIC. Without it the test ends after the two successful exchanges.
 * `--message` supplies the first request. Use up to 1,200 printable ASCII characters. A second request always exercises binary data, including embedded zeros. Both guests use HVF by default. Add `--accel tcg` for software emulation.
@@ -33,7 +34,7 @@ The Macs need to be able to exchange unicast IPv4 UDP on ephemeral ports. Use a 
 python3 net/pair.py stud1.local --portable --cpus 10 --peer-cpus 36 --system --drop
 ```
 
-The receiving REPL starts the [system allowance](../BUDGETS.md) with a single tick. One dispatch lets the NIC receive the frame. IPv4 has to wait. The serial operator sees `:system-blocked` and requests an early refill. In a [two-Mac run](../build/net/system-stud1-final.log), `waiting-mask 4096` meant CPU 12 was waiting. The recovery operation cost 100 ticks (4.17 µs at 24 MHz). Retrying the same refill returned `:duplicate`.
+The receiving REPL starts the [system allowance](../BUDGETS.md) with a single tick. One dispatch lets the NIC receive the frame. IPv4 has to wait. The serial operator sees `:system-blocked` and requests an early refill. In a [two-Mac run](../build/net/system-drawterm.log), `waiting-mask 4096` meant CPU 12 was waiting. The recovery operation cost 114 ticks (4.75 µs at 24 MHz). Retrying the same refill returned `:duplicate`.
 
 The application then exhausted its separate 1 ms grant. While it waited, every CPU on each machine ran a clerk. Both guests spent more than 300 ms with all CPUs simultaneously asleep. The receiver still reported one timed wait, the one armed before recovery. The sender reported zero. Refueling the application produced the original reply. Neither relay repeated the request. With `--pause` the interactive pause comes **after** the system refill, when waiting for the application sponsor.
 

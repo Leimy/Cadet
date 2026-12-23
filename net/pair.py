@@ -184,12 +184,14 @@ def server(accel):
                     break
 
 
-def exercise(local, remote, drop, pause, system):
+def exercise(local, remote, drop, pause, system, display):
     def step(side, command, expected):
         result = (local if side == "client" else remote)(command)
         line = result["result"]
         print(side, line, flush=True)
         require(line.split("\t")[0] == expected, "unexpected guest response")
+        if display:
+            display(side, line.split("\t"))
         return result
 
     a = step("client", "ready", "ready")
@@ -236,7 +238,7 @@ def exercise(local, remote, drop, pause, system):
     print("PASS two guests, two replies, no retransmission or periodic idle alarm")
 
 
-def run(args):
+def run(args, display=None):
     if args.host:
         from pair_bundle import deploy
         process = deploy(args.host, args.accel, args.portable)
@@ -261,7 +263,7 @@ def run(args):
                 return json.loads(read_line(process))
 
             with guest(link, token, "client", args.accel, args.cpus, args.message) as local:
-                exercise(local, remote, args.drop, args.pause, args.system)
+                exercise(local, remote, args.drop, args.pause, args.system, display)
     finally:
         stop(process)
     require(process.returncode == 0, "receiver did not exit cleanly")
@@ -276,6 +278,7 @@ if __name__ == "__main__":
     parser.add_argument("--peer-cpus", type=int, default=4, help="server vCPUs (4..36, default 4)")
     parser.add_argument("--message", default="Hello from Keel!")
     parser.add_argument("--drop", action="store_true", help="discard a third request before guest RX")
+    parser.add_argument("--drawterm", metavar="PATH", help="show live receipts in local Cocoa drawterm -D")
     parser.add_argument("--system", action="store_true",
                         help="exhaust receiver dispatch credit and recover before application delivery")
     parser.add_argument("--pause", action="store_true", help="wait for Return before refueling")
@@ -290,4 +293,9 @@ if __name__ == "__main__":
         if not args.message.isascii() or not args.message.isprintable() or len(args.message) > 1200:
             parser.error("supply up to 1200 printable ASCII characters")
         subprocess.run(["./spaces/repl.sh", "--build"], check=True)
-        run(args)
+        if args.drawterm:
+            from drawterm import monitor
+            with monitor(args.drawterm) as display:
+                run(args, display)
+        else:
+            run(args)

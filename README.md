@@ -64,6 +64,8 @@ python3 net/pair.py stud1.local --portable --cpus 10 --peer-cpus 36 --system --p
 
 [Follow the two-guest experiment](net/PAIR.md). Both guests build and validate their own UDP packets. The receiver first exhausts shared dispatch credit. The REPL restores it before the automatic deadline. The application then runs out of its own credit. Press Return to refuel it, collect the original reply and compare that delay with a deliberate packet loss. The harness uses temporary collections and a direct UDP link on the test network.
 
+For a live view, add `--drawterm "$HOME/srcs/drawterm/drawterm"` with the [Cocoa device export build](net/DRAWTERM.md). The Mac draws the guests' receipts. Both guests use [SPARK to validate incoming UDP datagrams](LANGUAGE.md#why-is-some-networking-in-c).
+
 ## Reproduce on Apple silicon
 
 The [Alire GNAT FSF releases](https://github.com/alire-project/GNAT-FSF-builds/releases) supply GNAT and GNATprove 16.1.0 and GPRbuild 26. The bare-metal compiler needs a System declaration. This subset needs only the [Light profile's system.ads](https://github.com/AdaCore/bb-runtimes/blob/854b50ec30e7abb1874e56e0a1c5b32b76d40137/aarch64/__init__.py#L71-L76). Using additional Ada facilities may require more runtime units. [GCC's general-registers-only flag](https://gcc.gnu.org/onlinedocs/gcc/AArch64-Options.html) applies to compiler output. Inspect hand assembly separately.
