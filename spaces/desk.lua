@@ -5,6 +5,7 @@ local inputs=dofile("spaces/inputs.lua")
 local root,attach,create,list=space_root,attach_log,create_log,list_spaces
 attach_log,create_log,list_spaces,space_root=nil,nil,nil,nil
 local spaces,workers={},{}
+local shared,branchID=nil,native_request_id
 local running={}
 local function tracking(name)
     local job=running[coroutine.running()]
@@ -27,6 +28,7 @@ local function actorOf(name)
 end
 local ledgerMount
 local function spaceName(name)
+    assert(not shared or name~=shared.mount,"fork the Station Space before editing")
     assert(name~=ledgerMount,"managed ledger Space. Use deposit, refuel or compact")
     assert(not liveSpaces[name],"read-only guest Space")
     label(actorOf(name) or name)
@@ -65,9 +67,11 @@ end
 local function origin(dir)
     local f,err,code=io.open(dir.."/origin","r")
     if not f then assert(code==2,err); return nil end
-    local parent=spaceName(f:read("l"))
+    local parent=f:read("l")
+    local station,branch=parent:match("^station/(%x+)/(job%-%x+)$")
+    if station then parent=shared.name else spaceName(parent) end
     local g,n,count=assert(f:read("l")):match("^base (%d+) (%d+) (%d+)$")
-    local base={parent=parent,g=tonumber(g)-1,n=tonumber(n),rows={}}
+    local base={parent=parent,station=station,branch=branch,g=tonumber(g)-1,n=tonumber(n),rows={}}
     for _=1,tonumber(count) do
         local r=assert(R.parse(f:read("l")))
         assert(r.g<=base.g and r.n<=base.n and not base.rows[r.key])
@@ -114,7 +118,7 @@ function api.info(name)
     local s=open(name)
     local state=s.state()
     return {name=name,actor=s.actor,generation=state.g,cursor=state.n,parent=s.base and s.base.parent,
-            forkedAt=s.base and s.base.n,baseGeneration=s.base and s.base.g}
+            station=s.base and s.base.station,forkedAt=s.base and s.base.n,baseGeneration=s.base and s.base.g}
 end
 function api.where(name)
     if not name then return root end
@@ -149,7 +153,8 @@ function api.history(name,key)
 end
 function api.fork(parent,name)
     spaceName(name)
-    local source=open(parent)
+    local remote=shared and parent==shared.mount
+    local source=remote and {state=shared.load} or open(parent)
     assert((source.actor~=nil)==(actorOf(name)~=nil),
            "fork a namespace with (cadet.fork-actor :worker :other), data with cadet.fork")
     local state=source.state()
@@ -165,7 +170,7 @@ function api.fork(parent,name)
         seed[#seed+1]=("removed %s %d"):format(key,n)..inputs.encode(state.removedReads[key])
     end
     seed[#seed+1]="seal "..state.n
-    create(root,name,parent,seed)
+    create(root,name,remote and shared.origin(state) or parent,seed)
     return api.info(name)
 end
 api["fork-actor"]=function(parent,child)
@@ -348,7 +353,7 @@ end
 local function plan(name)
     local s=open(name)
     local base=assert(s.base,"main has no parent")
-    local parent=open(base.parent)
+    local parent=base.station and {state=function() return shared.load(base.station) end} or open(base.parent)
     local p,f=parent.state(),s.state()
     local keys,changes={},{}
     for key in pairs(base.rows) do keys[key]=true end
@@ -356,7 +361,7 @@ local function plan(name)
     for key in pairs(keys) do
         local was,now,want=base.rows[key],p.rows[key],f.rows[key]
         if (not was or not want or was.version~=want.version) and not key:match("^[@_]") then
-            local op=inputs.operation(name,want,f.removed[key])
+            local op=inputs.operation(base.branch or name,want,f.removed[key])
             local reads=want and want.reads or f.removedReads[key]
             local status,stale,translated
             if s.actor and (grant(want) or grant(now)) then status="managed"
@@ -368,7 +373,7 @@ local function plan(name)
             elseif not was and (p.removed[key] or 0)>base.n then status="deleted"
             elseif not reads and p.n~=base.n then status="untracked"
             else
-                stale,translated=inputs.validate(name,key,reads or {},base,f,p)
+                stale,translated=inputs.validate(base.branch or name,key,reads or {},base,f,p)
                 status=stale and "stale" or "ready"
             end
             changes[key]={status=status,base=binding(s,was),parent=binding(s,now),fork=binding(s,want),
@@ -376,7 +381,7 @@ local function plan(name)
                           stale=stale,id=op,expected=now,translated=translated}
         end
     end
-    return parent,changes
+    return parent,changes,p,s.base
 end
 function api.diff(name)
     local _,changes=plan(name)
@@ -385,7 +390,7 @@ function api.diff(name)
 end
 function api.merge(name,keys)
     assert(type(keys)=="table" and #keys>0,"select a vector of record names")
-    local parent,changes=plan(name)
+    local parent,changes,p,base=plan(name)
     local results={}
     local needed=0
     for _,key in ipairs(keys) do
@@ -393,6 +398,19 @@ function api.merge(name,keys)
         assert(not results[key],"duplicate selection")
         results[key]="unchanged"
         if changes[key] and changes[key].status=="ready" then needed=needed+1 end
+    end
+    if base.station then
+        -- Re-evaluate target and read set on any intervening commit.
+        for _,key in ipairs(keys) do
+            for attempt=1,4 do
+                local r=changes[key]
+                results[key]=not r and "unchanged" or r.status~="ready" and r.status
+                             or shared.commit(p,base,key,r)
+                if results[key]~="retry" then break end
+                parent,changes,p=plan(name)
+            end
+        end
+        return results
     end
     local state=parent.state()
     assert(needed<=state.room,"compact the parent or select fewer keys before merging")
@@ -454,7 +472,7 @@ local commands={
     {"get"," :main :rate","Read one value. A missing name returns nil."},
     {"put"," :main :rate 6","Create or replace a value immediately."},
     {"remove"," :trial :rate","Delete a record from this Space."},
-    {"fork"," :main :trial","Create an independent Space from main's current state."},
+    {"fork"," :main :trial","Create a local fork. With --station HOST, (c.fork :shared :draft) saves an offline draft. Inspect (c.diff :draft) before (c.merge :draft [:rate])."},
     {"namespace"," :worker","Return the name of the actor's Space, ns_worker. The first bind creates it."},
     {"bind"," :worker :work :trial","Save work -> trial in the worker's namespace for future calls."},
     {"bindings"," :worker","Show the actor's saved bindings and grants."},
@@ -539,6 +557,7 @@ local user=open(api.namespace("user")).state()
 if not user.rows.ledger and not user.removed.ledger then api["bind-ledger"]("user","host") end
 liveSpaces=assert(loadfile("spaces/live_spaces.lua"))(api,bridge.desktop)
 bridge.liveSpaces=liveSpaces
+shared=assert(loadfile("spaces/shared.lua"))(api,bridge.desktop,R,value,exists,branchID,caller)
 -- Never obscure a user's pre-existing journal with a service mount.
 ledgerMount="ledger"
 local suffix=0

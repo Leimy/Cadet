@@ -4,6 +4,88 @@
 
 The live guest boots [one initial actor on 4–36 CPUs](../kernel/initial/README.md#one-actor-on-multiple-cpus). Try `./display/terminal.sh --live --fresh --cpus 10` for a disposable desktop. The [initial actor](../net/initial/network_start.adb) configures the NIC's DMA translation, then [starts](initial/start.adb) a scheduler on every CPU and a separate serial actor, then waits. The [CPU 0 scheduler](initial/desktop.adb) loads drawing programs and the four network actors. The [worker schedulers](../kernel/initial/README.md#can-work-continue-without-cpu-0) choose turns and steal queued work from one another. Keel's privileged boot and trap code use SPARK and AArch64 assembly.
 
+## Work offline with a Station Space
+
+Imagine two people editing a price list on a plane. Each needs a local copy they can change. When they reconnect, the Station can say which prices changed in the meantime. An old copy must never silently put a withdrawn item back on sale.
+
+[Build Drawterm](#build-the-cocoa-drawterm-fork) and [check the resident Station](../net/PAIR.md#keep-a-station-running) first. You can do this whole exercise on one laptop. Open two Mac terminal windows and run one line in each. Each starts a separate four-CPU guest, Fennel prompt and saved collection.
+
+```sh
+./display/terminal.sh --live --desk alice --station stud1.local
+./display/terminal.sh --live --desk bob --station stud1.local
+```
+
+**1. Find the parent.** In Alice's Drawterm, inspect the mount. `:station` is the guest's live service directory. `:shared` is the resident Station's persistent Space. If a local Space already uses that name, find the suffixed mount with `(c.spaces)`. Both clients should see the same Space ID in `c.info`.
+
+```fennel
+(c.info :shared)
+(c.show :shared)
+```
+
+**2. Set up the example once, in Alice.** Use unused keys and fresh fork names. A fork copies a consistent snapshot and remembers the parent ID and revision. Writing only changes the fork. Merge asks the parent to accept the selected keys, one at a time.
+
+```fennel
+(c.fork :shared :seed)
+(c.put :seed :rate 6)
+(c.put :seed :note :original)
+(c.merge :seed [:rate :note])
+```
+
+**3. Take a copy in each window.** Run these forms in **both** after Alice publishes. Each desk can call its own copy `:draft`. The copies have independent identities.
+
+```fennel
+(c.fork :shared :draft)
+(c.show :draft)
+```
+
+Close both windows with **Ctrl-D** at empty prompts. Reopen the same desks **without** a Station connection. The journals live under `.cadet-desktops/alice/` and `.cadet-desktops/bob/`. Avoid `--fresh` for work you want to keep.
+
+```sh
+./display/terminal.sh --live --desk alice
+./display/terminal.sh --live --desk bob
+```
+
+**4. Work offline.** In Alice, change the price and withdraw the note.
+
+```fennel
+(c.put :draft :rate 7)
+(c.remove :draft :note)
+```
+
+In Bob, change both and add an independent key.
+
+```fennel
+(c.put :draft :rate 8)
+(c.put :draft :note :late)
+(c.put :draft :units 42)
+```
+
+**5. Reconcile.** Close both with Ctrl-D and repeat the two original commands with `--station stud1.local`. Keep the existing drafts. In Alice, preview and publish first.
+
+```fennel
+(c.diff :draft)
+(c.merge :draft [:rate :note])
+```
+
+In Bob, compare the base, current parent and local edits before publishing.
+
+```fennel
+(c.diff :draft)
+(c.merge :draft [:rate :note :units])
+(c.show :shared)
+(c.show :draft)
+```
+
+| Key | Bob's result | Parent | Bob's copy |
+|---|---|---|---|
+| `:rate` | `changed` | 7 | 8 |
+| `:note` | `deleted` | absent | `:late` |
+| `:units` | `stored` with a revision | 42 | 42 |
+
+**The first valid change stands.** If Bob publishes first, Alice's old delete gets `changed`. If a key was absent when Bob forked, then created and deleted while he was away, his old creation gets `deleted`. To resolve a conflict, fork the current parent under a new name, inspect it and deliberately reapply only the changes you want. A new fork taken after deletion can intentionally recreate the key.
+
+This is a hosted Space for integers and single tokens. The Station owner stores the latest value or deletion revision for each key in SQLite. The Fennel client uses the owner's SSH connection. The guest UDP example below is a separate path. [How snapshot and retry checks work](../net/PAIR.md#persistent-station-space).
+
 ## Send UDP from Drawterm
 
 ### Run against another Space Station
@@ -462,7 +544,7 @@ Hiding withdraws the view immediately. One outstanding request can finish. Furth
 
 The [CPU 0 scheduler](initial/desktop.adb) gives each client a read-only request page and a writable reply page. The addresses are identical in each actor, backed by different memory. Init shares the page pool with that scheduler. Among the drawing programs, only the [display actor](live/compositor.adb) can collect all three replies. It copies and validates each list before publishing, keeps the previous complete image if the next one is pending, and never takes a destination from a client. Each actor parks between turns. Keel's timer can preempt any of them and preserve its continuation for renewal.
 
-The [clock](live/timepiece.adb) and [simulation](live/particles.adb) produce rectangles and discs in SPARK. The trusted [Mac adapter](live.py) supplies time, requests frames over the private QEMU serial channel and rasterizes those bounded lists for Drawterm. Sponsors pay for each drawing actor's EL0 execution. Each scheduler has its own 4 ms per 10 ms allowance. The serial actor and schedulers use board grants independent of the compositor's `:desktop` sponsor. The machine pays for kernel and host work, including compilation. This profile runs without a NIC. The compositor stays resident while individual clients can be replaced.
+The [clock](live/timepiece.adb) and [simulation](live/particles.adb) produce rectangles and discs in SPARK. The trusted [Mac adapter](live.py) supplies time, requests frames over the private QEMU serial channel and rasterizes those bounded lists for Drawterm. Sponsors pay for each drawing actor's EL0 execution. Each scheduler has its own 4 ms per 10 ms allowance. The serial actor and schedulers use board grants independent of the compositor's `:desktop` sponsor. The machine pays for kernel and host work, including compilation. The live guest shares its CPUs with the NIC and network actors. The compositor stays resident while individual clients can be replaced.
 
 ## Edit at the Fennel prompt
 
@@ -546,7 +628,25 @@ The landscape program, surface service, PCI setup, queues and protocol logic are
 
 ## Build and check
 
-For a clean build, use the [AArch64 toolchain](../README.md#reproduce-on-apple-silicon), macOS command line tools, Python 3 and the earlier project's Cocoa Drawterm with `-D`. The live profile needs QEMU. Only the landscape profile needs 9vz. By default the launcher and viewer are `~/srcs/9vz/9vz` and `~/srcs/drawterm/drawterm`. Override with `NINE_VZ` and `CADET_DRAWTERM`.
+For a clean build, use the [AArch64 toolchain](../README.md#reproduce-on-apple-silicon), macOS command line tools, Python 3 and a Cocoa Drawterm with `-D`. The live profile needs QEMU. Only the landscape profile needs 9vz. Use `NINE_VZ` to override `~/srcs/9vz/9vz`.
+
+### Build the Cocoa Drawterm fork
+
+Cadet uses [Leimy's Drawterm fork](https://github.com/Leimy/drawterm/tree/leimy). The Mac [opens a private socket pair](../net/drawterm.py) and runs Drawterm with `-D` and a temporary root. This mode exports graphical devices directly over 9P on the inherited stream. The Mac terminal uses them to display pixels and read input. The guest receives neither a general 9P connection nor access to the Mac's filesystem. The headless Station needs no Drawterm.
+
+The pinned `leimy` revision below contains the Swift backend but lacks the Cocoa `-D` implementation. The [patch](drawterm-D.patch) captures the four local changes needed at that revision. From the Keel repository root, use a fresh build directory. Skip the patch for a checkout that already implements `-D`.
+
+```sh
+git clone --branch leimy git@github.com:Leimy/drawterm.git build/drawterm-cadet
+git -C build/drawterm-cadet checkout --detach b46ea5776e538420f137f7cd42d3783ff6172434
+git -C build/drawterm-cadet apply --unidiff-zero "$PWD/display/drawterm-D.patch"
+CONF=osx-cocoa make -C build/drawterm-cadet -j4
+./display/terminal.sh --check-live
+```
+
+The launcher checks `CADET_DRAWTERM`, then `build/drawterm-cadet/drawterm`, then `~/srcs/drawterm/drawterm`. To select your own build, set `export CADET_DRAWTERM="$HOME/srcs/drawterm/drawterm"`. If the 9P handshake fails, check that the binary's usage lists uppercase `D`. Ordinary Drawterm and its text-only `-9` mode cannot provide this display.
+
+### Check the desktop
 
 ```sh
 ./display/live-build.sh     # single-actor kernel, EL0 bootstrap, storage worker and three ELFs

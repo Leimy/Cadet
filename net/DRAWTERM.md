@@ -4,12 +4,12 @@ The local Mac can show a receipt from **every CPU** while the receiving applicat
 
 ## Open a window
 
-Use the modified Cocoa Drawterm that supports `-D` from the native Active Oberon project. The command below assumes its executable is in `~/srcs/drawterm`. It also needs the macOS command line developer tools and the [native Cadet build](../README.md#reproduce-on-apple-silicon).
+[Build the Cocoa Drawterm fork with `-D`](../display/README.md#build-the-cocoa-drawterm-fork). The command below uses that build. It also needs the macOS command line developer tools and the [native Cadet build](../README.md#reproduce-on-apple-silicon).
 
 ```sh
 ./native/build.sh
 python3 net/pair.py stud1.local --portable --cpus 10 --peer-cpus 36 \
-  --system --pause --drop --drawterm "$HOME/srcs/drawterm/drawterm"
+  --system --pause --drop --drawterm "build/drawterm-cadet/drawterm"
 ```
 
 For two local guests, omit `stud1.local --portable`. The display stays on this Mac in either case. The [pair test](PAIR.md) uses temporary Spaces and its own sponsor ledgers. Keep the Drawterm window at its starting size during this test.

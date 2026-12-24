@@ -53,7 +53,9 @@ def run(elf, theme="dusk", template=None):
 
 
 def drawterm():
-    return os.environ.get("CADET_DRAWTERM", str(Path.home() / "srcs/drawterm/drawterm"))
+    local = HERE.parent / "build/drawterm-cadet/drawterm"
+    default = local if local.is_file() else Path.home() / "srcs/drawterm/drawterm"
+    return os.environ.get("CADET_DRAWTERM", str(default))
 
 
 def show(name, theme, pixels):

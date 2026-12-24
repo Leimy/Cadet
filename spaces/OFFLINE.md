@@ -1,5 +1,7 @@
 # The cost of working offline
 
+[Run the two-desktop exercise](../display/README.md#work-offline-with-a-station-space) to try competing edits and deletions against a persistent Station.
+
 **Cadet design principle.** An actor with a local copy should be able to continue useful work while disconnected. It should need no distributed lock for the duration of that work. A local commit makes a promise about the fork. Publishing to the parent requires a separate decision. If that decision fails, keep the work and explain why.
 
 ## A quote on the train

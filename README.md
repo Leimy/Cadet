@@ -2,6 +2,8 @@
 
 **[Run your first SPARK program](display/README.md#run-your-own-program)** · `./display/terminal.sh --program display/sketch.adb` opens a clock, your drawing and a Fennel prompt. Read [the program's offer and its live result](display/README.md#watch-a-service-through-a-space) with `(c.get :station :simulation)` and `(c.get :outputs :simulation)`.
 
+**[Work offline on two desktops](display/README.md#work-offline-with-a-station-space)** · [Build the Cocoa Drawterm fork](display/README.md#build-the-cocoa-drawterm-fork), then attach two saved desks to one resident Station. Fork `:shared`, disconnect, edit and reconcile. See why a late writer cannot undo a deletion.
+
 **[Send UDP from Drawterm](display/README.md#send-udp-from-drawterm)** · Start `./display/terminal.sh --live` for the test peer or [connect to a second Station over the LAN](display/README.md#run-against-another-space-station) with `--station stud1.local`. [Start or inspect the resident receiver](net/PAIR.md#keep-a-station-running) from the Mac shell. The clock, simulation and network actors share one VM. Fund the four network actors and try `(c.udp 7001 "Hello from Drawterm!")` at the existing prompt.
 
 **[Review Keel and Cadet](REVIEW.md)** · Trace the kernel boundary, create and fund an actor, reopen its saved state and see what happens when the bookkeeper stops. [Run a remote clerk and recover a missing receipt](BUDGETS.md#one-job-on-another-machine).
@@ -125,7 +127,7 @@ python3 net/pair.py stud1.local --portable --cpus 10 --peer-cpus 36 --system --p
 
 [Follow the two-guest experiment](net/PAIR.md). Both guests build and validate their own UDP packets. The receiver first exhausts shared dispatch credit. The REPL restores it before the automatic deadline. The application then runs out of its own credit. Press Return to refuel it, collect the original reply and compare that delay with a deliberate packet loss. The harness uses temporary collections and a direct UDP link on the test network.
 
-For a live view, add `--drawterm "$HOME/srcs/drawterm/drawterm"` with the [Cocoa device export build](net/DRAWTERM.md). The Mac draws the guests' receipts. Both guests use [SPARK to validate incoming UDP datagrams](LANGUAGE.md#why-is-some-networking-in-c).
+For a live view, add `--drawterm "build/drawterm-cadet/drawterm"` with the [Cocoa device export build](net/DRAWTERM.md). The Mac draws the guests' receipts. Both guests use [SPARK to validate incoming UDP datagrams](LANGUAGE.md#why-is-some-networking-in-c).
 
 ## Reproduce on Apple silicon
 

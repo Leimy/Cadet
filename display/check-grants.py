@@ -23,7 +23,8 @@ def console(folder, d, script, barrier=None):
         listener.listen()
         listener.settimeout(0.1)
         with subprocess.Popen(["build/spaces/cadet", folder, script],
-                              env=dict(os.environ, CADET_LIVE=endpoint, CADET_IMAGES=str(d.images))) as shell:
+                              env=dict(os.environ, CADET_LIVE=endpoint, CADET_IMAGES=str(d.images),
+                                       **({"CADET_SHARED":"1"} if d.peer and d.peer.resident else {}))) as shell:
             while shell.poll() is None:
                 try:
                     link, _ = listener.accept()
@@ -34,6 +35,7 @@ def console(folder, d, script, barrier=None):
                         barrier.wait(timeout=10)
                     d.respond(link, stream)
             assert shell.returncode == 0
+    Path(endpoint).unlink()
 
 
 def send(d, request, status):

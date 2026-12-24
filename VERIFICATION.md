@@ -9,7 +9,13 @@ mkdir -p build/verification
 ./check-models.sh >build/verification/current-models.log 2>&1
 ```
 
-All **43 TLA+ models** completed their configured runs. The suites also observed **165 expected counterexamples** in intentionally broken variants. All seventeen Lean files checked. Of the 40 results queried with `#print axioms`, 35 reported no dependencies. The finite affinity, first future period boundary, LAN packet size and two return address results reported propositional extensionality (`propext`). See the [run summary](build/verification/current-models.log). The models have different scopes and assumptions. A passing earlier model remains a statement about that particular design.
+All **44 TLA+ models** completed their configured runs. The suites also observed **167 expected counterexamples** in intentionally broken variants. All eighteen Lean files checked. Of the 41 results queried with `#print axioms`, 36 reported no dependencies. The finite affinity, first future period boundary, LAN packet size and two return address results reported propositional extensionality (`propext`). See the [run summary](build/verification/current-models.log). The models have different scopes and assumptions. A passing earlier model remains a statement about that particular design.
+
+## Offline Station forks
+
+[Shared.tla](net/model/Shared.tla) explores two clients taking and publishing snapshots of one key through four revisions. Removing either the live version check or the absent key's deletion marker produces a stale commit. [Shared.lean](net/model/Shared.lean) proves that a current revision newer than a valid fork cut fails the acceptance guard, for either initial presence or absence. The argument assumes serialized commits and monotone revisions within a stable Space ID. These are models of the [owner's check](net/shared.py). Neither Lean nor GNATprove verifies the Python, SQLite or transport implementation. No privileged code changed.
+
+[The integration test](net/check-shared.py) reopens SQLite after lost replies, checks interrupted pagination, boots two four-CPU desktops, reboots both offline, compacts their edits and reconnects them. Local TCG and the 36-CPU resident Station on `stud1.local` passed. Conflicting edits stayed in the losing draft, unrelated work merged and neither an old create nor an old delete undid a newer decision. A subsequent Station restart preserved its Space ID and cursor 11. The [graphical test](display/terminal.py) also previewed a fork on the 10-CPU live desktop with a clean patched Cocoa build.
 
 ## Single initial actor and live desktop
 

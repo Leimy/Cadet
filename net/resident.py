@@ -1,5 +1,7 @@
 """One headless Station, with a private owner console and per-attachment UDP links."""
 import argparse
+from contextlib import closing
+from shared import Shared
 import fcntl
 import json
 import os
@@ -85,7 +87,8 @@ def send(conn, value):
 
 
 class Station:
-    def __init__(self, stream, control):
+    def __init__(self, stream, control, shared):
+        self.shared = shared
         self.stream, self.control = stream, control
         self.ready = control("ready")
         state, boot, pid, cpus = self.ready.split("\t")
@@ -103,6 +106,7 @@ class Station:
         received, frames, irqs, hz, *left = map(int, fields[2:])
         names = ("nic","ipv4","udp","application")
         return dict(status="running", boot=self.boot, pid=self.pid, cpus=self.cpus,
+                    space=self.shared.identity, cursor=self.shared.head(),
                     clients=len(self.links), peak_clients=self.peak,
                     pending=len(self.switch.waiting), peak_pending=self.switch.peak,
                     late=self.switch.late, received=received, frames=frames, irqs=irqs,
@@ -119,7 +123,7 @@ class Station:
 
     def command(self, conn):
         file, route = self.consoles[conn]
-        line = file.readline(512)
+        line = file.readline(1024)
         if not line:
             return False
         request = json.loads(line)
@@ -128,6 +132,9 @@ class Station:
             if action == "detach":
                 send(conn, dict(status="detached",boot=self.boot))
                 return False
+            if action.startswith("space "):
+                send(conn, dict(space=self.shared.request(action[6:])))
+                return True
             if action != "sample":
                 raise ValueError("unexpected client operation")
             send(conn, dict(result=self.control("sample"), tx=route.tx, rx=route.rx,
@@ -209,8 +216,9 @@ def serve(root, cpus, accel):
         os.environ["PATH"] = f"{runtime}/bin:/opt/homebrew/bin:/usr/local/bin:" + os.environ["PATH"]
         collection = tempfile.mkdtemp(prefix="boot-",dir=root)
         path = root/"control"
-        with owner(collection, "server", accel, cpus, initial=True, station=True) as (stream, control):
-            station = Station(stream,control)
+        with closing(Shared(root/"shared.sqlite")) as shared, \
+                owner(collection, "server", accel, cpus, initial=True, station=True) as (stream, control):
+            station = Station(stream,control,shared)
             with socket.socket(socket.AF_UNIX) as listener:
                 if path.is_socket():
                     path.unlink()
@@ -251,10 +259,10 @@ def proxy(root, action):
             ready,_,_ = select.select([conn,commands],[],[],120)
             if not ready or conn in ready:
                 return
-            command = commands.readline(32).decode().strip()
+            command = commands.readline(768).decode().strip()
             if command=="alive":
                 continue
-            if command not in ("sample","detach"):
+            if command not in ("sample","detach") and not command.startswith("space "):
                 return
             send(conn,dict(action=command))
             output(json.loads(reply.readline()))

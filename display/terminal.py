@@ -517,6 +517,16 @@ def desktop(t, check, program=None):
             t.enter('(global body1472 (string.rep (string.char 0 255 10 42) 368))')
             exchange('(c.udp 7000 body1472)', "true", binary=True)
             d.peer.verify(4)
+            if d.peer.resident:
+                t.enter("(c.info :shared)")
+                t.enter("(c.fork :shared :draft)")
+                t.enter("(c.put :draft :rate 7)")
+                t.enter("(c.diff :draft)")
+                if ':status "ready"' not in t.text.rsplit(">> ", 2)[-2]:
+                    raise RuntimeError("Station fork preview failed: "+t.text[-450:])
+                t.paint(save=True)
+                (BUILD/"shared.png").write_bytes((BUILD/"live.png").read_bytes())
+                print("PASS Station mount and local fork preview in Drawterm")
         print("PASS Drawterm UDP on the same boot as three live surfaces",d.boot,pid)
         # Exercise the documented edit with no host filename. An active
         # actor keeps its installed image until the owner replaces it.
@@ -615,6 +625,7 @@ def main():
     options = parser.add_mutually_exclusive_group()
     for mode in ("demo","check","live","check-live"):
         options.add_argument("--"+mode, action="store_true")
+    parser.add_argument("--desk", metavar="NAME", help="use a separate saved live desktop")
     parser.add_argument("--fresh", action="store_true",
                          help="use a disposable collection, including with --live")
     parser.add_argument("--program", type=Path, metavar="FILE.adb",
@@ -649,6 +660,10 @@ def main():
     live = args.live or args.check_live or args.program is not None
     saved = not (args.demo or args.check or args.fresh or args.check_live or args.program)
     root = Path(".cadet-live" if live else ".cadet") if saved else None
+    if args.desk is not None:
+        if not args.live or not saved or not re.fullmatch("[a-z][a-z0-9-]{0,39}",args.desk):
+            parser.error("--desk needs --live, a lowercase name and a saved collection")
+        root = Path(".cadet-desktops")/args.desk
     opened = False
     try:
         with session(root, live, args.program, args.check_live, host, args.peer_cpus,
@@ -674,7 +689,7 @@ def session(root, live, program=None, check=False, host=None, peer_cpus=None, po
         listener.bind(endpoint)
         listener.listen(1)
         collection = root if root is not None else tmp/"collection"
-        collection.mkdir(mode=0o700,exist_ok=True)
+        collection.mkdir(mode=0o700,parents=True,exist_ok=True)
         if root is not None and live:
             # Keep the window exclusive until the guest has returned its
             # final receipts, even after the Fennel writer has exited.
@@ -692,6 +707,8 @@ def session(root, live, program=None, check=False, host=None, peer_cpus=None, po
                 from station import station
                 peer = stack.enter_context(station(host, mode, peer_cpus, portable, resident=resident))
             display = stack.enter_context(guest(collection/"sponsors.sqlite",mode, program=program, peer=peer))
+            if resident:
+                env["CADET_SHARED"] = "1"
             env["CADET_LIVE"] = endpoint
             env["CADET_IMAGES"] = str(display.images)
             env["CADET_DESKTOP_PHYSICS_MS"] = str(150 if program else 20 if check else 50)

@@ -63,13 +63,13 @@ def package(portable, *, loan=False, initial=False, station=False, resident=Fals
         files += ["build/native/guest.img", "build/native/clerk.elf"]
     files += ["spaces/" + name + ".lua" for name in
               ("records", "inputs", "space", "desk", "formulas", "guest", "supervision", "ledgers",
-               "compiler", "discovery", "ledger_space", "live_spaces", "receipt_wire")]
+               "compiler", "discovery", "ledger_space", "live_spaces", "receipt_wire", "shared")]
     actors = "build/net/initial/" if initial else "build/net/stack/"
     files += [actors + name + ".elf" for name in ("nic", "ipv4", "udp", "busy")]
     if station:
         files += ["net/station.fnl", actors + "service.elf"]
     if resident:
-        files.append("net/resident.py")
+        files += ["net/resident.py", "net/shared.py"]
     if loan:
         files += ["net/lend.py", "net/borrow.fnl", "build/net/stack/service.elf"]
     buf = io.BytesIO()

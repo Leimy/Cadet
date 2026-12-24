@@ -45,11 +45,26 @@ python3 -Bu net/check-resident.py stud1.local
 python3 -B net/check-switch.py
 ```
 
+## Persistent Station Space
+
+[Try the two-window walkthrough](../display/README.md#work-offline-with-a-station-space). The resident [owner process](resident.py) opens [a SQLite Space](shared.py) at `~/.cadet-station/shared.sqlite` on the receiving Mac. It outlives the per-boot guest and its grants. Compare `space` and `cursor` in `status` before and after a restart. A new boot may reopen the same Space. A replacement database has a new ID and rejects old forks.
+
+The [Fennel adapter](../spaces/shared.lua) mounts this parent for the connected owner as `:shared`. Each desktop keeps its fork point, branch ID, deletion markers and journal locally. Only a resident attachment provides this mount. Space reads and commits travel over the existing SSH control channel and consume host CPU. The two desktops share owner authority. This is a trusted workspace with no per-user authorization or guest-side replication.
+
+1. A fork reads up to eight rows per page. If the cursor moves between pages, the client discards the partial snapshot and retries.
+2. `c.diff` compares each edited key against its base and the current parent. `c.merge` rechecks the plan. The owner serializes each selected key in a SQLite transaction and checks the Space ID, current cursor and inherited revision. If the cursor moves, the client rereads and replans. After four attempts it may return `retry`. Other keys can succeed independently.
+3. The latest operation ID and value let a client recognize a lost reply while its change is still current. After another change the client sees the new state and must reconcile. This is no permanent receipt history.
+4. A delete leaves one revision marker for that name. A writer that saw the key must match its live revision. A writer that saw absence may create only while the key is still absent and its last deletion is no newer than the fork. Local compaction preserves this rule. The Station retains one row per distinct key, including deleted names. Arbitrarily old offline forks make it unsafe to forget these markers without a retirement protocol.
+
+This first mount publishes scalar data. Keep formulas, program blobs, dependency history and capabilities local. Reconnect explicitly by reopening the saved desk. A successful local write needs no remote acknowledgement. A disconnected merge has an uncertain outcome until you inspect the parent and retry.
+
+Run `python3 -Bu net/check-shared.py stud1.local` against a resident Station or omit the host to use a disposable local one. The test removes the live keys it creates and leaves their deletion markers.
+
 ## Connect a live desktop
 
 To type your own requests while the clocks and simulation run, follow [Send UDP from Drawterm](../display/README.md#send-udp-from-drawterm). For a separate **temporary** receiver use `--peer stud1.local --peer-cpus 36 --portable` on the live desktop command. Use `--station stud1.local` to share the running one. The local desktop keeps its existing kernel, serial actor and scheduler group. The [launcher](station.py) starts a headless `:network` Station on the peer using the same image and a separate temporary collection. The [receiving owner](station.fnl) funds four EL0 actors, including the normal [service ELF](service.c) without the deliberate delay in the experiment below.
 
-**What crosses the LAN?** The [relays](pair.py) run on the Macs. Each sees a private QEMU socket and one connected UDP socket. They forward Ethernet frames between the guest NICs. The inner guest addresses remain `192.0.2.1` and `192.0.2.2`. The outer UDP packets use the Macs' LAN addresses and ephemeral ports. SSH carries the temporary runtime, endpoint setup and observations. It carries no request or reply payload. The LAN data is unencrypted. Use a trusted network.
+**What crosses the LAN?** The [relays](pair.py) run on the Macs. Each sees a private QEMU socket and one connected UDP socket. They forward Ethernet frames between the guest NICs. The inner guest addresses remain `192.0.2.1` and `192.0.2.2`. The outer UDP packets use the Macs' LAN addresses and ephemeral ports. SSH carries the temporary runtime, endpoint setup and observations. On a resident attachment SSH also carries hosted Space operations. Guest application requests and replies travel over unencrypted LAN UDP. Use a trusted network.
 
 A live session puts a 16-byte session identifier, a direction-local sequence number, the frame length and a part index on each outer packet. A 1,514-byte frame would otherwise exceed a 1,500-byte path MTU once wrapped. We saw the return path stop delivering at 1,407 application bytes. Each packet now carries at most 1,200 bytes of frame data. One or two packets reconstruct one whole frame. The receiver retains at most one partial frame, accepts either order and discards repeated parts and earlier sequences. This separates runs and delayed copies. It does not authenticate the sender.
 
