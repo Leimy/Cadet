@@ -2,6 +2,7 @@
 import os
 from pathlib import Path
 import sqlite3
+import subprocess
 import tempfile
 import time
 
@@ -93,6 +94,9 @@ def test(tmp):
         enter(t, "(c.remove :ns_user :compiler)")
         t.key("\x04")
     spent = balance(root)
+    # The next automatic :initial must remain a generation-one request.
+    assert subprocess.check_output(["build/storage/store", "compact", root/"sponsors.sqlite",
+                                    "desktop", "1"], text=True).strip() == "compacted 2"
     # Any attempt to run the cross compiler on the second launch is a
     # failure, even if a fallback could still display the saved picture.
     os.environ["KEEL_TOOLS"] = str(tmp/"absent")
@@ -104,6 +108,7 @@ def test(tmp):
     with session(root, True) as t:
         desktop(t, False)
         assert t.display.boot!=old and "utc" not in t.display.actors
+        enter(t, "(. (c.get :ledger :desktop) :generation)", "2")
         enter(t, "(c.resolve :user :compiler)", "nil")
         enter(t, "(c.text :unfinished :source)", '"unfinished edit"')
         enter(t, "(c.get :zulu :elf-aarch64)", image)
@@ -140,6 +145,17 @@ def paused_display(root):
         assert not t.funding.offer and "apply" not in t.funding.buttons
         click(t, "close")
         enter(t, "(c.bind-ledger :user :host)")
+        # An old button must not deposit against a newly compacted account.
+        click(t, "open")
+        click(t, "deposit")
+        before = t.funding.available
+        assert t.funding.payer=="desktop"
+        assert subprocess.check_output(["build/storage/store", "compact", root/"sponsors.sqlite",
+                                        "desktop", "2"], text=True).strip() == "compacted 3"
+        click(t, "apply")
+        assert "stale" in t.funding.message and t.funding.available==before, t.funding.message
+        click(t, "close")
+        print("PASS delayed Funding click refused after compaction")
         enter(t, "(. (c.refuel :display :desktop 1) :status)", '"funded"')
         enter(t, "(. (c.start :utc) :status)", '"started"')
         for actor in ("clock","utc"):

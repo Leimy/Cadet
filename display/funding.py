@@ -55,6 +55,7 @@ class Funding:
         self.done = result in ("ok","funded","duplicate")
         self.message = {"ready":"", "funded":f"Granted {self.amount} ms to :{self.actor}.",
                         "ok":f"Added {self.amount} ms to :{self.payer}.",
+                        "stale":"Offer stale. Review the updated balance.",
                         "duplicate":"Already recorded. No extra charge."}.get(result, "Ledger returned "+result)
         if op in ("view","prev","next") and not self.deposit:
             self.amount = self.default_grant()

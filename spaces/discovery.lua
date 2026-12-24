@@ -145,6 +145,7 @@ local function directory(actor)
             end
         end
     end
+    if caps.ledger and caps.ledger.rights.balance then spaces[bridge.ledgerMount]=true end
     if next(spaces) then service("spaces") end
     if caps.ledger then
         local entry=service("ledger")
@@ -219,7 +220,11 @@ function api.describe(name,actor)
     if d.caps[name] then add({kind="binding",capability=d.caps[name]}) end
     if d.spaces[name] then
         local r={kind="space"}
-        if bridge.liveSpaces[name] then
+        if name==bridge.ledgerMount then
+            r.source=d.caps.ledger.ledger=="sql" and "guest" or "host"
+            r.access,r.example="balance","(c.show :"..name..")"
+            r.purpose="Sponsor balances and generations. Deposit and spend require separate rights."
+        elseif bridge.liveSpaces[name] then
             r.source,r.access,r.example="guest","read","(c.show :"..name..")"
             r.purpose=name=="station" and "Descriptions from live providers." or "Their latest published results."
         end
@@ -282,7 +287,7 @@ end
 for _,key in ipairs({"history","info"}) do
     scoped[key]=function(name,...)
         bound(name)
-        assert(bridge.liveSpaces[name],"collection owner only")
+        assert(bridge.liveSpaces[name] or (key=="info" and name==bridge.ledgerMount),"collection owner only")
         return api[key](name,...)
     end
 end
@@ -290,7 +295,7 @@ end
 -- host paths. Return only the fields of this operation to a worker.
 local function receipt(r)
     local out={}
-    for _,field in ipairs({"status","ledger","attempt","epoch","delivery","actor","sponsor",
+    for _,field in ipairs({"status","ledger","attempt","epoch","generation","ref","delivery","actor","sponsor",
                            "ms","unit","funded","available","held","spent","forfeited"}) do
         out[field]=r[field]
     end

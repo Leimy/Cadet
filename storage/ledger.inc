@@ -74,38 +74,54 @@ static void ledger_schema(void) {
          " sum(CASE WHEN state!='forfeited' THEN coalesce(charge_ns,0) ELSE 0 END) charged"
          " FROM attempts GROUP BY sponsor) USING(sponsor);");
 }
-static void balance(void) {
-    sqlite3_stmt *q=query("SELECT funded_ns,held_ns,spent_ns,forfeited_ns,available_ns"
-                          " FROM balances WHERE sponsor=?1");
-    if (!row(q)) die("no funding for this sponsor");
-    printf("%s funded=%lld held=%lld spent=%lld forfeited=%lld available=%lld ns\n",
-           space,sqlite3_column_int64(q,0),sqlite3_column_int64(q,1),
-           sqlite3_column_int64(q,2),sqlite3_column_int64(q,3),sqlite3_column_int64(q,4));
+// Account totals and their generation come from one database snapshot.
+static void read_balance(sqlite3_int64 totals[6]) {
+    sqlite3_stmt *q=query("SELECT funded_ns,held_ns,spent_ns,forfeited_ns,available_ns,"
+                          " coalesce(epoch,1) FROM (SELECT ?1 sponsor)"
+                          " LEFT JOIN balances USING(sponsor) LEFT JOIN display_epochs USING(sponsor)");
+    if (!row(q)) die("missing ledger snapshot");
+    for (int i=0;i<6;i++) totals[i]=sqlite3_column_int64(q,i);
     sql(sqlite3_finalize(q));
 }
-// For administrative commands argv[3] names a sponsor instead of a Space.
-static void fund(word ms,const char *ref,int receipt) {
+static void print_balance(const sqlite3_int64 a[6]) {
+    printf("%s funded=%lld held=%lld spent=%lld forfeited=%lld available=%lld ns generation=%lld\n",
+           space,a[0],a[1],a[2],a[3],a[4],a[5]);
+}
+static void balance(void) {
+    sqlite3_int64 totals[6];
+    read_balance(totals);
+    print_balance(totals);
+}
+enum { GRANT_STALE=8, GRANT_BUSY=9, GRANT_FULL=14 };
+extern word deposit_decide(word,word,word,word,word);
+static void fund(word ms,const char *ref,int receipt,word seen) {
     if (!ms || ms>1000000000 || !*ref) die("expected positive milliseconds and funding ID");
     word ns=ms*1000000;
     exec("BEGIN IMMEDIATE");
-    sqlite3_stmt *q=query("INSERT INTO funding VALUES(?1,?2,?3)"
-                          " ON CONFLICT(sponsor,ref) DO NOTHING");
+    sqlite3_stmt *q=query("SELECT coalesce((SELECT epoch FROM display_epochs WHERE sponsor=?1),1),"
+                          " coalesce(max(CASE WHEN ref=?2 THEN ns END),0),coalesce(sum(ns),0)"
+                          " FROM funding WHERE sponsor=?1");
     sql(sqlite3_bind_text(q,2,ref,-1,SQLITE_STATIC));
-    number(q,3,ns);
-    row(q);
+    if (!row(q)) die("missing deposit snapshot");
+    word decision=deposit_decide(sqlite3_column_int64(q,0),seen,sqlite3_column_int64(q,1),
+                                 ns,sqlite3_column_int64(q,2));
     sql(sqlite3_finalize(q));
-    int inserted=sqlite3_changes(db);
-    // Computing the sum here also rolls back a deposit that would overflow.
-    q=query("SELECT ns,(SELECT sum(ns) FROM funding WHERE sponsor=?1)"
-            " FROM funding WHERE sponsor=?1 AND ref=?2");
-    sql(sqlite3_bind_text(q,2,ref,-1,SQLITE_STATIC));
-    if (!row(q)) die("missing deposit");
-    int conflict=(word)sqlite3_column_int64(q,0)!=ns;
-    if (conflict && !receipt) die("funding ID reused with another amount");
-    sql(sqlite3_finalize(q));
+    const char *status=decision==FUNDED ? "ok" : decision==DUPLICATE ? "duplicate" :
+        decision==CONFLICT ? "conflict" : decision==GRANT_STALE ? "stale" :
+        decision==GRANT_FULL ? "full" : NULL;
+    if (!status) die("invalid deposit decision");
+    if (decision==FUNDED) {
+        q=query("INSERT INTO funding VALUES(?1,?2,?3)");
+        sql(sqlite3_bind_text(q,2,ref,-1,SQLITE_STATIC));
+        number(q,3,ns);
+        row(q);
+        sql(sqlite3_finalize(q));
+    } else if (!receipt && decision!=DUPLICATE) die(status);
+    sqlite3_int64 totals[6];
+    read_balance(totals);
     exec("COMMIT");
-    if (receipt) printf("status=%s ",conflict ? "conflict" : inserted ? "ok" : "duplicate");
-    balance();
+    if (receipt) printf("status=%s ",status);
+    print_balance(totals);
 }
 static void forfeit(word id) {
     exec("BEGIN IMMEDIATE");

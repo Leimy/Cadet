@@ -198,21 +198,24 @@ static int transaction(sqlite3 *db,const BookRequest *q,BookReply *r,uint64_t ac
         return 1;
     }
     if (!c->sponsor[0] || c->sponsor[40] || c->ref[40]) return 0;
-    if (c->slot==BOOK_BALANCE) return balance(db,q,r);
+    if (c->slot==BOOK_BALANCE || c->slot==BOOK_SNAPSHOT)
+        return current_epoch(db,q,r) && balance(db,q,r);
     if (loan_command(c->slot)) return loan(db,q,r);
-    if (c->slot<2 || grant_command(c->slot)) return local_grant(db,q,r,active);
-    if (!c->ref[0] || !c->ms || c->ms>1000000000UL) return 0;
-    uint64_t ns=c->ms*1000000;
-    if (c->slot==BOOK_DEPOSIT) {
-        if (!run(db,"INSERT OR IGNORE INTO deposits VALUES(?3,?4,?1)",q,ns,0,NULL,0)) return 0;
-        if (!sqlite3_changes(db)) {
-            uint64_t prior;
-            if (!run(db,"SELECT ns FROM deposits WHERE payer=?3 AND ref=?4",q,0,0,&prior,1))
-                return 0;
-            r->status=prior==ns ? B_DUPLICATE : B_CONFLICT;
-        }
+    if (c->slot==BOOK_DEPOSIT || c->slot==BOOK_CREDIT) {
+        if (!c->ref[0] || !c->ms || c->ms>1000000000UL || !current_epoch(db,q,r)) return 0;
+        uint64_t ns=c->ms*1000000,amounts[2];
+        // Old wire requests have no epoch field. Never stamp one on arrival.
+        uint64_t seen=c->slot==BOOK_DEPOSIT ? 1 : q->grant.epoch;
+        if (!run(db,"SELECT coalesce(max(CASE WHEN ref=?4 THEN ns END),0),"
+                    "coalesce(sum(ns),0) FROM deposits WHERE payer=?3",q,0,0,amounts,2)) return 0;
+        unsigned decision=grant_status(deposit_decide(r->grant.epoch,seen,amounts[0],ns,amounts[1]));
+        if (decision==B_FAILED) return 0;
+        if (decision==B_FUNDED) {
+            if (!run(db,"INSERT INTO deposits VALUES(?3,?4,?1)",q,ns,0,NULL,0)) return 0;
+        } else r->status=decision;
         return balance(db,q,r);
     }
+    if (c->slot<2 || grant_command(c->slot)) return local_grant(db,q,r,active);
     return 0;
 }
 

@@ -18,7 +18,7 @@ case " $* " in
                 break
             fi
         done
-        for file in net/stack.h storage/*.inc storage/grants.ad? storage/server.c storage/host.sh; do
+        for file in net/stack.h sql/book.h storage/*.inc storage/grants.ad? storage/server.c storage/host.sh; do
             if [ "$file" -nt build/storage/store ]; then
                 ./storage/host.sh
                 break

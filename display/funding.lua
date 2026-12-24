@@ -32,7 +32,7 @@ local function handle(line)
         if op=="grant" then
             status=c.refuel(target,payer,tonumber(ms),old.ref,old.epoch).status
         elseif op=="deposit" then
-            status=c.deposit(payer,tonumber(ms),old.ref).status
+            status=c.deposit(payer,tonumber(ms),old.ref,old.epoch).status
         elseif op~="prev" and op~="next" and op~="refresh" then return "invalid" end
     end
     local names=c.accounts()
@@ -47,7 +47,7 @@ local function handle(line)
     local balance=positions[payer] and c.balance(payer) or {available=0,held=0,spent=0}
     local ref=bridge.id()
     offer={target=target,payer=payer,preferred=preferred,version=ledger.version,
-           ref=ref,epoch=c["ledger-epoch"](payer)}
+           ref=ref,epoch=balance.generation or c["ledger-epoch"](payer)}
     return table.concat({status,ref,payer,#names,balance.available,balance.held,balance.spent}," ")
 end
 

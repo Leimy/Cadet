@@ -223,15 +223,34 @@ local function milliseconds(ms)
     assert(math.type(ms)=="integer" and ms>=1 and ms<=250,"grant 1..250 milliseconds")
     return tostring(ms)
 end
+local function database(path)
+    assert(type(path)=="string" and #path>0 and not path:find("%z"),"expected database path")
+    return "'"..path:gsub("'","'\\''").."'"
+end
+local function ledgerCommand(op,sponsor,seen)
+    local command=("build/storage/store %s %s %s %s"):format(op,database(account_path()),label(sponsor),seen or "")
+    local pipe=assert(io.popen(command,"r"))
+    local result=pipe:read("l")
+    assert(pipe:close() and result,"SQLite ledger operation failed")
+    return result
+end
 local function ledgerEpoch(sponsor,seen)
-    assert(account_path()==api.where().."/sponsors.sqlite","select the desktop's hosted ledger")
-    if seen==nil then return assert(desktop("epoch",label(sponsor)).epoch) end
+    local live=os.getenv("CADET_LIVE")
+    if live then assert(account_path()==api.where().."/sponsors.sqlite","select the desktop's hosted ledger") end
+    if seen==nil then
+        if live then return assert(desktop("epoch",label(sponsor)).epoch) end
+        return assert(tonumber(ledgerCommand("epoch",sponsor)))
+    end
     assert(math.type(seen)=="integer" and seen>0,"expected a positive ledger epoch")
     return seen
 end
 api["ledger-epoch"]=function(sponsor) return ledgerEpoch(sponsor) end
 api["compact-ledger"]=function(sponsor,seen)
     seen=ledgerEpoch(sponsor,seen)
+    if not os.getenv("CADET_LIVE") then
+        local status,epoch=ledgerCommand("compact",sponsor,seen):match("^(%a+) (%d+)$")
+        return {status=assert(status),sponsor=sponsor,previous=seen,epoch=tonumber(epoch)}
+    end
     local r=desktop("compact",label(sponsor),"e"..seen)
     return {status=r.status,sponsor=sponsor,previous=seen,epoch=r.epoch}
 end
@@ -296,10 +315,6 @@ local function compile(text)
     return bytes
 end
 
-local function database(path)
-    assert(type(path)=="string" and #path>0 and not path:find("%z"),"expected database path")
-    return "'"..path:gsub("'","'\\''").."'"
-end
 local function account(command,sponsor)
     local pipe=assert(io.popen(command,"r"))
     local report=pipe:read("a")
@@ -309,10 +324,14 @@ local function account(command,sponsor)
     assert(result.available,"missing balance")
     return result
 end
-function api.deposit(sponsor,ms,id,path)
+function api.deposit(sponsor,ms,id,path,seen)
     assert(math.type(ms)=="integer" and ms>=1 and ms<=1000000000,"deposit 1..1000000000 milliseconds")
-    return account(("build/storage/store fund %s %s %d %s --receipt"):format(
-        database(account_path(path)),label(sponsor),ms,label(id)),sponsor)
+    if seen==nil then seen=1 end
+    assert(math.type(seen)=="integer" and seen>0,"expected a positive ledger epoch")
+    local r=account(("build/storage/store fund %s %s %d %s --receipt %d"):format(
+        database(account_path(path)),label(sponsor),ms,label(id),seen),sponsor)
+    r.ref,r.epoch=id,seen
+    return r
 end
 function api.balance(sponsor,path)
     return account(("build/storage/store balance %s %s"):format(database(account_path(path)),label(sponsor)),sponsor)
@@ -413,7 +432,7 @@ local function mountPrograms(directory,seed,physics_ms)
         if not host then return end
         -- The initial deposit is idempotent across boots. Never top up
         -- an exhausted account or reuse a previous execution's grant.
-        local account=api.deposit(payer,500,"initial")
+        local account=api.deposit(payer,500,"initial",1)
         local amount=math.min(ms,account.available//1000000)
         if amount>0 and api.refuel(actor,payer,amount,ref).status=="funded" then return end
         print(":"..actor.." needs credit. Check (c.balance :"..payer..") and (c.help :refuel).")
@@ -937,11 +956,15 @@ local function remote(actor,b)
     assert(endpoint(actor)==b.peer,"wrong receiving ledger")
     return admit(stage(actor,b.sponsor,b.max_ms,b.ticket,ledger,true,b),false)
 end
+local function hostExists(path)
+    local file,err,code=io.open(path,"rb")
+    if not file and code==2 then return false end
+    assert(file,err):close()
+    return true
+end
 local function accounts()
     local path=account_path()
-    local file,err,code=io.open(path,"rb")
-    if not file and code==2 then return {} end
-    assert(file,err):close()
+    if not hostExists(path) then return {} end
     local pipe=assert(io.popen("build/storage/store accounts "..database(path),"r"))
     local names={}
     for name in pipe:lines() do names[#names+1]=label(name) end
@@ -952,5 +975,5 @@ local function connection()
     if hz then return arch and "native" or "lua" end
 end
 return withdraw,account_path,{endpoint=endpoint,issue=remote,id=new_id,
-                              accounts=accounts,connection=connection,retiredViews=retiredViews,inspect=inspect,
+                              accounts=accounts,hostExists=hostExists,connection=connection,retiredViews=retiredViews,inspect=inspect,
                               desktop=displayRequest,mountPrograms=mountPrograms}

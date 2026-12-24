@@ -2,6 +2,7 @@
 // Actor 0 is the driver, 1 SQLite, 2 a remote loan, 3 unassigned and 4
 // a closed accounting total. Old local rows have no delivery record and
 // are never eligible for a second issue.
+extern uint64_t deposit_decide(uint64_t,uint64_t,uint64_t,uint64_t,uint64_t);
 extern uint64_t grant_phase(uint64_t,uint64_t,uint64_t,uint64_t);
 extern uint64_t grant_decide(uint64_t,uint64_t,uint64_t,uint64_t,uint64_t,uint64_t,uint64_t,uint64_t);
 extern uint64_t grant_handoff(uint64_t,uint64_t,uint64_t,uint64_t,uint64_t,uint64_t,uint64_t);
@@ -13,6 +14,11 @@ static unsigned grant_status(uint64_t result) {
         B_CONFLICT,B_FAILED,B_FAILED,B_STALE,B_BUSY,B_RESERVED,B_RETURNED,B_CONSUMED,
         B_COMPACTED,B_FULL,B_PREPARED};
     return result<sizeof status ? status[result] : B_FAILED;
+}
+
+static int current_epoch(sqlite3 *db,const BookRequest *q,BookReply *r) {
+    return run(db,"SELECT coalesce(max(epoch),1) FROM epochs WHERE payer=?3",
+               q,0,0,&r->grant.epoch,1);
 }
 
 static int compact_grants(sqlite3 *db,const BookRequest *q,BookReply *r) {
@@ -32,6 +38,12 @@ static int compact_grants(sqlite3 *db,const BookRequest *q,BookReply *r) {
                       q,high,0,NULL,0) ||
                  !run(db,"UPDATE grants SET ref=NULL,actor=4,ns=?1,charge=?1,ticks=0,hz=0 WHERE id=?2",
                       NULL,totals[2],high,NULL,0) || sqlite3_changes(db)!=1)) return 0;
+    // Empty names are reserved for the opening balance. Fold deposits
+    // and close the generation in this same transaction.
+    uint64_t funded;
+    if (!run(db,"SELECT coalesce(sum(ns),0) FROM deposits WHERE payer=?3",q,0,0,&funded,1)) return 0;
+    if (funded && (!run(db,"DELETE FROM deposits WHERE payer=?3",q,0,0,NULL,0) ||
+                   !run(db,"INSERT INTO deposits VALUES(?3,'',?1)",q,funded,0,NULL,0))) return 0;
     r->grant.epoch=grant_advance(r->grant.epoch);
     return run(db,"INSERT INTO epochs VALUES(?3,?1) ON CONFLICT(payer)"
                   " DO UPDATE SET epoch=excluded.epoch",q,r->grant.epoch,0,NULL,0);
@@ -53,8 +65,7 @@ static int local_grant(sqlite3 *db,const BookRequest *q,BookReply *r,uint64_t ac
     const BookCommand *c=&q->command;
     const GrantMessage *g=&q->grant;
     unsigned slot=c->slot<2 ? BOOK_DIRECT : c->slot;
-    if (!run(db,"SELECT coalesce(max(epoch),1) FROM epochs WHERE payer=?3",
-             q,0,0,&r->grant.epoch,1)) return 0;
+    if (!current_epoch(db,q,r)) return 0;
     if (slot==BOOK_EPOCH) return 1;
     if (slot==BOOK_COMPACT) return compact_grants(db,q,r);
     if (!c->ref[0] || !c->ms || c->ms>250 || !q->hz || q->hz>10000000000UL ||

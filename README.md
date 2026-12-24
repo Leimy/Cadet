@@ -22,7 +22,7 @@ The repository contains many independently bootable experiments. [The original S
 
 For a hosted session on the Mac, run `./policy/host.sh` once, then `./spaces/repl.sh --demo`. Follow [Why work in a Space?](spaces/SPACES.md) to fork a quote and publish selected changes. Omit `--demo` to use your saved collection.
 
-The prompt acts as `:user`. Start with `(c.station)`. Here `c` is short for `cadet`. The `:source` field tells you whether the overview came from the host or a running guest client. [Explore what a worker can see](spaces/REPL.md#what-can-i-see) and try `(cadet.describe :driver)` in the SQL guest. Inspect `(cadet.resolve :user :work)` to see the actual Space behind a [local name](spaces/REPL.md#what-are-the-real-names). Use `(cadet.resolve :user :ledger)` to see which ledger receives deposits. [Give a native clerk permission to spend](BUDGETS.md#give-a-clerk-spending-rights) without letting it create credit or inspect the balance.
+The prompt acts as `:user`. Start with `(c.station)`. Here `c` is short for `cadet`. The `:source` field tells you whether the overview came from the host or a running guest client. [Explore what a worker can see](spaces/REPL.md#what-can-i-see) and try `(cadet.describe :driver)` in the SQL guest. Inspect `(cadet.resolve :user :work)` to see the actual Space behind a [local name](spaces/REPL.md#what-are-the-real-names). Use `(cadet.resolve :user :ledger)` to see which ledger receives deposits. Inspect `(c.show :ledger)` and [reuse a deposit name safely](BUDGETS.md#reuse-a-deposit-name). [Give a native clerk permission to spend](BUDGETS.md#give-a-clerk-spending-rights) without letting it create credit or inspect the balance.
 
 ## Choose a CPU count
 

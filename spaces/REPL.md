@@ -28,7 +28,7 @@ Try these commands without starting a guest.
 (cadet.describe :work)
 ```
 
-A new, empty hosted collection has one saved actor, `:user`, and two services, `:spaces` and `:ledger`. The account list starts empty. `:work` is a local slot pointing to the `:main` Space. `:ledger` initially selects the Mac ledger. Use `(cadet.resolve :user :ledger)` for the backing path and rights.
+A new, empty hosted collection has one saved actor, `:user`, and two services, `:spaces` and `:ledger`. The account list starts empty. `:work` is a local slot pointing to the `:main` Space. `:ledger` initially selects the Mac ledger. `(c.show :ledger)` opens its account Space. `(c.get :ledger :pizza)` returns one visible account or `nil`. Use `(cadet.resolve :user :ledger)` for the backing path and rights.
 
 **Where did the answer come from?** `:source "host"` means the [Mac console](discovery.lua) assembled the overview from saved bindings, connected profiles and the selected ledger. That includes the role names for SQL, disk and networking. A SQL ledger answers account requests in the guest. `(c.describe :refuel)` also explains a command when no visible resource has that name.
 
@@ -337,7 +337,9 @@ The worker gets 7 and 8. `local` names the product for the duration of the funct
 | `(cadet.fork-actor :worker :alternate)` | Forks ordinary bindings. Ledger and supervisor grants stay with their owner. |
 | `(cadet.resolve :worker :work)` | Show the binding version and target. [How names work](#what-are-the-real-names). |
 | `(cadet.bind-ledger :user :sql)` | Select the SQL guest's ledger for the prompt. Use `:host` to return to the Mac. This choice persists across restarts. |
-| `(cadet.deposit :compute 100 :first)` | Credit 100 ms on the selected ledger. Repeating the same account and ID returns `:duplicate` for the same amount or `:conflict` for a different one. |
+| `(c.snapshot :ledger :compute)` | Read one sponsor's balance and generation together. `(c.show :ledger)` lists the accounts you can read. |
+| `(c.deposit :compute 100 :first 1)` | Credit 100 CPU ms once. The final number is the generation and defaults to 1. Within it, a retry returns `:duplicate` for the same amount or `:conflict` for a different amount. |
+| `(c.compact :ledger :compute 1)` | Owner only. Close generation 1, keep the totals and [reuse names in generation 2](../BUDGETS.md#reuse-a-deposit-name). Open local grants return `:busy`. Late requests return `:stale`. |
 | `(cadet.balance :compute)` | Read the selected ledger in nanoseconds. |
 | `(cadet.grant-ledger :worker :compute [:spend] 20)` | Bind that account to the worker. Allow up to 20 ms per grant. Choose any combination of `:balance`, `:deposit` and `:spend`. For SQL spending append `:sqlite` or `:driver`. |
 | `(cadet.spend :worker 20 :invoice)` | Use the worker's bound spending right. A hosted grant launches that worker. A guest grant refuels its approved recipient. A remote grant requires the exact amount and reference. Collect by ticket. |
@@ -395,7 +397,7 @@ The worker gets 7 and 8. `local` names the product for the duration of the funct
 | `(cadet.stage :worker :billing 50 :first "build/storage/orders.sqlite")` | Save a native job for the [SQLite storage guest](../storage/NATIVE.md). The 50 ms cap draws on billing's persistent account at dispatch. Repeating an identical submission with ID `:first` is safe. |
 | `(cadet.recover :quote :first "build/storage/orders.sqlite")` | Check request `:first` and import a published answer into the original work fork once. Repeat after reopening the collection without reconnecting or rebinding. |
 | `(cadet.install :shop :billing 50 "build/storage/shop.sqlite")` | Copy the current units, rate and saved total formula to a new [SQLite Space revision](../storage/README.md) with a 50 ms cap per attempt. Fund the sponsor separately. |
-| `(cadet.deposit :billing 100 :initial "build/storage/shop.sqlite")` | Add 100 ms of guest CPU time to billing across Spaces in this database. Repeating the same deposit ID and amount for billing is safe. Pick a new ID to add more. |
+| `(cadet.deposit :billing 100 :initial "build/storage/shop.sqlite")` | Add 100 ms of guest CPU time to billing across Spaces in this database. Append the generation after the path for an account that has been compacted. Retry with the same ID, amount and generation. |
 | `(cadet.balance :billing "build/storage/shop.sqlite")` | Read funded, held, spent, forfeited and available credit in nanoseconds. This account survives reboots and is independent of the hosted instruction meter in `cadet.fund`. |
 | `(cadet.submit :trial :total :billing 50 "(fn [s] (* (s.get :units) (s.get :rate)))")` | Submit a fork calculation with a 50 ms grant and return a ticket. Omit source for a saved formula. |
 | `(cadet.collect)` | Wait for the only outstanding reply. Specify a request ID if several are pending. Store it only if the fork still matches. Check the returned status and tick counts. |

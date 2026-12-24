@@ -3,7 +3,8 @@
 // layout is stable across the console and machine. The suffix is private.
 #define BOOK_CONTROL (1UL<<22)
 enum { BOOK_DEPOSIT=6, BOOK_BALANCE, BOOK_CLOSE, BOOK_KILL, BOOK_LEND, BOOK_SETTLE, BOOK_LOOKUP,
-       BOOK_DIRECT, BOOK_RESERVE, BOOK_GIVE, BOOK_SURRENDER, BOOK_COMPACT, BOOK_EPOCH, BOOK_ACCOUNTS };
+       BOOK_DIRECT, BOOK_RESERVE, BOOK_GIVE, BOOK_SURRENDER, BOOK_COMPACT, BOOK_EPOCH, BOOK_ACCOUNTS,
+       BOOK_CREDIT, BOOK_SNAPSHOT };
 enum { B_OK, B_FUNDED, B_UNFUNDED, B_ACTIVE, B_DUPLICATE, B_CONFLICT,
        B_BUSY, B_FAILED, B_EMPTY, B_RETIRED, B_RESERVED, B_SETTLED, B_MISSING,
        B_STALE, B_RETURNED, B_CONSUMED, B_COMPACTED, B_FULL, B_PREPARED, B_CLAIMED };
@@ -29,7 +30,7 @@ typedef struct {
 } GrantMessage;
 _Static_assert(sizeof(GrantMessage)==64,"grant wire layout");
 static inline int grant_command(unsigned long slot) {
-    return slot>=BOOK_DIRECT && slot<=BOOK_EPOCH;
+    return (slot>=BOOK_DIRECT && slot<=BOOK_EPOCH) || slot==BOOK_CREDIT || slot==BOOK_SNAPSHOT;
 }
 static inline unsigned long book_suffix(unsigned long slot) {
     return loan_command(slot) ? sizeof(Loan) : grant_command(slot) ? sizeof(GrantMessage) : 0;

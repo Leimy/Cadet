@@ -3,6 +3,8 @@
 package Grants with SPARK_Mode, Pure is
    type Word is mod 2 ** 64 with Convention => C;
    Last_Epoch : constant Word := 2 ** 63 - 1;
+   Max_Credit : constant Word := 2 ** 63 - 1;
+   Max_Deposit : constant Word := 10 ** 15;
 
    --  Wire operations. Direct is the atomic reserve-and-give shorthand.
    Direct    : constant := 0;
@@ -32,6 +34,29 @@ package Grants with SPARK_Mode, Pure is
    Compacted : constant := 13;
    Full      : constant := 14;
    Prepared  : constant := 15;
+
+   --  Previous is zero for a vacant name in the current generation.
+   --  Amounts are positive nanoseconds in SQLite's signed integer range.
+   function Deposit (Epoch, Seen, Previous, Amount, Total : Word) return Word
+     with Export, Convention => C, External_Name => "deposit_decide",
+       Global => null,
+       Post =>
+         (if Seen /= Epoch or Epoch not in 1 .. Last_Epoch then
+             Deposit'Result = Stale)
+         and (if Deposit'Result = Funded then
+                 Seen = Epoch and Epoch in 1 .. Last_Epoch and Previous = 0
+                 and Amount in 1 .. Max_Deposit and Total <= Max_Credit - Amount
+                 and Total + Amount > Total and Total + Amount <= Max_Credit)
+         and (if Deposit'Result = Duplicate then
+                 Seen = Epoch and Previous = Amount and Amount > 0)
+         and (if Previous /= 0 then Deposit'Result /= Funded)
+         and (if Seen = Epoch and Epoch in 1 .. Last_Epoch
+                 and Amount in 1 .. Max_Deposit then
+                (if Previous = Amount then Deposit'Result = Duplicate
+                 elsif Previous /= 0 then Deposit'Result = Conflict
+                 elsif Total > Max_Credit - Amount then Deposit'Result = Full
+                 else Deposit'Result = Funded))
+         and (Deposit'Result in Stale | Conflict | Duplicate | Full | Funded);
 
    --  Decode a row from the storage adapter. An assignment survives the
    --  final receipt. Closing a grant can never make it transferable again.

@@ -357,22 +357,24 @@ int main(int argc,char **argv) {
     int address=argc==4 && !strcmp(argv[1],"endpoint");
     int staging=remote || (argc==9 && !strcmp(argv[1],"stage"));
     int fetching=argc==5 && !strcmp(argv[1],"fetch");
-    int receipt=argc==7 && !strcmp(argv[6],"--receipt");
+    int receipt=(argc==7 || argc==8) && !strcmp(argv[6],"--receipt");
+    int compacting=argc==5 && !strcmp(argv[1],"compact");
+    int inspecting=argc==4 && !strcmp(argv[1],"epoch");
     int funding=(argc==6 || receipt) && !strcmp(argv[1],"fund");
     int showing=argc==4 && !strcmp(argv[1],"balance");
     int closing=argc==5 && !strcmp(argv[1],"forfeit");
-    if (!(worker || address || policies || listing || installing || staging || fetching || funding || showing || closing ||
+    if (!(worker || address || policies || listing || installing || staging || fetching || funding || showing || inspecting || compacting || closing ||
           ((argc==5 || argc==6) && !strcmp(argv[1],"serve"))))
         die("store live DB MODE [CPUS] | display DB MODE [CPUS] | disk DB MODE IMAGE [CPUS] | sql IMAGE MODE [CPUS] | jobs DB COLLECTION | schedulers DB COLLECTION\n"
             "store stage DB SPACE UNITS RATE SPONSOR MS ID < packet | fetch DB SPACE ID\n"
-            "store accounts DB | fund DB SPONSOR MS ID [--receipt] | balance DB SPONSOR | forfeit DB SPONSOR ATTEMPT\n"
+            "store accounts DB | fund DB SPONSOR MS ID [--receipt [EPOCH]] | epoch DB SPONSOR | compact DB SPONSOR EPOCH | balance DB SPONSOR | forfeit DB SPONSOR ATTEMPT\n"
             "store endpoint DB ACTOR | escrow DB SPACE UNITS RATE ~ID MS ID ACTOR PEER PAYER REF < packet\n"
             "store install DB SPACE UNITS RATE SPONSOR MS < packet | serve DB SPACE SOCKET [before|after|lost|pause]");
     space=argv[3];
     if (!*space) die("empty Space name");
     if ((installing || staging || !strcmp(argv[1],"serve")) && !strncmp(space,":display:",9))
         die("display receipts belong to the live worker");
-    sql(sqlite3_open_v2(argv[2],&db,SQLITE_OPEN_READWRITE|((worker||address||installing||staging||funding) ? SQLITE_OPEN_CREATE : 0),NULL));
+    sql(sqlite3_open_v2(argv[2],&db,SQLITE_OPEN_READWRITE|((worker||address||installing||staging||funding||inspecting||compacting) ? SQLITE_OPEN_CREATE : 0),NULL));
     sql(sqlite3_busy_timeout(db,3000));
     exec("PRAGMA journal_mode=WAL; PRAGMA synchronous=FULL; PRAGMA foreign_keys=ON;"
          "CREATE TABLE IF NOT EXISTS programs(space TEXT,revision INTEGER,source BLOB NOT NULL,"
@@ -388,7 +390,16 @@ int main(int argc,char **argv) {
     else if (address) endpoint();
     else if (installing || staging) install(argv+4,staging ? argv[8] : NULL,remote);
     else if (fetching) fetch(argv[4]);
-    else if (funding) fund(integer(argv[4]),argv[5],receipt);
+    else if (funding) fund(integer(argv[4]),argv[5],receipt,argc==8 ? integer(argv[7]) : 1);
+    else if (inspecting) printf("%" PRIu64 "\n",payer_epoch());
+    else if (compacting) {
+        exec("BEGIN IMMEDIATE");
+        word epoch=payer_epoch();
+        word result=compact_payer(integer(argv[4]),&epoch);
+        exec("COMMIT");
+        printf("%s %" PRIu64 "\n",result==COMPACTED ? "compacted" : result==GRANT_BUSY ? "busy" :
+               result==GRANT_STALE ? "stale" : "full",epoch);
+    }
     else if (showing) balance();
     else if (closing) forfeit(integer(argv[4]));
     else {

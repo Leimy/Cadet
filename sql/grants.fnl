@@ -35,7 +35,8 @@
       (local b (check :compute 50000000))
       (assert (= 0 b.available b.spent))
       (assert (= 0 (. (s.status) :remaining_us :sqlite)))
-      (expect (cadet.compact-ledger :compute) :busy)
+      (expect (cadet.compact :ledger :compute 1) :busy)
+      (expect (cadet.deposit :compute 50 :initial 1) :duplicate)
       (expect (cadet.reserve :compute 1 :second) :conflict)
       (expect (cadet.refuel :sqlite :compute 50 :second) :conflict)
       (local g (expect (cadet.reserve :compute 50 :second 1) :duplicate))
@@ -75,7 +76,7 @@
     (= phase :reuse)
     (do
       (assert (= (cadet.ledger-epoch :compute) 2))
-      (expect (cadet.deposit :compute 50 :initial) :duplicate)
+      (expect (cadet.deposit :compute 50 :initial) :stale)
       (late)
       (local r (expect (cadet.refuel :sqlite :compute 10 :second) :funded))
       (assert (and (> r.attempt 1) (= r.epoch 2)))

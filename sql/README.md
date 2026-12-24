@@ -22,7 +22,7 @@ The Mac also has an independent [SQLite connection](../storage/server.c) for hos
 
 The machine owner gives the [ledger](book.c) and the [VirtIO driver](hub.adb) **250 ms each per boot**. Keel meters both. Neither runs while waiting for requests. They can process deposits, reservations and settlements with both application grants empty. The driver also pays the physical cost of ordinary device transfers from its allowance. The reserve is finite. If either machine grant runs dry, reboot to restore it. An interrupted settlement can leave credit held. [Reproduce exhaustion and recovery](../REVIEW.md#what-if-the-bookkeeper-stops) in a disposable guest.
 
-The application sponsor pays for the query engine and the [block front end](front.adb) separately. A trusted [user-mode issuer](issuer.inc) waits for the ledger to commit a hold before asking Keel to renew an empty continuation. A grant reference identifies one request for a payer within a ledger epoch. Deposit IDs persist across epoch changes. A kernel exhaustion sample settles spent time on the next ledger operation. On close the issuer retires both application actors and has the ledger settle their final receipts before retiring the machine actors.
+The application sponsor pays for the query engine and the [block front end](front.adb) separately. A trusted [user-mode issuer](issuer.inc) waits for the ledger to commit a hold before asking Keel to renew an empty continuation. A grant reference identifies one request for a payer within a ledger epoch. Deposit IDs use the same epoch and have their own set of names. A kernel exhaustion sample settles spent time on the next ledger operation. On close the issuer retires both application actors and has the ledger settle their final receipts before retiring the machine actors.
 
 The owner can make deposits or [delegate specific ledger rights](../BUDGETS.md#give-a-clerk-spending-rights). SQL text has no account authority. Both engines share read-only code but use separate writable memory, connections and disk regions. The driver derives the region from the channel. Even an uncommitted application write cannot lock the account database.
 
@@ -49,7 +49,7 @@ Use `(cadet.sql.open :hvf 10)` to boot ten CPUs. Omitting the count uses [the na
 (cadet.sql.exec "INSERT INTO invoice VALUES(7,42)")
 ```
 
-Here `:compute` is the payer's name, `100` means 100 milliseconds of CPU time, and `:first` identifies a deposit for that payer. A retry with the same amount returns `:duplicate`. The two accounts can each use `:first`. `refuel` reserves credit for an actor, using a separate grant reference. Read balances in nanoseconds.
+Here `:compute` is the payer's name, `100` means 100 milliseconds of CPU time, and `:first` identifies a deposit for that payer. A retry with the same amount in the same generation returns `:duplicate`. The two accounts can each use `:first`. `refuel` reserves credit for an actor, using a separate grant reference. Read balances in nanoseconds.
 
 The prompt remembers its ledger binding after a restart. While `:sql` is selected, closing the SQL guest makes that ledger unavailable. Run `(cadet.bind-ledger :user :host)` to select the Mac. The original `cadet.sql.deposit`, `cadet.sql.balance` and `cadet.sql.refuel` remain explicit owner commands.
 
@@ -112,7 +112,9 @@ Reopen in the same session to compact the settled receipts.
 (cadet.sql.close)
 ```
 
-Compaction returns `busy` while this payer has an open local grant. Otherwise it folds settled local charges into one row and advances the epoch atomically. Deposits and remote loans survive unchanged. A new request may reuse `:second`. Both old requests return `stale`. **For a retry, send the original epoch.** Omitting it starts a request in the current epoch. The reference's spelling alone cannot distinguish those intentions.
+Compaction returns `busy` while this payer has an open local grant. Otherwise it folds settled local charges and the sum of deposits into separate opening totals and advances the epoch atomically. Remote loans survive unchanged. A new request may reuse `:second`. Both old requests return `stale`. **For a retry, send the original epoch.** Omitting it for a grant selects the current epoch. Omitting it for a deposit always selects generation 1.
+
+The guest [ledger Space](../BUDGETS.md#reuse-a-deposit-name) is the private database on `sqlite.raw`. Read `(c.get :ledger :compute)` for its generation and balance in one request. After compaction to generation 2, `(c.deposit :compute 50 :initial 2)` adds new credit. The earlier `(c.deposit :compute 50 :initial)` now returns `stale`. The issuer supplies the request generation to the [bookkeeper](book.c), which invokes the [SPARK decision](../storage/grants.adb) under the same write transaction as the credit.
 
 ## A crash between commit and delivery
 

@@ -83,6 +83,12 @@ The [scheduler experiment](policy/README.md) adds a sixth address space and an i
 
 [External supervision](relief/README.md) joins a replacement template and its grant in a single conditional store. The [Relief model](relief/model/Relief.tla) checks 72 states and finds [four expected counterexamples](build/verification/relief.log). [GNATprove](build/relief/proof.log) discharged 93 checks including shared service and page code. The [hosted TCP test](spaces/README.md) exercises event delivery separately. It uses a single log authority and makes no distributed election claim.
 
+## Ledger Space
+
+Run `./sql/build.sh`, `./spaces/repl.sh --build` and `python3 -Bu spaces/check-deposits.py hvf` or substitute `tcg`. The [same Fennel sequence](spaces/deposits.fnl) ran against hosted SQLite and both guest modes. Each run credited 100 ms, compacted, reused the name for 40 ms and rejected the original request before and after reuse. A fresh collection received only the database or virtual disk. After another compaction the [test](spaces/check-deposits.py) verified one 140 ms opening balance, a separate untouched payer and SQLite integrity. It also interrupted a hosted cut before the generation update and raced four hosted writers. Only one new credit committed.
+
+`./storage/prove.sh` discharged 15 checks for the [SPARK policy](storage/grants.ads), including generation mismatch, duplicate names and safe addition within SQLite's signed range. This proof assumes the supplied snapshot. SQLite atomicity, binding checks and transport are tested separately. The [desktop test](display/check-reopen.py) compacts between boots and again between painting a Funding offer and clicking Apply. Neither the startup deposit nor the old click creates credit.
+
 ## Guest SQLite
 
 The [SQL crash test](sql/check.py) passed under HVF and TCG without a hosted ledger. It checks bootstrap with two empty application grants, settlement on reboot, duplicate and conflicting references, outstanding holds after a kill, and opening an older one-MiB volume. It inspects both halves of the virtual disk, kills QEMU with uncommitted pages in the database and verifies rollback in a fresh guest. A second kill checks an acknowledged commit. The suite also checks budget exhaustion and continuation, separate driver credit, full-volume rollback and rejection of damaged journal metadata. [Scope and commands](sql/README.md#kill-a-guest-mid-transaction) describe the sector and host assumptions. The existing SPARK driver proofs do not cover the C VFS or SQLite.

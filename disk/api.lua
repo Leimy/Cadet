@@ -51,10 +51,12 @@ local function session(kind,filename,actors,decode)
                 local hub,book,funded,held,spent,available=string.unpack("<I8I8I8I8I8I8",header,81)
                 if blocked==0 then r.machine_us={hub=hub*1000000//hz,ledger=book*1000000//hz} end
                 if slot>=10 and slot<=12 then return r,header:sub(129) end
-                if slot==6 or slot==7 then
+                if slot==6 or slot==7 or slot==20 or slot==21 then
                     r.sponsor,r.unit=payer,"ns"
                     -- An unavailable bookkeeper has supplied no balance.
-                    if r.status=="ok" or r.status=="duplicate" or r.status=="conflict" then
+                    if r.status=="ok" or r.status=="duplicate" or r.status=="conflict"
+                       or r.status=="stale" or r.status=="full" then
+                        if slot>=20 then r.generation=string.unpack("<I8",header,129) end
                         r.funded,r.held,r.spent,r.available=funded,held,spent,available
                     end
                     return r
@@ -81,11 +83,15 @@ local function session(kind,filename,actors,decode)
         error("choose "..table.concat(actors,", "))
     end
     if kind=="sql" then
-        function service.deposit(sponsor,ms,ref)
+        function service.deposit(sponsor,ms,ref,seen)
             assert(number(ms)>=1 and ms<=1000000000,"deposit 1..1000000000 ms")
-            return command(6,ms,label(sponsor),label(ref))
+            if seen==nil then seen=1 end
+            assert(number(seen)>0,"expected a positive ledger epoch")
+            local r=command(20,ms,label(sponsor),label(ref),string.pack("<I8",seen)..string.rep("\0",56))
+            r.ref,r.epoch=ref,seen
+            return r
         end
-        function service.balance(sponsor) return command(7,0,label(sponsor)) end
+        function service.balance(sponsor) return command(21,0,label(sponsor),"",string.rep("\0",64)) end
     end
     function service.fund(ref)
         assert(active==service,"open the disk first")

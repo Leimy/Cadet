@@ -25,7 +25,9 @@ end
 local function actorOf(name)
     return type(name)=="string" and name:match("^ns_(.*)$") or nil
 end
+local ledgerMount
 local function spaceName(name)
+    assert(name~=ledgerMount,"managed ledger Space. Use deposit, refuel or compact")
     assert(not liveSpaces[name],"read-only guest Space")
     label(actorOf(name) or name)
     return name
@@ -473,7 +475,7 @@ local commands={
     {"run"," :worker :work (fn [s k] (s.get k)) :rate","Resolve work for worker. Call the function with that Space view, then any extra arguments."},
     {"reads"," :trial :total","Which inputs produced total? Returns saved versions, {} for no inputs or nil for unknown."},
     {"inputs"," :trial :total","Alias of reads. Show the inputs to one saved output."},
-    {"snapshot"," :main","Read rows with their cursor. On the live desktop try (c.snapshot :outputs)."},
+    {"snapshot"," :main","Read rows with their cursor. Use (c.snapshot :ledger :time) for one account and its generation."},
     {"history"," :trial :rate","Show the retained snapshot and subsequent changes to this name."},
     {"cpus","","Return the native launch default (CADET_CPUS or 4). An explicit count overrides it."},
     {"connect"," :hvf :native 10","Boot a native guest with 4 to 36 CPUs. See (cadet.cpus) for the default. An optional ledger path goes before the count. Use :tcg for emulation or omit :native and its arguments for the four-CPU Lua guest."},
@@ -490,7 +492,7 @@ local commands={
     {"stage",' :worker :billing 50 :first "build/storage/orders.sqlite"',"Save the bound native job for a storage guest. Reuse the request ID only for an identical submission."},
     {"recover",' :quote :first "build/storage/orders.sqlite"',"Check a published native receipt and import total into the original fork once."},
     {"install",' :shop :billing 50 "build/storage/shop.sqlite"',"Install the saved total formula, units and rate as a SQLite Space revision."},
-    {"deposit"," :billing 100 :initial","Credit 100 ms to billing in user/ledger. Reuse the ID only for a retry. An explicit path selects a hosted database."},
+    {"deposit"," :billing 100 :initial","Credit 100 CPU ms once. Optional fourth argument is the generation (defaults to 1). Retry with the original generation. See (c.get :ledger :billing)."},
     {"balance"," :billing","Read user/ledger in nanoseconds. An explicit path selects a hosted database."},
     {"submit",' :trial :total :billing 50 "(fn [s] (* (s.get :units) (s.get :rate)))"',"Send fork inputs and a millisecond grant. Omit source for a saved formula."},
     {"collect"," :invoice","Collect a native ticket, optionally with its ledger path. With no arguments, wait for this session's outstanding reply."},
@@ -501,8 +503,8 @@ local commands={
     {"reserve"," :physics 1 :second","Hold 1..250 ms for :sqlite or :driver on :sql, or a live display actor on :host. Save the grant. Optional reference and epoch."},
     {"give"," :simulation grant","Transfer once. An active actor leaves a new reservation usable. For a prepared guest grant retry the same recipient."},
     {"surrender"," grant","Return a reserved grant to the payer before transfer."},
-    {"ledger-epoch"," :physics","Get this sponsor's grant generation on the selected guest SQL or hosted display ledger."},
-    {"compact-ledger"," :physics","Fold closed local grant receipts and advance the sponsor's epoch. Append the old epoch for a retry. Open local grants return busy."},
+    {"ledger-epoch"," :physics","Get this sponsor's deposit and local grant generation on the selected ledger."},
+    {"compact-ledger"," :physics","Fold deposit and closed local grant receipts and advance the sponsor's epoch. Append the old epoch for a retry. Open local grants return busy."},
     {"udp",' 7001 "Hello, Keel!"',"Send up to 1472 bytes. Port 7000 echoes and 7001 uppercases ASCII. If pending, refuel the actor and call (cadet.udp) to collect."},
     {"disconnect","","Leave admitted native work running through settlement. Direct Fennel submissions lose their uncollected reply."},
     {"define",' :main :total "(fn [s] (* (s.get :units) (s.get :rate)))"',"Save source. Each new definition starts unfunded."},
@@ -511,7 +513,7 @@ local commands={
     {"undefine"," :main :total","Remove the formula, its cached result and its grant."},
     {"diff"," :trial","Preview changes and stale inputs relative to the parent."},
     {"merge"," :trial [:total]","Publish selected records if their inputs and targets still match."},
-    {"compact"," :main","Save current state and reclaim space in the event log."},
+    {"compact"," :main","Save current state and reclaim log space. For a sponsor use (c.compact :ledger :physics 1) with the generation read from its row."},
 }
 function api.help(topic)
     if topic=="help" then topic=nil end
@@ -531,6 +533,15 @@ local user=open(api.namespace("user")).state()
 if not user.rows.ledger and not user.removed.ledger then api["bind-ledger"]("user","host") end
 liveSpaces=assert(loadfile("spaces/live_spaces.lua"))(api,bridge.desktop)
 bridge.liveSpaces=liveSpaces
+-- Never obscure a user's pre-existing journal with a service mount.
+ledgerMount="ledger"
+local suffix=0
+while exists(ledgerMount) do
+    suffix=suffix+1
+    ledgerMount="cpu-ledger-"..suffix
+end
+bridge.ledgerMount=ledgerMount
+assert(loadfile("spaces/ledger_space.lua"))(api,caller,ledgerMount,bridge.hostExists)
 if os.getenv("CADET_LIVE") and os.getenv("CADET_IMAGES") then
     -- Apply defaults only to names that have never been set. A missing
     -- binding with a deletion record is an intentional revocation.

@@ -3,7 +3,7 @@
 // workers. Only the committed FUNDED result can reach the guest issuer.
 enum { DIRECT, RESERVE, GIVE, SURRENDER, COMPACT, INSPECT };
 enum { VACANT };
-enum { GRANT_STALE=8, RESERVED=10, RETURNED=11, COMPACTED=13 };
+enum { RESERVED=10, RETURNED=11, COMPACTED=13 };
 extern word grant_phase(word,word,word,word);
 extern word grant_decide(word,word,word,word,word,word,word,word);
 extern word grant_advance(word);
@@ -25,7 +25,7 @@ static word grant_value(const char *statement) {
 // Reclaim refs, bearer tickets and pinned ELF images, including pre-epoch
 // display grants. Preserve at most two accounting entries per sponsor.
 // Keeping the maximum id in each set also preserves SQLite's rowid high
-// water mark. Never fold a clerk, deposit or another device into a rollup.
+// water mark. Never fold a clerk or another device into a rollup.
 static void fold_display(word epoch) {
     finish_grant(query(
         "CREATE TEMP TABLE closed AS SELECT id,space,sponsor,charge_ns,"
@@ -46,10 +46,33 @@ static void fold_display(word epoch) {
          " CASE lost WHEN 1 THEN 'forfeited' ELSE 'exhausted' END,sum(charge_ns)"
          " FROM closed GROUP BY summary;"
          "DROP TABLE closed;");
+    // The empty reference cannot be submitted as a transaction name.
+    // Keep a single opening balance, even over repeated compactions.
+    word total=grant_value("SELECT coalesce(sum(ns),0) FROM funding WHERE sponsor=?1");
+    if (total) {
+        finish_grant(query("DELETE FROM funding WHERE sponsor=?1"));
+        sqlite3_stmt *base=query("INSERT INTO funding VALUES(?1,'',?2)");
+        number(base,2,total);
+        finish_grant(base);
+    }
     sqlite3_stmt *q=query("INSERT INTO display_epochs VALUES(?1,?2)"
                           " ON CONFLICT(sponsor) DO UPDATE SET epoch=excluded.epoch");
     number(q,2,epoch);
     finish_grant(q);
+}
+
+static word payer_epoch(void) {
+    return grant_value("SELECT coalesce((SELECT epoch FROM display_epochs WHERE sponsor=?1),1)");
+}
+static word compact_payer(word seen,word *epoch) {
+    word open=grant_value("SELECT EXISTS(SELECT 1 FROM attempts WHERE sponsor=?1"
+                          " AND state='held' AND space GLOB ':display:*')");
+    word result=grant_decide(COMPACT,*epoch,seen,VACANT,0,open,0,0);
+    if (result==COMPACTED) {
+        *epoch=grant_advance(*epoch);
+        fold_display(*epoch);
+    }
+    return result;
 }
 
 // The empty image on a reservation is replaced only on transfer. Direct
@@ -103,20 +126,12 @@ static void resident_ledger(Refuel *r,word hz,word op,word seen,GrantReply *out)
     space=r->sponsor;
     net.status=net.attempt=0;
     exec("BEGIN IMMEDIATE");
-    word epoch=display_mode ? grant_value(
-        "SELECT coalesce((SELECT epoch FROM display_epochs WHERE sponsor=?1),1)") : 1;
+    word epoch=display_mode ? payer_epoch() : 1;
     if (op==INSPECT) goto done;
     if (op==COMPACT) {
-        word open=grant_value("SELECT EXISTS(SELECT 1 FROM attempts WHERE sponsor=?1"
-                              " AND state='held' AND space GLOB ':display:*')");
-        net.status=grant_decide(op,epoch,seen,VACANT,0,open,0,0);
-        if (net.status==COMPACTED) {
-            epoch=grant_advance(epoch);
-            fold_display(epoch);
-        }
+        net.status=compact_payer(seen,&epoch);
         goto done;
     }
-
     word cost=r->ms*1000000,phase=VACANT,matches=0;
     word available=0;
     word blocked=dispatch && net.sample.left[r->slot];

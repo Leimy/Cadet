@@ -40,11 +40,41 @@ Build both profiles with `./sql/build.sh`. Start `./spaces/repl.sh --fresh` for 
 (cadet.resolve :user :ledger)
 ```
 
-The two deposits are independent. The SQL guest now has 80 ms and the Mac has 100 ms. The ledger, sponsor and reference together identify the deposit. Retrying the same amount returns `:duplicate`. Changing it under the same ID returns `:conflict`. Neither retry changes credit.
+The two deposits are independent. The SQL guest now has 80 ms and the Mac has 100 ms. The ledger, sponsor, generation and reference together identify the deposit. Retrying the same amount returns `:duplicate`. Changing it under the same ID returns `:conflict`. Neither retry changes credit.
 
 The selection survives closing the REPL. If you close the SQL guest while it is selected, ordinary deposits fail until you reopen it or explicitly select `:host`. The owner can still use `cadet.sql.deposit` and `cadet.sql.balance` directly or pass an explicit hosted database path to `cadet.deposit` and `cadet.balance`.
 
 To delegate a **single** allowance, use [an affine guest grant](sql/README.md#one-grant-one-recipient) or [a hosted display grant](display/README.md#hand-someone-one-cpu-grant). The recipient can transfer that reservation once or return it unused. The next example gives a worker permission to request new allowances.
+
+## Reuse a deposit name
+
+Your `:ledger` binding selects a persistent Space. Each key names a sponsor. The row shows its balance **in nanoseconds** and the generation in which you can submit a new deposit. The generation belongs to that sponsor. It advances only when the owner compacts the account.
+
+Try this with a fresh account. For the Mac run `./storage/host.sh` and `./spaces/repl.sh --fresh`. For a guest build with `./sql/build.sh`, start a fresh REPL and first enter `(c.sql.open :hvf)` and `(c.bind-ledger :user :sql)`.
+
+```fennel
+(c.deposit :demo 100 :friday 1)
+(c.get :ledger :demo)
+(c.compact :ledger :demo 1)
+(c.deposit :demo 40 :friday 2)
+(c.deposit :demo 100 :friday 1)
+(c.snapshot :ledger :demo)
+```
+
+| Request | Result | Total funded |
+|---|---|---|
+| Add 100 ms using `:friday` in generation 1 | `ok` | 100 ms |
+| Compact generation 1 | `compacted`, now generation 2 | 100 ms |
+| Add 40 ms using `:friday` in generation 2 | `ok` | 140 ms |
+| Original generation 1 request arrives late | `stale` | 140 ms |
+
+**A retry carries its original generation.** Keep the same ledger, sponsor, amount, name and generation even if you lost the reply. Within one generation an exact retry returns `duplicate` and a changed amount returns `conflict`. After compaction `stale` says the old generation is closed. It cannot tell you whether that individual deposit was accepted before the cut. Automatically resending it with the new generation could credit it twice.
+
+**For new credit**, read `(c.ledger-epoch :demo)` once or use the row's `:generation`. Pass that number as the fourth argument to `deposit`. In the reply, `:epoch` is what you sent and `:generation` is the ledger's current value. The original three-argument deposit always means generation 1. This keeps old commands and the automatic desktop deposit safe across reboot. For a grant, omitting the epoch still requests the current one.
+
+`(c.show :ledger)` lists visible account rows. Use `(c.snapshot :ledger :demo)` for a consistent cut of **one** sponsor. The directory has no shared generation across sponsors. A balance grant exposes only its named row. A spend-only grant cannot read the Space. To change credit use the authorized operations. Ordinary `put`, `remove` and `fork` cannot rewrite or copy balances. If an older collection already has a journal named `:ledger`, look for the first free `:cpu-ledger-1`, `:cpu-ledger-2` and so on in `(c.spaces)`.
+
+`(c.compact :ledger :demo 1)` and `(c.compact-ledger :demo 1)` close the same generation. An open local grant returns `busy`. One SQLite transaction folds deposit receipts into an opening balance, summarizes closed local grants and advances the generation. It preserves other sponsors, native clerk jobs and remote loans. Compaction of an ordinary Space leaves the ledger alone. The generation cannot wrap. The [SPARK policy](storage/grants.ads) runs in the hosted worker and the guest ledger actor. Keel continues to meter CPU time.
 
 ## Give a clerk spending rights
 

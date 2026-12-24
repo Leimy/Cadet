@@ -154,7 +154,7 @@ function M.install(api,open,write,label,exists,namespaceOf,limited,accountPath,c
         assert(not b.sponsor or b.sponsor==payer,"wrong sponsor for this grant")
         return b
     end
-    local function account(actor,op,payer,ms,ref,override)
+    local function account(actor,op,payer,ms,ref,override,seen)
         label(payer)
         local b=authorize(actor,op,payer)
         if override~=nil then
@@ -164,16 +164,17 @@ function M.install(api,open,write,label,exists,namespaceOf,limited,accountPath,c
         end
         local result
         if op=="deposit" then
-            if b.ledger=="host" then result=host.deposit(payer,ms,ref,override or path(b))
-            else result=sql.deposit(payer,ms,ref) end
+            if b.ledger=="host" then result=host.deposit(payer,ms,ref,override or path(b),seen)
+            else result=sql.deposit(payer,ms,ref,seen) end
         elseif b.ledger=="host" then result=host.balance(payer,override or path(b))
         else result=sql.balance(payer) end
-        if not b.rights.balance then result={status=result.status or "ok"} end
+        if not b.rights.balance then result={status=result.status or "ok",epoch=result.epoch,ref=result.ref} end
         result.ledger=b.ledger
         return result
     end
-    function api.deposit(payer,ms,ref,override)
-        return account(caller(),"deposit",payer,ms,ref,override)
+    function api.deposit(payer,ms,ref,override,seen)
+        if type(override)=="number" and seen==nil then seen,override=override,nil end
+        return account(caller(),"deposit",payer,ms,ref,override,seen)
     end
     function api.balance(payer,override)
         return account(caller(),"balance",payer,nil,nil,override)
@@ -254,6 +255,7 @@ function M.install(api,open,write,label,exists,namespaceOf,limited,accountPath,c
         local function propose(action,...)
             assert(not op,"one ledger operation per call")
             local count=action=="spend" and 2 or action=="deposit" and 3 or 1
+            if action=="deposit" and select("#",...)==4 then count=4 end
             assert(select("#",...)==count,"wrong number of ledger arguments")
             op,args=action,table.pack(...)
         end
@@ -272,7 +274,7 @@ function M.install(api,open,write,label,exists,namespaceOf,limited,accountPath,c
         local _,current=lookup(actor)
         assert(current==version,"ledger binding changed")
         if op=="spend" then return spend(actor,args[1],args[2]) end
-        return account(actor,op,args[1],args[2],args[3])
+        return account(actor,op,args[1],args[2],args[3],nil,args[4])
     end
 end
 return M

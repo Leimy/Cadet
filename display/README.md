@@ -330,7 +330,8 @@ The arguments name the actor, the payer, a limit in milliseconds and a receipt r
 
 - `(c.balance :time)` reports **nanoseconds**. Divide `:available` by 1,000,000 to get milliseconds.
 - `(c.display :utc)` reports **microseconds** left on the current grant.
-- `(c.deposit :time 500 :topup)` adds 500 ms. Repeating `:topup` retries the same deposit. Choose a new reference to add more. A deposit funds the account. Use `refuel` to give credit to an unfunded or exhausted actor.
+- `(c.get :ledger :time)` shows the account and its generation. In generation 1, `(c.deposit :time 500 :topup)` adds 500 ms once. In later generations append the generation number for a new deposit. Keep the original number when retrying. Use `refuel` to give credit to an unfunded or exhausted actor.
+- The Funding panel records the generation when you open it. If someone compacts the account before you click Apply, the offer returns `stale`. Review the updated balance before deciding to deposit again. The desktop always submits its automatic `:initial` deposit in generation 1, even after reboot.
 
 ### When every picture freezes
 
@@ -385,7 +386,7 @@ A grant is **affine**. Its holder may give it once or give it up unused. `(cadet
 
 You can pass `g` as an argument to a hosted `cadet.run` callback without giving that actor access to the sponsor account. The callback can choose any live display recipient. A copy of the printed fields carries no authority. Two aliases to the original object share one right. Dropping the object leaves the durable hold in place. Repeat `reserve` with the same payer, amount, reference and epoch to recover an open grant in the same ledger.
 
-These **hosted** epochs cover the compositor and all its drawing clients. The [guest SQL ledger](../sql/README.md#one-grant-one-recipient) keeps its own epochs for the driver and query actor. Compaction returns `:busy` while that sponsor has open display grants. Once they close, one transaction replaces old receipts, tickets and ELF images with accounting totals and advances the epoch. It preserves deposits, other sponsors, other devices and clerk jobs. It refuses to wrap the counter. `cadet.compact` on a Space has no effect on CPU grants.
+These **hosted** epochs cover the compositor and all its drawing clients. The [guest SQL ledger](../sql/README.md#one-grant-one-recipient) keeps its own epochs for the driver and query actor. Compaction returns `:busy` while that sponsor has open display grants. Once they close, one transaction replaces old receipts, tickets and ELF images with accounting totals and advances the epoch. It keeps the total deposited and frees deposit names for reuse. It preserves other sponsors, other devices and clerk jobs. It refuses to wrap the counter. `(c.compact :ledger :physics old-epoch)` performs the same operation. Compacting an ordinary Space leaves the ledger alone. [Try a late deposit](../BUDGETS.md#reuse-a-deposit-name).
 
 The [SPARK policy](../storage/grants.ads) checks the grant state and epoch. The [hosted SQLite adapter](../storage/affine.inc) serializes claims and commits before dispatch. If the worker dies between commit and delivery, credit remains held for reconciliation. Replaying the request cannot issue a second allowance. The proof covers the decision functions. The database, transport and guest are tested together.
 

@@ -1,4 +1,12 @@
 package body Grants with SPARK_Mode is
+   function Deposit (Epoch, Seen, Previous, Amount, Total : Word) return Word is
+     (if Seen /= Epoch or Epoch not in 1 .. Last_Epoch then Stale
+      elsif Amount not in 1 .. Max_Deposit then Conflict
+      elsif Previous = Amount then Duplicate
+      elsif Previous /= 0 then Conflict
+      elsif Total > Max_Credit - Amount then Full
+      else Funded);
+
    function Phase_Of (Ticket, Recipient, Open, Refunded : Word) return Word is
      (if Ticket /= 1 then Immediate
       elsif Recipient /= 0 then Assigned
