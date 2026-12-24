@@ -24,7 +24,7 @@ package Regions with Pure, SPARK_Mode is
    function Text (Program : Image) return Word is
      (if Program = 0 then Code_Base else 16#4040_0000# + (Program - 1) * 65536);
    function Template (Program : Image) return Word is
-     (if Program = 0 then 16#400C_0000# else Text (Program) + 32768);
+     (if Program = 0 then 16#400F_0000# else Text (Program) + 32768);
 
    function Leaf_At (VA : Word) return Pages.Slot is
      (1024 + Natural (VA / Pages.Page_Size mod 512));
@@ -53,4 +53,26 @@ package Regions with Pure, SPARK_Mode is
      with Global => null, Relaxed_Initialization => T,
        Post => T'Initialized and then
          (for all J in Pages.Slot => T (J) = Descriptor (I, Mask, Program, J));
+   --  The machine endowment is a fixed pool of transferable data pages
+   --  and private staging windows. EL0 selects links and image contents.
+   subtype Page_Number is Word range 0 .. 15;
+   procedure Endow (T : in out Pages.Tables);
+   function Image_Base (I : Slot) return Word is (16#4028_0000# + I * 32768);
+   function Shared_Leaf (N : Page_Number; Writable : Boolean) return Word
+     with Post =>
+       (Shared_Leaf'Result and 16#FFFF_F000#) = 16#402D_0000# + N * 4096
+       and (Shared_Leaf'Result and Pages.User) /= 0
+       and ((Shared_Leaf'Result and Pages.Readonly) = 0) = Writable
+       and (Shared_Leaf'Result and Pages.UXN) /= 0
+       and (Shared_Leaf'Result and Pages.PXN) /= 0;
+   function Sealed (I : Slot; J : Word) return Word with Pre => J < 8,
+     Post => (Sealed'Result and 16#FFFF_F000#) = Image_Base (I) + J * 4096
+       and (Sealed'Result and Pages.User) /= 0
+       and (Sealed'Result and Pages.Readonly) /= 0
+       and (Sealed'Result and Pages.UXN) = 0
+       and (Sealed'Result and Pages.PXN) /= 0;
+   procedure Install (T : in out Pages.Tables; I : Slot)
+     with Post =>
+       (for all J in Word range 0 .. 7 =>
+          T (Leaf_At (Code_Base) + Natural (J)) = Sealed (I, J));
 end Regions;

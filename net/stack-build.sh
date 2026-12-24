@@ -6,7 +6,8 @@ cd "$(dirname "$0")/.."
 . ./env.sh
 case "${1:-}" in
     --link) fanout=no; ./net/build.sh ;;
-    --fanout|--block|--extended|--grant-barrier) fanout=$1 ;;
+    --fanout) exec ./display/initial/build.sh ;;
+    --block|--extended|--grant-barrier) fanout=$1 ;;
     *) exec ./native/build.sh ;;
 esac
 n=build/native
@@ -34,9 +35,7 @@ if [ "$fanout" != no ]; then
         ./net/stack-build.sh --link
     fi
     # A separate boot manifest and EL0 launcher reuse the exact runtime kernel.
-    live=build/display/live
     residents=3
-    if [ "$fanout" = --fanout ]; then residents=4; set -- "$@" -DDISPLAY_GUEST; fi
     if [ "$fanout" = --block ]; then live=build/disk/board; set -- "$@" -DBLOCK_DEVICE; fi
     if [ "$fanout" = --extended ] || [ "$fanout" = --grant-barrier ]; then
         live=build/sql/board

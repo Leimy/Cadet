@@ -8,17 +8,16 @@ BUILD = Path(__file__).resolve().parents[2] / "build/native/initial"
 CONSTRUCT, CONSOLE = 1, 2
 
 
-def boot(mode, actor, spare, ms, rights, trace=False):
-    # The one execution chain occupies CPU 0. Other CPUs stay powered off.
+def boot(mode, actor, spare, ms, rights, trace=False, cpus=4, endowment=0, period=0):
     args = ["qemu-system-aarch64", "-machine", "virt,gic-version=3",
             "-cpu", "host" if mode == "hvf" else "cortex-a53", "-accel", mode,
-            "-smp", "4", "-m", "1G", "-nodefaults", "-display", "none",
+            "-smp", str(cpus), "-m", "1G", "-nodefaults", "-display", "none",
             "-nic", "none", "-serial", "stdio", "-no-reboot",
             "-kernel", "kernel.img", "-device", f"loader,file={actor}.elf"]
     images = ("worker", "policy") if actor == "director" else ()
     for image in images:
         args += ["-device", f"loader,file={image}.elf"]
-    for i, value in enumerate((rights, spare, ms, len(images))):
+    for i, value in enumerate((rights, spare, ms, len(images), endowment, period)):
         addr = 0x400A0000 + 8 * i
         args += ["-device", f"loader,addr={addr:#x},data={value},data-len=8"]
     if trace:
@@ -27,8 +26,8 @@ def boot(mode, actor, spare, ms, rights, trace=False):
     return output
 
 
-def schedule(mode, spare, ms):
-    output = boot(mode, "director", spare, ms, CONSTRUCT | CONSOLE, mode == "tcg")
+def schedule(mode, spare, ms, cpus):
+    output = boot(mode, "director", spare, ms, CONSTRUCT | CONSOLE, mode == "tcg", cpus)
     print(output, end="")
     lines = output.splitlines()
     assert len(lines) == 8 and output.count("PASS ") == 6
@@ -44,9 +43,9 @@ def schedule(mode, spare, ms):
         print("PASS EL0 fault addresses and both hardware timer interrupts")
 
 
-def check(mode):
+def check(mode, cpus):
     for spare, ms in [(2, 100), (7, 250)]:
-        output = boot(mode, "chain", spare, ms, CONSTRUCT | CONSOLE, mode == "tcg")
+        output = boot(mode, "chain", spare, ms, CONSTRUCT | CONSOLE, mode == "tcg", cpus)
         print(output, end="")
         lines = output.splitlines()
         n = spare + 1
@@ -76,20 +75,22 @@ def check(mode):
     print("PASS nested launches and refunds on the same kernel")
 
     # Even the first actor needs the right. An invalid boot grant fails closed.
-    denied = boot(mode, "chain", 2, 100, CONSOLE)
+    denied = boot(mode, "chain", 2, 100, CONSOLE, cpus=cpus)
     assert denied.splitlines()[-1] == "constructor denied" and denied.count("enter ") == 1
     for free, time, mask in [(8, 100, 3), (2, 0, 3), (2, 100, 4)]:
-        assert not boot(mode, "chain", free, time, mask)
-    print("PASS no root bypass, invalid boot grants refused")
+        assert not boot(mode, "chain", free, time, mask, cpus=cpus)
+    for mask, issuer, period in [(3, 2, 0), (CONSOLE, 1, 0), (3, 0, 200), (3, 1, 99)]:
+        assert not boot(mode, "chain", 2, 100, mask, cpus=cpus, endowment=issuer, period=period)
+    print("PASS no root bypass, invalid board endowments and grant periods refused")
 
-    waiting = boot(mode, "audit", 0, 50, CONSOLE, mode == "tcg")
+    waiting = boot(mode, "audit", 0, 50, CONSOLE, mode == "tcg", cpus)
     assert waiting == "waiting for initial timer\n"
     if mode == "tcg":
         trace = (BUILD / "audit.trace").read_text()
         assert "[IRQ]" in trace and "[SVC]" not in trace
     print("PASS the initial actor itself is preemptible")
 
-    output = boot(mode, "audit", 2, 250, CONSTRUCT | CONSOLE, mode == "tcg")
+    output = boot(mode, "audit", 2, 250, CONSTRUCT | CONSOLE, mode == "tcg", cpus)
     print(output, end="")
     assert len(output.splitlines()) == 5 and output.count("PASS ") == 5
     if mode == "tcg":
@@ -98,13 +99,15 @@ def check(mode):
         assert "[IRQ]" in trace
         print("PASS EL0 trap trace, missing device mapping and timer interrupt")
 
-    schedule(mode, 2, 100)
+    schedule(mode, 2, 100, cpus)
 
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("mode", choices=["hvf", "tcg"], nargs="?", default="hvf")
     group = parser.add_mutually_exclusive_group()
+    parser.add_argument("--cpus", type=int, choices=range(4, 37), default=4)
+    group.add_argument("--parallel", action="store_true", help="verify overlapping remote turns")
     group.add_argument("--check", action="store_true", help="run all boot and delegation tests")
     group.add_argument("--schedule", action="store_true", help="run the initial actor, scheduler and worker")
     parser.add_argument("--spare", type=int, choices=range(8), default=2)
@@ -113,12 +116,16 @@ if __name__ == "__main__":
     args = parser.parse_args()
     if not 1 <= args.ms <= 1000:
         parser.error("choose 1..1000 ms")
-    if args.check:
-        check(args.mode)
+    if args.parallel:
+        output = boot(args.mode, "parallel", 3, 250, CONSTRUCT | CONSOLE, cpus=args.cpus)
+        print(output, end="")
+        assert f"online={args.cpus}\nPEs 1 2 {args.cpus - 1}" in output and output.count("PASS ") == 2
+    elif args.check:
+        check(args.mode, args.cpus)
     elif args.schedule:
         if args.spare < 2 or args.ms < 25:
             parser.error("the scheduling demo needs two spare contexts and time for the 12.5 ms timeout test")
-        schedule(args.mode, args.spare, args.ms)
+        schedule(args.mode, args.spare, args.ms, args.cpus)
     else:
         rights = CONSOLE if args.no_create else CONSOLE | CONSTRUCT
-        print(boot(args.mode, "chain", args.spare, args.ms, rights), end="")
+        print(boot(args.mode, "chain", args.spare, args.ms, rights, cpus=args.cpus), end="")

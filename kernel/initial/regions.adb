@@ -18,8 +18,8 @@ package body Regions with SPARK_Mode is
                when 16#4008_0000# .. 16#4008_7FFF# => return VA or Kernel_RX;
                when 16#4008_8000# .. 16#4009_FFFF# => return VA or Kernel_RW;
                when Code_Base .. Code_Base + 32767 => return (Text (Program) + VA - Code_Base) or User_RX;
-               when 16#400C_0000# .. 16#400C_7FFF# =>
-                  return (Data_Base + VA - 16#400C_0000#) or Kernel_RW or Pages.Readonly;
+               when 16#400F_0000# .. 16#400F_7FFF# =>
+                  return (Data_Base + VA - 16#400F_0000#) or Kernel_RW or Pages.Readonly;
                when Serial =>
                   if (Mask and Console) /= 0 then
                      return 16#0900_0000# or User_RW or 4; -- device memory
@@ -44,4 +44,33 @@ package body Regions with SPARK_Mode is
               T (K)'Initialized and then T (K) = Descriptor (I, Mask, Program, K));
       end loop;
    end Build;
+
+   function Shared_Leaf (N : Page_Number; Writable : Boolean) return Word is
+     ((16#402D_0000# + N * 4096) or User_RW or
+        (if Writable then 0 else Pages.Readonly));
+
+   procedure Endow (T : in out Pages.Tables) is
+   begin
+      for J in Page_Number loop
+         T (Leaf_At (16#4011_0000#) + Natural (J)) :=
+           (16#4011_0000# + J * 4096) or User_RW;
+         T (Leaf_At (16#4014_0000#) + Natural (J)) :=
+           (16#402C_0000# + J * 4096) or User_RW;
+         T (Leaf_At (16#4016_0000#) + Natural (J)) := Shared_Leaf (J, True);
+      end loop;
+      T (Leaf_At (16#4015_0000#)) := 16#402E_0000# or User_RW;
+   end Endow;
+
+   function Sealed (I : Slot; J : Word) return Word is
+     ((Image_Base (I) + J * 4096) or User_RX);
+
+   procedure Install (T : in out Pages.Tables; I : Slot) is
+   begin
+      for J in Word range 0 .. 7 loop
+         T (Leaf_At (Code_Base) + Natural (J)) := Sealed (I, J);
+         pragma Loop_Invariant
+           (for all K in Word range 0 .. J =>
+              T (Leaf_At (Code_Base) + Natural (K)) = Sealed (I, K));
+      end loop;
+   end Install;
 end Regions;

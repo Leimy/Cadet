@@ -31,6 +31,19 @@ yield:
     svc #6
     ret
 
+.global run_on, read_counter, read_core
+run_on:
+    mov x6,x3
+    svc #7
+    b receipt
+read_counter:
+    isb
+    mrs x0,cntvct_el0
+    ret
+read_core:
+    mrs x0,tpidrro_el0
+    ret
+
 emit:
     ldr x1,=SERIAL_PAGE
 1:  ldr w2,[x1,#24]

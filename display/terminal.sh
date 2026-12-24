@@ -4,14 +4,20 @@ cd "$(dirname "$0")/.."
 case " $* " in
 *" --live "*|*" --check-live "*|*" --program "*|*" --program="*)
     d=build/display/live
-    if ! test -f "$d.img" || ! test -f "$d/simulation.elf" || ! test -f "$d/display.elf" ||
+    if ! test -f "$d/initial.stamp" || ! test -f "$d.img" || ! test -f "$d/simulation.elf" || ! test -f "$d/display.elf" ||
        ! test -f "$d/clock.elf" || ! test -x build/storage/store; then
         ./display/live-build.sh
     else
-        if [ kernel/dispatch.c -nt "$d.img" ] || [ kernel/notify.h -nt "$d.img" ] ||
-           [ net/launch.c -nt "$d.img" ] || [ net/platform.c -nt "$d.img" ] || [ net/stack.h -nt "$d.img" ]; then
-            ./net/stack-build.sh --fanout
-        fi
+        for file in kernel/initial/*.ad? kernel/initial/entry.S kernel/initial/map.ld.S \
+            kernel/initial/check-link.py kernel/check-layout.sh kernel/frames.inc kernel/layout.h kernel/smp.h \
+            native/initial/build.sh native/actor.ld.S mmu/pages.ads native/memory.S native/ports.S \
+            nested/gic.inc vectors.inc pairs.inc \
+            display/initial/*; do
+            if [ "$file" -nt "$d/initial.stamp" ]; then
+                ./display/initial/build.sh
+                break
+            fi
+        done
         for file in display/live/*.ad? display/live-build.sh spaces/guest_spaces.ad?; do
             if [ "$file" -nt "$d/simulation.elf" ]; then
                 ./display/live-build.sh --actors

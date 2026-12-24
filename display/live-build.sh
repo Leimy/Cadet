@@ -3,8 +3,10 @@ set -eu
 cd "$(dirname "$0")/.."
 . ./env.sh
 if [ "$#" -eq 0 ]; then
-    ./native/build.sh
-    ./net/stack-build.sh --fanout
+    ./policy/host.sh
+    ./storage/host.sh
+    ./native/sdk.sh
+    ./display/initial/build.sh
 fi
 d=build/display/live
 cc=aarch64-elf-gcc

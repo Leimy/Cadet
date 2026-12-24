@@ -21,7 +21,7 @@ SECTIONS {
     boot_grant = 0x400a0000;
     initial_tables = 0x40200000;
     first_backing = 0x40220000;
-    data_template = 0x400c0000;
+    data_template = 0x400f0000;
     ASSERT(CODE_BASE == 0x400a1000 && DATA_BASE == 0x40100000 &&
            STACK_BASE == 0x40120000 && STACK_SIZE == 0x4000 &&
            WINDOW == 0x8000 && SERIAL_PAGE == 0x400d0000, "native windows changed")

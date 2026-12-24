@@ -1,14 +1,16 @@
 # Keel kernel source
 
-**For the single initial actor**, follow [the SPARK boot path](initial/README.md) through [Machine.Boot and Machine.Trap](initial/machine.adb). The owner can [delegate a run right](initial/README.md#who-can-run-the-worker) without sharing memory.
+**For the live desktop and single initial actor**, follow [the SPARK boot path](initial/README.md) through [Machine.Boot and Machine.Trap](initial/machine.adb). The owner can [delegate a run right](initial/README.md#who-can-run-the-worker) without sharing memory.
 
-**For the full Cadet guest, start with [handle in dispatch.c](dispatch.c).** It receives an exception frame, CPU number, timestamp and interrupt flag. It returns the next frame and translation root to resume. [entry.S](entry.S) is the AArch64 side of that interface.
+**For the native network, disk and SQL guests, start with [handle in dispatch.c](dispatch.c).** It receives an exception frame, CPU number, timestamp and interrupt flag. It returns the next frame and translation root to resume. [entry.S](entry.S) is the AArch64 side of that interface.
 
 This directory is the starting point for the configurable native image used by `(cadet.connect :hvf :native)`. The [original SPARK model](../src/keel.adb) and the other bootable experiments have their own entry points. The [native build](../native/build.sh) invokes the [shared image link step](../net/stack-build.sh).
 
 ## What belongs in Keel?
 
 **Keep application policy in user space.** Keel protects memory, transfers bounded messages, enforces CPU grants and arbitrates withdrawal. A change in CPU placement, Space naming, storage, pricing or supervisor policy should require no kernel change. In review, ask what authority the hardware or kernel must enforce. Put the rest in an actor.
+
+The following source table and the dispatcher walkthrough cover the original native profile. The [single-actor table](initial/README.md#what-keel-knows) covers the live desktop.
 
 | Privileged mechanism | Source |
 |---|---|
@@ -25,7 +27,7 @@ This directory is the starting point for the configurable native image used by `
 
 ## Where is the display driver?
 
-The [live display](../display/README.md#run-a-clock-and-a-simulation) uses the native kernel. [Each notification latch](notify.h) has up to four boot-assigned peer selectors in the original space for two machine words. The [boot manifest](../net/platform.c) assigns three to the compositor. Each client gets one selector back to the compositor and a private pair of directional pages. The third channel boots empty. Surface routing, the compiler and program selection live outside Keel. [The link step](../net/stack-build.sh) compares the complete `.kernel` section with the network profile. No new system call is required.
+The [live display](../display/README.md#run-a-clock-and-a-simulation) boots [one SPARK actor](../display/initial/desktop.adb). It chooses all program images, page grants, signal destinations and CPU placements in EL0. [Keel](initial/machine.adb) enforces those choices with generic memory, execution and notification operations. The [link guard](initial/check-link.py) covers boot and runtime together. See [the desktop boot sequence](initial/README.md#one-actor-on-multiple-cpus) for the independent board grant and the limits of the current implementation.
 
 The [Apple Virtualization drawing board](../display/README.md) uses the single-CPU [trap entry](../ipc/entry.S), [SPARK rendezvous](../ipc/rendezvous.adb) and [split roots](../mmu/pages.adb). Its [boot extension](../display/board.adb) maps the painter and device service separately. [VirtIO](../display/virtio.adb) and [vsock and libdraw](../display/surface.adb) execute at EL0. The [link check](../display/build.sh) rejects either unit in privileged code. No runtime display policy lives in Keel.
 

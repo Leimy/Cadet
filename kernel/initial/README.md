@@ -2,7 +2,7 @@
 
 The board starts one ordinary, preemptible actor. That actor can reserve resources for a child, decide who may run it, then collect its result. **Permission to run a worker gives the scheduler no access to the worker's private memory, result or unspent credit.**
 
-This opt-in SPARK profile shares Keel's AArch64 trap frame, GIC setup, exception vectors, page definitions and native ELF layout. The existing Cadet REPL, network, SQL and display guests still use [resident dispatchers and an issuer](../README.md).
+The [live Cadet desktop](../../display/README.md) boots this same kernel. Its only initial program is [Desktop](../../display/initial/desktop.adb). Standalone examples substitute other first programs. The [network, disk and SQL guests](../README.md) still use their original resident services.
 
 ## Try it
 
@@ -11,7 +11,27 @@ From `keel-spark`, after [toolchain setup](../../README.md#reproduce-on-apple-si
 ```sh
 ./native/build.sh --initial
 python3 native/initial/run.py hvf --schedule
+python3 native/initial/run.py hvf --parallel --cpus 10
 ```
+
+For a disposable Drawterm desktop, use
+
+```sh
+./display/live-build.sh
+./display/terminal.sh --live --fresh --cpus 10
+```
+
+Omit `--fresh` to reopen your usual collection. Omit `--cpus` for the four-CPU default. In the Fennel prompt, run `(c.display)` twice. Check the CPU count, advancing frame numbers and separate balances. `(c.show :station)` reads the directory inside the guest.
+
+## One actor on multiple CPUs
+
+1. [Entry](entry.S) starts the other CPUs via PSCI. Each initializes its interrupt controller, timer and private trap stack. CPU 0 waits until they have all joined. Only one address space has an actor ready to run. Other CPUs wait for interrupts.
+2. [Machine.Boot](machine.adb) gives the first actor the board's rights, spare contexts and CPU grant. The actor enters user mode on CPU 0. The desktop board additionally gives it staging memory, sixteen shareable data pages and authority to install images, wire channels and issue grants. Ordinary children start without that authority.
+3. Desktop receives the compositor, clock and simulation from the Mac over the UART. Its [SPARK ELF decoder](../../display/initial/images.adb) checks the segments and entry point. Keel copies staged code into a private read-only executable mapping, initializes private data and stack, and creates a suspended actor with zero credit. Desktop grants each endpoint just the pages and signal destinations it needs.
+4. Desktop chooses the runnable actors and rotates their turns across secondary CPUs. It asks for up to 2 ms per turn and waits for each group to finish. Keel claims each target once, sends a wake interrupt, switches address spaces and arms a one-shot timer. User turns can overlap. A waiting actor spends no grant. The Mac still runs Fennel, the compiler, the sponsor ledger and the Drawterm adapter.
+5. When the guest has no work, the secondary CPUs sleep. The initial actor enables the UART interrupt and sleeps too. The board gives Desktop up to **250 ms of CPU time per second**. Unused credit expires. On exhaustion the kernel sets one alarm for the next window. A quiet guest skips elapsed windows without waking for accounting. This allowance is independent of the compositor's `:desktop` account and the drawing clients' sponsors.
+
+The [parallel test](../../native/initial/parallel.adb) creates three children. Each reports its CPU and the counter at the beginning of a 10 ms turn. The first and last starts must be less than 10 ms apart. It separately tries an occupied actor on a free CPU and a ready actor on an occupied CPU, reuses a slot and runs a fourth child to exhaustion.
 
 ## Who can run the worker?
 
@@ -45,8 +65,14 @@ The next tests give a scheduler a live run right and try a direct read of the wo
 | `Run` · `svc #4` | Require the owner or designated caller and a ready target. Switch address spaces and arm the timer for the smaller of the requested turn and remaining credit. |
 | `Collect` · `svc #5` | The owner alone receives the terminal result and reclaims unused ticks and context capacity once. Any uncollected descendants are retired with that child. |
 | `Yield` · `svc #6` | Preserve the frame and return control to the caller. A timer cutoff also preserves the frame while credit remains. |
+| `Send` · `#7` | From CPU 0, dispatch an authorized ready child on a free secondary CPU for a bounded turn. Return immediately. |
+| Install, map, link · `#8–10` | Check the initial actor's endowment. Seal an image, map an owned data page into an empty leaf before first execution, or bind a signal port to a live identity. |
+| Issue, inspect, retire · `#11–13` | Give a drained child credit, inspect its disposition or recover the residual balance and slot after stopping. |
+| Park · `#14` | Wait for outstanding turns or a peripheral interrupt. Test and arm the wait under the same lock used by completion. |
+| Wait and signal · `#15–16` | Consume a pending notification or sleep. Signal only a linked identity. A retired identity cannot wake its replacement. |
+| Notify · `#17` | The endowed owner can wake a child after publishing input. |
 
-[User stubs](../../native/initial/ports.S) pass registers only. On entry `x0–x4` carry an application word, rights, spare capacity, ticks and timer frequency. Creation takes a constructor selector, rights, spare count, ticks, argument and image number in `x0–x5`. The [receipt](../../native/initial/actors.ads) in `x0–x3` holds status, value, the caller's balance and a refund. `Run` zeros the value and refund. A fault or timeout is reported without exposing the stopped registers.
+[User stubs](../../native/initial/ports.S) pass registers only. On entry `x0–x4` carry an application word, rights, spare capacity, ticks and timer frequency. The initial actor also receives the online CPU count in `x5`. Creation takes a constructor selector, rights, spare count, ticks, argument and image number in `x0–x5`. The [receipt](../../native/initial/actors.ads) in `x0–x3` holds status, value, the caller's balance and a refund. `Run` zeros the value and refund. A fault or timeout is reported without exposing the stopped registers.
 
 ## Recursive creation
 
@@ -68,14 +94,20 @@ Each row draws from the previous row's grant. `rights=3` combines construction (
 
 ## Boundaries and evidence
 
-The board supplies four words at `0x400a0000` for rights, spare contexts, milliseconds and number of extra ELF images. [Entry](entry.S) and [Regions](regions.adb) establish the first mapping. Each new context has 32 KiB of private data initialized from its image and a cleared 16 KiB stack. The selected code is read-only. Only a console grant maps the UART.
+The [board grant](../../display/initial/pack.py) at `0x400a0000` has six 64-bit words for rights, spare contexts, milliseconds, extra boot images, the optional endowment and the period in milliseconds. The last two default to zero for the one-shot examples. [Entry](entry.S) and [Regions](regions.adb) establish the first mapping. Each new context has 32 KiB of private data initialized from its image and a cleared 16 KiB stack. The selected code is read-only. Only a console grant maps the UART.
 
-This profile supports eight live contexts, up to three boot-supplied images and one designated runner per target. Construction covers any supplied image. One CPU executes synchronous turns while the other CPUs stay powered off. Revocation takes effect between turns. An owner waiting for its scheduler must regain control first. The timer charges from dispatch through trap entry. Kernel work between those intervals is outside the grants. When the initial actor stops, the board powers off.
+This profile supports eight live contexts, up to three boot-supplied images and one designated runner per target. Construction covers any supplied boot image. The desktop has three client channels. Increasing the CPU count (4–36) changes placement capacity only. A single lock serializes kernel state transitions, including page-table construction and image copying. The lock is released before any interrupt wait or return to user mode. Revocation takes effect between turns. An owner waiting for its scheduler must regain control first. The timer charges from dispatch through trap entry. Kernel work between those intervals is outside the grants. When the initial actor stops, the board powers off.
 
 ```sh
 ./kernel/initial/prove.sh
+./kernel/initial/check-rejection.sh
+./display/live-build.sh
+python3 display/check-initial.py
 python3 native/initial/run.py tcg --check
 python3 native/initial/run.py hvf --check
+python3 native/initial/run.py tcg --parallel --cpus 36
 ```
+
+The [build guard](check-link.py) checks the full privileged link map and the language and source recorded for each compilation unit before producing the boot image. The only inputs are Machine, Grants and Regions in SPARK, plus AArch64 entry and memory routines. `Convention => C` specifies a calling convention. The [negative test](check-rejection.sh) tries an additional C object and a C object under an allowed filename. The [desktop test](../../display/check-initial.py) compares the kernel bytes, checks an idle period on TCG and boots a temporary copy with 1 ms every 20 ms to force replenishment.
 
 GNATprove checks the [transfer and delegation contracts](grants.ads), disjoint backing ranges, page descriptors, initialization and runtime checks. The [audit ELF](../../native/initial/audit.adb) also tests refusal, subtree reclamation and root preemption. The emulated test checks exception traces for the specific data and stack addresses used by the [isolation tests](../../native/initial/isolation.S). The trusted boot inputs, assembly, register transfers, linker addresses and hardware remain outside the proof. These checks do not establish end-to-end isolation or multicore correctness.

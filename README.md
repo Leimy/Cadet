@@ -4,16 +4,16 @@
 
 **[Review Keel and Cadet](REVIEW.md)** · Trace the kernel boundary, create and fund an actor, reopen its saved state and see what happens when the bookkeeper stops. [Run a remote clerk and recover a missing receipt](BUDGETS.md#one-job-on-another-machine).
 
-**[Kernel source and privilege boundary](kernel/README.md)** · Start at [entry.S](kernel/entry.S) for boot and traps or [handle in dispatch.c](kernel/dispatch.c) for system calls and interrupts. The live native guest supports 4–36 virtual CPUs in one image.
+**[Kernel source and privilege boundary](kernel/README.md)** · The live desktop boots a single actor on 4–36 virtual CPUs. Start with [AArch64 entry](kernel/initial/entry.S) and [SPARK trap handling](kernel/initial/machine.adb). The build rejects privileged C. The network, disk and SQL profiles still use [the older dispatcher](kernel/dispatch.c).
 
-**[Boot one actor in SPARK](kernel/initial/README.md)** · Run `python3 native/initial/run.py hvf --schedule` after `./native/build.sh --initial`. The initial actor can delegate execution to a scheduler while keeping the worker's memory private. The REPL still boots the resident services described below.
+**[Boot one actor in SPARK](kernel/initial/README.md)** · Run `./display/terminal.sh --live --cpus 10` for Drawterm. For a small standalone example, run `./native/build.sh --initial` and then `python3 native/initial/run.py hvf --parallel --cpus 10`. Use `--schedule` to see a scheduler run a worker without gaining access to its memory.
 
 Keel protects address spaces, passes messages, enforces CPU grants and decides whether a permit is still valid. Keep application policy in user space. Changing how a quote is calculated, how a Space merges or how a sponsor pays should require no change to Keel.
 
 | Where it runs | Where to look |
 |---|---|
 | Guest kernel (EL1) | [Kernel source map](kernel/README.md) including shared AArch64 and SPARK code |
-| Guest user mode (EL0) | [Loadable policy](native/choose.c), [dispatcher and fallback](native/scheduler.c), [serial I/O](native/transport.c), [ELF loader](native/loader.c), [display compositor](display/live/compositor.adb), [supervisor](native/router.c), [clerk](native/clerk.c), [linkable runtime](native/runtime.c) and [SQLite actor](sql/engine.c) |
+| Guest user mode (EL0) | [Desktop bootstrap and scheduling](display/initial/desktop.adb), [desktop ELF decoder](display/initial/images.adb), [loadable policy](native/choose.c), [dispatcher and fallback](native/scheduler.c), [serial I/O](native/transport.c), [ELF loader](native/loader.c), [display compositor](display/live/compositor.adb), [supervisor](native/router.c), [clerk](native/clerk.c), [linkable runtime](native/runtime.c) and [SQLite actor](sql/engine.c) |
 | Mac | [Fennel REPL](spaces/REPL.md), [hosted Spaces](spaces/SPACES.md), [compiler service](spaces/compiler.lua) and [SQLite storage and sponsor ledger](storage/README.md) |
 
 The repository contains many independently bootable experiments. [The original SPARK probe](PROBE.md) in [src/keel.adb](src/keel.adb) demonstrates budget transfer on one CPU. See [Cadet design principles](CADET.md), [language choices](LANGUAGE.md) and [verification scope](VERIFICATION.md) for how that work fits together.
@@ -37,7 +37,7 @@ Native QEMU guests default to **4 vCPUs**. Choose **4–36** at boot, subject to
 | Network peer | `CADET_CPUS=10 build/net/peer hvf sleep` |
 | [Two UDP guests](net/PAIR.md) | `python3 net/pair.py --cpus 10 --peer-cpus 6` |
 
-`(cadet.cpus)` tells you the launch default. Read `:cpus` on the boot reply or `(cadet.display)` for the actual online count. Close a guest before resizing it. The live display, program disk and SQL examples boot separate guests with the same kernel.
+`(cadet.cpus)` tells you the launch default. Read `:cpus` on the boot reply or `(cadet.display)` for the actual online count. Close a guest before resizing it. The live display boots the single-actor kernel. The program disk and SQL examples boot separate guests with the network kernel.
 
 More CPUs give the dispatcher more places to run work. There are still eight clerk slots, ten loaded scheduler programs plus one replacement slot, and four actors in the network stack. The [older Lua guest](formula/LIVE.md) without `:native`, fixed-role experiments and the no-NIC race and CPU-loss fixtures still use four CPUs. The one-shot Apple Virtualization painter uses one. Their boot code and tests rely on those roles.
 

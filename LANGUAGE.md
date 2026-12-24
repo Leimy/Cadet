@@ -6,7 +6,7 @@ Use SPARK for Keel's state transitions and enforcement of dispatch rights. Keep 
 
 ## What runs today
 
-The live Cadet profile still implements much of [dispatch and enforcement](kernel/dispatch.c) and [initial page setup](kernel/native-pages.c) in C. Those choices diverged from the SPARK goal. ELF imposes no such requirement. The [disk build](disk/build.sh) links Ada actors into AArch64 ELFs, and the [single-actor boot](kernel/initial/README.md) uses GNAT and the AArch64 linker for both the SPARK kernel and its user programs, with assembly at the machine boundary and no C objects.
+The live desktop and [single-actor examples](kernel/initial/README.md) use SPARK and AArch64 assembly throughout privileged boot and execution. The [link check](kernel/initial/check-link.py) rejects any other object or language. The [desktop initial actor](display/initial/desktop.adb) and [ELF decoder](display/initial/images.adb) run in user mode. The loadable clients still use a small C runtime and the Mac hosts the REPL and storage. The separate network, disk and SQL guests still have C in [dispatch](kernel/dispatch.c) and [initial page setup](kernel/native-pages.c). ELF imposes no such requirement.
 
 ## Why we chose SPARK
 
