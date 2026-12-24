@@ -5,23 +5,21 @@ with Desktop_Ports; use Desktop_Ports;
 --  Test coordinator linked in place of Desktop. The initialization,
 --  serial driver, run queues and kernel are the production objects.
 procedure Exercise (Hz, CPUs : Word) with SPARK_Mode is
-   Driver, Runner, Child, Limit, Boundary, First, Done, CPU, Pending : Word;
+   Driver, Child, Limit, Boundary, First, Done, CPU : Word;
    R : Report;
 begin
    CPU := Core;
    if CPU /= 0 then
-      --  A private child on the last CPU. Its only output is a receipt.
+      --  A private child in the worker pool. Its only output is a receipt.
       Call (2, CPU);
       Fail;
    end if;
    if CPUs not in 2 .. 36 then Fail; end if;
-   CPU := CPUs - 1;
    Driver := Load (Queues);
-   Runner := Load (Box (CPU));
-   Control (1, 37, 0, 0, Hz / 1000, R);
+   Control (1, Coordinator, 0, 0, Hz / 1000, R);
    Require (R.Status = 0);
    Child := R.Value;
-   Call (3, Child, Runner);
+   Admit (0, Child, CPUs);
 
    --  Deliberately cross a timer boundary in the middle of a write.
    for K in Word range 0 .. 447 loop Store (TX + 8 * K, K); end loop;
@@ -36,13 +34,9 @@ begin
    Boundary := Limit;
    Control (4, Driver, Max_Turn, 0, 0, R);
    Require (R.Status = No_Time and R.Value = Limit);
-   Store (Entry_At (CPU, 0), Child);
-   Call (17, Runner);
-   loop
-      Pending := Load (Entry_At (CPU, 0));
-      exit when Pending = 0;
-      Call (14, 0);
-   end loop;
+   Publish (1, CPUs);
+   Drain;
+   CPU := Load (Home (0));
    Control (5, Child, 0, 0, 0, R);
    Done := Stamp;
    Require (R.Status = 0 and R.Value = CPU and First < Done and Done < Limit);

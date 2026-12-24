@@ -1,19 +1,32 @@
 with Pages; use Pages;
+with Work_Queues; use Work_Queues;
 package Services with SPARK_Mode is
    --  One page for the serial endpoint and one for the scheduler group.
    Shared : constant Word := 16#4016_0000#;
    Serial_Page : constant Word := Shared + 14 * 4096;
    Queues : constant Word := Shared + 15 * 4096;
    function Box (CPU : Word) return Word is (Queues + CPU * 64);
-   function Entry_At (CPU, Channel : Word) return Word is
-     (Box (CPU) + 32 + Channel * 8);
+   Coordinator : constant Word := 37;
+   Driver : constant Word := 38;
+   Gate : constant Word := Queues + 8;
+   Cutoff : constant Word := Queues + 32;
+   Renewal : constant Word := Queues + 40;
+   --  Each entry contains the fresh actor identity and its current queue
+   --  (zero for a new arrival). Only its claimant can change placement.
+   function Job (I : Channel) return Word is (Queues + 2304 + Word (I) * 32);
+   function Home (I : Channel) return Word is (Job (I) + 8);
+   function Steals (CPU : Word) return Word is (Box (CPU) + 24);
    Max_Turn : constant Word := 2 ** 31 - 1;
    Paused : constant Word := 6;
    No_Time : constant Word := 3;
 
    procedure Require (OK : Boolean);
    procedure Call (Op, Id : Word; A, B, D : Word := 0);
-   procedure Schedule (CPU, Hz : Word);
+   procedure Connect (CPUs : Word);
+   procedure Admit (I : Channel; Id, CPUs : Word);
+   procedure Publish (Jobs : Mask; CPUs : Word);
+   procedure Drain;
+   procedure Schedule (CPU, CPUs, Hz : Word; Observed : Word := 0);
    procedure Serial;
    TX : constant Word := Serial_Page + 32;
 

@@ -30,7 +30,7 @@ control:
     mov x5,x7
     b return_words
 1:
-    .irp op,2,3,4,5,7,8,9,10,11,12,13,14,17,18
+    .irp op,2,3,4,5,7,8,9,10,11,12,13,14,17,18,19
     cmp x6,#\op
     b.ne 1f
     svc #\op
@@ -46,8 +46,22 @@ return_words:
 pause_turn:
     svc #6
     ret
+// EL0 acq_rel compare-and-swap on one aligned normal-memory word.
+.global exchange_if_equal, notify_peer
+exchange_if_equal:
+1:  ldaxr x3,[x0]
+    cmp x3,x1
+    b.ne 2f
+    stlxr w4,x2,[x0]
+    cbnz w4,1b
+    mov x0,#1
+    ret
+2:  clrex
+    mov x0,#0
+    ret
 notify_owner:
     mov x0,#0
+notify_peer:
     svc #16
     ret
 core:

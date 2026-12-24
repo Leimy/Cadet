@@ -18,6 +18,12 @@ package Desktop_Ports with SPARK_Mode is
      No_Return, Global => (In_Out => Environment);
    procedure Pause_Turn with Import, Convention => C, External_Name => "pause_turn",
      Global => (In_Out => Environment), Always_Terminates => False;
+   function Swap (Address, Expected, Desired : Word) return Word
+     with Import, Convention => C, External_Name => "exchange_if_equal",
+       Side_Effects, Global => (In_Out => Environment), Always_Terminates => False;
+   procedure Notify_Peer (Port : Word)
+     with Import, Convention => C, External_Name => "notify_peer",
+       Global => (In_Out => Environment), Always_Terminates;
    procedure Notify_Owner with Import, Convention => C, External_Name => "notify_owner",
      Global => (In_Out => Environment), Always_Terminates;
    function Core return Word with Import, Convention => C, External_Name => "core",

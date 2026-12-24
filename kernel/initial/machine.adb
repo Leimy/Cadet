@@ -24,7 +24,7 @@ package body Machine with SPARK_Mode is
       Outcome : Status;
       Value : Word;
    end record;
-   Unused : constant Context := (Vacant, 0, 0, 0, (0, 0), Empty, 0, OK, 0);
+   Unused : constant Context := (Vacant, 0, 0, 0, (0, Nobody), Empty, 0, OK, 0);
    Pool : array (Slot) of Context := (others => Unused);
    Current : Slot := 0;
    Frequency, Last_Id : Word := 0;
@@ -98,7 +98,7 @@ package body Machine with SPARK_Mode is
       Regions.Build (Map (I), I, G.Mask, Program);
       Frames (I) := ((Arg, G.Mask, G.Free, G.Left, Frequency, Last_CPU + 1, others => 0),
                      Regions.Stack_Top, Regions.Code_Base, 16#340#);
-      Pool (I) := (Ready, Last_Id, Current, Current, (Pool (Current).Id, 0),
+      Pool (I) := (Ready, Last_Id, Current, Current, (Pool (Current).Id, Nobody),
                    G, 0, OK, 0);
    end Prepare;
 
@@ -171,7 +171,7 @@ package body Machine with SPARK_Mode is
       Reply (No_Space);
    end Create;
 
-   procedure Delegate (Id, To : Word) is
+   procedure Delegate (Id, To : Word; Add : Boolean) is
       I : constant Slot := Find (Id);
       J : constant Slot := Find (To);
       Code : Status;
@@ -182,7 +182,7 @@ package body Machine with SPARK_Mode is
          Reply (Denied);
          return;
       end if;
-      Assign (Pool (I).Rule, Pool (Current).Id, To, Pool (J).Rule.Owner, Code);
+      Assign (Pool (I).Rule, Pool (Current).Id, To, Pool (J).Rule.Owner, J, Add, Code);
       Reply (Code);
    end Delegate;
 
@@ -191,7 +191,7 @@ package body Machine with SPARK_Mode is
        (for all C in CPU => (if C /= Here then Targets (C) = Targets'Old (C)))
        and then (if Current /= Current'Old then
          Pool'Old (Current).State = Ready and Pool'Old (Current).Id = Id
-         and May_Run (Pool'Old (Current).Rule, Pool'Old (Current'Old).Id)
+         and May_Run (Pool'Old (Current).Rule, Pool'Old (Current'Old).Id, Current'Old)
          and Pool (Current'Old).State = Waiting and Pool (Current).Caller = Current'Old
          and Targets (Here) (2) in 1 .. Limit
          and (Pool'Old (Current).Credit.Left > 0
@@ -202,7 +202,7 @@ package body Machine with SPARK_Mode is
       I : constant Slot := Find (Id);
       Bill : Word;
    begin
-      if I = 0 or else not May_Run (Pool (I).Rule, Pool (Current).Id) then
+      if I = 0 or else not May_Run (Pool (I).Rule, Pool (Current).Id, Current) then
          Reply (Denied);
       elsif Pool (I).State /= Ready or More (I).Asleep then
          Reply (Busy);
@@ -332,7 +332,7 @@ package body Machine with SPARK_Mode is
              and then (for all I in Slot =>
                (if I = Targets (Index) (0) then
                    Pool'Old (I).Id = Id and Pool'Old (I).State = Ready
-                   and May_Run (Pool'Old (I).Rule, Pool'Old (Current).Id)
+                   and May_Run (Pool'Old (I).Rule, Pool'Old (Current).Id, Current)
                    and Pool (I).State = Running and More (I).Detached
                    and Targets (Index) (2) <= Pool'Old (I).Credit.Left
                 else Pool (I) = Pool'Old (I)))
@@ -341,7 +341,7 @@ package body Machine with SPARK_Mode is
       I : constant Slot := Find (Id);
    begin
       if I = 0 or Index not in 1 .. Last_CPU or Here /= 0
-        or not May_Run (Pool (I).Rule, Pool (Current).Id)
+        or not May_Run (Pool (I).Rule, Pool (Current).Id, Current)
       then
          Reply (Denied);
       elsif Targets (Index) (2) /= 0 or Pool (I).State /= Ready or More (I).Asleep then
@@ -411,7 +411,7 @@ package body Machine with SPARK_Mode is
          Regions.Endow (Map (I));
       elsif J /= 0 and J = Issuer and J /= I then
          Pool (I).Parent := J;
-         Pool (I).Rule := (Owner, Pool (0).Id);
+         Pool (I).Rule := (Owner, (0 => Pool (0).Id, others => 0));
       else
          Reply (Denied);
          return;
@@ -537,7 +537,7 @@ package body Machine with SPARK_Mode is
          if W.Period = 0 or else (Caller /= 0 and not More (Caller).Detached) then
             C.Turn := C.Turn - Word'Min (Bill, C.Turn);
          end if;
-         if W.Period /= 0 and C.Credit.Left = 0 and Cause <= 18 then
+         if W.Period /= 0 and C.Credit.Left = 0 and Cause <= 19 then
             if Cause /= 0 then F.PC := F.PC - 4; end if;
             if Caller = 0 or More (Caller).Detached then
                --  No synchronous caller. Only this PE waits for renewal.
@@ -552,7 +552,7 @@ package body Machine with SPARK_Mode is
             end if;
          elsif C.Credit.Left = 0 and W.Period = 0 and not More (Caller).Installed then
             Stop (Expired);
-         elsif Cause > 18 then
+         elsif Cause > 19 then
             Stop (Fault);
          elsif C.Turn = 0 or C.Credit.Left = 0 then
             --  A trapped call lost to the cutoff. Retry it on renewal.
@@ -563,7 +563,7 @@ package body Machine with SPARK_Mode is
                when 0 => Select_Frame;
                when 1 => Create (F.X (0), F.X (1), F.X (2), F.X (3), F.X (4), F.X (5));
                when 2 => Stop (OK, F.X (0));
-               when 3 => Delegate (F.X (0), F.X (1));
+               when 3 | 19 => Delegate (F.X (0), F.X (1), Cause = 19);
                when 4 => Run (F.X (0), F.X (1), Now);
                when 5 => Collect (F.X (0));
                when 6 => Stop (Paused);

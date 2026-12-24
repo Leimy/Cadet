@@ -22,22 +22,27 @@ package Grants with Pure, SPARK_Mode is
    end record;
    type Status is (OK, Denied, No_Space, No_Time, Expired, Fault, Paused, Busy);
 
-   --  An identity is never reused during a boot. A selector by itself is
-   --  not authority. Only the owner may transfer a turn to another child.
+   --  Slot-indexed identities make a grant inert on slot reuse.
+   type Run_Set is array (Slot) of Word;
+   Nobody : constant Run_Set := (others => 0);
    type Access_Rule is record
-      Owner, Runner : Word;
+      Owner : Word;
+      Runners : Run_Set;
    end record;
-   function May_Run (Rule : Access_Rule; Who : Word) return Boolean is
-     (Who /= 0 and (Who = Rule.Owner or Who = Rule.Runner));
+   function May_Run (Rule : Access_Rule; Who : Word; At_Slot : Slot) return Boolean is
+     (Who /= 0 and (Who = Rule.Owner or Who = Rule.Runners (At_Slot)));
 
    procedure Assign (Rule : in out Access_Rule; Who, Recipient, Recipient_Owner : Word;
-                     Reply : out Status)
+                     Index : Slot; Add : Boolean; Reply : out Status)
      with Global => null,
        Post => (Reply = OK) =
           (Who /= 0 and Who = Rule'Old.Owner
-           and (Recipient = 0 or Recipient_Owner = Who))
+           and (if Recipient = 0 then not Add else Recipient_Owner = Who))
          and Rule.Owner = Rule'Old.Owner
-         and (if Reply = OK then Rule.Runner = Recipient
+         and (if Reply = OK then
+                 (for all J in Slot => Rule.Runners (J) =
+                    (if J = Index then Recipient
+                     elsif Add then Rule'Old.Runners (J) else 0))
               else Rule = Rule'Old);
 
    function Check (Parent : Grant; R : Request) return Status is

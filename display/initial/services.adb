@@ -12,33 +12,130 @@ package body Services with SPARK_Mode is
       Require (R.Status = 0);
    end Call;
 
-   --  Four independent ready entries per CPU. Rotate after each selection.
-   --  Only the local scheduler chooses a turn and actually runs the child.
-   procedure Schedule (CPU, Hz : Word) is
-      Cursor, Turns : Word := 0;
-      Id, Which : Word;
+   --  Link each scheduler to its neighbour. Port zero goes to the
+   --  desktop for completion, port one wakes another potential thief.
+   procedure Connect (CPUs : Word) is
+      This, Peer : Word;
+   begin
+      if CPUs not in 2 .. 36 then Fail; end if;
+      for CPU in Word range 1 .. CPUs - 1 loop
+         This := Load (Box (CPU));
+         Peer := Load (Box (CPU mod (CPUs - 1) + 1));
+         if Peer /= This then Call (10, This, 1, Peer); end if;
+      end loop;
+   end Connect;
+
+   procedure Admit (I : Channel; Id, CPUs : Word) is
+      Runner : Word;
+   begin
+      for CPU in Word range 1 .. CPUs - 1 loop
+         Runner := Load (Box (CPU));
+         Call (19, Id, Runner);
+      end loop;
+      Store (Job (I), Id);
+      Store (Home (I), 0);
+   end Admit;
+
+   --  Only admission and the final snapshot belong to the producer.
+   --  Ring two doorbells so one throttled peer cannot strand the batch.
+   procedure Publish (Jobs : Mask; CPUs : Word) is
+      S, First, Target : Word;
+   begin
+      if CPUs not in 2 .. 36 then Fail; end if;
+      S := Load (Gate);
+      if not Quiet (S) then Fail; end if;
+      if Jobs = 0 then return; end if;
+      First := Hint (S);
+      if First = 0 or First >= CPUs then First := 1; end if;
+      Store (Gate, Open (S, Jobs));
+      Target := Load (Box (First));
+      Call (17, Target);
+      if CPUs > 2 then
+         Target := Load (Box (First mod (CPUs - 1) + 1));
+         Call (17, Target);
+      end if;
+   end Publish;
+
+   procedure Drain is
+      S : Word;
+   begin
+      loop
+         S := Load (Gate);
+         exit when Quiet (S);
+         Call (14, 0);
+      end loop;
+   end Drain;
+
+   procedure Schedule (CPU, CPUs, Hz : Word; Observed : Word := 0) is
+      Cursor, Turns, Stolen, Misses : Word := 0;
+      Snapshot : Word := Observed;
+      S, Desired, Id, Previous, Won, Next : Word;
+      Which : Channel;
+      Ran : Boolean;
       R : Report;
    begin
-      Which := Core;
-      Require (Which = CPU);
+      Previous := Core;
+      if CPU /= Previous or CPUs not in 2 .. 36 or CPU not in 1 .. CPUs - 1 then Fail; end if;
+      Next := CPU mod (CPUs - 1) + 1;
       Store (Box (CPU) + 8, CPU);
       Notify_Owner;
       loop
-         for N in Word range 0 .. 3 loop
-            Which := (Cursor + N) mod 4;
-            Id := Load (Entry_At (CPU, Which));
-            exit when Id /= 0;
+         --  A read is only a hint. Commit the claim before reading the
+         --  identity. Even a delayed contender must use the current job.
+         loop
+            if Snapshot = 0 then
+               S := Load (Gate);
+            else
+               S := Snapshot;
+               Snapshot := 0;
+            end if;
+            if Available (S) = 0 then
+               Call (14, 0);
+            else
+               for N in Word range 0 .. 7 loop
+                  Which := Channel ((Cursor + N) mod 4);
+                  if (Available (S) and Bit (Which)) /= 0 then
+                     Previous := Load (Home (Which));
+                     exit when Previous = CPU or N >= 4;
+                  end if;
+               end loop;
+               if (Available (S) and Bit (Which)) = 0 then Fail; end if;
+               Desired := Take (S, Which);
+               Won := Swap (Gate, S, Desired);
+               exit when Won /= 0;
+               Misses := Misses + 1;
+               Store (Box (CPU) + 48, Misses);
+            end if;
          end loop;
-         if Id = 0 then
-            Call (14, 0);
-         else
-            Control (4, Id, Hz / 500, 0, 0, R);
-            Require (R.Status in 0 | Paused | 5);
-            Cursor := (Which + 1) mod 4;
+         if Available (Desired) /= 0 then Notify_Peer (1); end if;
+         Id := Load (Job (Which));
+         Previous := Load (Home (Which));
+         Control (4, Id, Hz / 500, 0, 0, R);
+         --  A sleeping or finished actor returns Busy, a drained one
+         --  returns No_Time. Neither is a turn or a change of placement.
+         Ran := R.Status in 0 | 4 | 5 | Paused;
+         Require (Ran or R.Status in No_Time | 7);
+         Cursor := (Word (Which) + 1) mod 4;
+         if Ran then
+            if Previous /= 0 and Previous /= CPU then
+               Stolen := Stolen + 1;
+               Store (Steals (CPU), Stolen);
+            end if;
             Turns := Turns + 1;
             Store (Box (CPU) + 16, Turns);
-            Store (Entry_At (CPU, Which), 0);
+            Store (Home (Which), CPU);
+         end if;
+         loop
+            S := Load (Gate);
+            if (Held (S) and Bit (Which)) = 0 then Fail; end if;
+            Desired := Finish (S, Which, Ran, Next);
+            Won := Swap (Gate, S, Desired);
+            exit when Won /= 0;
+         end loop;
+         if Quiet (Desired) then
             Notify_Owner;
+         elsif Ran and Available (Desired) /= 0 then
+            Notify_Peer (1);
          end if;
       end loop;
    end Schedule;

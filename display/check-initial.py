@@ -1,4 +1,5 @@
 """Boot the actual desktop, exercise its wire protocol and check idle and refill."""
+import argparse
 from pathlib import Path
 import re
 import socket
@@ -65,14 +66,16 @@ def run(folder, throttled, cpus=4):
             assert reply[12] == 1 and reply[-1] == 0, reply
             cutoffs, resumed, serial_id, schedulers = reply[8:12]
             assert serial_id > 1 and schedulers == cpus and resumed <= cutoffs, reply
-            assert all(reply[14:18]), "missing completed local scheduler turn"
+            assert reply[14] and any(reply[15:-1]), "missing completed local scheduler turn"
             if not throttled:
                 # Hold both time inputs constant. The simulation should keep
                 # spending its own credit while the clock sleeps. Check both
                 # the actual serial updates and the placement samples.
                 clock_left = reply[5]
                 cores = set()
-                for frame in range(max(10, cpus + 1)):
+                # Affinity is opportunistic. Sample enough frames to see
+                # migration without requiring a prescribed CPU sequence.
+                for frame in range(41):
                     if frame:
                         send(WIRE, frame, 0, 0, 33, 3 * 86400 + 123, 0, 0, 0)
                         reply = read(15 + cpus)
@@ -91,8 +94,8 @@ def run(folder, throttled, cpus=4):
                         assert read(73)[0] == 1
                     if mask & 2:
                         assert read(73)[0] == frame
-                assert cores == set(range(1, cpus)), cores
-                assert all(reply[14:-1]), reply
+                assert len(cores) > 1 and reply[3] > 0, (cores, reply)
+                assert all(reply[14 + k] for k in cores), reply
                 print("PASS fixed time, unchanged clock credit, simulation tickets 1 through", frame,
                       "on CPUs", sorted(cores))
                 time.sleep(0.1)
@@ -137,12 +140,40 @@ def overlap(folder, cpus):
     assert len(out) > 32 and len(out) % len(payload) == 32, len(out)
     assert out[:-32] == payload * (len(out) // len(payload)), "duplicated or missing UART bytes"
     first, done, deadline, cpu = struct.unpack("<4Q", out[-32:])
-    assert first < done < deadline and cpu == cpus - 1, (first, done, deadline, cpu)
+    assert first < done < deadline and 0 < cpu < cpus, (first, done, deadline, cpu)
     print("PASS serial retry refused, independent worker on CPU", cpu,
           "finished before renewal", first, "<", done, "<", deadline, "and exact output resumed")
 
 
+def outage(folder, cpus, mode="tcg"):
+    # Production launch, Run/Stop, queue and local policy. The EL0 test
+    # stages a race for a suspended job, then burns the CPU 0 allowance.
+    data = bytearray(LIVE.with_suffix(".img").read_bytes()[:0x21000])
+    data += (BUILD / "display/initial/outage.bin").read_bytes()
+    image = folder / "outage.img"
+    image.write_bytes(data)
+    out = subprocess.check_output([
+        "qemu-system-aarch64", "-machine", "virt,gic-version=3",
+        "-cpu", "host" if mode == "hvf" else "cortex-a53", "-accel", mode,
+        "-smp", str(cpus), "-m", "1G", "-nodefaults", "-display", "none",
+        "-nic", "none", "-no-reboot", "-serial", "stdio", "-kernel", image], timeout=15)
+    assert len(out) == 13 * 8, (len(out), cpus)
+    (cutoff, start, cpu, end, saved, deadline, resumed, steals,
+     result, grant, refund, misses, turns) = struct.unpack("<13Q", out)
+    assert 0 < cutoff < start < end < deadline <= resumed, (cutoff, start, end, deadline, resumed)
+    assert cpu in (2, cpus - 1) and 1 <= steals <= turns and misses >= 1
+    assert saved == result == 42 and turns == 7 and 0 < refund < grant
+    print(f"PASS {mode} {cpus} CPUs, PE {cpu} stole from 1, {misses} lost claim(s), "
+          f"{turns} turns while CPU 0 throttled, 42 once, {grant-refund} spent + {refund} returned")
+
+
 if __name__ == "__main__":
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--outage", choices=("tcg", "hvf"), help="only run the CPU 0 cutoff race")
+    parser.add_argument("--cpus", type=int, choices=range(4, 37), metavar="4..36")
+    args = parser.parse_args()
+    if args.cpus and not args.outage:
+        parser.error("--cpus applies to --outage")
     image = LIVE.with_suffix(".img").read_bytes()
     assert image.startswith((KERNEL / "kernel.img").read_bytes())
     # Limit the duration of a throttle stall as well as the average rate.
@@ -151,8 +182,12 @@ if __name__ == "__main__":
     assert (LIVE / "kernel.bin").read_bytes() == (KERNEL / "kernel.bin").read_bytes()
     print("PASS identical privileged desktop and initial-actor kernel")
     with tempfile.TemporaryDirectory() as directory:
-        run(Path(directory), False)
-        run(Path(directory), True)
-        run(Path(directory), False, 36)
-        for cpus in (4, 36):
-            overlap(Path(directory), cpus)
+        if args.outage:
+            outage(Path(directory), args.cpus or 4, args.outage)
+        else:
+            run(Path(directory), False)
+            run(Path(directory), True)
+            run(Path(directory), False, 36)
+            for cpus in (4, 36):
+                overlap(Path(directory), cpus)
+                outage(Path(directory), cpus)

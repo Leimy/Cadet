@@ -3,9 +3,10 @@ with Images;
 with Desktop_Ports; use Desktop_Ports;
 with Services; use Services;
 --  CPU zero schedules the serial actor, handles the desktop protocol,
---  installs programs and assigns work to the local run queues.
+--  installs programs and publishes external events to the scheduler group.
+with Work_Queues;
 procedure Desktop (Hz, CPUs : Word) with SPARK_Mode is
-   subtype Channel is Natural range 0 .. 3;
+   subtype Channel is Work_Queues.Channel;
    subtype Client is Channel range 1 .. 3;
    type Receipt is array (0 .. 9) of Word;
    type Job is record
@@ -19,7 +20,6 @@ procedure Desktop (Hz, CPUs : Word) with SPARK_Mode is
    Port : Link := (others => 0);
    Reply : constant Word := Shared + 6 * 4096;
    Request : constant Word := Shared + 7 * 4096;
-   Next_CPU : Word := 1;
    Exits : Word := 0;
    Restarts : constant Word := 2 ** 23;
    Retire : constant Word := 2 ** 21;
@@ -107,6 +107,7 @@ procedure Desktop (Hz, CPUs : Word) with SPARK_Mode is
          Call (10, Jobs (0).Id, Word (I - 1), Id);
          Call (10, Id, 0, Jobs (0).Id);
       end if;
+      Admit (I, Id, CPUs);
    end Install;
 
    procedure Close (I : Channel) is
@@ -127,55 +128,37 @@ procedure Desktop (Hz, CPUs : Word) with SPARK_Mode is
       for V of Jobs (I).Final loop Put (V); end loop;
    end Final;
 
-   --  Give each child exactly one runner before publishing a wave.
-   --  Keep page and link changes outside that wave.
+   --  The schedulers drain signals and continuations independently.
+   --  Quiescence protects the snapshots and changes to actors or mappings.
    procedure Settle is
       R : Report;
-      Dest : array (Channel) of Word;
+      Live : Work_Queues.Mask;
       Changed : Boolean;
-      Runner, Pending : Word;
    begin
-      if CPUs < 2 then Fail; end if;
       loop
-         Dest := (others => 0);
+         Live := 0;
+         for I in Channel loop
+            if Jobs (I).Id /= 0 then Live := Live or Work_Queues.Bit (I); end if;
+         end loop;
+         Publish (Live, CPUs);
+         Drain;
          Changed := False;
          for I in Channel loop
             if Jobs (I).Id /= 0 then
                Control (12, Jobs (I).Id, 0, 0, 0, R);
-               Require (R.Status = 0);
+               Require (R.Status = 0 and R.Value in 2 .. 4);
                Jobs (I).Left := R.Left;
+               Jobs (I).Core := Load (Home (I));
                if R.Value = 4 then
                   Require (I /= 0);
                   Close (I);
                   Exits := Exits or 2 ** I;
                   Changed := True;
-               elsif R.Value = 1 then
-                  Runner := Load (Box (Next_CPU));
-                  Call (3, Jobs (I).Id, Runner);
-                  Dest (I) := Next_CPU;
-                  Jobs (I).Core := Next_CPU;
-                  Next_CPU := Next_CPU mod (CPUs - 1) + 1;
-                  Changed := True;
                end if;
             end if;
          end loop;
+         --  Retiring a client publishes another input to the compositor.
          exit when not Changed;
-         for I in Channel loop
-            if Dest (I) /= 0 then
-               Store (Entry_At (Dest (I), Word (I)), Jobs (I).Id);
-               Runner := Load (Box (Dest (I)));
-               Call (17, Runner);
-            end if;
-         end loop;
-         for I in Channel loop
-            if Dest (I) /= 0 then
-               loop
-                  Pending := Load (Entry_At (Dest (I), Word (I)));
-                  exit when Pending = 0;
-                  Call (14, 0);
-               end loop;
-            end if;
-         end loop;
       end loop;
    end Settle;
 
@@ -221,12 +204,18 @@ procedure Desktop (Hz, CPUs : Word) with SPARK_Mode is
 
    procedure Sample (Want : Word; Collect : Boolean) is
       Frames, Received, Length, Base, Value : Word;
+      Migrations : Word := 0;
    begin
       Frames := Load (Reply + 8);
       Received := Load (Reply + 16);
       Put (0); Put (Network);
       Value := Stamp;
-      Put (Value); Put (0);
+      Put (Value);
+      for K in Word range 1 .. CPUs - 1 loop
+         Value := Load (Steals (K));
+         Migrations := Migrations + Value;
+      end loop;
+      Put (Migrations);
       for J of Jobs loop Put (J.Left); end loop;
       --  Desktop-specific diagnostics in the reserved hardware words.
       Put (Port.Cutoffs); Put (Port.Renewals); Put (Port.Id); Put (CPUs);
@@ -324,7 +313,7 @@ begin
          Store (Request, Msg (1) + 1);
          Call (17, Jobs (0).Id);
       end if;
-      Settle;
+      if Msg (2) /= 0 or Msg (4) not in 0 | Word'Last then Settle; end if;
       Sample (Msg (1), Msg (4) = Word'Last);
    end loop;
    for I in reverse Channel loop

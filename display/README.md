@@ -2,7 +2,7 @@
 
 **Want both clocks and the simulation?** Start with `./display/terminal.sh --live`, then [add the UTC clock](#load-a-utc-clock-without-rebooting) and [edit its source in Fennel](#edit-source-in-a-hosted-space). Next time, [reopen your saved clock](#reopen-a-saved-clock) with two Fennel commands.
 
-The live guest boots [one initial actor on 4–36 CPUs](../kernel/initial/README.md#one-actor-on-multiple-cpus). Try `./display/terminal.sh --live --fresh --cpus 10` for a disposable desktop. The [initial actor](initial/start.adb) starts a scheduler on every CPU and a separate serial actor, then waits. The [CPU 0 scheduler](initial/desktop.adb) loads drawing programs and places work on the other CPUs. Keel's privileged boot and trap code use SPARK and AArch64 assembly.
+The live guest boots [one initial actor on 4–36 CPUs](../kernel/initial/README.md#one-actor-on-multiple-cpus). Try `./display/terminal.sh --live --fresh --cpus 10` for a disposable desktop. The [initial actor](initial/start.adb) starts a scheduler on every CPU and a separate serial actor, then waits. The [CPU 0 scheduler](initial/desktop.adb) loads drawing programs. The [worker schedulers](../kernel/initial/README.md#can-work-continue-without-cpu-0) choose turns and steal queued work from one another. Keel's privileged boot and trap code use SPARK and AArch64 assembly.
 
 ## Run your own program
 
@@ -322,7 +322,7 @@ To watch CPU placement and frame numbers, run this twice a moment apart.
 
 `:frame` counts pictures. `:last-cpu` samples the guest CPU of the actor's most recent completed turn, starting with the first frame update after it runs. CPU 0 runs the coordinator and the serial actor in separate address spaces. A single simulation runs on one worker CPU at a time and can move at the next turn. Try `(c.hide :clock)` and later `(c.present :clock)`. The simulation keeps moving while the clock sleeps.
 
-The [serial actor](initial/services.adb) handles input and output. When its 4 ms grant runs out, pictures and new commands can pause until the next 16 ms window. The interrupted transfer resumes automatically. Already dispatched jobs can keep running on other CPUs. If `:display` itself runs out, it needs a new grant. See [the difference between the two budgets](../kernel/initial/README.md#what-happens-when-serial-runs-out).
+The [serial actor](initial/services.adb) handles input and output. When its 4 ms grant runs out, pictures and new commands can pause until the next 16 ms window. The interrupted transfer resumes automatically. Peers can keep running published work even if CPU 0's scheduler also exhausts its grant. New frames and user input still depend on CPU 0. If `:display` itself runs out, it needs a new grant. See [the difference between the two budgets](../kernel/initial/README.md#what-happens-when-serial-runs-out).
 
 On a new live desktop the simulation starts with **50 milliseconds of guest CPU time** so you have time to type the example. It can take many minutes of wall time to spend that grant. When the label changes to **exhausted**, the last complete picture stays put. The clock keeps time and the prompt still works. Enter this to resume it.
 

@@ -35,3 +35,9 @@ check EarlyRetry Eligible
 check ChargeOther Independent
 check ReplayByte Prefix
 check DropSignal NoLostWake
+model=Queue
+check Queue
+check IgnoreHeld Exclusive
+check DropRecheck Drained
+check BillMiss Accounted
+check RequireHome Progress

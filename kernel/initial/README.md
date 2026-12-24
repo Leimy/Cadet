@@ -27,10 +27,22 @@ Omit `--fresh` to reopen your usual collection. Omit `--cpus` for the four-CPU d
 
 1. [Entry](entry.S) starts the other CPUs via PSCI. Each initializes its interrupt controller, timer and private trap stack. CPU 0 waits until they have all joined. Only one address space has an actor ready to run. Other CPUs wait for interrupts.
 2. [Machine.Boot](machine.adb) gives the first actor the board's rights, spare contexts and CPU grant. The actor enters user mode on CPU 0. The desktop board additionally gives it staging memory, sixteen shareable data pages and authority to install images, wire channels and issue grants. Ordinary children start without that authority.
-3. [Start](../../display/initial/start.adb) creates one scheduler per online CPU and a serial actor. They share read-only code, with separate page tables, writable memory, stacks, registers and time accounts. Init maps a queue page into the scheduler group and a different exchange page into the serial actor. It gives the CPU 0 scheduler the image and grant endowment and ownership of the other services.
+3. [Start](../../display/initial/start.adb) calls [Launch](../../display/initial/launch.adb) to create one scheduler per online CPU and a serial actor. They share read-only code, with separate page tables, writable memory, stacks, registers and time accounts. Init maps a queue page into the scheduler group and a different exchange page into the serial actor. It gives the CPU 0 scheduler the image and grant endowment and ownership of the other services.
 4. Init starts the secondary schedulers with `Send` and calls `Run` on the CPU 0 scheduler. **Init is now waiting.** It spends no credit on the desktop loop. It can regain control if the CPU 0 scheduler exhausts its own allowance, ends a turn, exits or faults. It keeps its original board authority, including console access.
-5. The [CPU 0 scheduler](../../display/initial/desktop.adb) runs the [serial actor](../../display/initial/services.adb) to exchange bytes with the Mac. Only that child receives a console grant. CPU 0 interprets the protocol and [checks each ELF](../../display/initial/images.adb). Keel seals the staged code and creates an unfunded child. CPU 0 connects its pages and notifications, issues credit and delegates a run right to one scheduler at a time.
-6. Each [secondary scheduler](../../display/initial/services.adb) scans four queue entries in round-robin order. It runs a selected child for up to 2 ms, acknowledges the turn and signals CPU 0. A scheduler has no mapping of its workers' private memory. The schedulers trust one another with the queue page. CPU 0 still chooses placement and waits for a group to finish before reading results or changing mappings. The Mac runs Fennel, the compiler, the sponsor ledger and the Drawterm adapter.
+5. The [CPU 0 scheduler](../../display/initial/desktop.adb) runs the [serial actor](../../display/initial/services.adb) to exchange bytes with the Mac. Only that child receives a console grant. CPU 0 interprets the protocol and [checks each ELF](../../display/initial/images.adb). Keel seals the staged code and creates an unfunded child. CPU 0 connects its pages and notifications, issues credit and gives each participating scheduler a run right once, at admission.
+6. The [secondary schedulers](../../display/initial/services.adb) pick work themselves. Each has its own address space and no mapping of workers' private memory. They trust one another with one queue page. The Mac runs Fennel, the compiler, the sponsor ledger and the Drawterm adapter.
+
+### Can work continue without CPU 0?
+
+**Yes, once the work has been published and peers notified.** CPU 0 used to pick a CPU and delegate the next turn after each yield. It now admits actors and posts external events. Two schedulers get notified using a hint left by the workers. Neither notification assigns a job.
+
+The [queue table](../../display/initial/work_queues.ads) has four entries, one per drawing channel including the compositor. A channel belongs to its last executor's queue. A scheduler looks locally first, then steals a queued entry from another CPU. It claims the entry with an atomic compare-and-swap before fetching the actor identity. Keel checks the caller's authority, the actor's state and its credit for each run. A successful turn costs the worker up to 2 ms. A failed claim or an attempt to run a sleeping actor costs the worker nothing.
+
+A turn can wake any connected peer. After a real turn, schedulers recheck the live channels and wake neighbours. If one scheduler was already checking a channel, it preserves the new request when releasing its claim. CPU 0 can take a snapshot or change mappings only when there are no requests or claims left.
+
+If CPU 0's scheduler runs out of time, other CPUs can finish queued turns and run their continuations. CPU 0 still handles serial commands, new frame input, presentation and retirement. Those wait for its next window. Stealing covers queued work. It cannot displace a running actor or recover a claim held by a failed scheduler.
+
+To reproduce the [race](../../display/initial/outage.adb) after building the desktop, run `python3 display/check-initial.py --outage hvf --cpus 10` or use `tcg` for emulation. CPU 1 parks after a yield. Two peers see the same entry while CPU 0 is throttled. The test checks one result, seven more turns, a rejected second collection and the refund. See [evidence and assumptions](../../VERIFICATION.md#desktop-work-stealing).
 
 ### What happens when serial runs out?
 
@@ -38,7 +50,7 @@ The serial actor has **4 ms of execution every 16 ms** by default. Each schedule
 
 When the driver reaches zero, Keel saves its frame and returns `No_Time` with the next eligible counter value to the CPU 0 scheduler. An early retry returns that deadline again. The desktop waits on one alarm, then resumes the same transfer. The next window supplies one allowance even if many windows elapsed. **No REPL refuel is required.** With no work, the driver waits for a FIFO interrupt and schedulers sleep until a wake interrupt. No periodic accounting tick runs.
 
-Already assigned work can proceed on other CPUs. The live desktop still relies on serial for new input and pictures, so a stalled link can visibly pause it. The [test coordinator](../../display/initial/exercise.adb) uses the same kernel, bootstrap, driver and local schedulers to run a worker during a forced cutoff. It is linked only in the test image.
+Published work can proceed on other CPUs. The live desktop still relies on serial for new input and pictures, so a stalled link can visibly pause it. The [test coordinator](../../display/initial/exercise.adb) uses the same kernel, bootstrap, driver and local schedulers to run a worker during a forced cutoff. It is linked only in the test image.
 
 For a live placement sample use `(c.display :simulation)`. The `:last-cpu` field is the CPU of that actor's most recent completed turn at the last frame update. It can be absent before the first sample. An actor can move between turns. Sampling two different CPUs establishes placement, while measuring overlapping execution requires timing.
 
@@ -72,7 +84,7 @@ The next tests give a scheduler a live run right and try a direct read of the wo
 |---|---|
 | `Create` · `svc #1` | Check construction authority, permitted image, rights subset, spare capacity and ticks. Reserve resources and return a fresh identity without executing the child. |
 | Finish · `svc #2` | Save the result, freeze the remaining balance and return a disposition to the waiting caller. |
-| `Delegate` · `svc #3` | Only the owner may designate another of its ready or running children to run a ready target. Zero removes that permission. The owner retains its own right. No page mapping changes. |
+| `Delegate` · `svc #3` | Only the owner may replace the run set with another of its ready or running children for a ready target. Zero clears the set. The owner retains its own right. No page mapping changes. |
 | `Run` · `svc #4` | Require the owner or designated caller and a ready target. Switch address spaces and arm the timer for the smaller of the requested turn and remaining credit. |
 | `Collect` · `svc #5` | The owner collects the terminal result, remaining ticks and capacity of an ordinary subtree once. Periodic service grants cannot be cashed out this way. |
 | `Yield` · `svc #6` | Preserve the frame and return control to the caller. A timer cutoff also preserves the frame while credit remains. |
@@ -83,6 +95,7 @@ The next tests give a scheduler a live run right and try a direct read of the wo
 | Wait and signal · `#15–16` | Consume a pending notification or sleep. Signal only a linked identity. A retired identity cannot wake its replacement. |
 | Notify · `#17` | The endowed owner can wake a child after publishing input. |
 | Provision · `#18` | Endowed init sets a periodic allowance on an unstarted child. It may endow one constructor and place subsequent services under that constructor while retaining a run right. |
+| Add runner · `#19` | Apply the same ownership and state checks as `#3`, preserving other grants. The recipient's slot and boot identity must both match. |
 
 [User stubs](../../native/initial/ports.S) pass registers only. On entry `x0–x4` carry an application word, rights, spare capacity, ticks and timer frequency. The online CPU count is in `x5` and init receives the period in ticks in `x6`. Creation takes a constructor selector, rights, spare count, ticks, argument and image number in `x0–x5`. The [receipt](../../native/initial/actors.ads) in `x0–x3` holds status, value, the caller's balance and a refund. `Run` normally zeros the value and refund. On a periodic cutoff the value holds the deadline. A fault or timeout is reported without exposing the stopped registers.
 
@@ -108,7 +121,7 @@ Each row draws from the previous row's grant. `rights=3` combines construction (
 
 The [board grant](../../display/initial/pack.py) at `0x400a0000` has six 64-bit words for rights, spare contexts, milliseconds, extra boot images, the optional endowment and the period in milliseconds. The last two default to zero for the one-shot examples. [Entry](entry.S) and [Regions](regions.adb) establish the first mapping. Each new context has 32 KiB of private data initialized from its image and a cleared 16 KiB stack. The selected code is read-only. Only a console grant maps the UART.
 
-This profile supports 48 live contexts, up to three boot-supplied images and one designated runner per target. Construction covers any supplied boot image. The desktop has three client channels. At 36 CPUs the full desktop uses 42 contexts including init, the serial actor, schedulers, compositor and three clients. A single lock serializes kernel state transitions, including page-table construction and image copying. The lock is released before any interrupt wait or return to user mode. Revocation takes effect between turns. An owner waiting for its scheduler must regain control first. The timer charges from dispatch through trap entry. Kernel work between those intervals is outside the grants. When the initial actor stops, the board powers off.
+This profile supports 48 live contexts, up to three boot-supplied images and a set of named runners per target. Each target reserves 48 identity words, costing 18 KiB in total. Construction covers any supplied boot image. The desktop has three client channels. At 36 CPUs the full desktop uses 42 contexts including init, the serial actor, schedulers, compositor and three clients. A single lock serializes kernel state transitions, including page-table construction and image copying. The lock is released before any interrupt wait or return to user mode. Revocation takes effect between turns. An owner waiting for its scheduler must regain control first. The timer charges from dispatch through trap entry. Kernel work between those intervals is outside the grants. When the initial actor stops, the board powers off.
 
 ```sh
 ./kernel/initial/prove.sh
