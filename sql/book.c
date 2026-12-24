@@ -3,6 +3,7 @@
 #include "channel.h"
 #include "book.h"
 #include <string.h>
+#include "../storage/receipts.inc"
 
 static uint64_t live[2];   // Only this boot can settle its two open holds.
 static int installed;
@@ -14,6 +15,7 @@ static int execute(sqlite3 *db,const char *sql) {
 static int install(sqlite3 *db) {
     return execute(db,
         "BEGIN IMMEDIATE;"
+        RECEIPT_SCHEMA
         "CREATE TABLE IF NOT EXISTS deposits("
         " payer TEXT,ref TEXT,ns INTEGER NOT NULL,PRIMARY KEY(payer,ref));"
         "CREATE TABLE IF NOT EXISTS grants("
@@ -179,9 +181,45 @@ static int accounts(sqlite3 *db,const char *cursor,AccountPage *out) {
 
 #include "affine.inc"
 
+static int credit(sqlite3 *db,const BookRequest *q,BookReply *r) {
+    const BookCommand *c=&q->command;
+    // Old wire requests have no epoch field. Never stamp one on arrival.
+    uint64_t seen=c->slot==BOOK_DEPOSIT ? 1 : q->grant.epoch;
+    if (!c->sponsor[0] || c->sponsor[40] || !c->ref[0] || c->ref[40] ||
+        !c->ms || c->ms>1000000000UL || !seen || seen>INT64_MAX || !current_epoch(db,q,r)) return 0;
+    uint64_t ns=c->ms*1000000,amounts[2];
+    if (c->slot==BOOK_RECEIPT) {
+        if (!run(db,"SELECT coalesce(max(ns),0) FROM deposits WHERE payer=?3 AND ref=?4",
+                 q,0,0,amounts,1)) return 0;
+    } else {
+        if (!run(db,"SELECT coalesce(max(CASE WHEN ref=?4 THEN ns END),0),"
+                    "coalesce(sum(ns),0) FROM deposits WHERE payer=?3",q,0,0,amounts,2)) return 0;
+        unsigned decision=grant_status(deposit_decide(r->grant.epoch,seen,amounts[0],ns,amounts[1]));
+        if (decision==B_FAILED) return 0;
+        if (decision==B_FUNDED) {
+            if (!run(db,"INSERT INTO deposits VALUES(?3,?4,?1)",q,ns,0,NULL,0)) return 0;
+            amounts[0]=ns;
+        } else r->status=decision;
+    }
+    const char *result=deposit_result(db,c->sponsor,c->ref,r->grant.epoch,seen,amounts[0],ns);
+    if (!result) return 0;
+    memcpy(r->grant.outcome,result,strlen(result)+1);
+    return c->slot==BOOK_RECEIPT || balance(db,q,r);
+}
+
 static int transaction(sqlite3 *db,const BookRequest *q,BookReply *r,uint64_t active[2]) {
     const BookCommand *c=&q->command;
     if (c->slot==BOOK_ACCOUNTS) return accounts(db,c->ref,&r->accounts);
+    // Receipt inspection and retirement never settle or dispatch a grant.
+    if (c->slot==BOOK_RECEIPT) return credit(db,q,r);
+    if (c->slot==BOOK_FORGET) {
+        if (!c->sponsor[0] || c->sponsor[40] || !current_epoch(db,q,r)) return 0;
+        if (deposit_may_forget(r->grant.epoch,q->grant.epoch)!=1) {
+            r->status=B_BUSY;
+            return 1;
+        }
+        return change_receipts(db,FORGET_RECEIPTS,c->sponsor,q->grant.epoch);
+    }
     for (unsigned i=0;i<2;i++) {
         int retired=c->slot==BOOK_CLOSE || (i==1 && q->retired);
         if (!active[i] || (!retired && q->left[i]!=UINT64_MAX)) continue;
@@ -201,20 +239,7 @@ static int transaction(sqlite3 *db,const BookRequest *q,BookReply *r,uint64_t ac
     if (c->slot==BOOK_BALANCE || c->slot==BOOK_SNAPSHOT)
         return current_epoch(db,q,r) && balance(db,q,r);
     if (loan_command(c->slot)) return loan(db,q,r);
-    if (c->slot==BOOK_DEPOSIT || c->slot==BOOK_CREDIT) {
-        if (!c->ref[0] || !c->ms || c->ms>1000000000UL || !current_epoch(db,q,r)) return 0;
-        uint64_t ns=c->ms*1000000,amounts[2];
-        // Old wire requests have no epoch field. Never stamp one on arrival.
-        uint64_t seen=c->slot==BOOK_DEPOSIT ? 1 : q->grant.epoch;
-        if (!run(db,"SELECT coalesce(max(CASE WHEN ref=?4 THEN ns END),0),"
-                    "coalesce(sum(ns),0) FROM deposits WHERE payer=?3",q,0,0,amounts,2)) return 0;
-        unsigned decision=grant_status(deposit_decide(r->grant.epoch,seen,amounts[0],ns,amounts[1]));
-        if (decision==B_FAILED) return 0;
-        if (decision==B_FUNDED) {
-            if (!run(db,"INSERT INTO deposits VALUES(?3,?4,?1)",q,ns,0,NULL,0)) return 0;
-        } else r->status=decision;
-        return balance(db,q,r);
-    }
+    if (c->slot==BOOK_DEPOSIT || c->slot==BOOK_CREDIT) return credit(db,q,r);
     if (c->slot<2 || grant_command(c->slot)) return local_grant(db,q,r,active);
     return 0;
 }

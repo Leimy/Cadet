@@ -339,7 +339,9 @@ The worker gets 7 and 8. `local` names the product for the duration of the funct
 | `(cadet.bind-ledger :user :sql)` | Select the SQL guest's ledger for the prompt. Use `:host` to return to the Mac. This choice persists across restarts. |
 | `(c.snapshot :ledger :compute)` | Read one sponsor's balance and generation together. `(c.show :ledger)` lists the accounts you can read. |
 | `(c.deposit :compute 100 :first 1)` | Credit 100 CPU ms once. The final number is the generation and defaults to 1. Within it, a retry returns `:duplicate` for the same amount or `:conflict` for a different amount. |
-| `(c.compact :ledger :compute 1)` | Owner only. Close generation 1, keep the totals and [reuse names in generation 2](../BUDGETS.md#reuse-a-deposit-name). Open local grants return `:busy`. Late requests return `:stale`. |
+| `(c.receipt :compute 100 :first 1)` | [Check a lost reply](../BUDGETS.md#did-my-deposit-go-through) using the original deposit arguments. Read `:outcome`. This requires deposit rights and never adds credit. |
+| `(c.forget-receipts :compute 1)` | Owner only. Irreversibly remove evidence for that one closed generation after every depositor has reconciled. It leaves credit and replay protection intact. |
+| `(c.compact :ledger :compute 1)` | Owner only. Close generation 1, keep the totals and [reuse names in generation 2](../BUDGETS.md#reuse-a-deposit-name). Open local grants return `:busy`. Late deposits return `:stale` with the original outcome. |
 | `(cadet.balance :compute)` | Read the selected ledger in nanoseconds. |
 | `(cadet.grant-ledger :worker :compute [:spend] 20)` | Bind that account to the worker. Allow up to 20 ms per grant. Choose any combination of `:balance`, `:deposit` and `:spend`. For SQL spending append `:sqlite` or `:driver`. |
 | `(cadet.spend :worker 20 :invoice)` | Use the worker's bound spending right. A hosted grant launches that worker. A guest grant refuels its approved recipient. A remote grant requires the exact amount and reference. Collect by ticket. |

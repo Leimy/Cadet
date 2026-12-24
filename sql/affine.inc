@@ -40,6 +40,7 @@ static int compact_grants(sqlite3 *db,const BookRequest *q,BookReply *r) {
                       NULL,totals[2],high,NULL,0) || sqlite3_changes(db)!=1)) return 0;
     // Empty names are reserved for the opening balance. Fold deposits
     // and close the generation in this same transaction.
+    if (!change_receipts(db,SEAL_RECEIPTS("deposits","payer"),q->command.sponsor,r->grant.epoch)) return 0;
     uint64_t funded;
     if (!run(db,"SELECT coalesce(sum(ns),0) FROM deposits WHERE payer=?3",q,0,0,&funded,1)) return 0;
     if (funded && (!run(db,"DELETE FROM deposits WHERE payer=?3",q,0,0,NULL,0) ||

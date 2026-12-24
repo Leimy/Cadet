@@ -7,6 +7,19 @@ package body Grants with SPARK_Mode is
       elsif Total > Max_Credit - Amount then Full
       else Funded);
 
+   function Outcome (Epoch, Seen, Sealed, Previous, Amount : Word) return Word is
+     (if Epoch not in 1 .. Last_Epoch or Seen not in 1 .. Last_Epoch
+        or Amount not in 1 .. Max_Deposit then Unknown
+      elsif Seen > Epoch then Future
+      elsif Seen < Epoch and Sealed /= 1 then Unknown
+      elsif Previous = Amount then Committed
+      elsif Previous /= 0 then Mismatch
+      elsif Seen < Epoch then Not_Committed
+      else Still_Open);
+
+   function May_Forget (Epoch, Seen : Word) return Word is
+     (if Seen > 0 and Seen < Epoch and Epoch <= Last_Epoch then 1 else 0);
+
    function Phase_Of (Ticket, Recipient, Open, Refunded : Word) return Word is
      (if Ticket /= 1 then Immediate
       elsif Recipient /= 0 then Assigned

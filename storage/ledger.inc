@@ -1,7 +1,9 @@
 // The SQLite writer serializes short ledger transitions. No transaction
 // spans guest execution. Credit is in nanoseconds across differing guest clocks.
+#include "receipts.inc"
 static void ledger_schema(void) {
-    exec("CREATE TABLE IF NOT EXISTS native_jobs("
+    exec(RECEIPT_SCHEMA
+         "CREATE TABLE IF NOT EXISTS native_jobs("
          " space TEXT NOT NULL,revision INTEGER NOT NULL,ref TEXT NOT NULL,"
          " operation TEXT NOT NULL UNIQUE,PRIMARY KEY(space,revision),UNIQUE(space,ref),"
          " FOREIGN KEY(space,revision) REFERENCES programs(space,revision)) WITHOUT ROWID;"
@@ -94,18 +96,39 @@ static void balance(void) {
 }
 enum { GRANT_STALE=8, GRANT_BUSY=9, GRANT_FULL=14 };
 extern word deposit_decide(word,word,word,word,word);
+static word deposit_ns(word ms,const char *ref,word seen) {
+    if (!ms || ms>1000000000 || !*ref || !seen || seen>INT64_MAX) die("invalid deposit request");
+    return ms*1000000;
+}
+// The lookup process has a query-only connection. Inspect the old schema
+// without upgrading it, even if this is our first access since the cut.
+static void inspect_deposit(word ms,const char *ref,word seen) {
+    word ns=deposit_ns(ms,ref,seen);
+    exec("BEGIN");
+    sqlite3_stmt *q=query("SELECT coalesce((SELECT epoch FROM display_epochs WHERE sponsor=?1),1),"
+                          " coalesce((SELECT ns FROM funding WHERE sponsor=?1 AND ref=?2),0),"
+                          " EXISTS(SELECT 1 FROM sqlite_master WHERE type='table' AND name='deposit_receipts')");
+    sql(sqlite3_bind_text(q,2,ref,-1,SQLITE_STATIC));
+    if (!row(q)) die("missing deposit snapshot");
+    word current=sqlite3_column_int64(q,0),prior=sqlite3_column_int64(q,1);
+    sqlite3 *archive=sqlite3_column_int(q,2) ? db : NULL;
+    sql(sqlite3_finalize(q));
+    const char *outcome=deposit_result(archive,space,ref,current,seen,prior,ns);
+    if (!outcome) die("cannot read deposit receipt");
+    exec("COMMIT");
+    printf("status=ok outcome=%s generation=%" PRIu64 "\n",outcome,current);
+}
 static void fund(word ms,const char *ref,int receipt,word seen) {
-    if (!ms || ms>1000000000 || !*ref) die("expected positive milliseconds and funding ID");
-    word ns=ms*1000000;
+    word ns=deposit_ns(ms,ref,seen);
     exec("BEGIN IMMEDIATE");
     sqlite3_stmt *q=query("SELECT coalesce((SELECT epoch FROM display_epochs WHERE sponsor=?1),1),"
                           " coalesce(max(CASE WHEN ref=?2 THEN ns END),0),coalesce(sum(ns),0)"
                           " FROM funding WHERE sponsor=?1");
     sql(sqlite3_bind_text(q,2,ref,-1,SQLITE_STATIC));
     if (!row(q)) die("missing deposit snapshot");
-    word decision=deposit_decide(sqlite3_column_int64(q,0),seen,sqlite3_column_int64(q,1),
-                                 ns,sqlite3_column_int64(q,2));
+    word current=sqlite3_column_int64(q,0),prior=sqlite3_column_int64(q,1),total=sqlite3_column_int64(q,2);
     sql(sqlite3_finalize(q));
+    word decision=deposit_decide(current,seen,prior,ns,total);
     const char *status=decision==FUNDED ? "ok" : decision==DUPLICATE ? "duplicate" :
         decision==CONFLICT ? "conflict" : decision==GRANT_STALE ? "stale" :
         decision==GRANT_FULL ? "full" : NULL;
@@ -117,10 +140,12 @@ static void fund(word ms,const char *ref,int receipt,word seen) {
         row(q);
         sql(sqlite3_finalize(q));
     } else if (!receipt && decision!=DUPLICATE) die(status);
+    const char *outcome=deposit_result(db,space,ref,current,seen,decision==FUNDED ? ns : prior,ns);
+    if (!outcome) die("cannot read deposit receipt");
     sqlite3_int64 totals[6];
     read_balance(totals);
     exec("COMMIT");
-    if (receipt) printf("status=%s ",status);
+    if (receipt) printf("status=%s outcome=%s ",status,outcome);
     print_balance(totals);
 }
 static void forfeit(word id) {

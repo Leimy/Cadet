@@ -114,5 +114,11 @@ function grants.surrender(g)
     local h=handles[g]
     return issue(surrender,h.payer,h.ms,h.ref,h.epoch,nil,h.ticket)
 end
+grants["forget-receipts"]=function(payer,seen)
+    assert(math.type(seen)=="integer" and seen>0,"specify the closed generation to forget")
+    local r=command(23,0,label(payer),"",string.pack(format,seen,0,"",0))
+    r.epoch=seen
+    return r
+end
 grants["compact-ledger"]=function(payer,seen) return issue(compact,payer,0,"",seen) end
 return sql,book,grants

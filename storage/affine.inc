@@ -69,6 +69,8 @@ static word compact_payer(word seen,word *epoch) {
                           " AND state='held' AND space GLOB ':display:*')");
     word result=grant_decide(COMPACT,*epoch,seen,VACANT,0,open,0,0);
     if (result==COMPACTED) {
+        if (!change_receipts(db,SEAL_RECEIPTS("funding","sponsor"),space,*epoch))
+            die("cannot preserve deposit receipts");
         *epoch=grant_advance(*epoch);
         fold_display(*epoch);
     }

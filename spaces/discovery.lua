@@ -295,7 +295,7 @@ end
 -- host paths. Return only the fields of this operation to a worker.
 local function receipt(r)
     local out={}
-    for _,field in ipairs({"status","ledger","attempt","epoch","generation","ref","delivery","actor","sponsor",
+    for _,field in ipairs({"status","outcome","ledger","attempt","epoch","generation","ref","delivery","actor","sponsor",
                            "ms","unit","funded","available","held","spent","forfeited"}) do
         out[field]=r[field]
     end
@@ -305,7 +305,7 @@ local function receipt(r)
     end
     return out
 end
-for _,key in ipairs({"spend","give","surrender","deposit","balance"}) do
+for _,key in ipairs({"spend","give","surrender","deposit","receipt","balance"}) do
     scoped[key]=function(...) return receipt(api[key](...)) end
 end
 function scoped.run(actor,slot,...)

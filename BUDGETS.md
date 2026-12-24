@@ -66,15 +66,42 @@ Try this with a fresh account. For the Mac run `./storage/host.sh` and `./spaces
 | Add 100 ms using `:friday` in generation 1 | `ok` | 100 ms |
 | Compact generation 1 | `compacted`, now generation 2 | 100 ms |
 | Add 40 ms using `:friday` in generation 2 | `ok` | 140 ms |
-| Original generation 1 request arrives late | `stale` | 140 ms |
+| Original generation 1 request arrives late | `stale`, outcome `committed` | 140 ms |
 
-**A retry carries its original generation.** Keep the same ledger, sponsor, amount, name and generation even if you lost the reply. Within one generation an exact retry returns `duplicate` and a changed amount returns `conflict`. After compaction `stale` says the old generation is closed. It cannot tell you whether that individual deposit was accepted before the cut. Automatically resending it with the new generation could credit it twice.
+**A retry carries its original generation.** Keep the same ledger, sponsor, amount, name and generation even if you lost the reply. Within one generation an exact retry returns `duplicate` and a changed amount returns `conflict`. After compaction the retry returns `stale` because the generation is closed. Its `:outcome` reports what happened to the original request. Automatically resending it with the new generation could credit it twice.
 
 **For new credit**, read `(c.ledger-epoch :demo)` once or use the row's `:generation`. Pass that number as the fourth argument to `deposit`. In the reply, `:epoch` is what you sent and `:generation` is the ledger's current value. The original three-argument deposit always means generation 1. This keeps old commands and the automatic desktop deposit safe across reboot. For a grant, omitting the epoch still requests the current one.
 
 `(c.show :ledger)` lists visible account rows. Use `(c.snapshot :ledger :demo)` for a consistent cut of **one** sponsor. The directory has no shared generation across sponsors. A balance grant exposes only its named row. A spend-only grant cannot read the Space. To change credit use the authorized operations. Ordinary `put`, `remove` and `fork` cannot rewrite or copy balances. If an older collection already has a journal named `:ledger`, look for the first free `:cpu-ledger-1`, `:cpu-ledger-2` and so on in `(c.spaces)`.
 
 `(c.compact :ledger :demo 1)` and `(c.compact-ledger :demo 1)` close the same generation. An open local grant returns `busy`. One SQLite transaction folds deposit receipts into an opening balance, summarizes closed local grants and advances the generation. It preserves other sponsors, native clerk jobs and remote loans. Compaction of an ordinary Space leaves the ledger alone. The generation cannot wrap. The [SPARK policy](storage/grants.ads) runs in the hosted worker and the guest ledger actor. Keel continues to meter CPU time.
+
+### Did my deposit go through?
+
+Use `receipt` with the same arguments you gave `deposit`. It checks the selected ledger without adding credit. After the example above, try these lookups.
+
+```fennel
+(. (c.receipt :demo 100 :friday 1) :outcome)
+(. (c.receipt :demo 100 :tuesday 1) :outcome)
+(. (c.receipt :demo 40 :friday 2) :outcome)
+```
+
+The answers are `committed`, `not-committed` and `committed`. Both uses of `:friday` are accounted for, even if other deposits or spending have changed the balance. `:status "ok"` means the lookup worked. Read **`:outcome`** for the deposit itself.
+
+| Outcome | What you know |
+|---|---|
+| `committed` | The exact name and amount were credited in that generation. No further action is needed. |
+| `not-committed` | The generation closed without this name. A delayed request can no longer credit it. If you still want to add credit, issue a new deposit in the current generation. |
+| `conflict` | This name was credited for a different amount. Check the original command. |
+| `open` | No match yet. A delayed request can still arrive. Retry only the identical request. |
+| `future` | The requested generation is ahead of this ledger. Check the binding and generation. |
+| `unknown` | The evidence was discarded or an older version compacted this generation. Reconcile separately before creating new credit. |
+
+Keep the original arguments and use the **same ledger** after reconnecting. Check `(c.resolve :user :ledger)` if you have switched bindings. A failed lookup or a closed SQL guest tells you nothing about whether the deposit succeeded.
+
+Compaction saves the accepted names and amounts alongside a marker for the closed generation. The marker lets the ledger establish absence even in an empty generation. The [receipt table](storage/receipts.inc) never contributes to the balance. It costs one row per deposit and one per closed generation until you retire it. On the guest this shares the private SQLite volume.
+
+Only after **all depositors have reconciled generation 1**, the owner can run `(c.forget-receipts :demo 1)` to reclaim its receipt storage. This is irreversible. It affects only that sponsor and generation. Subsequent lookups return `unknown` and old retries still return `stale`. The balance and generation stay unchanged. Open and future generations return `busy`.
 
 ## Give a clerk spending rights
 
@@ -108,7 +135,7 @@ Try the following **before revocation**. Both calls return `false` and an error.
 (pcall cadet.run :worker :ledger (fn [b] (b.balance)))
 ```
 
-The rights are independent. `:balance` allows inspection, `:deposit` allows credit creation and `:spend` allows a metered grant. A deposit-only actor receives a status without the account balance. A ledger callback proposes one operation. Its only inputs are the restricted view and scalar arguments. An error, timeout or second operation discards the proposal.
+The rights are independent. `:balance` allows inspection, `:deposit` allows credit creation and `:spend` allows a metered grant. A deposit-only actor can check an exact request using `(b.receipt 100 :friday 1)` inside its ledger callback. It receives the outcome without the account balance. Balance-only and spend-only actors cannot look up deposit receipts. A ledger callback proposes one operation. Its only inputs are the restricted view and scalar arguments. An error, timeout or second operation discards the proposal.
 
 ### Pay for a SQL operation
 

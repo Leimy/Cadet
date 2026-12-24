@@ -23,8 +23,8 @@ function M.decode(token)
 end
 
 function M.install(api,open,write,label,exists,namespaceOf,limited,accountPath,caller,bridge)
-    local host={deposit=api.deposit,balance=api.balance,refuel=api.refuel,spawn=api.spawn}
-    local sql={deposit=api.sql.deposit,balance=api.sql.balance,refuel=api.sql.refuel}
+    local host={deposit=api.deposit,receipt=api.receipt,balance=api.balance,refuel=api.refuel,spawn=api.spawn}
+    local sql={deposit=api.sql.deposit,receipt=api.sql.receipt,balance=api.sql.balance,refuel=api.sql.refuel}
     local default=api.where().."/sponsors.sqlite"
     local function owner()
         assert(caller()=="user","collection owner only")
@@ -156,25 +156,29 @@ function M.install(api,open,write,label,exists,namespaceOf,limited,accountPath,c
     end
     local function account(actor,op,payer,ms,ref,override,seen)
         label(payer)
-        local b=authorize(actor,op,payer)
+        local b=authorize(actor,op=="receipt" and "deposit" or op,payer)
         if override~=nil then
             assert(actor=="user","ledger path is owner-only")
             -- Explicit paths are the original hosted administration API.
             b.ledger="host"
         end
         local result
-        if op=="deposit" then
-            if b.ledger=="host" then result=host.deposit(payer,ms,ref,override or path(b),seen)
-            else result=sql.deposit(payer,ms,ref,seen) end
+        if op=="deposit" or op=="receipt" then
+            if b.ledger=="host" then result=host[op](payer,ms,ref,override or path(b),seen)
+            else result=sql[op](payer,ms,ref,seen) end
         elseif b.ledger=="host" then result=host.balance(payer,override or path(b))
         else result=sql.balance(payer) end
-        if not b.rights.balance then result={status=result.status or "ok",epoch=result.epoch,ref=result.ref} end
+        if not b.rights.balance then
+            result={status=result.status,epoch=result.epoch,ref=result.ref,ms=ms,outcome=result.outcome}
+        end
         result.ledger=b.ledger
         return result
     end
-    function api.deposit(payer,ms,ref,override,seen)
-        if type(override)=="number" and seen==nil then seen,override=override,nil end
-        return account(caller(),"deposit",payer,ms,ref,override,seen)
+    for _,op in ipairs({"deposit","receipt"}) do
+        api[op]=function(payer,ms,ref,override,seen)
+            if type(override)=="number" and seen==nil then seen,override=override,nil end
+            return account(caller(),op,payer,ms,ref,override,seen)
+        end
     end
     function api.balance(payer,override)
         return account(caller(),"balance",payer,nil,nil,override)
@@ -182,7 +186,7 @@ function M.install(api,open,write,label,exists,namespaceOf,limited,accountPath,c
     -- Only the owner can draw from a sponsor or retire a whole epoch.
     -- A holder can pass a particular reservation to give/surrender without
     -- acquiring the owner's ledger binding or any deposit authority.
-    for _,name in ipairs({"ledger-epoch","compact-ledger","reserve"}) do
+    for _,name in ipairs({"ledger-epoch","compact-ledger","forget-receipts","reserve"}) do
         local method=api[name]
         api[name]=function(payer,...)
             owner()
@@ -237,7 +241,7 @@ function M.install(api,open,write,label,exists,namespaceOf,limited,accountPath,c
     end
     -- The ordinary console can still explicitly administer either machine.
     -- Do not lend these bypasses to a hosted work callback.
-    for _,name in ipairs({"deposit","balance","refuel","fund"}) do
+    for _,name in ipairs({"deposit","receipt","balance","refuel","fund"}) do
         local method=api.sql[name]
         api.sql[name]=function(...) owner(); return method(...) end
     end
@@ -254,19 +258,22 @@ function M.install(api,open,write,label,exists,namespaceOf,limited,accountPath,c
         local op,args
         local function propose(action,...)
             assert(not op,"one ledger operation per call")
-            local count=action=="spend" and 2 or action=="deposit" and 3 or 1
-            if action=="deposit" and select("#",...)==4 then count=4 end
+            local credit=action=="deposit" or action=="receipt"
+            local count=action=="spend" and 2 or credit and 3 or 1
+            if credit and select("#",...)==4 then count=4 end
             assert(select("#",...)==count,"wrong number of ledger arguments")
             op,args=action,table.pack(...)
         end
         local view={
             spend=function(...) propose("spend",...) end,
             balance=function(...) propose("balance",b.sponsor,...) end,
+            receipt=function(...) propose("receipt",b.sponsor,...) end,
             deposit=function(...) propose("deposit",b.sponsor,...) end
         }
         local facade={
             spend=view.spend,
             balance=function(...) propose("balance",...) end,
+            receipt=function(...) propose("receipt",...) end,
             deposit=function(...) propose("deposit",...) end
         }
         limited(job,{cadet=facade},view,...)

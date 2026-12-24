@@ -313,14 +313,21 @@ static void serve(const char *path) {
     close(server);
     unlink(path);
 }
+// macOS SQLite may need to recreate -shm and -wal on first access to a
+// restored database. Allow that bookkeeping without creating a database,
+// installing a schema or permitting SQL writes from an inspection.
+static void open_inspection(const char *path) {
+    sql(sqlite3_open_v2(path,&db,SQLITE_OPEN_READWRITE,NULL));
+    sql(sqlite3_busy_timeout(db,3000));
+    exec("PRAGMA query_only=ON");
+}
 int main(int argc,char **argv) {
     umask(0077);
     setvbuf(stdout,NULL,_IOLBF,0);
     if (argc==3 && !strcmp(argv[1],"accounts")) {
         // Owner inventory. Do not install a schema, create a ledger, or
         // expose synthetic escrow accounts to a Cadet session.
-        sql(sqlite3_open_v2(argv[2],&db,SQLITE_OPEN_READONLY,NULL));
-        sql(sqlite3_busy_timeout(db,3000));
+        open_inspection(argv[2]);
         sqlite3_stmt *q;
         sql(sqlite3_prepare_v2(db,"SELECT DISTINCT sponsor FROM funding"
             " WHERE sponsor GLOB '[a-z]*' AND sponsor NOT GLOB '*[^a-z0-9-]*'"
@@ -359,19 +366,29 @@ int main(int argc,char **argv) {
     int fetching=argc==5 && !strcmp(argv[1],"fetch");
     int receipt=(argc==7 || argc==8) && !strcmp(argv[6],"--receipt");
     int compacting=argc==5 && !strcmp(argv[1],"compact");
+    int forgetting=argc==5 && !strcmp(argv[1],"forget-receipts");
+    int lookup=argc==7 && !strcmp(argv[1],"receipt");
     int inspecting=argc==4 && !strcmp(argv[1],"epoch");
     int funding=(argc==6 || receipt) && !strcmp(argv[1],"fund");
     int showing=argc==4 && !strcmp(argv[1],"balance");
     int closing=argc==5 && !strcmp(argv[1],"forfeit");
-    if (!(worker || address || policies || listing || installing || staging || fetching || funding || showing || inspecting || compacting || closing ||
+    if (!(worker || address || policies || listing || installing || staging || fetching || funding || showing ||
+          inspecting || compacting || forgetting || lookup || closing ||
           ((argc==5 || argc==6) && !strcmp(argv[1],"serve"))))
         die("store live DB MODE [CPUS] | display DB MODE [CPUS] | disk DB MODE IMAGE [CPUS] | sql IMAGE MODE [CPUS] | jobs DB COLLECTION | schedulers DB COLLECTION\n"
             "store stage DB SPACE UNITS RATE SPONSOR MS ID < packet | fetch DB SPACE ID\n"
             "store accounts DB | fund DB SPONSOR MS ID [--receipt [EPOCH]] | epoch DB SPONSOR | compact DB SPONSOR EPOCH | balance DB SPONSOR | forfeit DB SPONSOR ATTEMPT\n"
+            "store receipt DB SPONSOR MS ID EPOCH | forget-receipts DB SPONSOR EPOCH\n"
             "store endpoint DB ACTOR | escrow DB SPACE UNITS RATE ~ID MS ID ACTOR PEER PAYER REF < packet\n"
             "store install DB SPACE UNITS RATE SPONSOR MS < packet | serve DB SPACE SOCKET [before|after|lost|pause]");
     space=argv[3];
     if (!*space) die("empty Space name");
+    if (lookup) {
+        open_inspection(argv[2]);
+        inspect_deposit(integer(argv[4]),argv[5],integer(argv[6]));
+        sql(sqlite3_close(db));
+        return 0;
+    }
     if ((installing || staging || !strcmp(argv[1],"serve")) && !strncmp(space,":display:",9))
         die("display receipts belong to the live worker");
     sql(sqlite3_open_v2(argv[2],&db,SQLITE_OPEN_READWRITE|((worker||address||installing||staging||funding||inspecting||compacting) ? SQLITE_OPEN_CREATE : 0),NULL));
@@ -392,6 +409,15 @@ int main(int argc,char **argv) {
     else if (fetching) fetch(argv[4]);
     else if (funding) fund(integer(argv[4]),argv[5],receipt,argc==8 ? integer(argv[7]) : 1);
     else if (inspecting) printf("%" PRIu64 "\n",payer_epoch());
+    else if (forgetting) {
+        exec("BEGIN IMMEDIATE");
+        word epoch=payer_epoch(),seen=integer(argv[4]);
+        int allowed=deposit_may_forget(epoch,seen)==1;
+        if (allowed && !change_receipts(db,FORGET_RECEIPTS,space,seen))
+            die("cannot retire deposit receipts");
+        exec("COMMIT");
+        printf("%s %" PRIu64 "\n",allowed ? "ok" : "busy",epoch);
+    }
     else if (compacting) {
         exec("BEGIN IMMEDIATE");
         word epoch=payer_epoch();

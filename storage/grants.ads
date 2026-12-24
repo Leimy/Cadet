@@ -58,6 +58,39 @@ package Grants with SPARK_Mode, Pure is
                  else Deposit'Result = Funded))
          and (Deposit'Result in Stale | Conflict | Duplicate | Full | Funded);
 
+   --  A receipt answers a different question from admission. Closed names
+   --  are conclusive only when we have a complete record of that cut.
+   Unknown       : constant := 1;
+   Committed     : constant := 2;
+   Not_Committed : constant := 3;
+   Mismatch      : constant := 4;
+   Still_Open    : constant := 5;
+   Future        : constant := 6;
+
+   function Outcome (Epoch, Seen, Sealed, Previous, Amount : Word) return Word
+     with Export, Convention => C, External_Name => "deposit_outcome",
+       Global => null,
+       Post =>
+         (Outcome'Result in Unknown .. Future)
+         and (if Seen < Epoch and Sealed /= 1 then Outcome'Result = Unknown)
+         and (if Outcome'Result = Committed then
+                 Previous = Amount and Amount > 0 and Seen <= Epoch
+                 and (Seen = Epoch or Sealed = 1))
+         and (if Outcome'Result = Not_Committed then
+                 Seen < Epoch and Sealed = 1 and Previous = 0)
+         and (if Epoch in 1 .. Last_Epoch and Seen in 1 .. Epoch
+                 and (Seen = Epoch or Sealed = 1) and Amount in 1 .. Max_Deposit
+              then (if Previous = Amount then Outcome'Result = Committed
+                    elsif Previous /= 0 then Outcome'Result = Mismatch
+                    elsif Seen < Epoch then Outcome'Result = Not_Committed
+                    else Outcome'Result = Still_Open));
+
+   function May_Forget (Epoch, Seen : Word) return Word
+     with Export, Convention => C, External_Name => "deposit_may_forget",
+       Global => null,
+       Post => May_Forget'Result =
+         (if Seen > 0 and Seen < Epoch and Epoch <= Last_Epoch then 1 else 0);
+
    --  Decode a row from the storage adapter. An assignment survives the
    --  final receipt. Closing a grant can never make it transferable again.
    function Phase_Of (Ticket, Recipient, Open, Refunded : Word) return Word

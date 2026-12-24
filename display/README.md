@@ -331,6 +331,7 @@ The arguments name the actor, the payer, a limit in milliseconds and a receipt r
 - `(c.balance :time)` reports **nanoseconds**. Divide `:available` by 1,000,000 to get milliseconds.
 - `(c.display :utc)` reports **microseconds** left on the current grant.
 - `(c.get :ledger :time)` shows the account and its generation. In generation 1, `(c.deposit :time 500 :topup)` adds 500 ms once. In later generations append the generation number for a new deposit. Keep the original number when retrying. Use `refuel` to give credit to an unfunded or exhausted actor.
+- If you lost the reply to that REPL deposit, `(c.receipt :time 500 :topup 1)` checks the [original outcome](../BUDGETS.md#did-my-deposit-go-through) after compaction or restart.
 - The Funding panel records the generation when you open it. If someone compacts the account before you click Apply, the offer returns `stale`. Review the updated balance before deciding to deposit again. The desktop always submits its automatic `:initial` deposit in generation 1, even after reboot.
 
 ### When every picture freezes

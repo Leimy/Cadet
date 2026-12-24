@@ -245,6 +245,11 @@ local function ledgerEpoch(sponsor,seen)
     return seen
 end
 api["ledger-epoch"]=function(sponsor) return ledgerEpoch(sponsor) end
+api["forget-receipts"]=function(sponsor,seen)
+    assert(math.type(seen)=="integer" and seen>0,"specify the closed generation to forget")
+    local status,current=ledgerCommand("forget-receipts",sponsor,seen):match("^(%a+) (%d+)$")
+    return {status=assert(status),sponsor=sponsor,epoch=seen,generation=tonumber(current)}
+end
 api["compact-ledger"]=function(sponsor,seen)
     seen=ledgerEpoch(sponsor,seen)
     if not os.getenv("CADET_LIVE") then
@@ -315,24 +320,32 @@ local function compile(text)
     return bytes
 end
 
-local function account(command,sponsor)
+local function account(command,sponsor,lookup)
     local pipe=assert(io.popen(command,"r"))
     local report=pipe:read("a")
     assert(pipe:close(),"SQLite account operation failed")
     local result={sponsor=sponsor,unit="ns",status=report:match("^status=(%a+)") or "ok"}
     for key,amount in report:gmatch("(%a+)=(%d+)") do result[key]=tonumber(amount) end
-    assert(result.available,"missing balance")
+    result.outcome=report:match("outcome=([%a-]+)")
+    if lookup then
+        assert(result.outcome and result.generation,"missing receipt")
+        result.unit=nil
+    else assert(result.available,"missing balance") end
     return result
 end
-function api.deposit(sponsor,ms,id,path,seen)
+local function deposit(sponsor,ms,id,path,seen,lookup)
     assert(math.type(ms)=="integer" and ms>=1 and ms<=1000000000,"deposit 1..1000000000 milliseconds")
     if seen==nil then seen=1 end
     assert(math.type(seen)=="integer" and seen>0,"expected a positive ledger epoch")
-    local r=account(("build/storage/store fund %s %s %d %s --receipt %d"):format(
-        database(account_path(path)),label(sponsor),ms,label(id),seen),sponsor)
-    r.ref,r.epoch=id,seen
+    local op=lookup and "receipt" or "fund"
+    local flag=lookup and "" or "--receipt "
+    local r=account(("build/storage/store %s %s %s %d %s %s%d"):format(
+        op,database(account_path(path)),label(sponsor),ms,label(id),flag,seen),sponsor,lookup)
+    r.ref,r.epoch,r.ms=id,seen,ms
     return r
 end
+function api.deposit(sponsor,ms,id,path,seen) return deposit(sponsor,ms,id,path,seen,false) end
+function api.receipt(sponsor,ms,id,path,seen) return deposit(sponsor,ms,id,path,seen,true) end
 function api.balance(sponsor,path)
     return account(("build/storage/store balance %s %s"):format(database(account_path(path)),label(sponsor)),sponsor)
 end
