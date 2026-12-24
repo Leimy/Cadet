@@ -38,15 +38,6 @@ procedure Desktop (Hz, CPUs : Word) with SPARK_Mode is
       Require (R.Status = 0);
    end Call;
 
-   procedure Put (Value : Word) is
-      V : Word := Value;
-   begin
-      for I in 1 .. 8 loop
-         Transmit (V mod 256);
-         V := V / 256;
-      end loop;
-   end Put;
-
    procedure Read (Value : out Word) is
       V : Word;
       Scale : Word := 1;
@@ -182,6 +173,46 @@ procedure Desktop (Hz, CPUs : Word) with SPARK_Mode is
       end loop;
    end Settle;
 
+   --  A frame reply normally changes just the simulation. Keep the last
+   --  delivered (generation, ticket) for each view on this reliable link.
+   --  A changed view always carries its entire list, including cleared words.
+   View_Bytes : constant Word := 73 * 8;
+   Delivered : array (Client) of Word := (others => 0);
+   procedure Send_Views (Base : Word) is
+      --  Little-endian mask, four last dispatched CPUs, version, 'D', 'C'.
+      Header : Word := 16#4344_0100_0000_0000#;
+      Size : Word := 8;
+      Address, Ticket, Value : Word;
+   begin
+      for I in Channel loop
+         if Jobs (I).Id /= 0 then
+            Header := Header or Jobs (I).Core * 2 ** (8 * (I + 1));
+         end if;
+      end loop;
+      for I in Client loop
+         Address := Base + Word (I - 1) * View_Bytes;
+         Ticket := Load (Address);
+         if Jobs (I).Id /= 0 and Ticket / Span = Jobs (I).Ticket / Span
+           and Ticket mod Span /= 0 and Ticket /= Delivered (I)
+         then
+            Header := Header or 2 ** (I - 1);
+            Size := Size + View_Bytes;
+            Delivered (I) := Ticket;
+         end if;
+      end loop;
+      Put (Size);
+      Put (Header);
+      for I in Client loop
+         if (Header and 2 ** (I - 1)) /= 0 then
+            Address := Base + Word (I - 1) * View_Bytes;
+            for K in Word range 0 .. View_Bytes / 8 - 1 loop
+               Value := Load (Address + K * 8);
+               Put (Value);
+            end loop;
+         end if;
+      end loop;
+   end Send_Views;
+
    procedure Sample (Want : Word; Collect : Boolean) is
       Frames, Received, Length, Base, Value : Word;
    begin
@@ -203,7 +234,10 @@ procedure Desktop (Hz, CPUs : Word) with SPARK_Mode is
       if Collect and Frames > Want then
          Length := Load (Reply + 24);
          Base := Reply + 32;
-         if Length >= Upper then
+         if Length = 3 * View_Bytes then
+            Send_Views (Base);
+            return;
+         elsif Length >= Upper then
             Base := Reply + 2048;
             Length := Length - Upper;
          end if;

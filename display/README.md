@@ -314,6 +314,16 @@ The [host worker](../storage/resident.inc) retains the last accepted image per c
 
 The terminal requests up to 60 simulation updates per second. Guest and drawing time count toward that interval. When a frame runs late the terminal skips the wait, without queuing catch-up work. A clock alone needs only two requests per second. Reopen the terminal to pick up a change to this pacing.
 
+To watch CPU placement and frame numbers, run this twice a moment apart.
+
+```fennel
+(c.display :simulation)
+```
+
+`:frame` counts pictures. `:last-cpu` samples the guest CPU of the actor's most recent completed turn, starting with the first frame update after it runs. CPU 0 runs the initial actor. A single simulation runs on one worker CPU at a time and can move at the next turn. Try `(c.hide :clock)` and later `(c.present :clock)`. The simulation keeps moving while the clock sleeps.
+
+The initial actor schedules work and sends pictures over the guest's serial port. With the original one-second grant window, both could pause for hundreds of milliseconds after a burst of output. The board now spreads the same 25% allowance over 16 ms windows. A regular update sends only the surfaces whose tickets changed. Each changed surface still carries its complete drawing. Waiting for input remains tickless.
+
 On a new live desktop the simulation starts with **50 milliseconds of guest CPU time** so you have time to type the example. It can take many minutes of wall time to spend that grant. When the label changes to **exhausted**, the last complete picture stays put. The clock keeps time and the prompt still works. Enter this to resume it.
 
 ```fennel
@@ -408,7 +418,7 @@ Hiding withdraws the view immediately. One outstanding request can finish. Furth
 
 The [initial actor](initial/desktop.adb) gives each client a read-only request page and a writable reply page. The addresses are identical in each actor, backed by different memory. The trusted initial actor owns the page pool. Among the drawing programs, only the [display actor](live/compositor.adb) can collect all three replies. It copies and validates each list before publishing, keeps the previous complete image if the next one is pending, and never takes a destination from a client. Each actor parks between turns. Keel's timer can preempt any of them and preserve its continuation for renewal.
 
-The [clock](live/timepiece.adb) and [simulation](live/particles.adb) produce rectangles and discs in SPARK. The trusted [Mac adapter](live.py) supplies time, requests frames over the private QEMU serial channel and rasterizes those bounded lists for Drawterm. Sponsors pay for each drawing actor's EL0 execution. The initial actor has its own board grant of up to 250 ms per second for serial transport, loading and scheduling. This is separate from the compositor's `:desktop` sponsor. The machine pays for kernel and host work, including compilation. This profile runs without a NIC. The compositor stays resident while individual clients can be replaced.
+The [clock](live/timepiece.adb) and [simulation](live/particles.adb) produce rectangles and discs in SPARK. The trusted [Mac adapter](live.py) supplies time, requests frames over the private QEMU serial channel and rasterizes those bounded lists for Drawterm. Sponsors pay for each drawing actor's EL0 execution. The initial actor has its own board grant of 4 ms every 16 ms for serial transport, loading and scheduling. This is separate from the compositor's `:desktop` sponsor. The machine pays for kernel and host work, including compilation. This profile runs without a NIC. The compositor stays resident while individual clients can be replaced.
 
 ## Edit at the Fennel prompt
 

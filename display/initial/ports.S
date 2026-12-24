@@ -1,7 +1,7 @@
 // EL0 initial actor. The boot register arguments include x4 = Hz and x5 = CPUs.
 #include "../../kernel/layout.h"
 .text
-.global _start, __gnat_last_chance_handler, control, uart_start, octet, transmit, stamp
+.global _start, __gnat_last_chance_handler, control, uart_start, octet, transmit_word, stamp
 _start:
     mov x0,x4
     mov x1,x5
@@ -66,8 +66,26 @@ octet:
     ldr w0,[x4]
     and x0,x0,#255
     ret
-transmit:
+// A single writer owns the PL011, with its 16-byte FIFO enabled.
+// An empty FIFO can accept a whole word without seven extra MMIO exits.
+// Otherwise check TXFF before each byte, parking on the TX IRQ as needed.
+transmit_word:
+    ldr x4,=SERIAL_PAGE
+    ldr w1,[x4,#24]
+    tbz w1,#7,slow_word
+    .rept 8
+    and w1,w0,#255
+    str w1,[x4]
+    lsr x0,x0,#8
+    .endr
+    ret
+slow_word:
     mov x6,x0
-    await_fifo 5,32
-    str w6,[x4]
+    mov x7,#8
+3:  await_fifo 5,32
+    and w1,w6,#255
+    str w1,[x4]
+    lsr x6,x6,#8
+    subs x7,x7,#1
+    b.ne 3b
     ret

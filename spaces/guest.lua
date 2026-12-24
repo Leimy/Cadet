@@ -117,8 +117,9 @@ local function displayReport(reply)
     if ticket~="-" then r.ticket=ticket end
     if blocked=="1" then r.waiting=true end
     for name in pairs(retiredViews) do retiredViews[name]=nil end
-    for name,state,surface,payer,us,frame,generation in rows:gmatch("([a-z0-9-]+) (%a+) (%S+) (%S+) (%d+) (%d+) (%d+)") do
+    for name,state,surface,payer,us,frame,generation,cpu in rows:gmatch("([a-z0-9-]+) (%a+) (%S+) (%S+) (%d+) (%d+) (%d+) (%d+)") do
         local a={actor=name,boot=session,status=state,frame=tonumber(frame),generation=tonumber(generation)}
+        if cpu~="0" then a["last-cpu"]=tonumber(cpu) end
         if not r.waiting then a.remaining_us=tonumber(us) end
         if state=="paused" then a["blocked-by"]="display" end
         if surface~="-" then a.surface=surface end

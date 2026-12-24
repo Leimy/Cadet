@@ -64,6 +64,32 @@ def run(folder, throttled):
             reply = read(19)
             assert reply[12] == 1 and reply[-1] == 0, reply
             if not throttled:
+                # Hold both time inputs constant. The simulation should keep
+                # spending its own credit while the clock sleeps. Check both
+                # the actual serial updates and the placement samples.
+                clock_left = reply[5]
+                cores = set()
+                for frame in range(10):
+                    if frame:
+                        send(WIRE, frame, 0, 0, 33, 3 * 86400 + 123, 0, 0, 0)
+                        reply = read(19)
+                    assert reply[12] == frame + 1 and reply[5] == clock_left, reply
+                    send(WIRE, frame, 0, 0, 2**64 - 1)
+                    assert read(19)[12] == frame + 1
+                    length, header = read(2)
+                    mask, display, clock, simulation, third, version = struct.unpack(
+                        "<B4B3s", struct.pack("<Q", header))
+                    assert version == b"\x01DC" and third == 0
+                    assert all(0 < core < cpus for core in (display, clock, simulation))
+                    cores.add(simulation)
+                    assert mask == (0 if frame == 0 else 3 if frame == 1 else 2), (frame, mask)
+                    assert length == 8 + 584 * bin(mask).count("1"), length
+                    if mask & 1:
+                        assert read(73)[0] == 1
+                    if mask & 2:
+                        assert read(73)[0] == frame
+                assert cores == {1, 2, 3}, cores
+                print("PASS fixed time, unchanged clock credit, simulation tickets 1–9 on CPUs", sorted(cores))
                 time.sleep(0.1)
                 size = trace.stat().st_size
                 time.sleep(1.1)
@@ -82,14 +108,20 @@ def run(folder, throttled):
                 assert count > 0, "did not exhaust initial grant"
                 print("PASS initial actor resumed after exhaustion, CPU 0 timer traps", count)
             else:
-                print("PASS desktop frame, tickless idle across a grant period, wake and refunds")
+                for cpu in cores:
+                    assert f"[SVC] on CPU {cpu}\n" in events, "missing worker trap"
+                print("PASS worker traps, tickless idle across grant periods, wake and refunds")
         finally:
             if proc.poll() is None:
                 proc.kill()
 
 
 if __name__ == "__main__":
-    assert LIVE.with_suffix(".img").read_bytes().startswith((KERNEL / "kernel.img").read_bytes())
+    image = LIVE.with_suffix(".img").read_bytes()
+    assert image.startswith((KERNEL / "kernel.img").read_bytes())
+    # Limit the duration of a throttle stall as well as the average rate.
+    _, _, grant, _, _, period = struct.unpack_from("<6Q", image, 0x20000)
+    assert 0 < period <= 16 and grant * 4 == period, (grant, period)
     assert (LIVE / "kernel.bin").read_bytes() == (KERNEL / "kernel.bin").read_bytes()
     print("PASS identical privileged desktop and initial-actor kernel")
     with tempfile.TemporaryDirectory() as directory:

@@ -20,7 +20,8 @@ package Desktop_Ports with SPARK_Mode is
      Global => (In_Out => Environment), Always_Terminates;
    function Octet return Word with Import, Convention => C, External_Name => "octet",
      Side_Effects, Global => (In_Out => Environment), Always_Terminates => False;
-   procedure Transmit (V : Word) with Import, Convention => C, External_Name => "transmit",
+   --  Send one 64-bit little-endian protocol word.
+   procedure Put (V : Word) with Import, Convention => C, External_Name => "transmit_word",
      Global => (In_Out => Environment), Always_Terminates => False;
    function Stamp return Word with Import, Convention => C, External_Name => "stamp",
      Volatile_Function, Global => (Input => Environment);

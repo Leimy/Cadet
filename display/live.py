@@ -22,6 +22,9 @@ COMMAND = struct.Struct("<QQ41s41s6x5Q")
 REPORT = struct.Struct("<13Q40s")
 VIEW = struct.Struct("<73Q")
 FRAMES_SIZE = VIEW.size*len(CHANNELS)
+# Frame mask, last completed turn per actor, protocol version and magic.
+UPDATE = struct.Struct("<B4B3s")
+UPDATE_SIZES = tuple(UPDATE.size + n*VIEW.size for n in range(len(CHANNELS)+1))
 INSPECT_REQUEST = struct.Struct("<3Q")
 INSPECT_HEADER = struct.Struct("<2Q")
 BINDING = struct.Struct("<8s8sQ32s")
@@ -151,6 +154,7 @@ class Display:
         self.remaining = [0]*4
         self.names = [None]*4
         self.sequences = [0]*4
+        self.last_cpu = [0]*4
         self.frames = [None]*4
         self.blocked = False
         self.due = None
@@ -181,6 +185,7 @@ class Display:
         for i in CHANNELS:
             if blocked & (1 << i):
                 self.retired.add(i)
+                self.last_cpu[i] = 0
                 self.names[i] = self.frames[i] = None
         if not self.blocked:
             self.remaining = left
@@ -190,12 +195,24 @@ class Display:
         if size == SPACE_SIZE:
             self.answer = read(self.link, size)
         elif size:
-            if size not in (FRAMES_SIZE, FRAMES_SIZE+INSPECT_SIZE):
-                raise ValueError("wrong frame length")
-            payload = read(self.link, size)
-            if size > FRAMES_SIZE:
-                self.answer = payload[FRAMES_SIZE:]
-            for i, (seq, *words) in enumerate(VIEW.iter_unpack(payload[:FRAMES_SIZE]), 1):
+            if size in UPDATE_SIZES:
+                header = read(self.link, UPDATE.size)
+                mask, *cores, version = UPDATE.unpack(header)
+                slots = [i for i in CHANNELS if mask & (1 << (i-1))]
+                if (version != b"\x01DC" or mask >= 8 or size != UPDATE_SIZES[len(slots)]
+                        or any(core >= self.cpus for core in cores)):
+                    raise ValueError("invalid desktop update")
+                self.last_cpu = cores
+                payload = read(self.link, size-UPDATE.size)
+            else:
+                # Full replies carry inspection results and support older guests.
+                if size not in (FRAMES_SIZE, FRAMES_SIZE+INSPECT_SIZE):
+                    raise ValueError("wrong frame length")
+                slots = CHANNELS
+                payload = read(self.link, FRAMES_SIZE)
+                if size > FRAMES_SIZE:
+                    self.answer = read(self.link, INSPECT_SIZE)
+            for i, (seq, *words) in zip(slots, VIEW.iter_unpack(payload)):
                 if i in self.retired or seq >> 32 != self.generation[i]:
                     continue  # retirement clears the guest view to sequence zero
                 seq &= 0xffffffff
@@ -327,6 +344,7 @@ class Display:
         if status == "restarted":
             self.retired.remove(slot)
             self.sequences[slot] = 0
+            self.last_cpu[slot] = 0
             self.frames[slot] = None
             self.names[slot] = surface
             self.sponsors[slot] = "-"
@@ -443,7 +461,7 @@ class Display:
                 continue
             state = self.state(i)
             us = self.remaining[i]*1000000//self.hz
-            rows.append(f"{name} {state} {self.names[i] or '-'} {self.sponsors[i]} {us} {self.sequences[i]} {self.generation[i]+1}")
+            rows.append(f"{name} {state} {self.names[i] or '-'} {self.sponsors[i]} {us} {self.sequences[i]} {self.generation[i]+1} {self.last_cpu[i]}")
         return "\n".join(rows)
 
     def state(self, slot):

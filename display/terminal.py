@@ -386,12 +386,39 @@ def desktop(t, check, program=None):
             raise RuntimeError(t.text[-1600:])
     if check:
         wait_for(lambda: set(t.surfaces)=={"watch","lab"})
-        first = d.sequences[2]
-        start = time.monotonic()
-        while t.running and time.monotonic()-start < 2:
-            t.step(0.1)
-        elapsed = time.monotonic()-start
-        print(f"Simulation through Drawterm: {(d.sequences[2]-first)/elapsed:.1f} frames/s")
+        def measure(clock):
+            # Average FPS alone hid a long pause at every grant boundary.
+            first = d.sequences[2]
+            last = first
+            start = stamp = time.monotonic()
+            gaps, cores = [], set()
+            while t.running and time.monotonic()-start < 2:
+                t.step(0.1)
+                if d.sequences[2] > last:
+                    now = time.monotonic()
+                    gaps.append(now-stamp)
+                    stamp = now
+                    last = d.sequences[2]
+                    cores.add(d.last_cpu[2])
+            elapsed = time.monotonic()-start
+            gaps.append(time.monotonic()-stamp)
+            if len(cores) < 2 or 0 in cores:
+                raise RuntimeError(f"simulation failed to advance across CPUs {cores}")
+            print(f"Simulation through Drawterm (clock {clock}): {(last-first)/elapsed:.1f} frames/s,"
+                  f" longest gap {1000*max(gaps):.1f} ms, CPUs {sorted(cores)}")
+        measure("visible")
+        t.enter("(. (c.display :simulation) :last-cpu)")
+        if t.text.rsplit(">> ", 2)[-2].splitlines()[-1] not in {str(i) for i in range(1,d.cpus)}:
+            raise RuntimeError("missing CPU in the Fennel view")
+        t.enter("(c.hide :clock)")
+        if d.names[1]:
+            raise RuntimeError("clock was not hidden")
+        left = d.remaining[1]
+        measure("hidden")
+        if left != d.remaining[1]:
+            raise RuntimeError("hidden clock used CPU during animation")
+        t.enter("(c.present :clock)")
+        wait_for(lambda: set(t.surfaces)=={"watch","lab"})
         before = d.frames[1:3]
         wait_for(lambda: all(a!=b for a,b in zip(before,d.frames[1:])))
         t.enter("(cadet.bind :simulation :surface :watch)")
