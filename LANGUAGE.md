@@ -2,7 +2,7 @@
 
 18 December 2026 · Accepted for the current Cadet kernel
 
-Use SPARK for Keel's state transitions and enforcement of dispatch rights. Keep AArch64 assembly for the machine interface. Cadet services can choose their own languages. The [four-CPU experiment](inversion/README.md) puts scheduling policy in userspace.
+**Keep Keel a small SPARK microkernel.** This includes privileged board setup and boot. Limit assembly to the AArch64 machine interface. C is acceptable in unprivileged actors, their runtime and host tools. Judge a proposed kernel operation by the authority it must enforce. Keep scheduling decisions, device protocols, ELF loading and sponsor policy in user space.
 
 ## What runs today
 
@@ -45,11 +45,13 @@ Sextant is the name of Cadet's proposed Scheme-like deployment language. Its job
 
 ## What each proof covers
 
-- Use SPARK contracts and GNATprove for the executable transitions. Document assumptions at the boundary. Today the caller serializes updates and supplies the trusted CPU and decoded operation.
-- Use TLA+ and TLC to explore interleavings in finite models. Start with a delayed reply after cancellation, destruction and reuse of a scheduling context slot. If both occupants issue ticket 1, the old reply must leave the new context untouched. Model a generation check before dispatch and check what happens when generations run out. The current ticket check covers one lifetime.
-- Bring in Lean when a general theorem justifies a separate formalization, such as conservation of budget through an arbitrary chain of donations.
+Start with a safety property that matters to an actor. For example, [exclusive dispatch](VERIFICATION.md#exclusive-dispatch) says that even if CPU wakeup is delayed, another CPU cannot claim the same execution.
 
-Map model actions to SPARK entry points and replay counterexamples as regression tests. A proof about a separate model applies to the implementation only after establishing the correspondence. The current proof also leaves assembly and compiler output outside its scope.
+- Use TLA+ and TLC to explore interleavings in a finite configuration. Remove a guard in the model to check that the invariant detects the intended failure.
+- Use Lean to prove general properties across arbitrary sequences or sizes. State the assumptions that make the theorem hold.
+- Use GNATprove to check contracts, data flow and runtime safety in the SPARK implementation. Keep imported machine operations visible as assumptions.
+
+Map model actions to kernel operations and replay relevant counterexamples as guest regressions. Document where the correspondence is still informal. Assembly, compiler output and real hardware need separate evidence.
 
 ## From the transition to the kernel
 

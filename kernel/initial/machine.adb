@@ -60,19 +60,29 @@ package body Machine with SPARK_Mode is
      with Import, Convention => C, External_Name => "seal_image",
           Global => null, Always_Terminates;
 
-   procedure Choose (Index : CPU; I : Slot) is
+   procedure Choose (Index : CPU; I : Slot)
+     with Post =>
+       Targets (Index) (0) = I
+       and Targets (Index) (2) = Word'Min (Pool (I).Credit.Left, Pool (I).Turn)
+       and (for all C in CPU => (if C /= Index then Targets (C) = Targets'Old (C)))
+   is
       Tag : constant Word := (if More (I).Installed then More (I).ASID else I + 1);
    begin
       Targets (Index) := (I, Regions.Root (I) or (Tag * 2 ** 48),
                           Word'Min (Pool (I).Credit.Left, Pool (I).Turn));
    end Choose;
 
-   procedure Select_Frame is
+   procedure Select_Frame
+     with Post => (for all C in CPU => (if C /= Here then Targets (C) = Targets'Old (C)))
+   is
    begin
       Choose (Here, Current);
    end Select_Frame;
 
-   procedure Reply (Code : Status; Value, Returned : Word := 0) is
+   procedure Reply (Code : Status; Value, Returned : Word := 0)
+     with Post => Frames (Current).X (0) = Status'Pos (Code)
+       and (for all C in CPU => (if C /= Here then Targets (C) = Targets'Old (C)))
+   is
    begin
       Frames (Current).X (0) := Status'Pos (Code);
       Frames (Current).X (1) := Value;
@@ -131,7 +141,9 @@ package body Machine with SPARK_Mode is
 
    --  No caller can supply a slot or frame address. Identity zero denotes
    --  no grant. Lookup returns the boot slot on a miss, never a child.
-   function Find (Id : Word) return Slot is
+   function Find (Id : Word) return Slot
+     with Post => (if Find'Result /= 0 then Id /= 0 and Pool (Find'Result).Id = Id)
+   is
    begin
       for I in Slot range 1 .. Slot'Last loop
          if Pool (I).Id = Id and Id /= 0 then return I; end if;
@@ -195,7 +207,15 @@ package body Machine with SPARK_Mode is
 
    --  Return a status to the caller. Values and refunds stay with the
    --  target until its owner collects. A yield preserves all registers.
-   procedure Stop (Why : Status; Value : Word := 0) is
+   procedure Stop (Why : Status; Value : Word := 0)
+     with Post =>
+       (if Current'Old /= 0 and More'Old (Current'Old).Detached then
+           Current = Current'Old and not More (Current).Detached
+           and Pool (Current).State = (if Why = Paused then Ready else Finished)
+           and Targets (Here) = (0, 0, 0)
+           and (for all C in CPU => (if C /= Here then Targets (C) = Targets'Old (C)))
+           and (for all I in Slot => (if I /= Current then Pool (I) = Pool'Old (I))))
+   is
    begin
       if Current = 0 then
          Targets (Here) := (others => 0);
@@ -279,7 +299,28 @@ package body Machine with SPARK_Mode is
 
    --  The owner selects a PE. A remote turn leaves the caller runnable.
    --  Publication and the Ready -> Running transition share the trap lock.
-   procedure Send (Id, Index, Limit : Word) is
+   --  The caller's own resume record is refreshed on every reply.
+   --  Only a successful claim may change another CPU's assignment.
+   procedure Send (Id, Index, Limit : Word)
+     with Post =>
+       (for all C in CPU =>
+          (if C /= Here and (C /= Index or Frames (Current).X (0) /= Status'Pos (OK))
+           then Targets (C) = Targets'Old (C)))
+       and then
+         (if Frames (Current).X (0) = Status'Pos (OK) then
+             Here = 0 and then Index in 1 .. Last_CPU
+             and then Targets'Old (Index) (2) = 0
+             and then Targets (Index) (0) in 1 .. Slot'Last
+             and then Targets (Index) (2) in 1 .. Limit
+             and then (for all I in Slot =>
+               (if I = Targets (Index) (0) then
+                   Pool'Old (I).Id = Id and Pool'Old (I).State = Ready
+                   and May_Run (Pool'Old (I).Rule, Pool'Old (Current).Id)
+                   and Pool (I).State = Running and More (I).Detached
+                   and Targets (Index) (2) <= Pool'Old (I).Credit.Left
+                else Pool (I) = Pool'Old (I)))
+          else Pool = Pool'Old)
+   is
       I : constant Slot := Find (Id);
    begin
       if I = 0 or Index not in 1 .. Last_CPU or Here /= 0

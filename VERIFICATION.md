@@ -2,13 +2,13 @@
 
 Run [check-models.sh](check-models.sh) from keel-spark to check the Lean sources and run the TLA+ suites under each experiment's model directory. The script uses the cached JRE, TLC and Lean under build/caps/tools. Set JAVA, TLA_JAR and LEAN to absolute paths to use external tools.
 
-All **36 TLA+ models** completed their configured runs. The suites also observed **140 expected counterexamples** in intentionally broken variants. All ten Lean files checked. Of the 27 results queried with `#print axioms`, 25 reported no dependencies. The finite affinity check and the first future period boundary theorem reported propositional extensionality (`propext`). See the [run summary](build/verification/summary.log). The models have different scopes and assumptions. A passing earlier model remains a statement about that particular design.
+All **37 TLA+ models** completed their configured runs. The suites also observed **142 expected counterexamples** in intentionally broken variants. All eleven Lean files checked. Of the 28 results queried with `#print axioms`, 26 reported no dependencies. The finite affinity check and the first future period boundary theorem reported propositional extensionality (`propext`). See the [run summary](build/verification/summary.log). The models have different scopes and assumptions. A passing earlier model remains a statement about that particular design.
 
 ## Single initial actor and live desktop
 
 [The build check](kernel/initial/check-link.py) allowlists the privileged link inputs, then checks the compilation language and source for each unit. [Two negative links](kernel/initial/check-rejection.sh) exercise an extra C input and a renamed C input. [The desktop test](display/check-initial.py) compares the boot image prefix with the standalone kernel and runs the real display protocol on four TCG CPUs. It holds the clock input constant and verifies that its credit stays fixed while nine consecutive simulation pictures arrive across CPUs 1, 2 and 3. It also checks the frame masks, the per-CPU trap trace, an idle interval spanning multiple grant periods with no further exceptions, wakeup and three balanced receipts. A second boot reduces the initial grant to 1 ms every 20 ms and requires CPU 0 timer traps and successful completion.
 
-[The parallel test](native/initial/parallel.adb) observed overlapping turns on four and ten CPUs under HVF and on four and 36 under TCG. The 36-CPU run exercised CPUs 1, 2 and 35. Tests also cover duplicate claims, stale identities, preemption, fault isolation, delegation and refund. See [the commands](kernel/initial/README.md#boundaries-and-evidence). GNATprove discharged **323 checks** in the [SPARK project](kernel/initial/initial.gpr) across the kernel, standalone actor examples, desktop bootstrap and ELF decoder. These include bounds, initialization, grant arithmetic and page permissions. The proof assumes the assembly interfaces and serialized kernel transitions. Startup, interrupt delivery, cache and translation maintenance, multicore interleavings and the Mac are outside its scope.
+[The parallel test](native/initial/parallel.adb) observed overlapping turns on four and ten CPUs under HVF and on four and 36 under TCG. The 36-CPU run exercised CPUs 1, 2 and 35. Tests also cover duplicate claims, stale identities, preemption, fault isolation, delegation and refund. See [the commands](kernel/initial/README.md#boundaries-and-evidence). GNATprove discharged **334 checks** in the [SPARK project](kernel/initial/initial.gpr) across the kernel, standalone actor examples, desktop bootstrap and ELF decoder. These include bounds, initialization, grant arithmetic and page permissions. The proof assumes the assembly interfaces and serialized kernel transitions. Startup, interrupt delivery, cache and translation maintenance, multicore interleavings and the Mac are outside its scope.
 
 The [Drawterm check](display/terminal.py) measures the longest gap between new simulation pictures as well as the average frame rate. With the previous one-second initial grant window, a four-CPU guest repeatedly paused for 394–501 ms while the clock was visible. Killing the clock left the stalls intact. With a 4 ms grant every 16 ms, changed surface lists and batched FIFO writes, two-second HVF samples gave the following results. Timing varies with host load.
 
@@ -20,6 +20,29 @@ The [Drawterm check](display/terminal.py) measures the longest gap between new s
 | 10 | Hidden | 52.9 | 20.5 ms | 1–9 |
 
 The test also ran the local clock, simulation and UTC clock together under HVF, edited and reloaded the UTC program and checked pixels through Drawterm. [The captured desktop](build/display/three-surfaces.png) shows all three channels. The four-CPU [reopen check](display/check-reopen.py) exercised three boots on a temporary collection and recovered the edited clock with compilation disabled.
+
+### Exclusive dispatch
+
+A worker CPU owns a turn from the moment Keel publishes its assignment until the stopped actor's frame has been saved and the assignment cleared. **The same actor cannot be assigned to two CPUs, and a new assignment cannot displace an occupied CPU.** Delaying a wakeup leaves the reservation in place.
+
+| Evidence | What was checked |
+|---|---|
+| [TLA+](kernel/model/Claim.tla) | TLC explored all 17 reachable states for two actors and two worker CPUs. Removing the actor check allowed the same actor on both CPUs. Removing the CPU check let one actor replace the other on a busy CPU. |
+| [Lean](kernel/model/Claim.lean) | `Keel.Claim.exclusive` proves both directions of uniqueness for arbitrary CPU and actor types. Starting with no assignments, any finite sequence of guarded claims and matching releases preserves exclusivity. Lean reports no axiom dependencies. |
+| [SPARK](kernel/initial/machine.adb) | GNATprove checks that a successful `Send` from CPU 0 selects an idle worker and an authorized ready actor, marks it running and bounds its turn by available credit. A refusal preserves other assignments. Detached `Stop` clears the worker assignment and preserves other actors and CPUs. |
+| [Guest regression](native/initial/parallel.adb) | A busy actor on a free CPU and a ready actor on a busy CPU both return `Busy`. Independent turns can overlap. |
+
+The model covers remote turns of leaf actors. It treats a nonzero worker deadline as a reservation, assumes the trap lock serializes updates and abstracts away instruction execution, nested calls and actor reuse. The mapping from the implementation to the model is a review argument. No proof here establishes the lock implementation, delivery of interrupts or system-wide safety.
+
+Run from the project root after toolchain setup.
+
+```sh
+./check-models.sh
+./kernel/initial/prove.sh
+python3 native/initial/run.py tcg --parallel
+```
+
+The [coverage check](kernel/initial/check-coverage.py) examines GNATprove reports for Machine, Grants, Regions and Pages. It flags skipped proofs and missing SPARK coverage for reported kernel declarations. Three imports have specifications only. The assembly implements `Fresh_Memory`, `Seal_Image` and `Wake` in [entry.S](kernel/initial/entry.S).
 
 ## Losing a CPU during a turn
 
