@@ -634,14 +634,13 @@ For a clean build, use the [AArch64 toolchain](../README.md#reproduce-on-apple-s
 
 Cadet uses [Leimy's Drawterm fork](https://github.com/Leimy/drawterm/tree/leimy). The Mac [opens a private socket pair](../net/drawterm.py) and runs Drawterm with `-D` and a temporary root. This mode exports graphical devices directly over 9P on the inherited stream. The Mac terminal uses them to display pixels and read input. The guest receives neither a general 9P connection nor access to the Mac's filesystem. The headless Station needs no Drawterm.
 
-The pinned `leimy` revision below contains the Swift backend but lacks the Cocoa `-D` implementation. The [patch](drawterm-D.patch) captures the four local changes needed at that revision. From the Keel repository root, use a fresh build directory. Skip the patch for a checkout that already implements `-D`.
+The `leimy` branch includes graphical `-D` support starting with [`d874889`](https://github.com/Leimy/drawterm/commit/d874889eb3b438c2f31e91915cf5e4d0a1763c1f). To reproduce the tested Cocoa build, run these commands from the Keel repository root with a fresh build directory.
 
 ```sh
 git clone --branch leimy git@github.com:Leimy/drawterm.git build/drawterm-cadet
-git -C build/drawterm-cadet checkout --detach b46ea5776e538420f137f7cd42d3783ff6172434
-git -C build/drawterm-cadet apply --unidiff-zero "$PWD/display/drawterm-D.patch"
+git -C build/drawterm-cadet checkout --detach d874889eb3b438c2f31e91915cf5e4d0a1763c1f
 CONF=osx-cocoa make -C build/drawterm-cadet -j4
-./display/terminal.sh --check-live
+CADET_DRAWTERM="$PWD/build/drawterm-cadet/drawterm" ./display/terminal.sh --check-live
 ```
 
 The launcher checks `CADET_DRAWTERM`, then `build/drawterm-cadet/drawterm`, then `~/srcs/drawterm/drawterm`. To select your own build, set `export CADET_DRAWTERM="$HOME/srcs/drawterm/drawterm"`. If the 9P handshake fails, check that the binary's usage lists uppercase `D`. Ordinary Drawterm and its text-only `-9` mode cannot provide this display.
