@@ -36,6 +36,12 @@ package body Machine with SPARK_Mode is
    Here, Last_CPU : CPU := 0;
    Service_Grant : Boolean := False;
    Issuer : Slot := 0;
+   Board_Grant : Boolean := False;
+   Bound : Word := 0;
+   type Bits is mod 2 ** 32;
+   Enable_Line : Bits with Volatile, Import, External_Name => "device_enable",
+     Async_Readers, Effective_Writes;
+   Events : Word with Volatile, Import, External_Name => "device_events", Async_Writers;
    Alarm : array (CPU) of Word := (others => 0)
      with Export, Convention => C, External_Name => "initial_alarm";
    type Port_Set is array (0 .. 7) of Word;
@@ -105,8 +111,9 @@ package body Machine with SPARK_Mode is
    procedure Boot (Hz, Mask, Spare, Milliseconds, Images, Endowment, CPUs, Period_MS : Word) is
       Budget : Word;
    begin
-      if CPUs not in 1 .. CPU'Last + 1 or else Endowment > 1
-        or else (Endowment = 1 and then Mask /= Construct + Console)
+      if CPUs not in 1 .. CPU'Last + 1 or else Endowment not in 0 | 1 | 3
+        or else (Endowment /= 0 and then Mask /= Construct + Console)
+        or else (Endowment = 3 and then (Images /= 0 or Period_MS = 0))
         or else Hz = 0 or else Milliseconds > Word'Last / Hz
         or else Period_MS > Word'Last / Hz
         or else (Period_MS /= 0 and (Endowment = 0 or Milliseconds > Period_MS))
@@ -123,7 +130,8 @@ package body Machine with SPARK_Mode is
       end if;
       Frequency := Hz;
       Last_CPU := CPUs - 1;
-      Service_Grant := Endowment = 1;
+      Service_Grant := Endowment /= 0;
+      Board_Grant := Endowment = 3;
       Current := 0;
       Last_Id := 1;
       Last_Image := Images;
@@ -132,6 +140,7 @@ package body Machine with SPARK_Mode is
       Frames (0).X (6) := More (0).Funding.Period;
       if Service_Grant then
          Regions.Endow (Map (0));
+         if Board_Grant then Regions.Board (Map (0)); end if;
       end if;
       Pool (0).State := Running;
       Pool (0).Turn := (if Period_MS = 0 then Budget else Ticks'Last);
@@ -407,6 +416,9 @@ package body Machine with SPARK_Mode is
          return;
       end if;
       if Owner = Pool (0).Id and (Pool (I).Credit.Mask and Construct) /= 0 and Issuer = 0 then
+         --  End init's setup authority before the first endpoint grant.
+         --  Resume invalidates the local translations before returning.
+         if Board_Grant then Regions.Close_Board (Map (0)); end if;
          Issuer := I;
          Regions.Endow (Map (I));
       elsif J /= 0 and J = Issuer and J /= I then
@@ -443,6 +455,28 @@ package body Machine with SPARK_Mode is
       end if;
    end Signal;
 
+   procedure Bind_Device (I : Slot)
+     with Post =>
+       (if Bound /= Bound'Old then
+          Board_Grant and Bound'Old = 0 and Bound = Pool (I).Id and Bound /= 0
+          and Pool (I).Rule.Owner = Pool (Current).Id
+          and More (I).Installed and not More (I).Started)
+   is
+      OK_Map : Boolean;
+   begin
+      if Can_Bind (Board_Grant, More (I).Installed, More (I).Started,
+                   Bound, Pool (I).Id, Pool (I).Rule.Owner, Pool (Current).Id)
+      then
+         Regions.Attach (Map (I), OK_Map);
+         if OK_Map then
+            Bound := Pool (I).Id;
+            Reply (OK);
+            return;
+         end if;
+      end if;
+      Reply (Denied);
+   end Bind_Device;
+
    procedure Control (Op, Id, A, B, D : Word) is
       I : constant Slot := Find (Id);
       J : Pages.Slot;
@@ -457,8 +491,17 @@ package body Machine with SPARK_Mode is
             More (Current).Asleep := True;
             Targets (Here) (2) := Targets (Here) (2) or 2 ** 63;
          end if;
+      elsif Op = 21 and May_Arm (Bound, Pool (Current).Id) then
+         Enable_Line := 16;
+         Reply (OK);
       elsif not Service_Grant or (Current /= 0 and Current /= Issuer) then
          Reply (Denied);
+      elsif Op = 22 and Board_Grant then
+         declare
+            Sequence : constant Word := Events;
+         begin
+            Reply (OK, Sequence);
+         end;
       elsif Op = 18 then
          Provision (I, A, B, D);
       elsif Op = 8 then
@@ -482,6 +525,8 @@ package body Machine with SPARK_Mode is
          Reply (OK);
       elsif not More (I).Installed then
          Reply (Denied);
+      elsif Op = 20 and Issuer /= 0 and Current = Issuer then
+         Bind_Device (I);
       elsif Op = 11 and A in 1 .. Ticks'Last and Pool (I).State = Ready
         and Pool (I).Credit.Left = 0
       then
@@ -537,7 +582,7 @@ package body Machine with SPARK_Mode is
          if W.Period = 0 or else (Caller /= 0 and not More (Caller).Detached) then
             C.Turn := C.Turn - Word'Min (Bill, C.Turn);
          end if;
-         if W.Period /= 0 and C.Credit.Left = 0 and Cause <= 19 then
+         if W.Period /= 0 and C.Credit.Left = 0 and Cause <= 22 then
             if Cause /= 0 then F.PC := F.PC - 4; end if;
             if Caller = 0 or More (Caller).Detached then
                --  No synchronous caller. Only this PE waits for renewal.
@@ -552,7 +597,7 @@ package body Machine with SPARK_Mode is
             end if;
          elsif C.Credit.Left = 0 and W.Period = 0 and not More (Caller).Installed then
             Stop (Expired);
-         elsif Cause > 19 then
+         elsif Cause > 22 then
             Stop (Fault);
          elsif C.Turn = 0 or C.Credit.Left = 0 then
             --  A trapped call lost to the cutoff. Retry it on renewal.

@@ -30,7 +30,7 @@ control:
     mov x5,x7
     b return_words
 1:
-    .irp op,2,3,4,5,7,8,9,10,11,12,13,14,17,18,19
+    .irp op,2,3,4,5,7,8,9,10,11,12,13,14,17,18,19,20,21,22
     cmp x6,#\op
     b.ne 1f
     svc #\op
@@ -76,6 +76,23 @@ readable:
 stamp:
     isb
     mrs x0,cntvct_el0
+    ret
+
+// Arm before the last empty check. The coordinator may wait on any
+// peripheral, even if there are no more serial commands this session.
+.global arm_input
+arm_input:
+    ldr x4,=SERIAL_PAGE
+    mov w0,#80
+    str w0,[x4,#56]
+    dsb sy
+    ldr w0,[x4,#24]
+    tbnz w0,#4,1f
+    str wzr,[x4,#56]
+    dsb sy
+    mov x0,#1
+    ret
+1:  mov x0,#0
     ret
 
 uart_start:

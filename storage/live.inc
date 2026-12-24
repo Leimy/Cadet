@@ -416,7 +416,7 @@ static void live(const char *mode) {
     int hvf=!strcmp(mode,"hvf");
     // The display and the deterministic fixtures need only a private UART.
     int err=disk_path ? start_disk(hvf) : display_mode ?
-        start_qemu(hvf,"build/display/live.img",cpus,&guest_pid,&guest_fd) : getenv("CADET_NO_NIC_FIXTURE") ?
+        start_qemu(hvf,"build/display/live.img",cpus,&guest_pid,&guest_fd) : !network_only && getenv("CADET_NO_NIC_FIXTURE") ?
         start_qemu(hvf,"build/native/guest.img",cpus,&guest_pid,&guest_fd) : start_network(hvf);
     if (err) die("cannot start native guest");
     atexit(stop_live);
@@ -465,6 +465,9 @@ static void live(const char *mode) {
 
         char key[43]="@";
         if (!io(0,key+1,41,0)) break;
+        if (network_only && key[1]!=CLOSE_PREFIX && key[1]!=NETWORK_PREFIX &&
+            key[1]!=REFUEL_PREFIX && key[1]!=UDP_PREFIX && key[1]!=RESUME_PREFIX)
+            die("network guest accepts only network operations");
         if (key[1]==BATCH_PREFIX) {
             if (!batch) while (active) progress(hz,0);
             if (!key[2] || ++batch>LIVE_SLOTS) die("invalid group");

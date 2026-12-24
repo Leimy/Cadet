@@ -4,7 +4,7 @@
 
 **[Review Keel and Cadet](REVIEW.md)** · Trace the kernel boundary, create and fund an actor, reopen its saved state and see what happens when the bookkeeper stops. [Run a remote clerk and recover a missing receipt](BUDGETS.md#one-job-on-another-machine).
 
-**[Kernel source and privilege boundary](kernel/README.md)** · Start with [AArch64 entry](kernel/initial/entry.S) and [SPARK trap handling](kernel/initial/machine.adb). The desktop and standalone examples boot the same kernel image. The [build check](kernel/initial/check-link.py) rejects privileged C in that image.
+**[Kernel source and privilege boundary](kernel/README.md)** · Start with [AArch64 entry](kernel/initial/entry.S) and [SPARK trap handling](kernel/initial/machine.adb). The desktop, `:network` and standalone examples boot the same kernel image. The [build check](kernel/initial/check-link.py) rejects privileged C in that image.
 
 Keel checks rights, isolates address spaces and enforces time limits. Cadet actors decide which work to run, what to share and how to publish results.
 
@@ -18,6 +18,7 @@ Run shell commands from `keel-spark`. Type forms in parentheses at the Fennel pr
 | [Live desktop](display/README.md) · `./display/terminal.sh --live` | The Mac hosts the shell, [compiler](spaces/compiler.lua), persistent Spaces and [ledger](storage/ledger.inc). The [initial SPARK actor](display/initial/start.adb) starts a scheduler per CPU and a serial actor, then waits. Drawing programs, the [compositor](display/live/compositor.adb) and the [work queues](display/initial/work_queues.ads) run in guest user mode. |
 | [Standalone Keel](kernel/initial/README.md) · `python3 native/initial/run.py hvf --schedule` | A small first program creates a scheduler and a worker. It delegates permission to run the worker without granting access to its private memory. Build with `./native/build.sh --initial`. |
 | [Guest formulas](formula/LIVE.md) · `(c.connect :hvf)` | A fixed four-CPU guest runs a Fennel computation on a snapshot of a hosted fork. |
+| [UDP on the desktop kernel](net/STACK.md#run-the-stack-on-the-desktop-kernel) · `(c.connect :hvf :network)` | A separate VM runs the same SPARK kernel and per-CPU schedulers with a serial actor and four network actors. Build with `./net/initial/build.sh`. |
 | [Clerks and UDP](LOADER.md) · `(c.connect :hvf :native)` | One guest runs [clerks](native/clerk.c), [supervisors](native/router.c) and [network actors](net/STACK.md) with the older [privileged C dispatcher](kernel/dispatch.c) and [user-mode scheduler](native/scheduler.c). |
 | [Program disk](disk/README.md) or [guest SQLite](sql/README.md) · `(c.disk.open :hvf)` or `(c.sql.open :hvf)` | Separate guests use the older kernel and VirtIO block storage. The SQL profile runs its own [SQLite engines](sql/engine.c) and [bookkeeper](sql/book.c). Opening it does not move the desktop's saved Spaces into the guest. |
 
@@ -48,12 +49,13 @@ The live desktop and native REPL guests default to **4 vCPUs**. Choose **4–36*
 |---|---|
 | Live clock and simulation | `./display/terminal.sh --live --cpus 10` |
 | REPL and native demos | `CADET_CPUS=10 ./spaces/repl.sh --fresh native/eight.fnl` |
+| SPARK kernel with network actors | `(c.connect :hvf :network 10)` |
 | Native clerks and network actors | `(cadet.connect :hvf :native 10)` |
 | Program disk or SQL | `(cadet.disk.open :hvf 10)` or `(cadet.sql.open :hvf 10)` |
 | Network peer | `CADET_CPUS=10 build/net/peer hvf sleep` |
 | [Two UDP guests](net/PAIR.md) | `python3 net/pair.py --cpus 10 --peer-cpus 6` |
 
-`(cadet.cpus)` tells you the launch default. Read `:cpus` on the boot reply or `(cadet.display)` for the actual online count. Close a guest before resizing it. The live display boots the single-actor kernel. The program disk and SQL examples boot separate guests with the network kernel.
+`(cadet.cpus)` tells you the launch default. Read `:cpus` on the boot reply or `(cadet.display)` for the actual online count. Close a guest before resizing it. The program disk and SQL examples boot separate guests with the older clerk kernel.
 
 The desktop has three client channels plus the compositor at every CPU count. The clerk and network guest has eight clerk slots, ten loaded scheduler programs plus one replacement slot, and four actors in the network stack. The [older Lua guest](formula/LIVE.md) without `:native`, fixed-role experiments and the no-NIC race and CPU-loss fixtures still use four CPUs. The one-shot Apple Virtualization painter uses one. Their boot code and tests rely on those roles.
 
@@ -73,15 +75,15 @@ For the single-CPU Apple Virtualization painter, run `./display/terminal.sh --de
 
 ## Try native networking
 
-The REPL's `:native` connection and the Ethernet test peer use **one native guest image**. Build it with the toolchain below, then try the [interactive walkthrough](net/STACK.md#use-the-repl-and-the-nic-together).
+Start with the [network profile](net/STACK.md#run-the-stack-on-the-desktop-kernel). It uses the same privileged image as the live desktop. The guest replies `HELLO, KEEL!` on a private Ethernet link.
 
 ```sh
-./native/build.sh
+./net/initial/build.sh
 ./spaces/repl.sh --fresh
 ```
 
 ```fennel
-(cadet.connect :hvf :native)
+(cadet.connect :hvf :network)
 (cadet.deposit :uplink 240 :start)
 (cadet.deposit :web 60 :start)
 (cadet.refuel :nic :uplink 80 :driver)
@@ -93,11 +95,11 @@ The REPL's `:native` connection and the Ethernet test peer use **one native gues
 (cadet.disconnect)
 ```
 
-Network actors start with zero credit. Here `uplink` pays for the NIC, IPv4 and UDP, and `web` pays for the application. [Exhaust a grant and resume a packet](net/STACK.md#run-out-of-credit-and-resume-a-packet) with `./spaces/repl.sh --fresh net/refuel.fnl`.
+Network actors start with zero credit. Here `uplink` pays for the NIC, IPv4 and UDP, and `web` pays for the application. [Exhaust a grant and resume a packet](net/STACK.md#run-out-of-credit-and-resume-a-packet) with `CADET_NET_PROFILE=network ./spaces/repl.sh --fresh net/refuel.fnl`.
 
-[Choose the guest size](#choose-a-cpu-count). Use `(cadet.connect :hvf :native 10)` instead for ten. The four network actors and up to eight clerks share the online CPUs. [Who pays for CPU time?](BUDGETS.md) explains deposits, grant limits and what happens when credit runs out.
+[Choose the guest size](#choose-a-cpu-count). Use `(cadet.connect :hvf :network 10)` for ten. For up to eight clerks alongside the four network actors, build and connect to the [older mixed guest](net/STACK.md#use-the-repl-and-the-nic-together). [Who pays for CPU time?](BUDGETS.md) explains deposits, grant limits and what happens when credit runs out.
 
-To run the Ethernet tests from the shell in a fresh VM, use
+The original Ethernet tests and shared dispatch allowance exercise the mixed guest. To run them in a fresh VM, use
 
 ```sh
 ./net/stack-build.sh
@@ -111,7 +113,9 @@ Try [exhausting the shared dispatch allowance](BUDGETS.md#try-recovery-at-the-re
 
 ## Two guests over UDP
 
-Run `python3 net/pair.py --drop` after the native build for a local pair. To send from this guest to a second Apple Silicon Mac with existing SSH access, run
+After `./net/initial/build.sh`, run `python3 net/pair.py --initial --cpus 10 --peer-cpus 4 --drop` for two local guests on the SPARK kernel. Refueling the receiver completes a pending packet. Deliberately dropping a later packet leaves the caller waiting.
+
+For the mixed guest, run `python3 net/pair.py --drop` after `./native/build.sh`. To include shared dispatch exhaustion on a second Apple Silicon Mac with existing SSH access, run
 
 ```sh
 python3 net/pair.py stud1.local --portable --cpus 10 --peer-cpus 36 --system --pause --drop
@@ -149,7 +153,7 @@ Each test creates a disposable collection. [Work stealing](LOADER.md#work-steali
 
 [One scheduler per CPU](LOADER.md#one-scheduler-per-cpu) hangs CPU 2's policy and checks that three peers keep scheduling while only CPU 2 promotes a backup. [Decision deadlines](LOADER.md#give-each-decision-a-deadline) interrupt a hung policy and hand the pending decision to a separately sponsored backup while eight clerks run. [Who pays for the scheduler?](LOADER.md#who-pays-for-the-scheduler) switches between two funded policies during a run, then exhausts a third and checks that all eight clerks finish. [Eight clerks on four CPUs](LOADER.md#eight-clerks-across-cpus) shows migration and per-sponsor billing. The [parallel example](LOADER.md#run-two-clerks-concurrently) runs two clerks against separate forks, measures overlap and exhausts one grant. The last test loads a sponsored supervisor, revokes its permit during execution and runs a clerk against the worker's selected fork. Use `tcg` for emulation. For interactive use, start `./spaces/repl.sh` and enter `(cadet.connect :hvf :native)`. Follow [the walkthrough](LOADER.md#choose-code-data-and-settings) to create the actors and bindings.
 
-The build [checks the native link map](kernel/check-layout.sh). For the desktop kernel, run `./kernel/initial/prove.sh` and [the model suite](VERIFICATION.md). Run `./prove.sh` separately for the original SPARK model. See [the probe notes](PROBE.md) for the one-CPU build, proof and timings.
+The build [checks the native link map](kernel/check-layout.sh). For the desktop and `:network` kernel, run `./kernel/initial/prove.sh` and [the model suite](VERIFICATION.md). Run `./prove.sh` separately for the original SPARK model. See [the probe notes](PROBE.md) for the one-CPU build, proof and timings.
 
 ## Generated files
 

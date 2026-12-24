@@ -2,7 +2,7 @@
 
 A clerk multiplies `units` by `rate`. You can change **which clerk** runs and **whose quote** it sees independently, without rebuilding or rebooting the guest. The native guest loads [four network actors](net/STACK.md#use-the-repl-and-the-nic-together) first. The same ELF loader protocol then admits clerks over the serial link.
 
-This guide covers the **clerk and network guest** opened with `(c.connect :hvf :native)`. Its [C dispatcher in user space](native/scheduler.c), loadable policies and checkpoint recovery belong to that profile. For the live desktop, see [loading a drawing program](display/README.md#load-a-utc-clock-without-rebooting) and [stealing queued work in SPARK](kernel/initial/README.md#can-work-continue-without-cpu-0).
+This guide covers the **clerk and network guest** opened with `(c.connect :hvf :native)`. Its [C dispatcher in user space](native/scheduler.c), loadable policies and checkpoint recovery belong to that profile. To use the same network actors with the single initial actor kernel, see [the network profile](net/STACK.md#run-the-stack-on-the-desktop-kernel). For the live desktop, see [loading a drawing program](display/README.md#load-a-utc-clock-without-rebooting) and [stealing queued work in SPARK](kernel/initial/README.md#can-work-continue-without-cpu-0).
 
 ## Build once
 

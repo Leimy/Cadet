@@ -10,7 +10,7 @@ mkdir -p "$d" build/display/live
 cc=aarch64-elf-gcc
 "$cc" --RTS=build/rts -gnat2022 -mgeneral-regs-only -Os -fno-pie -Immu -Idisplay/initial \
     -c display/initial/work_queues.ads -o "$d/work_queues.o"
-for unit in images services desktop launch start exercise outage; do
+for unit in images receive_image services desktop launch start exercise outage; do
     "$cc" --RTS=build/rts -gnat2022 -mgeneral-regs-only -Os -fno-pie \
         -fstack-usage -ffunction-sections -fdata-sections -fno-tree-loop-distribute-patterns \
         -Immu -Idisplay/initial -c display/initial/"$unit".adb -o "$d/$unit.o"
@@ -19,7 +19,7 @@ done
 "$cc" -c native/ports.S -o "$d/words.o"
 aarch64-elf-ld -z max-page-size=4096 --gc-sections -T "$k/actor.ld" \
     --defsym=elf_file=0x40110000 --defsym=segments=0x40140000 --defsym=startup_page=0x40150000 \
-    -Map="$d/desktop.map" "$d/ports.o" "$d/words.o" "$d/start.o" "$d/launch.o" "$d/services.o" "$d/work_queues.o" "$d/desktop.o" "$d/images.o" "$k/memory.o" \
+    -Map="$d/desktop.map" "$d/ports.o" "$d/words.o" "$d/start.o" "$d/launch.o" "$d/services.o" "$d/work_queues.o" "$d/desktop.o" "$d/receive_image.o" "$d/images.o" "$k/memory.o" \
     -o "$d/desktop.elf"
 aarch64-elf-objcopy -O binary "$d/desktop.elf" "$d/desktop.bin"
 # Alternate EL0 coordinator for the exhaustion test, never in live.img.

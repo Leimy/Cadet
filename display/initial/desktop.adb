@@ -1,5 +1,5 @@
 with Pages; use Pages;
-with Images;
+with Receive_Image;
 with Desktop_Ports; use Desktop_Ports;
 with Services; use Services;
 --  CPU zero schedules the serial actor, handles the desktop protocol,
@@ -16,7 +16,6 @@ procedure Desktop (Hz, CPUs : Word) with SPARK_Mode is
    Empty : constant Job := (0, 0, 0, 0, 0, (others => 0));
    Jobs : array (Channel) of Job := (others => Empty);
    Span : constant Word := 2 ** 32;
-   Source : Images.Buffer with Import, External_Name => "elf_file";
    Port : Link := (others => 0);
    Reply : constant Word := Shared + 6 * 4096;
    Request : constant Word := Shared + 7 * 4096;
@@ -42,31 +41,6 @@ procedure Desktop (Hz, CPUs : Word) with SPARK_Mode is
          Scale := Scale * 256;
       end loop;
    end Read;
-
-   --  The wire encodes each run of zeros as zero followed by its length.
-   --  Validate a replacement before touching a previous execution's record.
-   procedure Receive_Bytes (Size : Word) is
-      Pos : Word := 0;
-      V, N : Word;
-   begin
-      if Size not in 1 .. 65536 then Fail; end if;
-      while Pos < Size loop
-         Receive (Port, V);
-         N := 1;
-         if V = 0 then Receive (Port, N); end if;
-         if N not in 1 .. Size - Pos then Fail; end if;
-         for K in Word range 0 .. N - 1 loop
-            Source (Natural (Pos + K)) := Images.Byte'Mod (V);
-         end loop;
-         Pos := Pos + N;
-      end loop;
-   end Receive_Bytes;
-
-   procedure Receive_Image (Size : Word; PC : out Word) is
-   begin
-      Receive_Bytes (Size);
-      Images.Decode (Source, Size, Staging, PC);
-   end Receive_Image;
 
    procedure Life (I : Client; Dead, Input : Word) is
    begin
@@ -268,7 +242,7 @@ begin
    Require (Value = Word'Last);
    for I in Channel range 0 .. 2 loop
       Read (Size);
-      Receive_Image (Size, PC);
+      Receive_Image (Port, Size, PC);
       Install (I, PC, Word (I + 1));
       Put (Jobs (I).Ticket);
    end loop;
@@ -289,7 +263,7 @@ begin
             Close (Which);
             Final (Which);
          else
-            Receive_Image (Msg (2) / 4, PC);
+            Receive_Image (Port, Msg (2) / 4, PC);
             if PC = 0 or Jobs (Which).Id /= 0 or Id / Span = Span - 1 then
                Put (0);
             else

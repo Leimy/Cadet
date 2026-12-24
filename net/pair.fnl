@@ -3,13 +3,17 @@
 (io.stdout:setvbuf :no)
 (local client (= (os.getenv :CADET_PAIR_ROLE) :client))
 (local cpus (assert (tonumber (os.getenv :CADET_CPUS))))
-(local vm (cadet.connect (os.getenv :CADET_ACCEL) :native cpus))
+(local profile (or (os.getenv :CADET_PAIR_PROFILE) :native))
+(local initial-kernel (= profile :network))
+(local vm (cadet.connect (os.getenv :CADET_ACCEL) profile cpus))
 (local boot (. (cadet.network) :boot))
 (var alarms 0)
 (fn sample []
   (local n (cadet.network))
-  (assert (and (= boot n.boot) (= vm.pid n.pid) (= alarms n.timed_waits)
-               (= cpus n.cpus (length n.ipis))))
+  (assert (and (= boot n.boot) (= vm.pid n.pid) (= cpus n.cpus)))
+  (if initial-kernel
+      (assert (and (= :initial vm.kernel n.kernel) (= cpus (length n.worker_turns))))
+      (assert (and (= alarms n.timed_waits) (= cpus (length n.ipis)))))
   n)
 (local payer (if client :caller :web))
 (local initial (if client 150 1))
@@ -60,11 +64,17 @@
   (local a (sample))
   (assert (os.execute "sleep 0.30"))
   (local b (sample))
-  (assert (and (> b.quiet_us 200000) (= a.nic_irqs b.nic_irqs)
+  (assert (and (= a.nic_irqs b.nic_irqs)
                (= a.frames b.frames) (= a.received b.received)))
   (each [k ticks (pairs a.remaining_ticks)] (assert (= ticks (. b.remaining_ticks k))))
-  (each [i total (ipairs a.ipis)] (assert (= total (. b.ipis i))))
-  (print :quiet b.quiet_us b.timed_waits b.frames b.pending))
+  (if initial-kernel
+      (do
+        (each [i total (ipairs a.worker_turns)] (assert (= total (. b.worker_turns i))))
+        (print :quiet :unchanged-grants :unchanged-turns b.frames b.pending))
+      (do
+        (assert (> b.quiet_us 200000))
+        (each [i total (ipairs a.ipis)] (assert (= total (. b.ipis i))))
+        (print :quiet b.quiet_us b.timed_waits b.frames b.pending))))
 (fn clerk []
   (cadet.clerk)
   (cadet.put :main :units 7)
@@ -142,7 +152,7 @@
     (when (or client (not= k :application))
       (assert (< g.remaining_ticks (. first.remaining_ticks k)))))
   (cadet.disconnect)
-  (each [_ k (ipairs [:interface payer :billing])]
+  (each [_ k (ipairs (if initial-kernel [:interface payer] [:interface payer :billing]))]
     (local b (cadet.balance k))
     (assert (and (= b.funded (+ b.spent b.available)) (= 0 b.forfeited b.held) (> b.spent 0))))
   (print :closed boot s.frames s.nic_irqs (. (cadet.balance payer) :spent)))

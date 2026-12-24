@@ -38,6 +38,17 @@ boot:
     str xzr,[x0,x2]
     mov w1,#2
     str w1,[x0,#0x104]
+    // Optional board SPI 36. Stay masked until the owner arms it.
+    ldr x2,=boot_grant
+    ldr x2,[x2,#32]
+    tbz x2,#1,1f
+    ldr w1,[x0,#0x84]
+    orr w1,w1,#16
+    str w1,[x0,#0x84]
+    mov w1,#0xc0
+    strb w1,[x0,#0x424]
+    mov x2,#0x6120
+    str xzr,[x0,x2]
 1:  bl local_gic
     dsb sy
     mov x19,#1
@@ -271,6 +282,8 @@ sync:
     b.eq 2f
     cmp x8,#21
     b.eq 3f
+    cmp x8,#22
+    b.eq 4f
     mov x0,#-1
     b dispatch
 1:  mov x0,#2
@@ -278,6 +291,8 @@ sync:
 2:  mov x0,#15
     b dispatch
 3:  mov x0,#16
+    b dispatch
+4:  mov x0,#21
 dispatch:
     bl lock
     mrs x2,tpidrro_el0
@@ -348,7 +363,19 @@ sleep:
     mrs x9,icc_iar1_el1
     cmp x9,#1023
     b.eq 1f
-    msr icc_eoir1_el1,x9
+    cmp x9,#36
+    b.ne 2f
+    // Level interrupt. Mask before EOI even when the owner has no credit.
+    // Only CPU 0 receives this line. Latch a sequence across unrelated waits.
+    ldr x10,=device_enable
+    mov w11,#16
+    str w11,[x10,#0x80]
+    dsb sy
+    adr x10,device_events
+    ldr x11,[x10]
+    add x11,x11,#1
+    stlr x11,[x10]
+2:  msr icc_eoir1_el1,x9
 1:  mov x9,#0xa0
     msr icc_pmr_el1,x9
     isb
@@ -389,3 +416,5 @@ joined: .quad 1
 .balign 8
 gate: .skip 8
 guard: .skip 8
+.global device_events
+device_events: .skip 8

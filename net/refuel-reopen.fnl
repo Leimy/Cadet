@@ -3,7 +3,7 @@
   (local b (cadet.balance k))
   (assert (and (= b.spent (cadet.get :main k)) (= 0 b.held b.forfeited)
                (= 101000000 b.funded (+ b.spent b.available)))))
-(cadet.connect (or (os.getenv :CADET_ACCEL) :hvf) :native)
+(cadet.connect (or (os.getenv :CADET_ACCEL) :hvf) (or (os.getenv :CADET_NET_PROFILE) :native))
 (assert (= :duplicate (. (cadet.refuel :nic :nic 1 :first) :status)))
 (assert (= :unfunded (. (cadet.network) :actors :nic :status)))
 (print "PASS cold ledger matches spent ticks and refunds, replay did not reissue a grant")

@@ -18,6 +18,7 @@ SECTIONS {
     ASSERT(. <= 0x400a0000, "kernel state exceeds RW pages")
     image_size = . - _start;
     /* See Regions.Descriptor. The data alias is inaccessible from EL0. */
+    device_enable = 0x400e0104; /* EL1-only distributor page */
     boot_grant = 0x400a0000;
     initial_tables = 0x40600000; /* 48 x 12 KiB */
     first_backing = 0x40220000;

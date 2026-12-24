@@ -6,6 +6,17 @@ What can the sender learn when the receiver runs out of CPU time? **It knows onl
 
 Build from the Keel directory with the [native toolchain](../README.md#reproduce-on-apple-silicon). Both guests default to four virtual CPUs. `CADET_CPUS` sets the default for both. `CADET_PEER_CPUS` overrides it for the receiver. Explicit flags take precedence. Start on one Mac with loopback if you like.
 
+For two guests on the [desktop's SPARK kernel](STACK.md#run-the-stack-on-the-desktop-kernel), run
+
+```sh
+./net/initial/build.sh
+python3 -Bu net/pair.py --initial --cpus 10 --peer-cpus 4 --drop
+```
+
+The receiving application uses its last millisecond mid-request. Both REPLs check for unchanged actor credit and scheduler turn counts while waiting. A new grant lets the original reply arrive. The pair then checks a binary echo and deliberately drops a packet. Add `--pause` to hold the receiver at zero. Use `--accel tcg` for emulation. `--initial` skips the clerk exercise. Shared dispatch exhaustion (`--system`) and the Drawterm monitor (`--drawterm`) require the older mixed guest.
+
+For the mixed guest and the measurements below, run
+
 ```sh
 ./native/build.sh
 python3 net/pair.py --drop

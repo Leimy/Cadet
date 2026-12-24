@@ -151,14 +151,18 @@ package body Services with SPARK_Mode is
       loop
          Count := Load (Serial_Page);
          if Count = 0 then
-            loop
-               V := Octet;
-               Store (RX + Count * 8, V);
-               Count := Count + 1;
-               exit when Count = 32;
-               V := Readable;
-               exit when V = 0;
-            end loop;
+            V := Load (Serial_Page + 16);
+            if V /= 0 then V := Arm_Input; else V := 1; end if;
+            if V /= 0 then
+               loop
+                  V := Octet;
+                  Store (RX + Count * 8, V);
+                  Count := Count + 1;
+                  exit when Count = 32;
+                  V := Readable;
+                  exit when V = 0;
+               end loop;
+            end if;
             Store (Serial_Page + 8, Count);
          else
             Require (Count <= Capacity);
@@ -171,10 +175,11 @@ package body Services with SPARK_Mode is
       end loop;
    end Serial;
 
-   procedure Exchange (Port : in out Link) is
+   procedure Exchange (Port : in out Link; Polling : Boolean := False) is
       R : Report;
       Throttled : Boolean := False;
    begin
+      Store (Serial_Page + 16, Boolean'Pos (Polling));
       Store (Serial_Page, Port.Unsent);
       loop
          Control (4, Port.Id, Max_Turn, 0, 0, R);
@@ -204,6 +209,18 @@ package body Services with SPARK_Mode is
       Store (TX + Port.Unsent * 8, Value);
       Port.Unsent := Port.Unsent + 1;
    end Send;
+
+   procedure Poll (Port : in out Link; Ready : out Boolean) is
+   begin
+      Flush (Port);
+      if Port.Available = 0 then
+         Exchange (Port, True);
+         Port.Available := Load (Serial_Page + 8);
+         Require (Port.Available <= 32);
+         Port.Next := 0;
+      end if;
+      Ready := Port.Available /= 0;
+   end Poll;
 
    procedure Receive (Port : in out Link; Value : out Word) is
    begin

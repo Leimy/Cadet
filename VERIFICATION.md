@@ -9,13 +9,13 @@ mkdir -p build/verification
 ./check-models.sh >build/verification/current-models.log 2>&1
 ```
 
-All **39 TLA+ models** completed their configured runs. The suites also observed **150 expected counterexamples** in intentionally broken variants. All thirteen Lean files checked. Of the 32 results queried with `#print axioms`, 30 reported no dependencies. The finite affinity check and the first future period boundary theorem reported propositional extensionality (`propext`). See the [run summary](build/verification/current-models.log). The models have different scopes and assumptions. A passing earlier model remains a statement about that particular design.
+All **40 TLA+ models** completed their configured runs. The suites also observed **155 expected counterexamples** in intentionally broken variants. All fourteen Lean files checked. Of the 34 results queried with `#print axioms`, 32 reported no dependencies. The finite affinity check and the first future period boundary theorem reported propositional extensionality (`propext`). See the [run summary](build/verification/current-models.log). The models have different scopes and assumptions. A passing earlier model remains a statement about that particular design.
 
 ## Single initial actor and live desktop
 
 [The build check](kernel/initial/check-link.py) allowlists the privileged link inputs, then checks the compilation language and source for each unit. [Two negative links](kernel/initial/check-rejection.sh) exercise an extra C input and a renamed C input. [The desktop test](display/check-initial.py) compares the boot image prefix with the standalone kernel and runs the real display protocol on four and 36 TCG CPUs. It holds the clock input constant and checks that the clock credit stays fixed as the simulation moves between CPUs. It checks for actual steals over 40 updates without prescribing the order of the winners. It also checks completed scheduler turns, frame masks, trap traces, tickless idle, wakeup and three balanced receipts.
 
-[The parallel test](native/initial/parallel.adb) observed overlapping turns on four and ten CPUs under HVF and on four and 36 under TCG. The 36-CPU run exercised CPUs 1, 2 and 35. Tests also cover duplicate claims, stale identities, preemption, fault isolation, delegation and refund. See [the commands](kernel/initial/README.md#boundaries-and-evidence). GNATprove discharged **445 checks** in the [SPARK project](kernel/initial/initial.gpr) across the kernel, standalone actor examples, desktop bootstrap, service code, queue transitions and ELF decoder. These include bounds, initialization, grant arithmetic and page permissions. The proof assumes the assembly interfaces and serialized kernel transitions. Startup, interrupt delivery, cache and translation maintenance, multicore interleavings and the Mac are outside its scope.
+[The parallel test](native/initial/parallel.adb) observed overlapping turns on four and ten CPUs under HVF and on four and 36 under TCG. The 36-CPU run exercised CPUs 1, 2 and 35. Tests also cover duplicate claims, stale identities, preemption, fault isolation, delegation and refund. See [the commands](kernel/initial/README.md#boundaries-and-evidence). GNATprove discharged **565 checks** in the [SPARK project](kernel/initial/initial.gpr) across the kernel, standalone actor examples, desktop bootstrap, service code, queue transitions, ELF decoder, network bootstrap and SPARK network units. The DMA and datagram units overlap with the network proof project. These include bounds, initialization, grant arithmetic and page permissions. The proof assumes the assembly interfaces and serialized kernel transitions. Startup, interrupt delivery, cache and translation maintenance, multicore interleavings and the Mac are outside its scope.
 
 The [Drawterm check](display/terminal.py) measures the longest gap between new simulation pictures as well as the average frame rate. With the previous one-second initial grant window, a four-CPU guest repeatedly paused for 394–501 ms while the clock was visible. Killing the clock left the stalls intact. With the separate serial actor at 4 ms every 16 ms and a scheduler per CPU, two-second HVF samples gave the following results. Timing varies with host load.
 
@@ -27,6 +27,20 @@ The [Drawterm check](display/terminal.py) measures the longest gap between new s
 | 10 | Hidden | 54.2 | 21.5 ms | 1–9 |
 
 The test also ran the local clock, simulation and UTC clock together under HVF, edited and reloaded the UTC program and checked pixels through Drawterm. [The captured desktop](build/display/three-surfaces.png) shows all three channels. The four-CPU [reopen check](display/check-reopen.py) exercised three boots on a temporary collection and recovered the edited clock with compilation disabled.
+
+### Device ownership and interrupts
+
+**One device stays bound to one execution for the boot.** Retiring the driver cannot give a replacement the ability to rearm the interrupt. A notification carries no credit.
+
+| Evidence | Scope |
+|---|---|
+| [Device.tla](kernel/model/Device.tla) | TLC explored 22 states for a device, a single event and two executions sharing a slot in succession. With fair notification, refueling and execution, a latched event reaches the handler or the owner retires. Five broken variants respectively retain setup access, reassign the device, check only the slot, lose an interrupt or create credit. Each violates its intended invariant. |
+| [Device.lean](kernel/model/Device.lean) | `pinned` and `noInheritance` cover arbitrary lists of operations on a nonzero binding. They assume serialized transitions and a replacement with a fresh identity. |
+| [Machine](kernel/initial/machine.adb), [Grants](kernel/initial/grants.ads) and [Regions](kernel/initial/regions.ads) | GNATprove checks the binding transition, removal of setup leaves and installation of the twelve mappings into empty leaves. User-mode startup checks that the issuer cannot rearm and the other actors cannot acquire the device. |
+| [Guest test](net/initial/check.py) | The standalone, desktop and network images have identical privileged bytes. Tests passed on 4 and 36 TCG CPUs and 10 HVF CPUs. They rejected a device without translated DMA support, obtained a reply before the next serial command and checked each grant through exhaustion, renewal and ledger reopen. TCG traces stayed quiet during the idle samples. |
+| [Paired guests](net/PAIR.md) | Two local VMs exchanged UDP under HVF and TCG. An application exhausted 1 ms, then completed the pending packet after refuel without retransmission. Dropping another packet left the sender waiting. |
+
+Run `./net/initial/build.sh`, then `python3 -Bu net/initial/check.py tcg --cpus 4`. The evidence assumes a trusted [first program](net/initial/network_start.adb) and cooperating schedulers. Neither the models nor the SPARK contracts prove the PCI, SMMU or interrupt hardware, assembly ordering, C actor code, host ledger or end-to-end packet delivery.
 
 ### Desktop work stealing
 
@@ -272,6 +286,7 @@ GNATprove discharged 94 checks in the [network project](net/net.gpr), including 
 
 ## What Lean adds
 
+- [Device.lean](kernel/model/Device.lean) checks that a pinned device stays with the same execution and a replacement gets no rearm right.
 - [Claim.lean](kernel/model/Claim.lean) proves that a CPU holds at most one actor and an actor has at most one CPU in the abstract dispatch model.
 - [Queue.lean](kernel/model/Queue.lean) checks exclusive claims and preservation of wakeups during a desktop queue handoff.
 - [Service.lean](kernel/model/Service.lean) checks early retries, independent worker charges and replenishment of just one service window.

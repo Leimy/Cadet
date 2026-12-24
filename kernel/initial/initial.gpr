@@ -1,7 +1,8 @@
 project Initial is
    for Target use "aarch64-elf";
    for Runtime ("Ada") use Initial'Project_Dir & "../../build/rts";
-   for Source_Dirs use (".", "../../mmu", "../../native/initial", "../../display/initial");
+   for Source_Dirs use (".", "../../mmu", "../../native/initial", "../../display/initial",
+                        "../../net/initial", "../../net");
    for Object_Dir use "../../build/native/initial/proof";
    package Builder is
       for Global_Compilation_Switches ("Ada") use

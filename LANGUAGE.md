@@ -6,7 +6,7 @@
 
 ## What runs today
 
-The live desktop and [single-actor examples](kernel/initial/README.md) use SPARK and AArch64 assembly throughout privileged boot and execution. The [link check](kernel/initial/check-link.py) rejects any other object or language. The [desktop bootstrap](display/initial/start.adb), [queue transitions](display/initial/work_queues.ads), [schedulers and serial driver](display/initial/services.adb) and [ELF decoder](display/initial/images.adb) run in user mode. The loadable clients still use a small C runtime and the Mac hosts the REPL and storage. The separate network, disk and SQL guests still have C in [dispatch](kernel/dispatch.c) and [initial page setup](kernel/native-pages.c). ELF imposes no such requirement.
+The live desktop, [network profile](net/STACK.md#run-the-stack-on-the-desktop-kernel) and [single-actor examples](kernel/initial/README.md) use SPARK and AArch64 assembly throughout privileged boot and execution. The [link check](kernel/initial/check-link.py) rejects any other object or language. The [desktop bootstrap](display/initial/start.adb), [queue transitions](display/initial/work_queues.ads), [schedulers and serial driver](display/initial/services.adb) and [ELF decoder](display/initial/images.adb) run in user mode. The loadable clients still use a small C runtime and the Mac hosts the REPL and storage. The older mixed clerk/UDP, disk and SQL guests still have C in [dispatch](kernel/dispatch.c) and [initial page setup](kernel/native-pages.c). ELF imposes no such requirement.
 
 [Keel's run permissions](kernel/initial/grants.ads) answer whether this caller may run that target. The [EL0 scheduler](display/initial/services.adb) chooses the target. The [compare-and-swap primitive](display/initial/ports.S) runs at EL0 on a shared page. GNATprove checks the SPARK state transitions under that interface. The [queue model and guest race](VERIFICATION.md#desktop-work-stealing) cover other parts of the argument.
 
@@ -84,6 +84,8 @@ Try one transition first. Compare generated instructions, stack use and the evid
 The [mixed-language experiment](coalesce/USERSPACE.md) ran C17 clients and a scheduler alongside a C++20 actor. The entry points share a [small C interface](coalesce/cadet.h) with integer arguments and two-word results. The SPARK verification boundary ends at the kernel operations it covers. Each language remains responsible for safety and resource management inside its own domain.
 
 ## Why is some networking in C?
+
+With `:network`, [PCI and SMMU setup](net/initial/network_start.adb), [ELF admission and event handling](net/initial/network.adb) run in SPARK at EL0. The first actor uses [assembly](net/initial/mmio.S) for register access and ordering. Both network profiles use the same actor sources.
 
 The first network actors could reuse the existing [ELF build](native/link.sh), [actor ABI](native/actor.h), MMIO accessors and shared-page operations. That made C a convenient way to get the devices and IPC working. We have no benchmark showing that C was necessary for packet processing. SPARK already builds the [DMA tables](net/lease.ads) for the live board. The earlier packet loan experiment also uses SPARK to check grant and loan transitions.
 

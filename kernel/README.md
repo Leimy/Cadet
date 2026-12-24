@@ -1,8 +1,8 @@
 # Keel kernel source
 
-**For the live desktop and single initial actor**, follow [the SPARK boot path](initial/README.md) through [Machine.Boot and Machine.Trap](initial/machine.adb). The owner can [delegate a run right](initial/README.md#who-can-run-the-worker) without sharing memory.
+**For the live desktop, `:network` and standalone examples**, follow [the SPARK boot path](initial/README.md) through [Machine.Boot and Machine.Trap](initial/machine.adb). The owner can [delegate a run right](initial/README.md#who-can-run-the-worker) without sharing memory.
 
-**For the native network, disk and SQL guests, start with [handle in dispatch.c](dispatch.c).** It receives an exception frame, CPU number, timestamp and interrupt flag. It returns the next frame and translation root to resume. [entry.S](entry.S) is the AArch64 side of that interface.
+**For the mixed clerk/UDP, disk and SQL guests, start with [handle in dispatch.c](dispatch.c).** It receives an exception frame, CPU number, timestamp and interrupt flag. It returns the next frame and translation root to resume. [entry.S](entry.S) is the AArch64 side of that interface.
 
 `(cadet.connect :hvf :native)` starts the clerk and network guest. The [original SPARK model](../src/keel.adb) and the other bootable experiments have their own entry points. The [native build](../native/build.sh) invokes the [shared image link step](../net/stack-build.sh).
 
@@ -10,7 +10,7 @@
 
 **Keep application policy in user space.** Keel protects memory, transfers bounded messages, enforces CPU grants and arbitrates withdrawal. A change in CPU placement, Space naming, storage, pricing or supervisor policy should require no kernel change. In review, ask what authority the hardware or kernel must enforce. Put the rest in an actor.
 
-### Live desktop and standalone kernel
+### Live desktop, network and standalone kernel
 
 | Where to look | Responsibility |
 |---|---|
@@ -18,6 +18,7 @@
 | EL1 · [Grants](initial/grants.ads), [Regions](initial/regions.ads) | Check time transfers, runner identities, page descriptors and memory ranges. |
 | EL0 · [Start](../display/initial/start.adb), [Launch](../display/initial/launch.adb), [Desktop](../display/initial/desktop.adb) | Create the desktop services and admit client programs. |
 | EL0 · [Services](../display/initial/services.adb), [Work_Queues](../display/initial/work_queues.ads), [atomic operations](../display/initial/ports.S) | Drive the UART and choose, claim or steal the next turn. |
+| EL0 · [Network_Start](../net/initial/network_start.adb), [Network](../net/initial/network.adb) | Configure PCI and DMA, admit four network actors and turn device events into work. |
 
 [Trace the boot sequence](initial/README.md#one-actor-on-multiple-cpus) or look up [a system call](initial/README.md#what-keel-knows). The [build guard](initial/check-link.py) covers the privileged boot and runtime image.
 
@@ -36,7 +37,7 @@ The following source table and dispatcher walkthrough cover the original native 
 
 ## Where is the disk driver?
 
-[The storage profile](../disk/README.md) uses the PCI and SMMU setup in [board code](../net/platform.c). The [block queue](../disk/virtblk.adb), [on-disk commits](../disk/journal.adb), [access policy](../disk/programs.ads) and [editor](../disk/editor.adb) all run in user mode. The build requires the same runtime kernel bytes as the network profile. Keel sees page rights, interrupts, notifications and CPU grants.
+[The storage profile](../disk/README.md) uses the PCI and SMMU setup in [board code](../net/platform.c). The [block queue](../disk/virtblk.adb), [on-disk commits](../disk/journal.adb), [access policy](../disk/programs.ads) and [editor](../disk/editor.adb) all run in user mode. The build requires the same runtime kernel bytes as the mixed clerk/UDP profile. Keel sees page rights, interrupts, notifications and CPU grants.
 
 ## Where is the display driver?
 
@@ -45,6 +46,10 @@ The [live display](../display/README.md#run-a-clock-and-a-simulation) boots [one
 The [Apple Virtualization drawing board](../display/README.md) uses the single-CPU [trap entry](../ipc/entry.S), [SPARK rendezvous](../ipc/rendezvous.adb) and [split roots](../mmu/pages.adb). Its [boot extension](../display/board.adb) maps the painter and device service separately. [VirtIO](../display/virtio.adb) and [vsock and libdraw](../display/surface.adb) execute at EL0. The [link check](../display/build.sh) rejects either unit in privileged code. No runtime display policy lives in Keel.
 
 ## Where is the network stack?
+
+For `:network`, follow the [board handoff](initial/README.md#how-does-a-device-reach-an-actor) from init to the NIC. The [SPARK coordinator](../net/initial/network.adb) connects the same four actor programs described below. Keel checks device ownership and latches the interrupt. The coordinator, driver and other actors handle the rest.
+
+### How does the older mixed guest differ?
 
 The [native REPL and network test peer](../net/STACK.md#use-the-repl-and-the-nic-together) boot the same image with [generic notifications](notify.inc). Before enabling the MMU, [board setup](../net/platform.c) configures PCI and the SMMU, grants one actor the registers and DMA pool, binds separate peripheral interrupts to the driver and the issuer, and maps one-way pages and matching signal selectors between neighbors. Boot code in `.board` includes the initial page builder. The [link and dependency check](check-layout.sh) separates the issuer extension from the kernel and board code.
 
@@ -70,7 +75,7 @@ The [two-guest test](../net/PAIR.md) uses the same image and a second set of cli
 
 ## Who replenishes dispatch credit?
 
-On the [desktop](initial/README.md#what-happens-when-serial-runs-out), each scheduler has an independent allowance. Keel enforces the window and checks the next eligible time before a service can resume. The following shared dispatch budget applies to the **clerk and network guest**.
+On the [desktop](initial/README.md#what-happens-when-serial-runs-out) and `:network`, each scheduler has an independent allowance. Keel enforces the window and checks the next eligible time before a service can resume. The following shared dispatch budget applies to the **clerk and network guest**.
 
 The [resident dispatcher](../native/scheduler.c) and issuer share [EL0 accounting code](../native/allowance.c) in a read-only `.runtime` page. Their writable state contains the boot's service and recovery counters. A CPU without dispatch credit releases its offers before asking for a timed `K_IDLE` if work is ready. A refill uses `K_ROUTE` to recheck ready queues. [The policy](../BUDGETS.md#how-does-the-machine-refuel-itself) defines periods and prices. No new system call, kernel budget type or periodic timer is involved.
 
@@ -84,7 +89,7 @@ An interrupt carries no dispatch token. Even a delayed interrupt only causes the
 
 ## How many CPUs can boot?
 
-Both main guests support [4 through 36 CPUs](../README.md#choose-a-cpu-count). For the desktop see [the SPARK boot path](initial/README.md#one-actor-on-multiple-cpus). The clerk and network guest uses one image for [all supported counts](smp.h). The [host](../storage/link.inc) sets QEMU's `-smp`. The [boot loop](entry.S) asks PSCI to start each secondary until QEMU reports an absent target or the image reaches its capacity. This assumes contiguous QEMU virt GICv3 CPU groups of 16. CPU 35 is group 2, member 3. PSCI receives affinity `0x203` and an independent linear context ID of 35. The secondary keeps that ID in `TPIDR_EL1` for stack selection, redistributor setup and trap handling. Wake SGIs use the group plus a one-bit target list.
+The desktop and both network guests support [4 through 36 CPUs](../README.md#choose-a-cpu-count). For the desktop and `:network` see [the SPARK boot path](initial/README.md#one-actor-on-multiple-cpus). The clerk and network guest uses one image for [all supported counts](smp.h). The [host](../storage/link.inc) sets QEMU's `-smp`. The [boot loop](entry.S) asks PSCI to start each secondary until QEMU reports an absent target or the image reaches its capacity. This assumes contiguous QEMU virt GICv3 CPU groups of 16. CPU 35 is group 2, member 3. PSCI receives affinity `0x203` and an independent linear context ID of 35. The secondary keeps that ID in `TPIDR_EL1` for stack selection, redistributor setup and trap handling. Wake SGIs use the group plus a one-bit target list.
 
 CPU 0 checks the [online mask](dispatch.c) after the secondary redistributors and timers are initialized. It publishes the count and starts the issuer with that value. The worker rejects a mismatched hello before admitting work. Each collective idle measurement checks that many waits. The [Lean model](../net/model/Affinity.lean) checks the target encoding. [The live test](../native/smp.fnl) exercises the final CPU and a wrap back to CPU 0.
 
@@ -92,7 +97,7 @@ CPU 0 checks the [online mask](dispatch.c) after the secondary redistributors an
 
 ## Who picks a CPU?
 
-On the desktop, [worker schedulers](initial/README.md#can-work-continue-without-cpu-0) claim queued turns on their own CPUs. CPU 0 handles external requests and snapshots.
+On the desktop and `:network`, [worker schedulers](initial/README.md#can-work-continue-without-cpu-0) claim queued turns on their own CPUs. CPU 0 handles external requests and snapshots.
 
 **In the clerk and network guest, [EL0 code](../native/scheduler.c) picks the CPU.** CPU 0 boots the machine and starts its peers. Each online CPU enters the same loop with its own saved frame, stack and local timer. Each can run a loaded program, a loader or the serial endpoint. No CPU number confers authority over a service. Keel identifies a caller by the exception frame it owns.
 

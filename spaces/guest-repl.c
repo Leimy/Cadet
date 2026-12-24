@@ -17,7 +17,7 @@ static int serial=-1;
 static pid_t child;
 static pthread_t reader;
 static char reply[48];
-static int pending,received,idle,native,funded;
+static int pending,received,idle,native,funded,network_only;
 static unsigned long routing;
 static unsigned long cpus;
 
@@ -77,9 +77,10 @@ static int connect_guest(lua_State *L) {
     if (!hvf && strcmp(mode,"tcg")) return luaL_error(L,"choose :hvf or :tcg");
     if (serial>=0) return luaL_error(L,"already connected");
     native=lua_toboolean(L,2);
-    char *image=native ? "build/native/guest.img" : "build/formula/live.img";
+    network_only=native && lua_toboolean(L,5);
+    char *image=network_only ? "build/net/initial/network.img" : native ? "build/native/guest.img" : "build/formula/live.img";
     if (access(image,R_OK))
-        return luaL_error(L,"run %s first",native?"./native/build.sh":"./formula/build.sh");
+        return luaL_error(L,"run %s first",network_only?"./net/initial/build.sh":native?"./native/build.sh":"./formula/build.sh");
     uint64_t hello[4];
     int err;
     if (native) {
@@ -88,7 +89,7 @@ static int connect_guest(lua_State *L) {
             return luaL_error(L,"choose %d..%d CPUs",MIN_CPUS,MAX_CPUS);
         char count[16];
         snprintf(count,sizeof count,"%u",(unsigned)requested);
-        char *args[]={"build/storage/store","live",(char *)luaL_checkstring(L,3),(char *)mode,count,NULL};
+        char *args[]={"build/storage/store",network_only?"network":"live",(char *)luaL_checkstring(L,3),(char *)mode,count,NULL};
         err=start_child(args,1,&child,&serial);
         if (err) return luaL_error(L,"storage worker startup failed: %s",strerror(err));
         pthread_t thread;
@@ -348,9 +349,16 @@ static int network_guest(lua_State *L) {
     field(L,"frames",s->frames);
     field(L,"received",s->received);
     field(L,"nic_irqs",s->interrupts);
-    field(L,"uart_irqs",s->serial);
-    field(L,"timed_waits",s->timed);
-    field(L,"quiet_us",s->serial_quiet*1000000/r.frequency);
+    if (network_only) {
+        string_field(L,"kernel","initial");
+        field(L,"serial_cutoffs",s->serial);
+        field(L,"serial_resumes",s->timed);
+        field(L,"serial_turns",s->ipi[0]);
+    } else {
+        field(L,"uart_irqs",s->serial);
+        field(L,"timed_waits",s->timed);
+        field(L,"quiet_us",s->serial_quiet*1000000/r.frequency);
+    }
     lua_pushboolean(L,r.pending);
     lua_setfield(L,-2,"pending");
     if (r.status) {
@@ -378,8 +386,11 @@ static int network_guest(lua_State *L) {
     for (unsigned i=0;i<MEMBERS;i++) field(L,names[i],s->left[i]);
     lua_setfield(L,-2,"remaining_ticks");
     lua_newtable(L);
-    for (unsigned i=0;i<cpus;i++) { lua_pushinteger(L,s->ipi[i]); lua_rawseti(L,-2,i+1); }
-    lua_setfield(L,-2,"ipis");
+    for (unsigned i=0;i<cpus;i++) {
+        lua_pushinteger(L,network_only && !i ? 0 : s->ipi[i]);
+        lua_rawseti(L,-2,i+1);
+    }
+    lua_setfield(L,-2,network_only ? "worker_turns":"ipis");
     return 1;
 }
 static int system_guest(lua_State *L) {

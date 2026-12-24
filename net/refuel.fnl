@@ -1,6 +1,8 @@
-;; One boot, four independently exhausted grants and a clerk that stays usable.
+;; Four independently exhausted grants. The mixed profile also runs a clerk.
+(local profile (or (os.getenv :CADET_NET_PROFILE) :native))
+(local initial (= profile :network))
 (local mode (or (os.getenv :CADET_ACCEL) :hvf))
-(local vm (cadet.connect mode :native))
+(local vm (cadet.connect mode profile))
 (local first (cadet.network))
 (local actors [:nic :ipv4 :udp :application])
 (local stalled (cadet.udp 7001 "no money"))
@@ -8,12 +10,18 @@
 (assert (not (pcall cadet.refuel :other :nic 1 :first)))
 (assert (not (pcall cadet.refuel :nic :nic 0 :first)))
 (assert (= :unfunded (. (cadet.refuel :nic :nic 1 :first) :status)))
-(cadet.clerk)
-(cadet.put :main :units 7)
-(cadet.put :main :rate 6)
-(cadet.fork :main :quote)
-(cadet.bind :worker :program :clerk)
-(cadet.bind :worker :work :quote)
+(if initial
+    (do
+      (assert (= :initial vm.kernel first.kernel))
+      (assert (not (pcall cadet.system-budget)))
+      (assert (not (pcall cadet.spawn :worker :billing 50 :invoice))))
+    (do
+      (cadet.clerk)
+      (cadet.put :main :units 7)
+      (cadet.put :main :rate 6)
+      (cadet.fork :main :quote)
+      (cadet.bind :worker :program :clerk)
+      (cadet.bind :worker :work :quote)))
 (cadet.deposit :billing 50 :start)
 (each [_ k (ipairs actors)]
   (local b (cadet.deposit k 1 :seed))
@@ -26,7 +34,8 @@
 (local again (cadet.network))
 (assert (= 0 again.frames))
 (assert (= 0 (. (cadet.balance :application) :available)))
-(assert (= :unfunded (. (cadet.spawn :worker :application 1 :reserved) :status)))
+(when (not initial)
+  (assert (= :unfunded (. (cadet.spawn :worker :application 1 :reserved) :status))))
 
 (var resumed 0)
 (var returned 0)
@@ -56,13 +65,13 @@
         ;; One uncollected reply can finish while we inspect the balance.
         (assert (or (= s.frames returned) (and pending (= s.frames (+ returned 1)))))
         (assert (and (= first.boot s.boot) (= vm.pid s.pid) (= pending s.pending)
-                     (= 0 s.timed_waits g.remaining_ticks) (= :exhausted g.status)
+                     (or initial (= 0 s.timed_waits)) (= 0 g.remaining_ticks) (= :exhausted g.status)
                      (= reply.attempt g.attempt) (= g.granted_ticks g.spent_ticks)))
         (local b (cadet.balance k))
         (assert (and (= 1000000 b.funded b.spent) (= 0 b.held b.available b.forfeited)))
         (assert (= :duplicate (. (cadet.refuel k k 1 :first) :status)))
         (assert (= :unfunded (. (cadet.refuel k k 100 :second) :status)))
-        (when (= resumed 0)
+        (when (and (not initial) (= resumed 0))
           (assert (= :admitted (. (cadet.spawn :worker :billing 50 :invoice) :status)))
           (local invoice (cadet.collect :invoice))
           (assert (and (= :stored invoice.status) (= invoice.boot s.boot) (= 42 invoice.value)
@@ -70,7 +79,10 @@
         (local before (cadet.network))
         (assert (os.execute "sleep 0.15"))
         (local after (cadet.network))
-        (assert (and (> after.quiet_us 100000) (= 0 after.timed_waits)
+        (when initial
+          (each [i turns (ipairs before.worker_turns)]
+            (assert (= turns (. after.worker_turns i)))))
+        (assert (and (or initial (and (> after.quiet_us 100000) (= 0 after.timed_waits)))
                      (= before.frames after.frames) (= before.nic_irqs after.nic_irqs)))
         (each [name balance (pairs before.remaining_ticks)]
           (assert (= balance (. after.remaining_ticks name))))
@@ -82,7 +94,7 @@
         (assert (= :active (. (cadet.refuel k :billing 1 :steal) :status)))
         (assert (= 100000000 (. (cadet.balance k) :held)))
         (print mode k "spent ns" b.spent "frames" s.frames "pending" pending
-               "boot" s.boot "new grant" refill.attempt "idle us" after.quiet_us)
+               "boot" s.boot "new grant" refill.attempt "IRQ count" after.nic_irqs)
         (tset done k true)
         (set resumed (+ resumed 1)))))
 (assert (and (= 4 resumed) (> waits 0) (not pending) (not (cadet.udp))))
@@ -94,17 +106,17 @@
 (for [i 1 10 1 &until quiet]
   (assert (os.execute "sleep 0.05"))
   (local next (cadet.network))
-  (set quiet (and (> next.quiet_us 30000) (= last.nic_irqs next.nic_irqs)
+  (set quiet (and (or initial (> next.quiet_us 30000)) (= last.nic_irqs next.nic_irqs)
                   (= last.frames next.frames)))
   (each [k left (pairs last.remaining_ticks)]
     (when (not= left (. next.remaining_ticks k)) (set quiet false)))
   (set last next))
 (assert quiet "network actors did not settle before disconnect")
-(assert (and (= first.boot last.boot) (= vm.pid last.pid) (= 0 last.timed_waits)
+(assert (and (= first.boot last.boot) (= vm.pid last.pid) (or initial (= 0 last.timed_waits))
              (= (+ returned 1) last.frames) (not last.pending)))
 (each [_ k (ipairs actors)]
   (local g (. last.actors k))
   (assert (and (= :active g.status) (= k g.sponsor) (> g.spent_ticks 0)))
   (cadet.put :main k (+ 1000000 (// (+ (* g.spent_ticks 1000000000) (- vm.frequency 1)) vm.frequency))))
 (cadet.disconnect)
-(print "PASS four network sponsors exhausted and renewed, one clerk, one boot," waits "blocked replies resumed")
+(print "PASS four network sponsors exhausted and renewed, one boot," profile waits "blocked replies resumed")

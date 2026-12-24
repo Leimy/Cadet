@@ -2,7 +2,7 @@
 
 The board starts one ordinary, preemptible actor. That actor can reserve resources for a child, decide who may run it, then collect its result. **Permission to run a worker gives the scheduler no access to the worker's private memory, result or unspent credit.**
 
-The [live Cadet desktop](../../display/README.md) boots this same kernel. Its only boot program is [Start](../../display/initial/start.adb). Standalone examples substitute other first programs. The [network, disk and SQL guests](../README.md) still use their original resident services.
+The [live Cadet desktop](../../display/README.md) boots this same kernel. The desktop boots [Start](../../display/initial/start.adb). The [network guest](../../net/STACK.md#run-the-stack-on-the-desktop-kernel) configures its device and calls the same bootstrap. The [mixed clerk/UDP, disk and SQL guests](../README.md) still use their original resident services.
 
 ## Try it
 
@@ -31,6 +31,17 @@ Omit `--fresh` to reopen your usual collection. Choose 4–36 CPUs at launch. Th
 4. Init starts the secondary schedulers with `Send` and calls `Run` on the CPU 0 scheduler. **Init is now waiting.** It spends no credit on the desktop loop. It can regain control if the CPU 0 scheduler exhausts its own allowance, ends a turn, exits or faults. It keeps its original board authority, including console access.
 5. The [CPU 0 scheduler](../../display/initial/desktop.adb) runs the [serial actor](../../display/initial/services.adb) to exchange bytes with the Mac. Only that child receives a console grant. CPU 0 interprets the protocol and [checks each ELF](../../display/initial/images.adb). Keel seals the staged code and creates an unfunded child. CPU 0 connects its pages and notifications, issues credit and gives each participating scheduler a run right once, at admission.
 6. The [secondary schedulers](../../display/initial/services.adb) pick work themselves. Each has its own address space and no mapping of workers' private memory. They trust one another with one queue page. The Mac runs Fennel, the compiler, the sponsor ledger and the Drawterm adapter.
+
+### How does a device reach an actor?
+
+With `:network` the board supplies the same kernel with a different boot grant and **one** initial program. The desktop receives no device grant. The following steps are specific to the network boot.
+
+1. The [board record](../../display/initial/pack.py) selects endowment 3. It requires construction and console rights, a periodic budget and no extra boot images. The fixed DMA area occupies the physical window otherwise used for those images.
+2. [Network_Start](../../net/initial/network_start.adb) is trusted user code. It verifies the VirtIO PCI layout, requires `ACCESS_PLATFORM` and sets up SMMUv3 translation for requester 8 to eight DMA pages before enabling bus mastering. It then calls Start. When init endows the service constructor, Keel removes init's setup mappings, including PCI, SMMU and translation tables.
+3. The [CPU 0 scheduler](../../net/initial/network.adb) admits four separate ELFs through the [shared loader](../../display/initial/receive_image.adb). It links adjacent actors with data pages and notifications. Only the NIC receives the eight DMA pages and four device register pages. The grant is pinned to that execution until reset. Reusing a context gives the new actor no device rights.
+4. The driver arms the line. When CPU 0 takes the level interrupt, [entry.S](entry.S) masks it, advances an event counter and acknowledges it. The scheduler checks the counter across serial and queue waits, wakes the NIC and publishes work. The NIC clears the device status, rearms the line and drains both rings. A wake grants no CPU time. Further packet processing can wait for sponsorship.
+
+Keel knows one fixed board resource and interrupt line. User code knows the PCI protocol, VirtIO queues, actor order, packets and prices. There is no hot reassignment or device reset protocol. See [checks and assumptions](../../VERIFICATION.md#device-ownership-and-interrupts).
 
 ### Can work continue without CPU 0?
 
@@ -102,6 +113,9 @@ The next tests give a scheduler a live run right and try a direct read of the wo
 | Notify · `#17` | The endowed owner can wake a child after publishing input. |
 | Provision · `#18` | Endowed init sets a periodic allowance on an unstarted child. It may endow one constructor and place subsequent services under that constructor while retaining a run right. |
 | Add runner · `#19` | Apply the same ownership and state checks as `#3`, preserving other grants. The recipient's slot and boot identity must both match. |
+| Bind device · `#20` | The endowed constructor can map the resource once into its own installed, unstarted child. All twelve destination pages must be empty. |
+| Rearm · `#21` | Only the pinned identity may enable the line. The native runtime's `svc #0` with `x8 = 22` calls the same operation. |
+| Read event sequence · `#22` | Init or the endowed constructor may observe the board event count when the device grant is present. |
 
 [User stubs](../../native/initial/ports.S) pass registers only. On entry `x0–x4` carry an application word, rights, spare capacity, ticks and timer frequency. The online CPU count is in `x5` and init receives the period in ticks in `x6`. Creation takes a constructor selector, rights, spare count, ticks, argument and image number in `x0–x5`. The [receipt](../../native/initial/actors.ads) in `x0–x3` holds status, value, the caller's balance and a refund. `Run` normally zeros the value and refund. On a periodic cutoff the value holds the deadline. A fault or timeout is reported without exposing the stopped registers.
 
@@ -132,8 +146,9 @@ This profile supports 48 live contexts, up to three boot-supplied images and a s
 ```sh
 ./kernel/initial/prove.sh
 ./kernel/initial/check-rejection.sh
-./display/live-build.sh
+./net/initial/build.sh
 python3 display/check-initial.py
+python3 -Bu net/initial/check.py tcg --cpus 4
 python3 native/initial/run.py tcg --check
 python3 native/initial/run.py hvf --check
 python3 native/initial/run.py tcg --parallel --cpus 36

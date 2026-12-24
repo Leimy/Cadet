@@ -2,6 +2,7 @@ with Grants; use Grants;
 with Pages;
 package Regions with Pure, SPARK_Mode is
    use type Word;
+   use type Pages.Tables;
    --  Native actor windows from kernel/layout.h. The immutable image is
    --  loaded once. The ELF's data segment is an EL1-only template.
    Code_Base  : constant Word := 16#400A_1000#;
@@ -65,6 +66,36 @@ package Regions with Pure, SPARK_Mode is
    --  and private staging windows. EL0 selects links and image contents.
    subtype Page_Number is Word range 0 .. 15;
    procedure Endow (T : in out Pages.Tables);
+
+   --  Optional board resource. The first actor sets up translation.
+   --  Only the endpoint window is transferable, once per boot.
+   Controller : constant Word := 16#400E_0000#;
+   Pool : constant Word := 16#400B_4000#;
+   Registers : constant Word := 16#400C_0000#;
+   subtype Resource is Natural range 0 .. 11;
+   function Leaf (N : Resource) return Pages.Slot is
+     (if N < 8 then Leaf_At (Pool) + N else Leaf_At (Registers) + N - 8);
+   function Resource_Page (N : Resource) return Word is
+     (if N < 8 then 16#4040_0000# + 4096 * Word (N)
+      else 16#1000_0000# + 4096 * Word (N - 8));
+   function Resource_Entry (N : Resource) return Word
+     with Post =>
+       (Resource_Entry'Result and 16#FFFF_F000#) = Resource_Page (N)
+       and (Resource_Entry'Result and Pages.User) /= 0
+       and (Resource_Entry'Result and Pages.UXN) /= 0
+       and (Resource_Entry'Result and Pages.PXN) /= 0
+       and ((Resource_Entry'Result and 4) /= 0) = (N >= 8);
+   Board_Base : constant Pages.Slot := 1024 + 16#170#; -- VA 0x40170000
+   subtype Setup is Pages.Slot range Board_Base .. Board_Base + 13;
+   procedure Board (T : in out Pages.Tables);
+   procedure Close_Board (T : in out Pages.Tables)
+     with Post =>
+       (for all J in Pages.Slot => T (J) = (if J in Setup then 0 else T'Old (J)));
+   procedure Attach (T : in out Pages.Tables; Success : out Boolean)
+     with Post => (if Success then
+       (for all N in Resource =>
+         T'Old (Leaf (N)) = 0 and T (Leaf (N)) = Resource_Entry (N))
+       else T = T'Old);
    function Image_Base (I : Slot) return Word is (Images_Base + I * 32768);
    function Shared_Leaf (N : Page_Number; Writable : Boolean) return Word
      with Post =>

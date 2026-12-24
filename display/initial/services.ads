@@ -36,5 +36,7 @@ package Services with SPARK_Mode is
    end record;
    procedure Flush (Port : in out Link);
    procedure Send (Port : in out Link; Value : Word);
+   --  Arm UART interrupts before reporting no input to a multi-device owner.
+   procedure Poll (Port : in out Link; Ready : out Boolean);
    procedure Receive (Port : in out Link; Value : out Word);
 end Services;

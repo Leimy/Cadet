@@ -30,6 +30,8 @@ package Desktop_Ports with SPARK_Mode is
      Volatile_Function, Global => (Input => Environment);
    function Readable return Word with Import, Convention => C, External_Name => "readable",
      Volatile_Function, Global => (Input => Environment);
+   function Arm_Input return Word with Import, Convention => C, External_Name => "arm_input",
+     Side_Effects, Global => (In_Out => Environment), Always_Terminates;
    procedure Init with Import, Convention => C, External_Name => "uart_start",
      Global => (In_Out => Environment), Always_Terminates;
    function Octet return Word with Import, Convention => C, External_Name => "octet",

@@ -25,6 +25,10 @@ Read `:remaining_us` on an actor in **microseconds** and `:available` on the acc
 
 [Automatic service windows](kernel/initial/README.md#what-happens-when-serial-runs-out) require no deposit. Unused time expires and missed windows do not accumulate. A blocked service can wait for a single deadline. With no work pending there is no periodic refill tick.
 
+## Who pays on the SPARK network guest?
+
+`(c.connect :hvf :network)` uses the same scheduler, serial and init windows as the desktop. All four network actors start with zero credit. In [the example](net/STACK.md#run-the-stack-on-the-desktop-kernel), `:uplink` pays `:nic`, `:ipv4` and `:udp` even before the guest knows which application wants a packet. `:web` pays `:application`. An interrupt announces work and adds no credit. The Mac keeps reservations in the collection's SQLite ledger. A clean disconnect returns unused time. `c.system-budget` and `c.refuel-system` apply only to `:native`.
+
 ## Follow one millisecond
 
 In the [two-Mac UDP test](net/PAIR.md), the receiver runs these commands against a fresh ledger after connecting the clerk and network guest.

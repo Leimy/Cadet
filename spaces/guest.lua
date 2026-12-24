@@ -13,7 +13,7 @@ local save=save_image
 save_image=nil
 local new_id=native_request_id
 native_request_id=nil
-local hz,job,arch,ledger,cpus
+local hz,job,arch,ledger,cpus,network_only
 local clerks={}
 local function account_path(path)
     path=path or ledger or (api.where().."/sponsors.sqlite")
@@ -33,20 +33,22 @@ local sequence=0
 function api.connect(mode,kind,path,count)
     assert(not hz,"already connected")
     mode=mode or "hvf"
-    assert(kind==nil or kind=="native","omit guest type for Lua or choose :native")
+    assert(kind==nil or kind=="native" or kind=="network","omit guest type for Lua or choose :network or :native")
     if type(path)=="number" and count==nil then count,path=path,nil end
-    assert((not path and count==nil) or kind=="native","choose :native for a ledger or CPU count")
+    assert((not path and count==nil) or kind~=nil,"choose :network or :native for a ledger or CPU count")
     if count~=nil then assert(math.type(count)=="integer","expected an integer CPU count") end
-    local db=kind=="native" and account_path(path) or nil
-    local frequency,pid,machine,online=boot(mode,kind=="native",db,db and api.cpus(count) or 4)
+    local db=kind and account_path(path) or nil
+    local frequency,pid,machine,online=boot(mode,kind~=nil,db,db and api.cpus(count) or 4,kind=="network")
+    network_only=kind=="network"
     if db then ledger=db end
     hz=frequency
     arch=machine
     cpus=online
-    return {mode=mode,pid=pid,frequency=hz,cpus=cpus,arch=arch,ledger=db}
+    return {mode=mode,pid=pid,frequency=hz,cpus=cpus,arch=arch,ledger=db,
+            kernel=network_only and "initial" or nil}
 end
 function api.disconnect()
-    hz,job,arch,cpus=nil,nil,nil,nil
+    hz,job,arch,cpus,network_only=nil,nil,nil,nil,nil
     clerks={}
     stop()
 end
@@ -61,6 +63,7 @@ function api.network()
 end
 -- A boot-local machine allowance, independent of persistent actor grants.
 local function systemReport(...)
+    assert(not network_only,"shared dispatch budgets require :native. :network uses periodic scheduler grants")
     local r=exchange(system,...)
     r.frequency=hz
     if r.quiet_ticks then
@@ -517,7 +520,7 @@ end
 -- Each installation gets its own image snapshot and sponsor reservation.
 -- Pin the per-call deadline and role alongside the executable.
 local function configure(scope,backup,program,sponsor,ms,deadline)
-    assert(arch,"connect a native guest first")
+    assert(arch and not network_only,"connect :native for clerk and policy operations")
     assert(not job,"collect the supervisor first")
     local id,imageId="",nil
     if program~=nil then
@@ -591,7 +594,7 @@ local function routing_receipt(j,epoch,status,asid,_,spent,left,at,charge)
             frequency=hz,spent=spent,returned=left,revoked_at=at,charge_ns=charge}
 end
 function api.supervise(actor,slot,target,sponsor,ms)
-    assert(arch,"connect a native guest first")
+    assert(arch and not network_only,"connect :native for clerk and policy operations")
     assert(not job and not next(clerks),"collect pending results before supervising")
     label(slot)
     label(target)
@@ -789,7 +792,7 @@ local function admit(ticket,batch)
 end
 
 function api.spawn(actor,sponsor,ms,ref)
-    assert(arch,"connect a native guest first")
+    assert(arch and not network_only,"connect :native for clerk and policy operations")
     assert(not job,"collect the pending result first")
     return admit(stage(actor,sponsor,ms,ref or new_id(),ledger,true),false)
 end
@@ -797,7 +800,7 @@ end
 -- Stage all version manifests before reserving any grant. A batch is a
 -- scheduling barrier only. Every member retains its independent outcome.
 api["spawn-all"]=function(requests,options)
-    assert(arch,"connect a native guest first")
+    assert(arch and not network_only,"connect :native for clerk and policy operations")
     assert(not job,"collect the pending result first")
     assert(type(requests)=="table" and #requests>=1 and #requests<=8,"expected 1..8 requests")
     local delay,grace=0,0
@@ -980,7 +983,7 @@ local function endpoint(actor)
     return label(peer)
 end
 local function remote(actor,b)
-    assert(arch and not job,"connect the native guest first")
+    assert(arch and not network_only and not job,"connect :native for clerk and policy operations")
     assert(endpoint(actor)==b.peer,"wrong receiving ledger")
     return admit(stage(actor,b.sponsor,b.max_ms,b.ticket,ledger,true,b),false)
 end
@@ -1000,7 +1003,7 @@ local function accounts()
     return names
 end
 local function connection()
-    if hz then return arch and "native" or "lua" end
+    if hz then return network_only and "network" or arch and "native" or "lua" end
 end
 return withdraw,account_path,{endpoint=endpoint,issue=remote,id=new_id,reconcile=reconcile,
                               accounts=accounts,hostExists=hostExists,connection=connection,retiredViews=retiredViews,inspect=inspect,

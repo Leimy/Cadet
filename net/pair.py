@@ -126,14 +126,15 @@ class Relay:
 
 
 @contextlib.contextmanager
-def guest(link, token, role, accel, cpus, message=None, drop=False):
+def guest(link, token, role, accel, cpus, message=None, drop=False, initial=False):
     with tempfile.TemporaryDirectory(prefix="keel-space-") as root, \
             contextlib.ExitStack() as stack:
         stream, inherited = socket.socketpair()
         stack.enter_context(stream)
         stack.enter_context(inherited)
         env = dict(os.environ, CADET_ACCEL=accel, CADET_PAIR_ROLE=role, CADET_CPUS=str(cpus),
-                   CADET_PAIR_FD=str(inherited.fileno()))
+                   CADET_PAIR_FD=str(inherited.fileno()),
+                   CADET_PAIR_PROFILE="network" if initial else "native")
         if message is not None:
             env["CADET_PAIR_TEXT"] = message
         process = subprocess.Popen(["build/spaces/cadet", root, "net/pair.fnl"],
@@ -173,9 +174,9 @@ def server(accel):
     with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as link:
         link.bind((server_ip, 0))
         output([client_ip, server_ip, link.getsockname()[1]])
-        port, token, drop, cpus = json.loads(input())
+        port, token, drop, cpus, initial = json.loads(input())
         link.connect((client_ip, port))
-        with guest(link, bytes.fromhex(token), "server", accel, cpus, drop=drop) as step:
+        with guest(link, bytes.fromhex(token), "server", accel, cpus, drop=drop, initial=initial) as step:
             output(step("ready"))
             for command in sys.stdin:
                 command = command.strip()
@@ -184,7 +185,7 @@ def server(accel):
                     break
 
 
-def exercise(local, remote, drop, pause, system, display):
+def exercise(local, remote, drop, pause, system, display, initial):
     def step(side, command, expected):
         result = (local if side == "client" else remote)(command)
         line = result["result"]
@@ -205,8 +206,9 @@ def exercise(local, remote, drop, pause, system, display):
         step("server", "recover", "recovered")
     step("server", "stalled", "exhausted")
     step("client", "waiting", "pending")
-    for side in ("client", "server"):
-        step(side, "clerk", "clerk")
+    if not initial:
+        for side in ("client", "server"):
+            step(side, "clerk", "clerk")
     a = step("client", "quiet", "quiet")
     b = step("server", "quiet", "quiet")
     require(len(a["tx"]) == 1 and a["tx"] == b["rx"] and not a["rx"] and not b["tx"],
@@ -235,13 +237,16 @@ def exercise(local, remote, drop, pause, system, display):
         print("PASS third request dropped before guest RX, sender still pending")
     if system:
         print("PASS receiver refueled from recovery reserve before the period boundary")
-    print("PASS two guests, two replies, no retransmission or periodic idle alarm")
+    if initial:
+        print("PASS two initial-actor guests, two replies, idle grants unchanged, no retransmission")
+    else:
+        print("PASS two guests, two replies, no retransmission or periodic idle alarm")
 
 
 def run(args, display=None):
     if args.host:
         from pair_bundle import deploy
-        process = deploy(args.host, args.accel, args.portable)
+        process = deploy(args.host, args.accel, args.portable, initial=args.initial)
     else:
         env = dict(os.environ)
         env.pop("SSH_CONNECTION", None)
@@ -255,15 +260,15 @@ def run(args, display=None):
             link.connect((dst, port))
             token = secrets.token_bytes(16)
             write_line(process, json.dumps([link.getsockname()[1], token.hex(),
-                                           args.drop, args.peer_cpus]))
+                                           args.drop, args.peer_cpus, args.initial]))
 
             def remote(command):
                 if command != "ready":
                     write_line(process, command)
                 return json.loads(read_line(process))
 
-            with guest(link, token, "client", args.accel, args.cpus, args.message) as local:
-                exercise(local, remote, args.drop, args.pause, args.system, display)
+            with guest(link, token, "client", args.accel, args.cpus, args.message, initial=args.initial) as local:
+                exercise(local, remote, args.drop, args.pause, args.system, display, args.initial)
     finally:
         stop(process)
     require(process.returncode == 0, "receiver did not exit cleanly")
@@ -279,6 +284,7 @@ if __name__ == "__main__":
     parser.add_argument("--message", default="Hello from Keel!")
     parser.add_argument("--drop", action="store_true", help="discard a third request before guest RX")
     parser.add_argument("--drawterm", metavar="PATH", help="show live receipts in local Cocoa drawterm -D")
+    parser.add_argument("--initial", action="store_true", help="use the desktop SPARK kernel on both guests")
     parser.add_argument("--system", action="store_true",
                         help="exhaust receiver dispatch credit and recover before application delivery")
     parser.add_argument("--pause", action="store_true", help="wait for Return before refueling")
@@ -287,6 +293,8 @@ if __name__ == "__main__":
     args = parser.parse_args()
     if not (4 <= args.cpus <= 36 and 4 <= args.peer_cpus <= 36):
         parser.error("choose 4..36 vCPUs per guest")
+    if args.initial and (args.system or args.drawterm):
+        parser.error("--system and the clerk receipt viewer require the clerk guest")
     if args.server:
         server(args.accel)
     else:

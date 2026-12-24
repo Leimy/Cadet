@@ -14,7 +14,7 @@ The hosted edition lets you try Spaces, run Fennel functions and merge work with
 
 The demo starts in a new directory each time. It leaves your saved Spaces alone. When you see `>>`, type Fennel expressions there. Press Ctrl-D to exit. The `..` prompt means the REPL is waiting for the rest of an expression, often a closing parenthesis.
 
-**Which prompt is this?** `./spaces/repl.sh` opens saved Spaces in `.cadet/`. [The live desktop](../display/README.md#run-a-clock-and-a-simulation) starts with `./display/terminal.sh --live`, opens `.cadet-live/` and **already has a guest**. Try `(c.display)` there. The prompt itself runs on the Mac in both cases. `(c.connect :hvf :native)` starts a separate [clerk and network guest](../LOADER.md). See [all launch options](#where-is-my-space).
+**Which prompt is this?** `./spaces/repl.sh` opens saved Spaces in `.cadet/`. [The live desktop](../display/README.md#run-a-clock-and-a-simulation) starts with `./display/terminal.sh --live`, opens `.cadet-live/` and **already has a guest**. Try `(c.display)` there. The prompt itself runs on the Mac in both cases. `(c.connect :hvf :network)` boots the desktop kernel in a separate VM with the network stack. `(c.connect :hvf :native)` starts a separate [clerk and network guest](../LOADER.md). See [all launch options](#where-is-my-space).
 
 ## What can I see?
 
@@ -451,6 +451,7 @@ On the [live desktop](../display/README.md#frame-rate-and-credit), `:frame` coun
 |---|---|
 | `(c.cpus)` | Read the native launch default from `CADET_CPUS` or use 4. An explicit count overrides it. See [guest sizes](../README.md#choose-a-cpu-count). |
 | `(c.connect :hvf)` | Boot the fixed four-CPU [Lua formula guest](../formula/LIVE.md) once. Use `:tcg` for emulation. |
+| `(c.connect :hvf :network 10)` | After `./net/initial/build.sh`, boot the [SPARK network guest](../net/STACK.md#run-the-stack-on-the-desktop-kernel). Choose 4–36 CPUs or omit the count for the default. The optional ledger path goes before the count. |
 | `(c.connect :hvf :native 10)` | Boot a ten-CPU [native guest](../LOADER.md) with four network actors suspended until you fund them. Choose 4–36 vCPUs. Omit the count for the launch default. The worker opens `sponsors.sqlite` in this collection. For a different ledger, put its path before the optional count. See [who pays](../BUDGETS.md). |
 | `(c.disconnect)` | Release unspent network credit and discard any pending packet. While a clerk is running, the worker finishes admitted work and refunds credit in the background. A direct Fennel `submit` still loses its outstanding reply. |
 
@@ -482,7 +483,7 @@ These scheduler commands apply to the clerk guest. The [live desktop schedulers]
 
 | Expression | What it does |
 |---|---|
-| `(c.network)` | Read this VM’s boot ID, PID, CPU count, timestamp, interrupts, frames and grants. `ipis` starts at index 1 for CPU 0. Inspect `actors` for sponsors, attempt IDs and ticks. `quiet_us` covers every online CPU. [Try it](../net/STACK.md#use-the-repl-and-the-nic-together). |
+| `(c.network)` | Read this VM’s boot ID, PID, CPU count, timestamp, interrupts, frames and grants. Inspect `actors` for sponsors, attempt IDs and ticks. `:network` reports `worker_turns` and serial cutoffs. `:native` reports `ipis` and `quiet_us` across all online CPUs. Arrays start at index 1 for CPU 0. [Try it](../net/STACK.md#run-the-stack-on-the-desktop-kernel). |
 | `(c.system-budget)` | Read the clerk and network guest's shared dispatch allowance and its separate recovery reserve. Each read costs reserve ticks. [Configure and exhaust it](../BUDGETS.md#try-recovery-at-the-repl). |
 | `(c.refuel-system (c.system-budget))` | Restore empty service credit once this period. A blocked UDP call returns `:system-blocked`. Collect the original response with `(c.udp)` after refueling. |
 | `(c.refuel :nic :uplink 80 :driver)` | After a [deposit](../net/STACK.md#use-the-repl-and-the-nic-together), reserve 80 ms from uplink for the NIC. Use one grant ID per sponsor and grant. Each of `:nic`, `:ipv4`, `:udp` and `:application` needs a grant before the first UDP request. Only an empty grant can be renewed. |

@@ -341,13 +341,14 @@ int main(int argc,char **argv) {
     if (display_mode && argc==6) display_program=argv[5];
     sql_mode=(argc==4 || argc==5) && !strcmp(argv[1],"sql");
     int disk_mode=(argc==5 || argc==6) && !strcmp(argv[1],"disk");
-    int worker=display_mode || disk_mode || sql_mode || ((argc==4 || argc==5) && !strcmp(argv[1],"live"));
+    network_only=(argc==4 || argc==5) && !strcmp(argv[1],"network");
+    int worker=network_only || display_mode || disk_mode || sql_mode || ((argc==4 || argc==5) && !strcmp(argv[1],"live"));
     if (worker) {
         int arg=disk_mode ? 5 : 4;
         const char *count=argc>arg ? argv[arg] : getenv("CADET_CPUS");
         if (count) cpus=integer(count);
         if (cpus<MIN_CPUS || cpus>MAX_CPUS ||
-            (!disk_mode && !sql_mode && !display_mode && getenv("CADET_NO_NIC_FIXTURE") && cpus!=4))
+            (!disk_mode && !sql_mode && !display_mode && !network_only && getenv("CADET_NO_NIC_FIXTURE") && cpus!=4))
             die("unsupported guest CPU count");
     }
     if (sql_mode) {

@@ -21,6 +21,7 @@ package body Regions with SPARK_Mode is
                when Code_Base .. Code_Base + 32767 => return (Text (Program) + VA - Code_Base) or User_RX;
                when 16#400F_0000# .. 16#400F_7FFF# =>
                   return (Data_Base + VA - 16#400F_0000#) or Kernel_RW or Pages.Readonly;
+               when Controller => return 16#0800_0000# or Kernel_RW or 4;
                when Serial =>
                   if (Mask and Console) /= 0 then
                      return 16#0900_0000# or User_RW or 4; -- device memory
@@ -61,6 +62,42 @@ package body Regions with SPARK_Mode is
       end loop;
       T (Leaf_At (16#4015_0000#)) := 16#402E_0000# or User_RW;
    end Endow;
+
+   function Resource_Entry (N : Resource) return Word is
+     (Resource_Page (N) or User_RW or (if N >= 8 then 4 else 0));
+
+   --  The trusted first actor gets configuration pages. No copy of these
+   --  leaves is made by Prepare or by endowing the service constructor.
+   procedure Board (T : in out Pages.Tables) is
+      J : constant Pages.Slot := Board_Base;
+   begin
+      T (J) := 16#3F00_8000# or User_RW or 4;
+      T (J + 1) := 16#0905_0000# or User_RW or 4;
+      T (J + 2) := Resource_Entry (8);
+      for N in 8 .. 13 loop
+         T (J + N) := (16#4040_0000# + Word (N) * 4096) or User_RW;
+      end loop;
+   end Board;
+
+   procedure Close_Board (T : in out Pages.Tables) is
+   begin
+      T (Setup) := (others => 0);
+   end Close_Board;
+
+   procedure Attach (T : in out Pages.Tables; Success : out Boolean) is
+   begin
+      Success := False;
+      for N in Resource loop
+         if T (Leaf (N)) /= 0 then return; end if;
+         pragma Loop_Invariant (for all K in 0 .. N => T (Leaf (K)) = 0);
+      end loop;
+      for N in Resource loop
+         T (Leaf (N)) := Resource_Entry (N);
+         pragma Loop_Invariant
+           (for all K in 0 .. N => T (Leaf (K)) = Resource_Entry (K));
+      end loop;
+      Success := True;
+   end Attach;
 
    function Sealed (I : Slot; J : Word) return Word is
      ((Image_Base (I) + J * 4096) or User_RX);

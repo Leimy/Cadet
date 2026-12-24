@@ -79,8 +79,11 @@ def check(mode, cpus):
     assert denied.splitlines()[-1] == "constructor denied" and denied.count("enter ") == 1
     for free, time, mask in [(48, 100, 3), (2, 0, 3), (2, 100, 4)]:
         assert not boot(mode, "chain", free, time, mask, cpus=cpus)
-    for mask, issuer, period in [(3, 2, 0), (CONSOLE, 1, 0), (3, 0, 200), (3, 1, 99)]:
+    for mask, issuer, period in [(3, 2, 0), (3, 3, 0), (CONSOLE, 3, 100),
+                                 (CONSOLE, 1, 0), (3, 0, 200), (3, 1, 99)]:
         assert not boot(mode, "chain", 2, 100, mask, cpus=cpus, endowment=issuer, period=period)
+    # The director has extra boot ELFs where the device would need DMA pages.
+    assert not boot(mode, "director", 2, 100, CONSTRUCT | CONSOLE, cpus=cpus, endowment=3, period=100)
     print("PASS no root bypass, invalid board endowments and grant periods refused")
 
     waiting = boot(mode, "audit", 0, 50, CONSOLE, mode == "tcg", cpus)

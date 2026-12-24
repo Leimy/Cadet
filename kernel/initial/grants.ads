@@ -45,6 +45,15 @@ package Grants with Pure, SPARK_Mode is
                      elsif Add then Rule'Old.Runners (J) else 0))
               else Rule = Rule'Old);
 
+   --  One board resource, bound to a fresh execution identity, never a
+   --  slot number. Retirement leaves it pinned until a board reset.
+   function Can_Bind (Enabled, Installed, Started : Boolean;
+                      Bound, Target, Owner, Who : Word) return Boolean is
+     (Enabled and Installed and not Started and Bound = 0 and Target /= 0
+      and Owner = Who and Who /= 0);
+   function May_Arm (Bound, Who : Word) return Boolean is
+     (Bound /= 0 and Bound = Who);
+
    function Check (Parent : Grant; R : Request) return Status is
      (if R.Handle /= Construct or (Parent.Mask and Construct) = 0
         or (R.Mask and Parent.Mask) /= R.Mask then Denied

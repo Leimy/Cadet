@@ -4,9 +4,51 @@ Send a message to the guest and watch four independent AArch64 programs handle i
 
 To have a second guest originate the request, see [Send UDP between two Keel guests](PAIR.md). The walkthrough below uses the Mac as the Ethernet peer.
 
+## Run the stack on the desktop kernel
+
+Use `:network` to run UDP on the [single initial actor kernel](../kernel/initial/README.md#how-does-a-device-reach-an-actor). The live desktop and this guest have **identical privileged bytes**. Each boots its own VM with a different first program. This one handles packets in place of drawing frames. You can run both VMs independently.
+
+From `keel-spark`, after [toolchain setup](../README.md#reproduce-on-apple-silicon), run
+
+```sh
+./net/initial/build.sh
+./spaces/repl.sh --fresh
+```
+
+At the Fennel prompt, use `:tcg` for emulation or `:hvf` on Apple Silicon. Omit the count to use [the launch default](../README.md#choose-a-cpu-count). The Mac hosts the prompt, ledger and private Ethernet peer.
+
+```fennel
+(c.connect :hvf :network 10)
+(c.actors)
+(c.deposit :uplink 240 :start)
+(each [_ actor (ipairs [:nic :ipv4 :udp])]
+  (c.refuel actor :uplink 80 actor))
+(c.deposit :web 60 :start)
+(c.refuel :application :web 60 :service)
+(c.udp 7001 "Hello, Keel!")
+(c.network)
+(c.disconnect)
+(c.balance :web)
+```
+
+Expect `"HELLO, KEEL!"`. Port 7000 echoes bytes unchanged. Each actor starts with zero CPU time. The first sponsor funds three separate 80 ms grants and the second funds the application for 60 ms. Disconnect settles the four reservations. Look for zero `:held` on the account.
+
+* `(c.network)` reports `:kernel "initial"`, `:nic_irqs`, `:received`, `:frames` and the remaining grants. An interrupt can cover several completions.
+* `:worker_turns` counts completed turns by CPU. Index 1 is CPU 0, which handles admission, notifications and serial commands. The other schedulers claim the four actors from the [shared queues](../display/initial/work_queues.ads).
+* `:serial_turns`, `:serial_cutoffs` and `:serial_resumes` track the serial actor. The schedulers and serial driver have [independent windows](../BUDGETS.md#who-pays-on-the-spark-network-guest). With no work, CPUs can sleep until an interrupt.
+
+If a grant runs out during a request, refuel that actor using a fresh grant reference. Call `(c.udp)` with no arguments to collect a pending reply. A disconnect discards pending packet state. The [two-guest test](PAIR.md) also compares a delayed response with a lost datagram.
+
+```sh
+python3 -Bu net/initial/check.py tcg --cpus 4
+python3 -Bu net/pair.py --initial --cpus 10 --peer-cpus 4 --drop
+```
+
+The [headless check](initial/check.py) sends an Ethernet frame **without sending any serial commands** until the reply arrives. Under TCG it checks for a quiet exception trace before and after the packet. It also exhausts each grant, renews it and reopens the ledger to check settlement. For clerks, replaceable scheduling policies and the shared dispatch allowance, use the following mixed profile.
+
 ## Use the REPL and the NIC together
 
-The [clerk and network guest](../LOADER.md) starts four network actors before accepting clerk jobs. The Mac worker keeps its serial connection and a private Ethernet link open until disconnect. The guest decides when its CPUs can sleep. The [live drawing desktop](../display/README.md) boots a separate image with a different scheduler and [service budgets](../BUDGETS.md#who-pays-on-the-live-desktop).
+The [clerk and network guest](../LOADER.md) starts four network actors before accepting clerk jobs. The Mac worker keeps its serial connection and a private Ethernet link open until disconnect. The guest decides when its CPUs can sleep. This mixed profile retains the [older privileged dispatcher](../kernel/dispatch.c).
 
 Build once with `./native/build.sh` or `./net/stack-build.sh`. Both produce the same image. `build/native/guest.img` points to `build/net/stack.img`. Run `./spaces/repl.sh --fresh` for an empty collection. The Fennel evaluator, Space journals and SQLite worker run on the Mac. This command boots **one** native VM and loads the network actors as separate ELF programs.
 
@@ -65,7 +107,7 @@ If service credit runs out before an actor parks, a status request can instead r
 
 ## Run out of credit and resume a packet
 
-Start a **fresh** REPL with `./spaces/repl.sh --fresh`. Give the application just 1 ms. The loop sends full-sized messages until the first grant runs out. Each request actually goes through VirtIO. The number of replies varies with the machine.
+Start a **fresh** REPL with `./spaces/repl.sh --fresh`. For the SPARK guest, replace `:native` in the first line with `:network`. Give the application just 1 ms. The loop sends full-sized messages until the first grant runs out. Each request actually goes through VirtIO. The number of replies varies with the machine.
 
 ```fennel
 (cadet.connect :hvf :native)
@@ -84,7 +126,7 @@ Start a **fresh** REPL with `./spaces/repl.sh --fresh`. Give the application jus
 (cadet.network)
 ```
 
-Look for `{:actor "application" :status "exhausted" ...}` and 1,000,000 ns spent by `web`. A grant in use appears in `held` until exhaustion or retirement. In the meantime `(cadet.network)` shows the live usage under `actors`, measured in guest ticks. The saved registers, private memory, partially processed packet and notification latch stay with the guest. Clerks can run and idle CPUs can sleep while you decide what to do.
+Look for `{:actor "application" :status "exhausted" ...}` and 1,000,000 ns spent by `web`. A grant in use appears in `held` until exhaustion or retirement. In the meantime `(cadet.network)` shows the live usage under `actors`, measured in guest ticks. The saved registers, private memory, partially processed packet and notification latch stay with the guest. Idle CPUs can sleep while you decide what to do. On `:native`, clerks can run too.
 
 Deposit again, then give the application a **new** grant. Compare the boot ID and PID before and after.
 
@@ -110,7 +152,7 @@ If `pending` was true, the no-argument call collects the original 1,472-byte rep
 | `duplicate` | The sponsor already issued this grant ID. The old attempt number is returned, even across boots. |
 | `conflict` | This sponsor used the ID for a different actor or amount. |
 
-Run `./spaces/repl.sh --fresh net/refuel.fnl` to [exercise all four actors](refuel.fnl), compare individual bills and run a clerk while the network is suspended.
+Run `CADET_NET_PROFILE=network ./spaces/repl.sh --fresh net/refuel.fnl` to test the SPARK guest. On `:native`, run `./spaces/repl.sh --fresh net/refuel.fnl` to [exercise all four actors](refuel.fnl), compare individual bills and run a clerk while the network is suspended.
 
 ## Send a message
 
@@ -176,15 +218,21 @@ Mac peer  ⇄  QEMU virtio-net-pci
 3. The [UDP actor](udp.c) calls the same [SPARK receive check](datagrams.adb) as the [client](client-udp.c) for lengths, source port and checksum. Its two fixed bindings select `ECHO` on port 7000 and `UPPER` on 7001. The [application](service.c) receives just that operation and the data. It returns the bytes unchanged or converts ASCII lowercase to uppercase.
 4. UDP builds a checksummed reply. IPv4 adds the return addresses and Ethernet envelope. The driver transmits it and waits for completion before recycling the buffer.
 
-To change the application, edit [service.c](service.c) and run `./native/link.sh build/net/stack/service.elf net/service.c`. The next boot loads that file. The peer checks the expected answer, so change its [expectation](stack-peer.inc) too if you change the protocol.
+To change the application, edit [service.c](service.c) and run `./native/link.sh build/net/initial/service.elf net/service.c` for `:network` or `./native/link.sh build/net/stack/service.elf net/service.c` for `:native`. The next boot loads that file. The peer checks the expected answer, so change its [expectation](stack-peer.inc) too if you change the protocol.
 
 ## Where Keel stops
 
-The [network image](stack-build.sh) enables [generic notifications](../kernel/notify.inc) in Keel's dispatcher and uses the ordinary timer and credit book. [Board setup](platform.c) runs once at boot. It assigns the NIC registers and eight pinned DMA pages to the driver. The SMMU limits the device to those eight pages. The [user-space launcher](launch.c) assigns the four slots in a fixed order and loads one ELF per slot through the [native loader](../native/loader.c). Only the network driver receives that device grant. The REPL can load clerks only in the eight separate clerk slots.
+On `:network`, the [first actor](initial/network_start.adb) configures the board in user mode. The [service constructor](initial/network.adb) loads the programs and requests the [device grant](../kernel/initial/README.md#how-does-a-device-reach-an-actor) for the NIC. Both profiles [link the same user programs](link-actors.sh).
+
+On `:native`, the [mixed image](stack-build.sh) enables [generic notifications](../kernel/notify.inc) in Keel's dispatcher and uses the ordinary timer and credit book. [Board setup](platform.c) runs once at boot. It assigns the NIC registers and eight pinned DMA pages to the driver. The SMMU limits the device to those eight pages. The [user-space launcher](launch.c) assigns the four slots in a fixed order and loads one ELF per slot through the [native loader](../native/loader.c). Only the network driver receives that device grant. The REPL can load clerks only in the eight separate clerk slots.
 
 Adjacent actors share a [pair of message pages](channel.h). Each page has one writer and a read-only receiver. The writer fills a cell before publishing its sequence number. The reader copies it into private memory. The driver can have two frames outstanding. Even a discarded frame gets a local acknowledgement so its cell can be used again. A notification wakes the neighbor after publication. The bytes stay in user space. The [single-CPU experiment](README.md#follow-one-packet) separately explores lending a packet page in place.
 
 ## How the actors sleep
+
+On `:network`, CPU 0 observes the latched interrupt and signals the NIC from user mode. The [per-CPU schedulers](../display/initial/services.adb) claim turns and can steal queued work. The same driver rearms the line before draining both rings.
+
+The following wake path, counters and benchmarks describe `:native`.
 
 1. The NIC requests receive and transmit completion interrupts. Its PCI line (INTx) is wired to GIC interrupt 36 on virtual CPU 0. Keel masks and acknowledges that line, then posts a notification to the device owner. Only that actor can rearm the line. The driver clears the device status and rearms **before** draining both rings. Several completions can share one interrupt.
 2. A channel writer publishes its message and calls `cadet_signal` with a local selector. Selector 0 points down the stack and 1 points up. The board connects neighbors at boot. An actor cannot choose a destination by CPU or address space number.

@@ -13,7 +13,7 @@ typedef struct { word size; char elf[FILE_LIMIT]; } ResidentImage;
 static ResidentImage images[MEMBERS];
 static NetworkReport net;
 static word cpus=MIN_CPUS;
-static int display_mode,sql_mode,sql_retired;
+static int display_mode,sql_mode,sql_retired,network_only;
 static word retired_view[MEMBERS][CLERK_WORDS],view_generation[MEMBERS];
 static unsigned view_input[MEMBERS]={0,1,2};
 static char view_name[MEMBERS][41];
@@ -89,7 +89,8 @@ static int start_network(int hvf) {
     char *args[]={"qemu-system-aarch64","-machine","virt,gic-version=3,highmem=off,iommu=smmuv3",
         "-smp",count,"-m","1G","-nodefaults","-display","none","-no-reboot",
         "-serial","stdio","-cpu",hvf?"host":"cortex-a53","-accel",hvf?"hvf":"tcg",
-        "-netdev",backend,"-device",device,"-kernel","build/native/guest.img",NULL};
+        "-netdev",backend,"-device",device,"-kernel",
+        network_only?"build/net/initial/network.img":"build/native/guest.img",NULL};
     int err=start_child(args,0,&guest_pid,&guest_fd);
     close(link[1]);
     if (err) close(link[0]);
@@ -127,7 +128,7 @@ static void start_actors(void) {
         if (sql_mode && (i==1 || i==2)) snprintf(path,sizeof path,"build/sql/start.elf");
         else if (disk_path) snprintf(path,sizeof path,"build/disk/%s.elf",actor_names[i]);
         else if (display_mode) snprintf(path,sizeof path,"build/display/live/%s.elf",actor_names[i]);
-        else snprintf(path,sizeof path,"build/net/stack/%s%s.elf",initiator ? "client-" : "",names[i]);
+        else snprintf(path,sizeof path,"build/net/%s/%s%s.elf",network_only?"initial":"stack",initiator ? "client-" : "",names[i]);
         // The owner may supply a different ELF for the second surface.
         FILE *f=fopen(display_program && i==2 ? display_program : path,"rb");
         if (!f) die("missing resident actor, rebuild the boot profile");

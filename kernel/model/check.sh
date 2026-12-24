@@ -41,3 +41,10 @@ check IgnoreHeld Exclusive
 check DropRecheck Drained
 check BillMiss Accounted
 check RequireHome Progress
+model=Device
+check Device
+check LeaveSetup Sealed
+check Reassign Pinned
+check SlotOnly Authorized
+check DropIRQ Latched
+check MintCredit Conserved
