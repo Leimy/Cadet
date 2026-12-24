@@ -2,9 +2,32 @@
 
 In the [two-Mac UDP test](net/PAIR.md), the receiving application used its last millisecond halfway through a request. Its reply stopped. The same guest ran a clerk on each of its 36 CPUs, went idle, accepted a new grant and finished the original request. That is why a budget belongs to a piece of work. Emptying one account should leave other work and the means of recovery available.
 
+For the Drawterm window, start with [desktop budgets](#who-pays-on-the-live-desktop). For a lost deposit receipt see [how to check the outcome](#did-my-deposit-go-through). The [dispatch and recovery reserve](#how-does-the-machine-refuel-itself) belongs to the clerk and network guest.
+
+## Who pays on the live desktop?
+
+Run `./display/terminal.sh --live --fresh` for a disposable session. Without `--fresh`, the Mac keeps your accounts in `.cadet-live/sponsors.sqlite`. A new collection gets 500 ms once for each of three sponsors. The names are desktop conventions. Keel sees only time in counter ticks.
+
+| What runs | Default allowance | What happens at zero |
+|---|---|---|
+| Clock and simulation | 50 ms each from `:time` and `:physics` respectively | Only that client stops. Refuel it from an account with available credit. |
+| Compositor (`:display`) | 250 ms from `:desktop` | Pictures and guest Station reads stop. Clients retain their grants. [Refuel the display](display/README.md#when-every-picture-freezes). |
+| Each scheduler | Its own 4 ms per 10 ms under board authority | The next window replenishes it. While CPU 0 waits, peers can [steal published work](kernel/initial/README.md#can-work-continue-without-cpu-0). |
+| Serial driver and init | Separate 4 ms per 16 ms windows | Serial resumes automatically. New input and pictures can wait. Init spends no time while waiting for its child. |
+
+```fennel
+(c.display :simulation)
+(c.display :display)
+(c.balance :physics)
+```
+
+Read `:remaining_us` on an actor in **microseconds** and `:available` on the account in **nanoseconds**. If the simulation alone is exhausted and the account has 50 ms available, use `(c.refuel :simulation :physics 50)`. Amounts for desktop grants are **1–250 whole milliseconds**. The console generates a reference if you omit it. Keep the reference and epoch to retry the same grant. A deposit adds credit to an account. A refuel gives time to an actor.
+
+[Automatic service windows](kernel/initial/README.md#what-happens-when-serial-runs-out) require no deposit. Unused time expires and missed windows do not accumulate. A blocked service can wait for a single deadline. With no work pending there is no periodic refill tick.
+
 ## Follow one millisecond
 
-On the receiving Mac the test issues these commands against a fresh ledger.
+In the [two-Mac UDP test](net/PAIR.md), the receiver runs these commands against a fresh ledger after connecting the clerk and network guest.
 
 ```fennel
 (cadet.deposit :web 1 :first)
@@ -255,10 +278,10 @@ The test closes the first SSH session deliberately after a commit marker, before
 
 **No sponsor has an infinite balance.** Even the account called `Root` in the [credit book](budget/credit.ads) holds a finite number of ticks for one grant. [The grant adapter](kernel/fuel.adb) loads it from the allowance the issuer supplied. It is local to that context.
 
-Two costs still sit outside the accounting.
+Two responsibilities remain with the machine owner.
 
 * **Issuing credit.** A trusted operator can make another deposit with a fresh ID. There is no parent account debited by that operation, capacity check against next second's CPU supply, or authentication of sponsor names in this prototype. The two Macs have independent ledgers. They can issue more credit than they can serve promptly.
-* **Keeping the machine usable.** The machine owner covers boot, interrupts between turns, loading, serial framing, the REPL, SQLite, QEMU and the host relay. Work inside a measured interval, including some kernel entry and return time, can still appear on the actor's bill. The native guest now meters two specific parts of the resident services described below.
+* **Keeping the machine usable.** Boot, host tools and kernel work between turns sit outside actor grants. Work inside a measured interval can include some entry and return time. Desktop services have separate windows. The [SQL guest](sql/README.md#who-pays-for-the-first-lookup) gives the bookkeeper and block hub 250 ms each per boot. The clerk and network profile meters two parts of its resident services as described below.
 
 | Work with an explicit grant | Who pays |
 |---|---|
@@ -270,7 +293,7 @@ Two costs still sit outside the accounting.
 
 ## How does the machine refuel itself?
 
-The native guest has **two finite accounts shared by all its CPUs**. They belong to this boot. The machine owner supplies the following defaults each second, independent of the SQLite sponsors.
+The **clerk and network guest** opened with `(c.connect :hvf :native)` has two finite dispatch accounts shared by all its CPUs. The commands `c.system-budget` and `c.refuel-system` control these accounts only. They belong to this boot. The machine owner supplies the following defaults each second, independent of the SQLite sponsors.
 
 | Account | Default credit | What it buys |
 |---|---:|---|

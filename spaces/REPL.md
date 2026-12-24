@@ -6,13 +6,15 @@ New to Spaces? [Why work in a Space?](SPACES.md) starts with an empty Space and 
 
 The hosted edition lets you try Spaces, run Fennel functions and merge work without booting a virtual machine. You type an expression, Fennel evaluates it, prints the result and waits for the next expression. That's the read–eval–print loop, or REPL.
 
-**Start with the demo.** From the Keel directory in Terminal, run
+**Start with the demo.** From the Keel directory in Terminal, run `./policy/host.sh` once to build Lua and Fennel. Then run
 
 ```sh
 ./spaces/repl.sh --demo
 ```
 
 The demo starts in a new directory each time. It leaves your saved Spaces alone. When you see `>>`, type Fennel expressions there. Press Ctrl-D to exit. The `..` prompt means the REPL is waiting for the rest of an expression, often a closing parenthesis.
+
+**Which prompt is this?** `./spaces/repl.sh` opens saved Spaces in `.cadet/`. [The live desktop](../display/README.md#run-a-clock-and-a-simulation) starts with `./display/terminal.sh --live`, opens `.cadet-live/` and **already has a guest**. Try `(c.display)` there. The prompt itself runs on the Mac in both cases. `(c.connect :hvf :native)` starts a separate [clerk and network guest](../LOADER.md). See [all launch options](#where-is-my-space).
 
 ## What can I see?
 
@@ -28,7 +30,7 @@ Try these commands without starting a guest.
 (cadet.describe :work)
 ```
 
-A new, empty hosted collection has one saved actor, `:user`, and two services, `:spaces` and `:ledger`. The account list starts empty. `:work` is a local slot pointing to the `:main` Space. `:ledger` initially selects the Mac ledger. `(c.show :ledger)` opens its account Space. `(c.get :ledger :pizza)` returns one visible account or `nil`. Use `(cadet.resolve :user :ledger)` for the backing path and rights.
+In the demo, expect `:user` and `:worker`. `(c.get :trial :total)` returns 42. An empty hosted collection started with `--fresh` has just `:user`. Both sessions start with two services, `:spaces` and `:ledger`. The account list starts empty. `:work` is a local slot pointing to the `:main` Space. `:ledger` initially selects the Mac ledger. `(c.show :ledger)` opens its account Space. `(c.get :ledger :pizza)` returns one visible account or `nil`. Use `(cadet.resolve :user :ledger)` for the backing path and rights.
 
 **Where did the answer come from?** `:source "host"` means the [Mac console](discovery.lua) assembled the overview from saved bindings, connected profiles and the selected ledger. That includes the role names for SQL, disk and networking. A SQL ledger answers account requests in the guest. `(c.describe :refuel)` also explains a command when no visible resource has that name.
 
@@ -84,7 +86,7 @@ Account names come from the selected ledger. The owner's `accounts` and `describ
 
 ## Where is my Space?
 
-A **Space** is a named collection of records. In this example the record named `rate` holds the integer 6. A **journal** is the file that lets Cadet rebuild those records when you reopen the Space. The program reads that file into memory and appends changes as you make them. There is no separate database or server to start.
+A **Space** is a named collection of records. In this example the record named `rate` holds the integer 6. A **journal** is the file that lets Cadet rebuild those records when you reopen the Space. For ordinary hosted Spaces the program reads that file into memory and appends changes as you make them. There is no separate server to start. The [ledger](../BUDGETS.md#reuse-a-deposit-name) uses SQLite. On the live desktop, `:station` and `:outputs` live in guest memory.
 
 Try these read-only expressions in any session, one at a time.
 
@@ -311,34 +313,82 @@ The worker gets 7 and 8. `local` names the product for the duration of the funct
 
 ## Command reference
 
+These are examples to look up individually. At the prompt, `c` and `cadet` are the same table. In a file, start with `(local c cadet)` to use the short form.
+
+- To explore a collection, see [discovery](#discovery), [Spaces and merges](#spaces-and-merges), [actors and bindings](#actors-and-bindings) and [hosted formulas](#hosted-formulas).
+- To pay for work, see [accounts and receipts](#accounts-and-receipts), [local grants](#local-grants) and [remote grants](#remote-grants).
+- To run a program, see [drawing and desktop](#drawing-and-desktop), [guest connections](#guest-connections), [clerks and scheduling](#clerks-and-scheduling) and [networking](#networking).
+- For guest storage and calculations, see [program disk](#program-disk), [guest SQLite](#guest-sqlite) and [staged jobs and guest formulas](#staged-jobs-and-guest-formulas).
+
+### Discovery
+
 | Expression | What it does |
 |---|---|
-| `(cadet.help)` | Lists the commands. Pass a command name such as `:bind` to see its example. |
+| `(c.help)` | Lists the commands. Pass a command name such as `:bind` to see its example. |
 | `(c.station)` | Show your overview and a suggested expression. On the live desktop, pass a running actor's name to query its guest input directory. |
 | `(c.ask :clock :seconds)` | Read a guest input in a live desktop. Hidden and missing names return `nil`. |
-| `(cadet.actors)` | Lists visible saved actors and guest roles. |
-| `(cadet.services)` | Lists visible services. |
-| `(cadet.accounts)` | Lists sponsor names in the selected ledger, or the payer on a delegate's grant. |
-| `(cadet.capabilities :worker)` | Shows local slots and permitted operations. Omit the name for your own view. |
-| `(cadet.describe :driver)` | Explains all visible uses of a name. Returns `nil` for hidden or unknown names. |
-| `(cadet.spaces)` | Lists all Spaces for the owner and bound Spaces for a worker. |
-| `(cadet.new :clerk)` | Create an independent empty Space with no parent. |
-| `(cadet.where :main)` | Prints the directory and journal path, plus the origin path for a fork. Omit the name for the storage root. |
-| `(cadet.info :trial)` | Reports the current cursor, generation and fork point. |
+| `(c.actors)` | Lists visible saved actors and guest roles. |
+| `(c.services)` | Lists visible services. |
+| `(c.accounts)` | Lists sponsor names in the selected ledger, or the payer on a delegate's grant. |
+| `(c.capabilities :worker)` | Shows local slots and permitted operations. Omit the name for your own view. |
+| `(c.describe :driver)` | Explains all visible uses of a name. Returns `nil` for hidden or unknown names. |
+
+### Spaces and merges
+
+| Expression | What it does |
+|---|---|
+| `(c.spaces)` | Lists all Spaces for the owner and bound Spaces for a worker. |
+| `(c.new :clerk)` | Create an independent empty Space with no parent. |
+| `(c.where :main)` | Prints the directory and journal path, plus the origin path for a fork. Omit the name for the storage root. |
+| `(c.info :trial)` | Reports the current cursor, generation and fork point. |
 | `(c.snapshot :main)` | Read the rows and cursor together. Use `:outputs` for live guest computations. |
 | `(c.get :station :simulation)` | Read the current offer. Pass this record to `c.ask` to read the same execution's result. |
-| `(cadet.show :main)` | Returns the current values. Pending formula results are omitted. |
-| `(cadet.get :main :rate)` | Returns one value or `nil` for a missing name. Raises an error for a pending formula. |
-| `(cadet.put :main :rate 8)` | Immediately creates or replaces the value in the named Space. Explicit writes to the parent take effect without a merge. |
-| `(cadet.remove :main :note)` | Deletes an existing record and records the deletion cursor. |
-| `(cadet.fork :main :trial)` | Copies the current records into an independent named Space. The destination must be new. Forks can themselves be forked. |
-| `(cadet.namespace :worker)` | Returns the name `ns_worker`, even before the Space exists. |
-| `(cadet.bind :worker :work :trial)` | Creates the namespace if needed and saves the binding. Rebinding changes the next dispatch. Repeating a binding is a no-op. A full namespace journal compacts automatically on bind. |
-| `(cadet.fork-actor :worker :alternate)` | Forks ordinary bindings. Ledger and supervisor grants stay with their owner. |
-| `(cadet.resolve :worker :work)` | Show the binding version and target. [How names work](#what-are-the-real-names). |
-| `(cadet.bind-ledger :user :sql)` | Select the SQL guest's ledger for the prompt. Use `:host` to return to the Mac. This choice persists across restarts. |
+| `(c.show :main)` | Returns the current values. Pending formula results are omitted. |
+| `(c.get :main :rate)` | Returns one value or `nil` for a missing name. Raises an error for a pending formula. |
+| `(c.put :main :rate 8)` | Immediately creates or replaces the value in the named Space. Explicit writes to the parent take effect without a merge. |
+| `(c.remove :main :note)` | Deletes an existing record and records the deletion cursor. |
+| `(c.fork :main :trial)` | Copies the current records into an independent named Space. The destination must be new. Forks can themselves be forked. |
+| `(c.reads :trial :total)` | Returns the input versions saved with the current output. An empty table means no tracked reads. `nil` means no record of the inputs. |
+| `(c.inputs :trial :total)` | Same as `reads`. Which inputs produced this value? |
+| `(c.history :trial :total)` | What values and deletions survive in the snapshot and subsequent journal entries? |
+| `(c.diff :trial)` | Compares the original parent, current parent and fork. It previews each change and identifies stale inputs. |
+| `(c.merge :trial [:total :note])` | Rechecks selected names against the immediate parent and commits eligible changes separately. It leaves the fork intact. |
+| `(c.compact :main)` | Replaces old events with a snapshot, keeps current versions and deletion markers, and opens room for new events. It leaves existing forks on their original bases. |
+
+### Actors and bindings
+
+Inside a job, `s.name` gives the bound Space name. `(s.get :rate)`, `(s.show)`, `(s.put :total 56)` and `(s.remove :note)` apply to that Space without naming it again.
+
+| Expression | What it does |
+|---|---|
+| `(c.namespace :worker)` | Returns the name `ns_worker`, even before the Space exists. |
+| `(c.bind :worker :work :trial)` | Creates the namespace if needed and saves the binding. Rebinding changes the next dispatch. Repeating a binding is a no-op. A full namespace journal compacts automatically on bind. |
+| `(c.fork-actor :worker :alternate)` | Forks ordinary bindings. Ledger and supervisor grants stay with their owner. |
+| `(c.resolve :worker :work)` | Show the binding version and target. [How names work](#what-are-the-real-names). |
+| `(c.bindings :worker)` | Shows this actor's saved bindings and grants. |
+| `(c.run :worker :work compute)` | Calls the function with the resolved view followed by any arguments after `compute`. Writes take effect as the function runs. |
+| `(c.delegate :supervisor :desk :worker [:trial :estimate])` | Allows one supervisor slot to redirect the worker's `work` among approved Spaces. |
+| `(c.router)` | Install the sample supervisor program. Select it with `(c.bind :supervisor :program :router)`. |
+| `(c.supervise :supervisor :desk :estimate :ops 250)` | Run the bound supervisor on a 250 ms grant from `ops`. Collect a running request before submitting another job. |
+| `(c.revoke :supervisor :desk)` | Withdraws the grant and cancels an outstanding native proposal on that slot. A completed redirect stands. |
+
+### Hosted formulas
+
+| Expression | What it does |
+|---|---|
+| `(c.define :main :total "(fn [s] (* (s.get :units) (s.get :rate)))")` | Stores Fennel source and reserves the output name. Replacing the definition retires its grant and invalidates the previous value. |
+| `(c.fund :main :total :billing 5000)` | Grants or adds Lua instructions for this formula in this session. Runs pending work and returns a report. The same sponsor can top up to a balance of 1,000,000. |
+| `(c.formula :main :total)` | Reports source, status, last value, sponsor, runs, spent, left and any failure reason. Omit the key to list formula names. |
+| `(c.undefine :main :total)` | Deletes the calculation, its result and its grant. This frees the name for ordinary writes. |
+
+### Accounts and receipts
+
+| Expression | What it does |
+|---|---|
+| `(c.bind-ledger :user :sql)` | Select the SQL guest's ledger for the prompt. Use `:host` to return to the Mac. This choice persists across restarts. |
 | `(c.snapshot :ledger :compute)` | Read one sponsor's balance and generation together. `(c.show :ledger)` lists the accounts you can read. |
 | `(c.deposit :compute 100 :first 1)` | Credit 100 CPU ms once. The final number is the generation and defaults to 1. Within it, a retry returns `:duplicate` for the same amount or `:conflict` for a different amount. |
+| `(c.balance :compute)` | Read the selected ledger in nanoseconds. |
 | `(c.receipt :compute 100 :first 1)` | [Check a lost reply](../BUDGETS.md#did-my-deposit-go-through) using the original deposit arguments. Read `:outcome`. This requires deposit rights and never adds credit. |
 | `(c.unacked :compute)` | Your pending count and first request for this sponsor. Check it with `c.receipt`. |
 | `(c.ack reply)` | [Acknowledge a saved outcome](../BUDGETS.md#when-can-we-reclaim-a-receipt). You can also supply the original arguments and outcome, as in `(c.ack :compute 100 :first 1 :committed)`. The outcome defaults to `:committed`. |
@@ -346,25 +396,44 @@ The worker gets 7 and 8. `local` names the product for the duration of the funct
 | `(c.track-deposit :compute 100 :first 1)` | Register an intention before sending a deposit that might never arrive. Ordinary deposits register automatically. |
 | `(c.forget-receipts :compute 1)` | Owner only. Discard legacy evidence after manual reconciliation. Pending acknowledgements block this operation. |
 | `(c.compact :ledger :compute 1)` | Owner only. Close generation 1, keep the totals and [reuse names in generation 2](../BUDGETS.md#reuse-a-deposit-name). Open local grants return `:busy`. Late deposits return `:stale`. Their outcome becomes `:unknown` after reclamation. |
-| `(cadet.balance :compute)` | Read the selected ledger in nanoseconds. |
-| `(cadet.grant-ledger :worker :compute [:spend] 20)` | Bind that account to the worker. Allow up to 20 ms per grant. Choose any combination of `:balance`, `:deposit` and `:spend`. For SQL spending append `:sqlite` or `:driver`. |
-| `(cadet.spend :worker 20 :invoice)` | Use the worker's bound spending right. A hosted grant launches that worker. A guest grant refuels its approved recipient. A remote grant requires the exact amount and reference. Collect by ticket. |
-| `(cadet.revoke :worker :ledger)` | Stop new use of this grant. Admitted work keeps its original reservation and settles normally. |
-| `(cadet.bindings :worker)` | Shows this actor's saved bindings and grants. |
-| `(cadet.delegate :supervisor :desk :worker [:trial :estimate])` | Allows one supervisor slot to redirect the worker's `work` among approved Spaces. |
-| `(cadet.router)` | Install the sample supervisor program. Select it with `(cadet.bind :supervisor :program :router)`. |
-| `(cadet.supervise :supervisor :desk :estimate :ops 250)` | Run the bound supervisor on a 250 ms grant from `ops`. Collect a running request before submitting another job. |
-| `(cadet.revoke :supervisor :desk)` | Withdraws the grant and cancels an outstanding native proposal on that slot. A completed redirect stands. |
-| `(cadet.run :worker :work compute)` | Calls the function with the resolved view followed by any arguments after `compute`. Writes take effect as the function runs. |
-| `(cadet.reads :trial :total)` | Returns the input versions saved with the current output. An empty table means no tracked reads. `nil` means no record of the inputs. |
-| `(cadet.inputs :trial :total)` | Same as `reads`. Which inputs produced this value? |
-| `(cadet.history :trial :total)` | What values and deletions survive in the snapshot and subsequent journal entries? |
-| `(cadet.cpus)` | Read the native launch default from `CADET_CPUS` or use 4. An explicit count overrides it. See [guest sizes](../README.md#choose-a-cpu-count). |
-| `(cadet.disk.open :hvf 10)` | Boot the [program disk](../disk/README.md) with ten CPUs. Omit the count for the default. |
-| `(cadet.sql.open :hvf 10)` | Boot the [SQL guest](../sql/README.md) with ten CPUs. Omit the count for the default. |
-| `(cadet.connect :hvf)` | Boot the fixed four-CPU [live guest](../formula/LIVE.md) once. Use `:tcg` for emulation. |
-| `(cadet.kill :simulation)` | Retire a [live Drawterm client](../display/README.md#stop-the-physics-demo). Also accepts `:clock` or the [SQL guest's query actor](../sql/README.md#terminate-just-the-query-actor) `:sqlite`. The trusted console has these specific rights. Use `cadet.hide` to pause a view. |
-| `(cadet.display :simulation)` | Save the returned record to address this boot and generation. The name alone always targets the current actor. |
+| `(c.ledger-epoch :compute)` | Read the current generation for new deposits and local grants. Keep the original generation for a retry. |
+| `(c.compact-ledger :compute 1)` | Same as `(c.compact :ledger :compute 1)`. An open local grant returns `:busy`. |
+| `(c.grant-ledger :worker :compute [:spend] 20)` | Bind that account to the worker. Allow up to 20 ms per grant. Choose any combination of `:balance`, `:deposit` and `:spend`. For SQL spending append `:sqlite` or `:driver`. |
+| `(c.spend :worker 20 :invoice)` | Use the worker's bound spending right. A hosted grant launches that worker. A guest grant refuels its approved recipient. A remote grant requires the exact amount and reference. Collect by ticket. |
+| `(c.revoke :worker :ledger)` | Stop new use of this grant. Admitted work keeps its original reservation and settles normally. |
+
+### Local grants
+
+Use `refuel` to pay a particular actor directly. Use `reserve` when the holder should choose the recipient later. Reserve 1–250 whole ms on the selected ledger. The [host ledger](../display/README.md#hand-someone-one-cpu-grant) supports these commands for live drawing actors. The [guest ledger](../sql/README.md#one-grant-one-recipient) serves `:sqlite` and `:driver`.
+
+| Expression | What it does |
+|---|---|
+| `(global grant (c.reserve :physics 1 :second))` | Hold 1 ms from `:physics` under the reference `:second`. Save the handle. Append the epoch to pin the request. |
+| `(c.give :simulation grant)` | Transfer the reservation once. An active actor leaves the new grant usable. For a prepared SQL transfer, retry the same recipient. |
+| `(c.surrender grant)` | Return a reserved grant before transferring it. This is an alternative to `give`. |
+
+### Remote grants
+
+The [two-machine walkthrough](../BUDGETS.md#follow-the-binding) uses two trusted owners. Here `peer`, `grant` and `receipt` come from that exchange. A remote grant identifies a single job and cannot be passed to `give`.
+
+| Expression | What it does |
+|---|---|
+| `(c.endpoint :worker)` | On the receiver, get the destination for this actor in the native ledger. |
+| `(c.lend :compute 20 :invoice peer :worker)` | At home, reserve 20 ms in the SQL ledger for one request at that endpoint. An exact retry returns the original ticket. |
+| `(c.accept grant)` | The receiving owner installs a spend-only binding for that job. |
+| `(c.loan :compute :invoice)` | At home, inspect the reservation or its settled receipt. |
+| `(c.settle receipt)` | At home, submit the matching receipt and release unused time. Replaying it cannot charge twice. |
+
+### Drawing and desktop
+
+On the [live desktop](../display/README.md#frame-rate-and-credit), `:frame` counts pictures and `:last-cpu` samples the most recent completed turn once available. `:remaining_us` is the current grant in microseconds when a reading is available. For `:blocked-by "display"`, [check the compositor](../display/README.md#when-every-picture-freezes) before paying a client again. The last two commands use the separate landscape guest.
+
+| Expression | What it does |
+|---|---|
+| `(c.display)` | Read the live CPU count and the latest reports for all actors. |
+| `(c.display :simulation)` | Read the status of this client. Save the record to address its `:boot` and `:generation`. The name alone targets the current execution. |
+| `(c.kill :simulation)` | Retire a [live Drawterm client](../display/README.md#stop-the-physics-demo). Also accepts `:clock` or the [SQL guest's query actor](../sql/README.md#terminate-just-the-query-actor) `:sqlite`. The trusted console has these specific rights. Use `c.hide` to pause a view. |
+| `(c.surface :sky)` | Create a named destination for a 384 × 240 frame. Bind it with `(c.bind :artist :surface :sky)`. |
 | `(c.build :zulu "display/utc.adb")` | After `(c.fork :timepiece :zulu)`, import the Ada body. A third argument can supply a matching specification file. Your [hosted compiler](../display/README.md#edit-source-in-a-hosted-space) publishes the AArch64 ELF in the fork. |
 | `(c.text :zulu :source)` | Read the stored text. Pass a third argument to replace it. Use `:interface` for a separate specification. |
 | `(c.build :zulu)` | Recompile from Space objects. Inspect `(c.show :gnat)`, `(c.text :gnat :diagnostics)` and `(c.reads :zulu :elf-aarch64)`. |
@@ -372,51 +441,107 @@ The worker gets 7 and 8. `local` names the product for the duration of the funct
 | `(c.refuel :utc :time 50 :world)` | Give the new clock 50 ms of guest CPU from the desktop's `:time` account. Use a fresh reference for a new grant and the same reference for a retry in this epoch. |
 | `(c.hide :utc)` | Release the visible surface. The actor keeps its channel, execution state and credit. |
 | `(c.present :utc)` | Show the running actor on its currently bound surface. Use this after hiding or rebinding the surface. |
-| `(cadet.restart :simulation)` | [Replay a retired client's last accepted ELF and input](../display/README.md#restart-without-rebooting) on its current surface. Use `start` for newly built code. Both require fresh credit. |
-| `(cadet.connect :hvf :native 10)` | Boot a ten-CPU [native guest](../LOADER.md) with four network actors suspended until you fund them. Choose 4–36 vCPUs. Omit the count for the launch default. The worker opens `sponsors.sqlite` in this collection. For a different ledger, put its path before the optional count. See [who pays](../BUDGETS.md). |
-| `(cadet.surface :sky)` | Create a named destination for a 384 × 240 frame. Bind it with `(cadet.bind :artist :surface :sky)`. |
-| `(cadet.painter)` | Install the example SPARK program after `./display/build.sh`. Bind it with `(cadet.bind :artist :program :painter)`. |
-| `(cadet.draw :artist :dusk)` | Draw on the bound surface through a single-CPU Apple Virtualization guest. Choose `:dawn`, `:dusk` or `:night`. [Open the graphical Fennel terminal](../display/README.md). |
-| `(cadet.clerk)` | Installs the [native example](../LOADER.md) in the current collection after `./native/build.sh`. Preserves an installed executable. |
-| `(cadet.executable :clerk :aarch64 "build/native/clerk.elf")` | Save a copy of the file and publish its object name under `:elf-aarch64` in the clerk Space. |
-| `(cadet.network)` | Read this VM’s boot ID, PID, CPU count, timestamp, interrupts, frames and grants. `ipis` starts at index 1 for CPU 0. Inspect `actors` for sponsors, attempt IDs and ticks. `quiet_us` covers every online CPU. [Try it](../net/STACK.md#use-the-repl-and-the-nic-together). |
-| `(cadet.system-budget)` | Read the native guest's shared dispatch allowance and its separate recovery reserve. Each read costs reserve ticks. [Configure and exhaust it](../BUDGETS.md#try-recovery-at-the-repl). |
-| `(cadet.refuel-system (cadet.system-budget))` | Restore empty service credit once this period. A blocked UDP call returns `:system-blocked`. Collect the original response with `(cadet.udp)` after refueling. |
-| `(cadet.refuel :nic :uplink 80 :driver)` | After a [deposit](../net/STACK.md#use-the-repl-and-the-nic-together), reserve 80 ms from uplink for the NIC. Use one grant ID per sponsor and grant. Each of `:nic`, `:ipv4`, `:udp` and `:application` needs a grant before the first UDP request. Only an empty grant can be renewed. |
-| `(cadet.udp 7001 "Hello, Keel!")` | Send 0–1,472 bytes over the private Ethernet link and return the guest’s reply. Port 7000 echoes. Port 7001 uppercases ASCII. The [two-guest test](../net/PAIR.md) uses a separate asynchronous client mode. An exhausted actor returns a table naming the actor and whether the request is pending. |
-| `(cadet.udp)` | [Collect a pending reply](../net/STACK.md#run-out-of-credit-and-resume-a-packet) after refueling. Returns `nil` if there is no outstanding packet. |
-| `(cadet.spawn :worker :billing 50 :invoice)` | Reserve 50 ms from billing's persistent account and dispatch the bound actor. Omit the request ID to generate one. [Two clerks can run concurrently](../LOADER.md#run-two-clerks-concurrently) with separate sponsors. An unfunded request runs nothing. |
-| `(cadet.spawn-all [[:a :red 250 :first] [:b :blue 125 :second]])` | [Time-slice up to eight clerks](../LOADER.md#eight-clerks-across-cpus). Each row supplies actor, sponsor, grant in ms and optional ID. Each receipt records its own slices and migrations. |
-| `(cadet.spawn-all [[:worker :billing 250 :invoice]] {:steal-ms 3})` | [Allow idle CPUs to take queued turns](../LOADER.md#work-stealing) after 3 ms. Accepts 1–250 whole ms. Omit the option to keep the original assignments. Collect by ID and inspect `steals`, `claim_misses` and each slice's `source`, `cpu`, `generation` and `miss_mask`. |
-| `(cadet.spawn-all [[:worker :billing 250 :protected]] {:recovery-grace-ms 12})` | [Checkpoint before each turn](../LOADER.md#recovering-a-running-clerk). Allow a peer to revoke a turn 12 ms past its timer limit. Accepts 1–250 whole ms. On recovery inspect `r.recovery` on the collected receipt. If quarantined slots prevent admission, retry a `busy` ticket later using the same ID. |
-| `(cadet.scheduler-on 2 :forward :ops2 100 3)` | [Install a private scheduler on CPU 2](../LOADER.md#one-scheduler-per-cpu). Give it 100 ms in total and 3 ms per decision. CPUs are numbered 0 through `cpus - 1`. The ten loaded policy slots are shared by primaries and standbys. A new installation can return `full` without reserving credit. |
-| `(cadet.backup-on 2 :reverse :reserve2 100 5)` | Install a standby that takes over only on CPU 2. |
-| `(cadet.backup-on 2)` | Disarm CPU 2's waiting standby. A promoted scheduler keeps running. |
-| `(cadet.scheduler-on 2)` | Retire CPU 2's local pair. Resume shared scheduling if installed, otherwise resident dispatch. |
-| `(cadet.scheduler :forward :ops 100 3)` | [Install or replace a shared policy](../LOADER.md#who-pays-for-the-scheduler). Reserve 100 ms from ops for the whole installation. Give each decision 3 ms. Omitting the fourth argument gives 5 ms. |
-| `(cadet.backup :reverse :reserve 100 5)` | [Arm a shared standby](../LOADER.md#give-each-decision-a-deadline) from the reverse program Space. Reserve 100 ms from reserve and allow 5 ms per decision. A promoted standby stays active. |
-| `(cadet.backup)` | Disarm the waiting standby and release its unused grant. A promoted scheduler keeps running. |
-| `(cadet.scheduler)` | Retire the shared pair. Leave all local overrides intact. |
-| `(cadet.schedulers)` | List scheduler grants and receipts, newest first. Local receipts include a `cpu` field. Match each clerk slice's `policy` to an `epoch` here. Zero means resident scheduling. An optional argument selects the database. |
-| `(cadet.jobs)` | List native job IDs, work forks, ledger states and charges. An optional argument selects the database. |
-| `(cadet.collect :invoice)` | Wait for this request in any order, or [collect after disconnecting](../LOADER.md#disconnect-and-come-back). Optionally append a database path. The original fork must still match. |
-| `(cadet.stage :worker :billing 50 :first "build/storage/orders.sqlite")` | Save a native job for the [SQLite storage guest](../storage/NATIVE.md). The 50 ms cap draws on billing's persistent account at dispatch. Repeating an identical submission with ID `:first` is safe. |
-| `(cadet.recover :quote :first "build/storage/orders.sqlite")` | Check request `:first` and import a published answer into the original work fork once. Repeat after reopening the collection without reconnecting or rebinding. |
-| `(cadet.install :shop :billing 50 "build/storage/shop.sqlite")` | Copy the current units, rate and saved total formula to a new [SQLite Space revision](../storage/README.md) with a 50 ms cap per attempt. Fund the sponsor separately. |
-| `(cadet.deposit :billing 100 :initial "build/storage/shop.sqlite")` | Add 100 ms of guest CPU time to billing across Spaces in this database. Append the generation after the path for an account that has been compacted. Retry with the same ID, amount and generation. |
-| `(cadet.balance :billing "build/storage/shop.sqlite")` | Read funded, held, spent, forfeited and available credit in nanoseconds. This account survives reboots and is independent of the hosted instruction meter in `cadet.fund`. |
-| `(cadet.submit :trial :total :billing 50 "(fn [s] (* (s.get :units) (s.get :rate)))")` | Submit a fork calculation with a 50 ms grant and return a ticket. Omit source for a saved formula. |
-| `(cadet.collect)` | Wait for the only outstanding reply. Specify a request ID if several are pending. Store it only if the fork still matches. Check the returned status and tick counts. |
-| `(cadet.disconnect)` | Release unspent network credit and discard any pending packet. While a clerk is running, the worker finishes admitted work and refunds credit in the background. A direct Fennel `submit` still loses its outstanding reply. |
-| `(cadet.define :main :total "(fn [s] (* (s.get :units) (s.get :rate)))")` | Stores Fennel source and reserves the output name. Replacing the definition retires its grant and invalidates the previous value. |
-| `(cadet.fund :main :total :billing 5000)` | Grants or adds Lua instructions for this formula in this session. Runs pending work and returns a report. The same sponsor can top up to a balance of 1,000,000. |
-| `(cadet.formula :main :total)` | Reports source, status, last value, sponsor, runs, spent, left and any failure reason. Omit the key to list formula names. |
-| `(cadet.undefine :main :total)` | Deletes the calculation, its result and its grant. This frees the name for ordinary writes. |
-| `(cadet.diff :trial)` | Compares the original parent, current parent and fork. It previews each change and identifies stale inputs. |
-| `(cadet.merge :trial [:total :note])` | Rechecks selected names against the immediate parent and commits eligible changes separately. It leaves the fork intact. |
-| `(cadet.compact :main)` | Replaces old events with a snapshot, keeps current versions and deletion markers, and opens room for new events. It leaves existing forks on their original bases. |
+| `(c.restart :simulation)` | [Replay a retired client's last accepted ELF and input](../display/README.md#restart-without-rebooting) on its current surface. Use `start` for newly built code. Both require fresh credit. |
+| `(c.painter)` | Install the example SPARK program after `./display/build.sh`. Bind it with `(c.bind :artist :program :painter)`. |
+| `(c.draw :artist :dusk)` | Draw on the bound surface through a single-CPU Apple Virtualization guest. Choose `:dawn`, `:dusk` or `:night`. [Open the graphical Fennel terminal](../display/README.md). |
 
-Inside a job, `s.name` gives the bound Space name. `(s.get :rate)`, `(s.show)`, `(s.put :total 56)` and `(s.remove :note)` apply to that Space without naming it again.
+### Guest connections
+
+| Expression | What it does |
+|---|---|
+| `(c.cpus)` | Read the native launch default from `CADET_CPUS` or use 4. An explicit count overrides it. See [guest sizes](../README.md#choose-a-cpu-count). |
+| `(c.connect :hvf)` | Boot the fixed four-CPU [Lua formula guest](../formula/LIVE.md) once. Use `:tcg` for emulation. |
+| `(c.connect :hvf :native 10)` | Boot a ten-CPU [native guest](../LOADER.md) with four network actors suspended until you fund them. Choose 4–36 vCPUs. Omit the count for the launch default. The worker opens `sponsors.sqlite` in this collection. For a different ledger, put its path before the optional count. See [who pays](../BUDGETS.md). |
+| `(c.disconnect)` | Release unspent network credit and discard any pending packet. While a clerk is running, the worker finishes admitted work and refunds credit in the background. A direct Fennel `submit` still loses its outstanding reply. |
+
+### Clerks and scheduling
+
+These scheduler commands apply to the clerk guest. The [live desktop schedulers](../kernel/initial/README.md#can-work-continue-without-cpu-0) start with the guest and share a queue page.
+
+| Expression | What it does |
+|---|---|
+| `(c.clerk)` | Installs the [native example](../LOADER.md) in the current collection after `./native/build.sh`. Preserves an installed executable. |
+| `(c.executable :clerk :aarch64 "build/native/clerk.elf")` | Save a copy of the file and publish its object name under `:elf-aarch64` in the clerk Space. |
+| `(c.spawn :worker :billing 50 :invoice)` | Reserve 50 ms from billing's persistent account and dispatch the bound actor. Omit the request ID to generate one. [Two clerks can run concurrently](../LOADER.md#run-two-clerks-concurrently) with separate sponsors. An unfunded request runs nothing. |
+| `(c.spawn-all [[:a :red 250 :first] [:b :blue 125 :second]])` | [Time-slice up to eight clerks](../LOADER.md#eight-clerks-across-cpus). Each row supplies actor, sponsor, grant in ms and optional ID. Each receipt records its own slices and migrations. |
+| `(c.spawn-all [[:worker :billing 250 :invoice]] {:steal-ms 3})` | [Allow idle CPUs to take queued turns](../LOADER.md#work-stealing) after 3 ms. Accepts 1–250 whole ms. Omit the option to keep the original assignments. Collect by ID and inspect `steals`, `claim_misses` and each slice's `source`, `cpu`, `generation` and `miss_mask`. |
+| `(c.spawn-all [[:worker :billing 250 :protected]] {:recovery-grace-ms 12})` | [Checkpoint before each turn](../LOADER.md#recovering-a-running-clerk). Allow a peer to revoke a turn 12 ms past its timer limit. Accepts 1–250 whole ms. On recovery inspect `r.recovery` on the collected receipt. If quarantined slots prevent admission, retry a `busy` ticket later using the same ID. |
+| `(c.scheduler-on 2 :forward :ops2 100 3)` | [Install a private scheduler on CPU 2](../LOADER.md#one-scheduler-per-cpu). Give it 100 ms in total and 3 ms per decision. CPUs are numbered 0 through `cpus - 1`. The ten loaded policy slots are shared by primaries and standbys. A new installation can return `full` without reserving credit. |
+| `(c.backup-on 2 :reverse :reserve2 100 5)` | Install a standby that takes over only on CPU 2. |
+| `(c.backup-on 2)` | Disarm CPU 2's waiting standby. A promoted scheduler keeps running. |
+| `(c.scheduler-on 2)` | Retire CPU 2's local pair. Resume shared scheduling if installed, otherwise resident dispatch. |
+| `(c.scheduler :forward :ops 100 3)` | [Install or replace a shared policy](../LOADER.md#who-pays-for-the-scheduler). Reserve 100 ms from ops for the whole installation. Give each decision 3 ms. Omitting the fourth argument gives 5 ms. |
+| `(c.backup :reverse :reserve 100 5)` | [Arm a shared standby](../LOADER.md#give-each-decision-a-deadline) from the reverse program Space. Reserve 100 ms from reserve and allow 5 ms per decision. A promoted standby stays active. |
+| `(c.backup)` | Disarm the waiting standby and release its unused grant. A promoted scheduler keeps running. |
+| `(c.scheduler)` | Retire the shared pair. Leave all local overrides intact. |
+| `(c.schedulers)` | List scheduler grants and receipts, newest first. Local receipts include a `cpu` field. Match each clerk slice's `policy` to an `epoch` here. Zero means resident scheduling. An optional argument selects the database. |
+| `(c.jobs)` | List native job IDs, work forks, ledger states and charges. An optional argument selects the database. |
+| `(c.collect :invoice)` | Wait for this request in any order, or [collect after disconnecting](../LOADER.md#disconnect-and-come-back). Optionally append a database path. The original fork must still match. |
+
+### Networking
+
+| Expression | What it does |
+|---|---|
+| `(c.network)` | Read this VM’s boot ID, PID, CPU count, timestamp, interrupts, frames and grants. `ipis` starts at index 1 for CPU 0. Inspect `actors` for sponsors, attempt IDs and ticks. `quiet_us` covers every online CPU. [Try it](../net/STACK.md#use-the-repl-and-the-nic-together). |
+| `(c.system-budget)` | Read the clerk and network guest's shared dispatch allowance and its separate recovery reserve. Each read costs reserve ticks. [Configure and exhaust it](../BUDGETS.md#try-recovery-at-the-repl). |
+| `(c.refuel-system (c.system-budget))` | Restore empty service credit once this period. A blocked UDP call returns `:system-blocked`. Collect the original response with `(c.udp)` after refueling. |
+| `(c.refuel :nic :uplink 80 :driver)` | After a [deposit](../net/STACK.md#use-the-repl-and-the-nic-together), reserve 80 ms from uplink for the NIC. Use one grant ID per sponsor and grant. Each of `:nic`, `:ipv4`, `:udp` and `:application` needs a grant before the first UDP request. Only an empty grant can be renewed. |
+| `(c.udp 7001 "Hello, Keel!")` | Send 0–1,472 bytes over the private Ethernet link and return the guest’s reply. Port 7000 echoes. Port 7001 uppercases ASCII. The [two-guest test](../net/PAIR.md) uses a separate asynchronous client mode. An exhausted actor returns a table naming the actor and whether the request is pending. |
+| `(c.udp)` | [Collect a pending reply](../net/STACK.md#run-out-of-credit-and-resume-a-packet) after refueling. Returns `nil` if there is no outstanding packet. |
+
+### Program disk
+
+Follow the [complete editing example](../disk/README.md#try-it-from-fennel) for the sequence. Use the latest revision for each change. Both `edit` and `save` advance it.
+
+| Expression | What it does |
+|---|---|
+| `(c.disk.open :hvf 10)` | Boot the [program disk](../disk/README.md) with ten CPUs. Omit the count for the default. |
+| `(c.disk.fund :first)` | Deposit and grant 100 ms each for the driver, editor and volume from demo accounts. |
+| `(c.disk.create :price "(fn [s] (+ (s.get :units) (s.get :rate)))")` | Create a source record as the owner. |
+| `(c.disk.fork :price :draft 1)` | Fork revision 1 into an editable copy. |
+| `(c.disk.grant :draft 2)` | Allow the editor to read and edit this fork. Publication stays with the owner. |
+| `(c.disk.read :editor :draft)` | Read the fork and its revision as the editor. |
+| `(c.disk.edit :editor :draft 3 9 1 "*")` | On revision 3 replace one byte at zero-based offset 9. |
+| `(c.disk.save :editor :draft 4 "(fn [] 42)")` | Replace the entire source at the specified revision. |
+| `(c.disk.publish :owner :draft 4)` | Publish the fork if still at revision 4 and its base still matches. After a successful `save` at 4, use the new revision instead. |
+| `(c.disk.revoke :draft 5)` | Withdraw the editor’s grant at revision 5. |
+| `(c.disk.status)` | Inspect the device and actor grants. |
+| `(c.disk.refuel :editor :editing 50 :next)` | Grant 50 ms from a funded Mac account. |
+| `(c.disk.collect)` | Collect a pending reply after the service resumes. |
+| `(c.disk.close)` | Close the guest. Reopen the same collection to use the saved disk. |
+
+### Guest SQLite
+
+The [SQL guest](../sql/README.md#try-it) keeps its application database separate from the bookkeeper. Select `(c.bind-ledger :user :sql)` to route ordinary account commands there.
+
+| Expression | What it does |
+|---|---|
+| `(c.sql.open :hvf 10)` | Boot the [SQL guest](../sql/README.md) with ten CPUs. Omit the count for the default. |
+| `(c.sql.fund :first)` | Give the query and application driver actors 100 ms each from demo accounts. |
+| `(c.sql.deposit :compute 50 :first)` | Owner shortcut to deposit 50 ms into the guest account, regardless of the selected ledger. |
+| `(c.sql.balance :compute)` | Check the guest balance in nanoseconds. |
+| `(c.sql.receipt :compute 50 :first 1)` | Look up that deposit on the guest ledger. |
+| `(c.sql.refuel :sqlite :compute 50 :next)` | Directly fund the query actor from the guest ledger. Use `:driver` for its I/O service. |
+| `(c.sql.exec "SELECT sqlite_version()")` | Execute SQL in the application database. Read `:text` in the reply. |
+| `(c.sql.flush)` | Flush dirty pages for the transaction recovery test. This does not commit the transaction. |
+| `(c.sql.status)` | Read application credit in `:remaining_us` and service credit in `:machine_us`. |
+| `(c.sql.collect)` | Collect a pending query after refueling. |
+| `(c.kill :sqlite)` | Retire the query actor until the next boot. The bookkeeper keeps running. |
+| `(c.sql.close)` | Close the SQL guest. An existing `:sql` binding stays selected until you change it. |
+
+### Staged jobs and guest formulas
+
+`stage` and `install` prepare jobs in [hosted storage](../storage/README.md). `submit` sends a computation to the [running Lua guest](../formula/LIVE.md).
+
+| Expression | What it does |
+|---|---|
+| `(c.stage :worker :billing 50 :first "build/storage/orders.sqlite")` | Save a native job to [hosted SQLite for a storage guest](../storage/NATIVE.md). The 50 ms cap draws on billing's persistent account at dispatch. Repeating an identical submission with ID `:first` is safe. |
+| `(c.recover :quote :first "build/storage/orders.sqlite")` | Check request `:first` and import a published answer into the original work fork once. Repeat after reopening the collection without reconnecting or rebinding. |
+| `(c.install :shop :billing 50 "build/storage/shop.sqlite")` | Copy the current units, rate and saved total formula to a new [SQLite Space revision](../storage/README.md) with a 50 ms cap per attempt. Fund the sponsor separately. |
+| `(c.deposit :billing 100 :initial "build/storage/shop.sqlite")` | Add 100 ms of guest CPU time to billing across Spaces in this database. Append the generation after the path for an account that has been compacted. Retry with the same ID, amount and generation. |
+| `(c.balance :billing "build/storage/shop.sqlite")` | Read funded, held, spent, forfeited and available credit in nanoseconds. This account survives reboots and is independent of the hosted instruction meter in `cadet.fund`. |
+| `(c.submit :trial :total :billing 50 "(fn [s] (* (s.get :units) (s.get :rate)))")` | Submit a fork calculation with a 50 ms grant and return a ticket. Omit source for a saved formula. |
+| `(c.collect)` | Wait for the only outstanding reply. Specify a request ID if several are pending. Store it only if the fork still matches. Check the returned status and tick counts. |
 
 ## Reading the merge result
 

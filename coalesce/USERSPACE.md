@@ -30,7 +30,7 @@ A RETRY causes the scheduler to obtain a fresh snapshot and recompute the job. T
 
 These are freestanding, statically linked programs with fixed entry points. They require no C library, allocator, global constructors or hosted startup. The [build](build.sh) disables C++ exceptions and RTTI and restricts generated code to integer registers. This is a tested subset. It does not establish compatibility with arbitrary hosted C or C++ programs. The SPARK proofs give no memory-safety guarantee for a C or C++ actor.
 
-For the next step, give a program a startup record containing its initial capability selectors and a bounded memory region. Run a C and a C++ implementation of one service against the same client. Let the C++ wrapper represent a reply ticket as a move-only object, with the kernel still enforcing single use. Add library features in userspace as programs need them. A write operation could send a message to the output service bound in that program's startup record.
+The later [native clerk](../LOADER.md) receives a [startup record](../native/actor.h) with a local work handle, ticket, time grant and counter frequency through a [linkable runtime](../native/runtime.c). The [desktop](../display/README.md) loads drawing programs through its own EL0 loader. A possible extension to this C++ experiment is a move-only reply ticket, with the kernel still enforcing single use.
 
 Keep the low-level ABI small enough for independent bindings. A future Zig experiment could start with one exported entry point and the same message round trip. This guest uses neither Zig nor Rust. Nervous can keep its own syntax, runtime and deployment choices.
 

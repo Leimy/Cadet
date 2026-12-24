@@ -1,6 +1,6 @@
 # Save a program on a Keel disk
 
-A native guest owns a VirtIO block device. The native program Space has a name, Fennel source and revision. Its fork has an independent copy, a parent name, a base revision and a revocable edit grant. The current disk holds one such pair, with up to 1,024 source bytes each. Hosted Spaces and the native disk use separate stores.
+A native guest owns a VirtIO block device. The native program Space has a name, Fennel source and revision. Its fork has an independent copy, a parent name, a base revision and a revocable edit grant. The current disk holds one such pair, with up to 1,024 source bytes each. The program guest uses [the clerk and network kernel](../kernel/README.md#clerk-network-and-storage-kernel). Its 1 MiB `programs.raw` is separate from the [SQL guest's](../sql/README.md) 2 MiB `sqlite.raw` and the [live desktop's hosted Spaces](../display/README.md#reopen-a-saved-clock).
 
 ## Try it from Fennel
 

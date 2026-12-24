@@ -2,28 +2,28 @@
 
 **Keel decides whether an execution may run, touch memory or signal a neighbor. Cadet decides what that execution means.** A quote, an invoice and a sponsor account are all Cadet concepts. Take the remote clerk as a test. We changed the machines that agree to pay for a computation, yet both kernels still see a local grant in timer ticks.
 
-**Update for the bootstrap review.** [Boot one actor](kernel/initial/README.md) now separates creation, delegation, execution and collection. The [SPARK scheduler](native/initial/policy.adb) runs in its own address space and has no special kernel role. The live desktop now boots that same kernel on multiple CPUs. The [desktop initial actor](display/initial/start.adb) starts a scheduler per CPU and a separate serial actor, then waits. The network, disk and SQL profiles retain the original bootstrap. The table below describes those profiles except where it names the desktop.
-
 ## What makes Keel a microkernel?
 
-The distinction is the authority required to do a job. Only privileged code can reliably stop a running actor at its deadline or keep it out of another actor's memory. An ordinary isolated program can choose the next job, speak a device protocol or reconcile accounts. Keeping those choices in user space lets us replace and test them independently.
+Follow one turn of the [live desktop](display/README.md). EL1 is privileged kernel mode. EL0 is guest user mode. The Mac hosts the shell and the tools that prepare a program.
 
-| Question | Who answers today? |
+| Step | Where the decision happens |
 |---|---|
-| Which memory, device pages and communication paths exist? | Privileged [board setup](net/platform.c) establishes the initial layout. Keel installs and switches [address spaces](kernel/native-pages.c). The mappings and endpoint checks constrain each actor. |
-| Can this caller launch, claim, signal or withdraw? | Keel's [trap handler](kernel/dispatch.c) checks the caller, slot and current state. A stale execution token cannot claim a new turn. [Conditional operations](kernel/delegation.inc) arbitrate a race with withdrawal. |
-| Who stops a turn and counts it? | The timer traps into Keel. It saves registers, accounts for the elapsed interval with [SPARK credit routines](budget/credit.adb) and returns a continuation or final receipt. |
-| Who should run next? | The [user-mode dispatcher](native/scheduler.c) and optional [loadable policy](native/choose.c) select work and placement. Keel enforces the claim, deadline and remaining credit. |
-| What wakes a quiet CPU? | Keel [latches notifications](kernel/notify.inc), handles interrupts and can wake another CPU. The dispatcher chooses a deadline or indefinite sleep. A wakeup grants no credit. |
-| Who builds and loads a drawing program? | The [hosted compiler](spaces/compiler.lua) runs GNAT on the Mac. The [CPU 0 scheduler](display/initial/desktop.adb) validates the ELF with its [SPARK decoder](display/initial/images.adb). The owner selects the surface and funds the execution separately. |
-| What does a message mean? | Guest user-mode programs implement [networking](net/STACK.md), [display](display/README.md), [storage](disk/README.md) and [bookkeeping](sql/book.c). |
-| Who owns the names and decides who pays? | The hosted [namespace service](spaces/desk.lua), [ledger bindings](spaces/ledgers.lua), owner console and the selected account service. The remote test uses two trusted consoles. |
+| Boot | [Entry](kernel/initial/entry.S) brings up the CPUs. [Machine.Boot](kernel/initial/machine.adb) starts one actor with the board's authority, memory and time. |
+| Create services | In EL0, [Start](display/initial/start.adb) calls [Launch](display/initial/launch.adb) to create a scheduler per CPU and a serial actor. Init runs the CPU 0 scheduler and waits. |
+| Admit a drawing program | The Mac [resolves bindings](spaces/desk.lua), [compiles source](spaces/compiler.lua) and [reserves credit](spaces/ledgers.lua). The [CPU 0 scheduler](display/initial/desktop.adb) [checks the ELF](display/initial/images.adb), installs it through Keel, connects the channel and grants several schedulers permission to run it. |
+| Find work | CPU 0 posts input. [Peer schedulers](display/initial/services.adb) look in their own queues, then steal queued work. They share a [queue page](display/initial/work_queues.ads). The worker's private data stays in its own address space. |
+| Execute | [Machine.Trap](kernel/initial/machine.adb) checks the caller, identity, ready state and time under a lock. It switches address spaces and sets a deadline. The worker pays while it runs. Only the owner may collect the result and refund. |
+| Present a frame | The [compositor](display/live/compositor.adb) exchanges messages with clients. CPU 0 waits for the queues to settle before taking a snapshot. The serial actor moves bytes and the Mac draws the result. |
 
-**Where to read the actual kernel.** For the desktop, start with [entry.S](kernel/initial/entry.S) and [Machine.Trap](kernel/initial/machine.adb). For networking, start with [entry.S](kernel/entry.S) and `handle` in [dispatch.c](kernel/dispatch.c). Follow the [kernel map](kernel/README.md) for IPC, preemption and rights. EL1 is privileged kernel mode. EL0 is guest user mode. The Mac is a third environment, outside both.
+**Authority and scheduling are separate.** The owner can replace or clear the delegated run set with `svc #3` and add a runner with `#19`. A grant names a slot and a boot identity so a replacement in that slot inherits no permission. Winning the user-mode queue race still requires passing Keel's `Run` check (`#4`). See [the full list of kernel operations](kernel/initial/README.md#what-keel-knows).
 
-**Where the prototype still specializes.** The native profile fixes 23 execution contexts, including eight clerk or supervisor slots. It knows about dispatcher and issuer roles. Board setup wires permitted channels, memory and devices at boot. There is no general operation to invent an arbitrary new address space and set of endpoints from the prompt. For example, the [live desktop](display/README.md#load-a-utc-clock-without-rebooting) lets you name surfaces at runtime. The desktop's EL0 bootstrap chooses three private client channels, so adding vCPUs does not increase the number of simultaneous drawing actors. The code combines assembly, C and Ada/SPARK with [limited proof coverage](VERIFICATION.md).
+**What is still fixed?** This kernel has 48 contexts and a single lock for kernel state transitions. The desktop sets aside three drawing clients and a compositor even at 36 CPUs. When CPU 0's scheduler exhausts its allowance, peers can [continue published work](kernel/initial/README.md#can-work-continue-without-cpu-0). New input, pictures and retirement still wait for CPU 0. A queued continuation can move. A claim held by a failed CPU cannot.
 
-The desktop and the standalone single-actor tests share one [audited privileged image](kernel/initial/check-link.py). The network, disk and SQL builds share a separate runtime `kernel.bin`. Their boot layouts and user programs vary. Comparing those bytes is a useful check on the boundary. It does not prove the boundary correct.
+### Which guest does the clerk exercise use?
+
+The following walkthrough uses the **clerk and network guest**. Its [board code](net/platform.c) and [page builder](kernel/native-pages.c) set up 23 contexts including eight clerk or supervisor slots. The privileged [dispatcher](kernel/dispatch.c) knows the issuer and dispatcher roles. It checks [delegation](kernel/delegation.inc), [notifications](kernel/notify.inc) and [credit](budget/credit.adb). A [user-mode scheduler](native/scheduler.c) can load a [placement policy](native/choose.c). The program disk and SQL guests share this runtime `kernel.bin`.
+
+The desktop and [standalone examples](kernel/initial/README.md) share a different privileged image built from SPARK and assembly. The [link check](kernel/initial/check-link.py) verifies the inputs. See the [kernel source map](kernel/README.md) and [limits of the proofs](VERIFICATION.md).
 
 ## Create an actor and give it something to do
 
@@ -64,7 +64,7 @@ Next choose the hosted native launch service for this local example. Deposit 100
 (cadet.get :estimate :total)
 ```
 
-`connect` boots a native guest. `spend` submits the job using the actor's authority. The [clerk ELF](native/clerk.c) reads two inputs through a restricted interface. The guest meters execution. `collect` checks the saved versions, writes 42 to the working fork and returns a receipt. The clerk has no database handle or general access to your collection. Disconnecting stops the session. The namespace, result and accounting survive.
+`connect` boots the clerk and network guest. Substitute `:tcg` for `:hvf` to use emulation. `spend` submits the job using the actor's authority. The [clerk](native/clerk.c) reads two inputs through a restricted interface. The guest meters execution. `collect` checks the saved versions, writes 42 to the working fork and returns a receipt. The clerk has no database handle or general access to your collection. Disconnecting stops the session. The namespace, result and accounting survive.
 
 Press **Ctrl-D** and run `build/spaces/cadet "$desk"` in the same shell. No VM is needed to inspect or merge the saved result.
 
@@ -99,11 +99,11 @@ For general persistence, the next design to review is a Space service that owns 
 
 ## What if the bookkeeper stops?
 
-The [guest issuer](sql/issuer.inc) gives the bookkeeper and physical block hub **250 ms each at boot**. This lets them process the first deposit without looking up their own credit. The [native dispatcher's recovery allowance](BUDGETS.md#how-does-the-machine-refuel-itself) serves a different purpose. It cannot currently revive these two actors.
+In the SQL guest, the [issuer](sql/issuer.inc) gives the bookkeeper and physical block hub **250 ms each at boot**. This lets them process the first deposit without looking up their own credit. The [native dispatcher's recovery allowance](BUDGETS.md#how-does-the-machine-refuel-itself) serves a different purpose. It cannot currently revive these two actors.
 
 Try `./spaces/repl.sh --fresh sql/reserve.fnl` after the SQL build. The [test](sql/reserve.fnl) reserves 20 ms from 50 ms and drives the ledger until `:reserve-empty`. A balance is then unavailable. A deposit fails and clean shutdown cannot be confirmed. The warning is expected. A new guest opens the same disk and finds **20 ms still held and 30 ms available**. Reboot restores service credit. It does not cancel a remote promise.
 
-**Proposal for review.** Give a small, trusted first actor in EL0 a boot-granted right to maintain essential services. Protect enough CPU time for that actor, its dispatch path, the bookkeeper and the block hub independently of every account they serve. Limit and renew this reserve as needed, with a one-shot deadline when recovery work is pending. Ordinary clients must be unable to consume it. On exhaustion stop new admissions, restore the service path, reconcile existing receipts and only then reopen admission. A failed service should be restartable without losing its holds.
+**Proposal for the SQL guest.** The desktop already gives its schedulers and serial actor [independent windows](BUDGETS.md#who-pays-on-the-live-desktop). For storage, give a small, trusted first actor in EL0 a boot-granted right to maintain essential services. Protect enough CPU time for that actor, its dispatch path, the bookkeeper and the block hub independently of every account they serve. Limit and renew this reserve as needed, with a one-shot deadline when recovery work is pending. Ordinary clients must be unable to consume it. On exhaustion stop new admissions, restore the service path, reconcile existing receipts and only then reopen admission. A failed service should be restartable without losing its holds.
 
 The goal is a guaranteed opportunity to recover on working hardware, with bounded work on each attempt. An unlimited account in the stalled database would still require the database to run. Keel can enforce time and isolation while a supervisor owns restart policy. **This supervisor is a design proposal. Today recovery here requires reboot.**
 
@@ -111,4 +111,4 @@ The goal is a guaranteed opportunity to recover on working hardware, with bounde
 
 [Run the remote clerk and lose the receipt](BUDGETS.md#one-job-on-another-machine). The important rule is that silence tells us nothing about whether the job ran. A disconnected clerk can finish its authorized work. The payer keeps the maximum charge reserved until a matching receipt arrives. If evidence is permanently lost, the hold remains unresolved.
 
-This is the stopping point. Before growing the system further, review which boot authorities belong to the first actor, which services need independent recovery time, and what a general persistent Space must guarantee.
+Open questions include which services need independent recovery time, how to restore a stalled service while preserving its holds, and what a general persistent Space must guarantee.

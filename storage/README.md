@@ -15,6 +15,8 @@ Fennel REPL ── cadet.install ──► SQLite on the Mac
                CPU 0 runs    CPU 3 publishes or confirms
 ```
 
+This experiment uses SQLite **on the Mac**. The [live desktop](../display/README.md#reopen-a-saved-clock) also keeps its sponsor ledger on the Mac, in a separate collection. For SQLite running inside Keel, use the [guest SQL profile](../sql/README.md).
+
 For an AArch64 ELF actor, follow [Recover a paid native clerk](NATIVE.md). The two storage guests use the same sponsor ledger. The example below runs a stored Fennel program.
 
 The Mac compiles the saved Fennel source into stripped Lua 5.4 bytecode during installation. The guest contains a Lua interpreter and a storage client. Changing the application requires a new installation only. The guest requests the bytecode itself. No REPL has to be running during either boot.

@@ -2,6 +2,8 @@
 
 A clerk multiplies `units` by `rate`. You can change **which clerk** runs and **whose quote** it sees independently, without rebuilding or rebooting the guest. The native guest loads [four network actors](net/STACK.md#use-the-repl-and-the-nic-together) first. The same ELF loader protocol then admits clerks over the serial link.
 
+This guide covers the **clerk and network guest** opened with `(c.connect :hvf :native)`. Its [C dispatcher in user space](native/scheduler.c), loadable policies and checkpoint recovery belong to that profile. For the live desktop, see [loading a drawing program](display/README.md#load-a-utc-clock-without-rebooting) and [stealing queued work in SPARK](kernel/initial/README.md#can-work-continue-without-cpu-0).
+
 ## Build once
 
 From the Keel directory, use the [cross toolchain](README.md#reproduce-on-apple-silicon), QEMU and the system SQLite development headers. The build creates the guest, runtime and storage worker. It also links the sample clerk as a separate file, `build/native/clerk.elf`.
@@ -392,7 +394,7 @@ The test prints the path to its SQLite ledger. Use the [timeline command above](
 
 ### Try the commands yourself
 
-In a fresh native session, use the worker setup from [Eight clerks across CPUs](#eight-clerks-across-cpus). Insert these commands after `cadet.connect` and before the `do` block. The first two commands save the original policy. The next two create a separately editable version. The deposits give each version a different payer.
+Start `./spaces/repl.sh --fresh` and follow [Eight clerks across CPUs](#eight-clerks-across-cpus) through `(cadet.connect :hvf :native)`. Stop there before creating the workers. The first two commands save the original policy. The next two create a separately editable version. The deposits give each version a different payer.
 
 ```fennel
 (cadet.new :forward)
@@ -405,15 +407,27 @@ In a fresh native session, use the worker setup from [Eight clerks across CPUs](
 (cadet.balance :ops)
 ```
 
-The grant is in milliseconds, from 1 to 250. The balance should show 100,000,000 ns held. For a live switch, replace the last line of that `do` block, `(cadet.spawn-all group))`, with these three lines. Enter the whole block together so you can catch the short jobs in flight.
+The grant is in milliseconds, from 1 to 250. The balance should show 100,000,000 ns held. For a live switch, enter this complete block together. It creates eight workers and switches policy while the jobs are in flight.
 
 ```fennel
+(do
+  (local group [])
+  (for [i 1 8]
+    (local worker (.. :worker i))
+    (local fork (.. :quote i))
+    (local sponsor (.. :account i))
+    (cadet.fork :main fork)
+    (cadet.put fork :rate (+ 10 i))
+    (cadet.bind worker :work fork)
+    (cadet.bind worker :program :metered)
+    (cadet.deposit sponsor 500 :initial)
+    (table.insert group [worker sponsor 250 (.. :job i)]))
   (cadet.spawn-all group)
   (os.execute "sleep 0.055")
   (cadet.scheduler :reverse :backup 100))
 ```
 
-The pause is on the Mac. The guest keeps running. The reply's `epoch` is the new installation's ledger attempt ID. `previous` identifies the old one, `at` is the guest counter at the switch, and `live` counts unfinished clerks sampled there. Compare `at` with each receipt's `started` and `finished` in the same boot. Each entry in `slices` has a `policy` field. Zero identifies the resident dispatcher.
+The pause is on the Mac. The guest keeps running. Timing varies with the host. If the reply shows `live` equal to zero, the switch missed the running jobs. The reply's `epoch` is the new installation's ledger attempt ID. `previous` identifies the old one, `at` is the guest counter at the switch, and `live` counts unfinished clerks sampled there. Compare `at` with each receipt's `started` and `finished` in the same boot. Each entry in `slices` has a `policy` field. Zero identifies the resident dispatcher.
 
 ```fennel
 (for [i 1 8]

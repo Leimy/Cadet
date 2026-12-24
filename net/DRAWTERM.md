@@ -1,6 +1,6 @@
 # Watch two Keel guests in Drawterm
 
-The local Mac can show a receipt from **every CPU** while the receiving application has no credit. That gives us a useful first graphics program. You can see that a stalled packet and a stalled machine are different things.
+The local Mac can show a receipt from **every CPU** while the receiving application has no credit. This viewer draws on the Mac using reports from the two network guests. To run drawing programs inside a guest, open the [live Cadet desktop](../display/README.md#run-a-clock-and-a-simulation).
 
 ## Open a window
 

@@ -82,6 +82,8 @@ Back in the original collection, import the answer. No bindings or connected gue
 
 ## Live scheduler receipts
 
+These receipts belong to the configurable clerk and network guest. The [SPARK desktop schedulers](../kernel/initial/README.md#what-happens-when-serial-runs-out) receive independent windows under board authority.
+
 The [live native connection](../LOADER.md#who-pays-for-the-scheduler) reserves scheduler grants in the same ledger as clerks. Each installation creates a private request prefixed with `%` and a fresh attempt. Its manifest pins the collection path, program Space and executable object. The two integer arguments (`units` and `rate` in the shared programs table) store the per-decision limit in milliseconds and the placement for these private requests. The low bit of `rate` is the standby flag. The remaining bits encode zero for shared and CPU number plus one for local. Earlier shared policies are compatible with this encoding. The admission reserves credit before transfer. A failed admission has no attempt. A rejected ELF has a zero-cost receipt.
 
 `policy_runs` records a successful installation's boot ID, guest counter, previous policy and unfinished clerk count. An open attempt holds its full reservation until retirement, fault or timeout. Settlement updates the attempt's charge and the policy's final status and call count in one transaction. A normal retirement uses the existing terminal state `published` in `attempts` and `retired` in `policy_runs`. It publishes no clerk result. The host stores each clerk's `native_slices` and the corresponding `slice_policies` rows together. A missing association means resident scheduling, including receipts from earlier versions.

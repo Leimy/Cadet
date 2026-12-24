@@ -4,19 +4,35 @@
 
 **[Review Keel and Cadet](REVIEW.md)** · Trace the kernel boundary, create and fund an actor, reopen its saved state and see what happens when the bookkeeper stops. [Run a remote clerk and recover a missing receipt](BUDGETS.md#one-job-on-another-machine).
 
-**[Kernel source and privilege boundary](kernel/README.md)** · The live desktop boots a single actor on 4–36 virtual CPUs. Start with [AArch64 entry](kernel/initial/entry.S) and [SPARK trap handling](kernel/initial/machine.adb). The build rejects privileged C. The network, disk and SQL profiles still use [the older dispatcher](kernel/dispatch.c).
+**[Kernel source and privilege boundary](kernel/README.md)** · Start with [AArch64 entry](kernel/initial/entry.S) and [SPARK trap handling](kernel/initial/machine.adb). The desktop and standalone examples boot the same kernel image. The [build check](kernel/initial/check-link.py) rejects privileged C in that image.
 
-**[Boot one actor in SPARK](kernel/initial/README.md)** · Run `./display/terminal.sh --live --cpus 10` for Drawterm. For a small standalone example, run `./native/build.sh --initial` and then `python3 native/initial/run.py hvf --parallel --cpus 10`. Use `--schedule` to see a scheduler run a worker without gaining access to its memory.
+Keel checks rights, isolates address spaces and enforces time limits. Cadet actors decide which work to run, what to share and how to publish results.
 
-Keel protects address spaces, passes messages, enforces CPU grants and decides whether a permit is still valid. Keep application policy in user space. Changing how a quote is calculated, how a Space merges or how a sponsor pays should require no change to Keel.
+## Which system am I running?
 
-| Where it runs | Where to look |
+Run shell commands from `keel-spark`. Type forms in parentheses at the Fennel prompt. See [setup](#reproduce-on-apple-silicon) for the build tools and [the REPL guide](spaces/REPL.md#where-is-my-space) for which launches use your saved data.
+
+| Session and command | What runs there |
 |---|---|
-| Guest kernel (EL1) | [Kernel source map](kernel/README.md) including shared AArch64 and SPARK code |
-| Guest user mode (EL0) | [Desktop bootstrap](display/initial/start.adb), [schedulers and serial driver](display/initial/services.adb), [desktop coordinator](display/initial/desktop.adb), [desktop ELF decoder](display/initial/images.adb), [loadable policy](native/choose.c), [dispatcher and fallback](native/scheduler.c), [serial I/O](native/transport.c), [ELF loader](native/loader.c), [display compositor](display/live/compositor.adb), [supervisor](native/router.c), [clerk](native/clerk.c), [linkable runtime](native/runtime.c) and [SQLite actor](sql/engine.c) |
-| Mac | [Fennel REPL](spaces/REPL.md), [hosted Spaces](spaces/SPACES.md), [compiler service](spaces/compiler.lua) and [SQLite storage and sponsor ledger](storage/README.md) |
+| [Hosted REPL](spaces/REPL.md) · `./spaces/repl.sh --demo` | Fennel and [Spaces](spaces/SPACES.md) run on the Mac. The demo creates a temporary `:trial` fork and a `:worker`. No VM starts. |
+| [Live desktop](display/README.md) · `./display/terminal.sh --live` | The Mac hosts the shell, [compiler](spaces/compiler.lua), persistent Spaces and [ledger](storage/ledger.inc). The [initial SPARK actor](display/initial/start.adb) starts a scheduler per CPU and a serial actor, then waits. Drawing programs, the [compositor](display/live/compositor.adb) and the [work queues](display/initial/work_queues.ads) run in guest user mode. |
+| [Standalone Keel](kernel/initial/README.md) · `python3 native/initial/run.py hvf --schedule` | A small first program creates a scheduler and a worker. It delegates permission to run the worker without granting access to its private memory. Build with `./native/build.sh --initial`. |
+| [Guest formulas](formula/LIVE.md) · `(c.connect :hvf)` | A fixed four-CPU guest runs a Fennel computation on a snapshot of a hosted fork. |
+| [Clerks and UDP](LOADER.md) · `(c.connect :hvf :native)` | One guest runs [clerks](native/clerk.c), [supervisors](native/router.c) and [network actors](net/STACK.md) with the older [privileged C dispatcher](kernel/dispatch.c) and [user-mode scheduler](native/scheduler.c). |
+| [Program disk](disk/README.md) or [guest SQLite](sql/README.md) · `(c.disk.open :hvf)` or `(c.sql.open :hvf)` | Separate guests use the older kernel and VirtIO block storage. The SQL profile runs its own [SQLite engines](sql/engine.c) and [bookkeeper](sql/book.c). Opening it does not move the desktop's saved Spaces into the guest. |
 
-The repository contains many independently bootable experiments. [The original SPARK probe](PROBE.md) in [src/keel.adb](src/keel.adb) demonstrates budget transfer on one CPU. See [Cadet design principles](CADET.md), [language choices](LANGUAGE.md) and [verification scope](VERIFICATION.md) for how that work fits together.
+The [one-CPU budget probe](PROBE.md) in [src/keel.adb](src/keel.adb) and the other [experiments](#experiment-index) have their own boot paths. See [Cadet design principles](CADET.md), [language choices](LANGUAGE.md) and [verification scope](VERIFICATION.md).
+
+### Watch two CPUs race for one worker
+
+After [toolchain setup](#reproduce-on-apple-silicon), run this without opening Drawterm. Use `tcg` instead of `hvf` for emulation.
+
+```sh
+./display/live-build.sh
+python3 -Bu display/check-initial.py --outage hvf --cpus 10
+```
+
+The [test guest](display/initial/outage.adb) parks CPU 1 after a worker yields and exhausts the scheduler on CPU 0. Two other schedulers see the same queued continuation. Expect at least one losing claim, seven more worker turns, the result 42 and one refund. The winner can vary. [How stealing works](kernel/initial/README.md#can-work-continue-without-cpu-0) explains why queued work can continue while new desktop input and pictures wait for CPU 0.
 
 ## Try Cadet
 
@@ -26,7 +42,7 @@ The prompt acts as `:user`. Start with `(c.station)`. Here `c` is short for `cad
 
 ## Choose a CPU count
 
-Native QEMU guests default to **4 vCPUs**. Choose **4–36** at boot, subject to host support. Set `CADET_CPUS=10` before a command to change its default. An explicit count wins. No kernel rebuild is needed.
+The live desktop and native REPL guests default to **4 vCPUs**. Choose **4–36** at boot, subject to host support. Set `CADET_CPUS=10` before a command to change its default. An explicit count wins. The standalone `native/initial/run.py` and `display/check-initial.py --outage` tests use `--cpus` and default to four independently of that variable. No kernel rebuild is needed.
 
 | Session | Example |
 |---|---|
@@ -39,7 +55,7 @@ Native QEMU guests default to **4 vCPUs**. Choose **4–36** at boot, subject to
 
 `(cadet.cpus)` tells you the launch default. Read `:cpus` on the boot reply or `(cadet.display)` for the actual online count. Close a guest before resizing it. The live display boots the single-actor kernel. The program disk and SQL examples boot separate guests with the network kernel.
 
-More CPUs give the dispatcher more places to run work. There are still eight clerk slots, ten loaded scheduler programs plus one replacement slot, and four actors in the network stack. The [older Lua guest](formula/LIVE.md) without `:native`, fixed-role experiments and the no-NIC race and CPU-loss fixtures still use four CPUs. The one-shot Apple Virtualization painter uses one. Their boot code and tests rely on those roles.
+The desktop has three client channels plus the compositor at every CPU count. The clerk and network guest has eight clerk slots, ten loaded scheduler programs plus one replacement slot, and four actors in the network stack. The [older Lua guest](formula/LIVE.md) without `:native`, fixed-role experiments and the no-NIC race and CPU-loss fixtures still use four CPUs. The one-shot Apple Virtualization painter uses one. Their boot code and tests rely on those roles.
 
 ## Edit a program on a native disk
 
@@ -57,7 +73,7 @@ For the single-CPU Apple Virtualization painter, run `./display/terminal.sh --de
 
 ## Try native networking
 
-The Fennel REPL and the Ethernet test peer use **one native guest image**. Build it with the toolchain below, then try the [interactive walkthrough](net/STACK.md#use-the-repl-and-the-nic-together).
+The REPL's `:native` connection and the Ethernet test peer use **one native guest image**. Build it with the toolchain below, then try the [interactive walkthrough](net/STACK.md#use-the-repl-and-the-nic-together).
 
 ```sh
 ./native/build.sh
@@ -111,7 +127,9 @@ The [Alire GNAT FSF releases](https://github.com/alire-project/GNAT-FSF-builds/r
 
 Run in this directory with Python 3, QEMU and optionally the signed 9vz launcher. The tool script checks SHA-256 digests and extracts to `.tools/` by default. Set `KEEL_TOOLS` to an absolute directory to use an external cache. The tests on this Mac used a temporary cache. No system toolchain installation is needed. If you already have the cross compiler, rerun `./tools.sh` once to add the macOS GNAT compiler for the hosted SPARK grant policy.
 
-For the [native guest](LOADER.md), install the system SQLite development headers and run
+Choose the build for the example you want. For the SPARK desktop, run `./tools.sh` followed by `./display/live-build.sh`. The [headless test](#watch-two-cpus-race-for-one-worker) needs no window. See [Drawterm setup](display/README.md#build-and-check) for the interactive desktop. For the hosted REPL alone, `./policy/host.sh` is enough to build Lua and Fennel.
+
+For the [clerk and network guest](LOADER.md), install the system SQLite development headers and run
 
 ```sh
 ./tools.sh
@@ -131,13 +149,15 @@ Each test creates a disposable collection. [Work stealing](LOADER.md#work-steali
 
 [One scheduler per CPU](LOADER.md#one-scheduler-per-cpu) hangs CPU 2's policy and checks that three peers keep scheduling while only CPU 2 promotes a backup. [Decision deadlines](LOADER.md#give-each-decision-a-deadline) interrupt a hung policy and hand the pending decision to a separately sponsored backup while eight clerks run. [Who pays for the scheduler?](LOADER.md#who-pays-for-the-scheduler) switches between two funded policies during a run, then exhausts a third and checks that all eight clerks finish. [Eight clerks on four CPUs](LOADER.md#eight-clerks-across-cpus) shows migration and per-sponsor billing. The [parallel example](LOADER.md#run-two-clerks-concurrently) runs two clerks against separate forks, measures overlap and exhausts one grant. The last test loads a sponsored supervisor, revokes its permit during execution and runs a clerk against the worker's selected fork. Use `tcg` for emulation. For interactive use, start `./spaces/repl.sh` and enter `(cadet.connect :hvf :native)`. Follow [the walkthrough](LOADER.md#choose-code-data-and-settings) to create the actors and bindings.
 
-The build [checks the native link map](kernel/check-layout.sh). Run `./prove.sh` separately for the original SPARK model. See [the probe notes](PROBE.md) for the one-CPU build, proof and timings.
+The build [checks the native link map](kernel/check-layout.sh). For the desktop kernel, run `./kernel/initial/prove.sh` and [the model suite](VERIFICATION.md). Run `./prove.sh` separately for the original SPARK model. See [the probe notes](PROBE.md) for the one-CPU build, proof and timings.
 
 ## Generated files
 
 Run `./clean.sh` to preview disposable test directories. Stop tests before using `./clean.sh --apply`. It targets named scratch directories under `build/` and leaves saved Spaces, interactive demo and fresh collections, tools, built images and proof reports in place.
 
 ## Experiment index
+
+The guides below document independent programs and measurements. Their fixed CPU counts, grant sizes and call numbers apply to that experiment. Links into `build/` point to local reports and images produced by the corresponding checks. A fresh checkout has no generated reports.
 
 ### IPC and address spaces
 
@@ -160,6 +180,7 @@ Run `./clean.sh` to preview disposable test directories. Stop tests before using
 
 ### Multicore execution
 
+- [One initial actor on multiple CPUs](kernel/initial/README.md#one-actor-on-multiple-cpus) covers the SPARK desktop. [Work stealing](VERIFICATION.md#desktop-work-stealing) tests two contenders and an exhausted coordinator. The separate [serial cutoff test](VERIFICATION.md#independent-service-budgets) checks exact output after resumption.
 - [Userspace quorum and two-CPU revocation](quorum/README.md) move voting to EL0 and measure how long a remote stop takes. The [grant specification](quorum/SPEC.md) separates accounting from the machine port.
 - [Two CPUs race reply and cancellation](duplex/README.md) with a per-call decision and a single accounting owner. [Actor activation](duplex/ACTORS.md) exercises one protected server template.
 - [Two callers race for a dormant actor](passive/README.md) with independent grants, a migrating receive continuation and timer expiry on either CPU.
@@ -179,7 +200,7 @@ Run `./clean.sh` to preview disposable test directories. Stop tests before using
 
 - [What an actor may do](CADET.md#who-can-do-what) covers mapping, sharing, delegating, withdrawing rights and paying for work. [The drawing example](display/README.md) binds the same local name to different surfaces.
 - [Persistent namespaces](spaces/REPL.md#fork-a-namespace) and [offline edits](spaces/COMPACTION.md) explain how to return after compaction and preserve conflicts.
-- [The native loader](LOADER.md) runs separately linked programs. Follow [time slicing](LOADER.md#eight-clerks-across-cpus), [work stealing](LOADER.md#work-stealing) and [recovering a clerk](LOADER.md#recovering-a-running-clerk).
+- [The native loader](LOADER.md) runs separately linked programs. The [transport](native/transport.c) hands code to the [ELF loader](native/loader.c). The [runtime](native/runtime.c) supplies the actor's calls. Follow [time slicing](LOADER.md#eight-clerks-across-cpus), [work stealing](LOADER.md#work-stealing) and [recovering a clerk](LOADER.md#recovering-a-running-clerk).
 - [The hosted Space](spaces/README.md) replays recovery reports over loopback TCP and exercises cursors, lost replies, duplicate suppression and generation changes.
 - [A Space formula on four CPUs](formula/README.md) exhausts a sponsor's timer grant while the writer continues. Refueling resumes the interrupted Lua call. A newer rate invalidates the old result.
 - [Talk to a running guest](formula/LIVE.md) from Fennel. Use a fork to keep working through disconnection and [reconcile changes at merge](spaces/OFFLINE.md).

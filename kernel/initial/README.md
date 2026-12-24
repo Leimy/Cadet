@@ -21,7 +21,7 @@ For a disposable Drawterm desktop, use
 ./display/terminal.sh --live --fresh --cpus 10
 ```
 
-Omit `--fresh` to reopen your usual collection. Omit `--cpus` for the four-CPU default. In the Fennel prompt, run `(c.display)` twice. Check the CPU count, advancing frame numbers and separate balances. `(c.show :station)` reads the directory inside the guest.
+Omit `--fresh` to reopen your usual collection. Choose 4–36 CPUs at launch. The terminal defaults to four unless `CADET_CPUS` is set. The standalone launcher and the headless race below default to four independently. In the Fennel prompt, run `(c.display)` twice. Check the CPU count, advancing frame numbers and separate balances. `(c.show :station)` reads the directory inside the guest.
 
 ## One actor on multiple CPUs
 
@@ -42,7 +42,13 @@ A turn can wake any connected peer. After a real turn, schedulers recheck the li
 
 If CPU 0's scheduler runs out of time, other CPUs can finish queued turns and run their continuations. CPU 0 still handles serial commands, new frame input, presentation and retirement. Those wait for its next window. Stealing covers queued work. It cannot displace a running actor or recover a claim held by a failed scheduler.
 
-To reproduce the [race](../../display/initial/outage.adb) after building the desktop, run `python3 display/check-initial.py --outage hvf --cpus 10` or use `tcg` for emulation. CPU 1 parks after a yield. Two peers see the same entry while CPU 0 is throttled. The test checks one result, seven more turns, a rejected second collection and the refund. See [evidence and assumptions](../../VERIFICATION.md#desktop-work-stealing).
+After `./display/live-build.sh`, reproduce the [race](../../display/initial/outage.adb) without a window. Substitute `hvf` for `tcg` to use hardware virtualization.
+
+```sh
+python3 -Bu display/check-initial.py --outage tcg --cpus 10
+```
+
+This test throttles a scheduler. The [clerk checkpoint experiment](../../native/outage.sh) separately models a CPU disappearing during execution. In the desktop test CPU 1 parks after a yield. Two peers see the same entry while CPU 0 is throttled. The test checks one result, seven more turns, a rejected second collection and the refund. See [evidence and assumptions](../../VERIFICATION.md#desktop-work-stealing).
 
 ### What happens when serial runs out?
 

@@ -320,7 +320,7 @@ To watch CPU placement and frame numbers, run this twice a moment apart.
 (c.display :simulation)
 ```
 
-`:frame` counts pictures. `:last-cpu` samples the guest CPU of the actor's most recent completed turn, starting with the first frame update after it runs. CPU 0 runs the coordinator and the serial actor in separate address spaces. A single simulation runs on one worker CPU at a time and can move at the next turn. Try `(c.hide :clock)` and later `(c.present :clock)`. The simulation keeps moving while the clock sleeps.
+`:frame` counts pictures. `:last-cpu` samples the guest CPU of the actor's most recent completed turn, starting with the first frame update after it runs. CPU 0 runs the coordinator and the serial actor in separate address spaces. A single simulation runs on one worker CPU at a time and can move at the next turn. The sample tells you where work ran. To see two CPUs compete for the same queued turn, use the [headless race test](#build-and-check). Try `(c.hide :clock)` and later `(c.present :clock)`. The simulation keeps moving while the clock sleeps.
 
 The [serial actor](initial/services.adb) handles input and output. When its 4 ms grant runs out, pictures and new commands can pause until the next 16 ms window. The interrupted transfer resumes automatically. Peers can keep running published work even if CPU 0's scheduler also exhausts its grant. New frames and user input still depend on CPU 0. If `:display` itself runs out, it needs a new grant. See [the difference between the two budgets](../kernel/initial/README.md#what-happens-when-serial-runs-out).
 
@@ -356,7 +356,7 @@ Click the [Funding panel](#fund-an-actor-with-the-mouse) or use `(c.display :dis
 (c.refuel :display :desktop 250)
 ```
 
-Here `:display` is the actor and `:desktop` is its usual payer. Use a smaller whole number if less credit is available. If the account is empty, `(c.deposit :desktop 500 :more)` adds 500 ms once. After refueling, check `(c.display)` for advancing frames and retry the Station read.
+Here `:display` is the actor and `:desktop` is its usual payer. Use a smaller whole number if less credit is available. If the account is empty, `(c.deposit :desktop 500 :more 1)` adds 500 ms once in generation 1. For a new deposit after compaction, use [the current generation](../BUDGETS.md#reuse-a-deposit-name). After refueling, check `(c.display)` for advancing frames and retry the Station read.
 
 A client can have a `funded` receipt and still report `paused`. A newly loaded client can also return `busy` before the ledger considers its request. Look for `:blocked-by "display"` in either case. Clients with credit resume on the same grants. A reference already used for one recipient still belongs to that request.
 
@@ -506,7 +506,9 @@ For a clean build, use the [AArch64 toolchain](../README.md#reproduce-on-apple-s
 
 ```sh
 ./display/live-build.sh     # single-actor kernel, EL0 bootstrap, storage worker and three ELFs
-python3 -B display/check-initial.py  # kernel identity, idle, wake, throttle and refunds
+python3 -B display/check-initial.py  # headless TCG suite on 4 and 36 CPUs
+python3 -Bu display/check-initial.py --outage tcg --cpus 10  # just the scheduler race
+./kernel/initial/prove.sh   # single-actor kernel and EL0 desktop services
 ./spaces/repl.sh --build
 ./storage/prove.sh          # hosted SPARK grant policy
 python3 -B display/check-grants.py hvf  # or tcg
@@ -515,10 +517,12 @@ python3 -B display/check-live.py hvf    # or tcg
 python3 -Bu display/check-reopen.py    # saved clock, compiler blocked, funding controls
 ./display/terminal.sh --check-live --program display/sketch.adb
 ./display/build.sh          # landscape board
-./display/prove.sh
+./display/prove.sh          # drawing actors, compositor and landscape board
 python3 -B display/check.py
 ./display/terminal.sh --check
 ```
+
+The [scheduler race](initial/outage.adb) forces CPU 0 to run out of scheduler credit and CPU 1 to park. Look for a stolen continuation, at least one lost claim, seven more turns and one answer of 42. The winning CPU can vary. `--outage hvf` runs the same test under hardware virtualization. [Proof and test scope](../VERIFICATION.md#desktop-work-stealing) explains how this differs from losing a CPU mid-turn.
 
 [Guest checks](check-live.py) exhaust each startup actor, verify independent progress, compare the resumed simulation with an uninterrupted replay, restart both clients and check the SQLite receipts. The regression sends a stale kill, grant, Station query and four frame requests while the new client is funded. Its frame count and credit must stay unchanged until a correctly addressed request arrives. The [compiler and grant checks](check-grants.py) run the [Fennel build example](load.fnl) and drive both clocks through UTC midnight. `--check-live` compares the three displayed pictures with the guest drawings, saves a [local screenshot](../build/display/three-surfaces.png) and checks the lettering after a source edit.
 

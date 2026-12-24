@@ -199,4 +199,4 @@ Reopening a Space can serve a still-current result immediately. A changed input 
 
 This is a hosted experiment. The Mac runs the computation synchronously. The meter counts Lua instructions in the function and its read operations. The host still pays for compilation, scheduling and disk writes. Sponsor names are labels supplied by a trusted REPL user. The [four-CPU Keel experiment](../formula/README.md) takes this formula into a guest where a real timer can interrupt it and the writer can continue independently.
 
-Try [sending the clerk's work to a running four-CPU guest](../formula/LIVE.md). See the [command reference](REPL.md#command-reference) for limits and the [formula tests](formulas.fnl) for a computation that deliberately loops until its grant expires.
+Try [sending a formula to the fixed four-CPU Lua guest](../formula/LIVE.md) or [running a drawing program on the live SPARK desktop](../display/README.md#run-your-own-program). See the [command reference](REPL.md#command-reference) for limits and the [formula tests](formulas.fnl) for a computation that deliberately loops until its grant expires.

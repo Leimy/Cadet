@@ -6,7 +6,7 @@ To have a second guest originate the request, see [Send UDP between two Keel gue
 
 ## Use the REPL and the NIC together
 
-The old native guest spoke the clerk protocol, and its Mac worker stopped QEMU between jobs. The network test had its own boot protocol and needed the VM to stay available for incoming packets. The native guest now starts the four network actors first. The worker then keeps both its serial connection and a private Ethernet link open until disconnect. The guest decides when its CPUs can sleep.
+The [clerk and network guest](../LOADER.md) starts four network actors before accepting clerk jobs. The Mac worker keeps its serial connection and a private Ethernet link open until disconnect. The guest decides when its CPUs can sleep. The [live drawing desktop](../display/README.md) boots a separate image with a different scheduler and [service budgets](../BUDGETS.md#who-pays-on-the-live-desktop).
 
 Build once with `./native/build.sh` or `./net/stack-build.sh`. Both produce the same image. `build/native/guest.img` points to `build/net/stack.img`. Run `./spaces/repl.sh --fresh` for an empty collection. The Fennel evaluator, Space journals and SQLite worker run on the Mac. This command boots **one** native VM and loads the network actors as separate ELF programs.
 

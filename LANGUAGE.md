@@ -6,7 +6,9 @@
 
 ## What runs today
 
-The live desktop and [single-actor examples](kernel/initial/README.md) use SPARK and AArch64 assembly throughout privileged boot and execution. The [link check](kernel/initial/check-link.py) rejects any other object or language. The [desktop bootstrap](display/initial/start.adb), [schedulers and serial driver](display/initial/services.adb) and [ELF decoder](display/initial/images.adb) run in user mode. The loadable clients still use a small C runtime and the Mac hosts the REPL and storage. The separate network, disk and SQL guests still have C in [dispatch](kernel/dispatch.c) and [initial page setup](kernel/native-pages.c). ELF imposes no such requirement.
+The live desktop and [single-actor examples](kernel/initial/README.md) use SPARK and AArch64 assembly throughout privileged boot and execution. The [link check](kernel/initial/check-link.py) rejects any other object or language. The [desktop bootstrap](display/initial/start.adb), [queue transitions](display/initial/work_queues.ads), [schedulers and serial driver](display/initial/services.adb) and [ELF decoder](display/initial/images.adb) run in user mode. The loadable clients still use a small C runtime and the Mac hosts the REPL and storage. The separate network, disk and SQL guests still have C in [dispatch](kernel/dispatch.c) and [initial page setup](kernel/native-pages.c). ELF imposes no such requirement.
+
+[Keel's run permissions](kernel/initial/grants.ads) answer whether this caller may run that target. The [EL0 scheduler](display/initial/services.adb) chooses the target. The [compare-and-swap primitive](display/initial/ports.S) runs at EL0 on a shared page. GNATprove checks the SPARK state transitions under that interface. The [queue model and guest race](VERIFICATION.md#desktop-work-stealing) cover other parts of the argument.
 
 ## Why we chose SPARK
 
@@ -41,7 +43,7 @@ Rust produced the smaller inlined loops. The timing lead for the inlined in-plac
 
 ## Sextant
 
-Sextant is the name of Cadet's proposed Scheme-like deployment language. Its job is to describe actor placement, capability bindings and resource budgets. See the [slot policy proposal](caps/BOOT.md#how-many-slots). The syntax is illustrative and there is no implementation yet. Nervous is a separate language for Plan 9 and 9front with Erlang-like syntax.
+The [Sextant library](policy/sextant.fnl) runs in Fennel at build time. The [supervision experiment](policy/GUARD.md) uses it to name a primary and a successor and give each a CPU allowance. The broader Scheme-like deployment language for placement, capability bindings and budgets remains a proposal. The [slot policy example](caps/BOOT.md#how-many-slots) uses illustrative syntax. Nervous is a separate language for Plan 9 and 9front with Erlang-like syntax.
 
 ## What each proof covers
 

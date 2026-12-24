@@ -2,13 +2,20 @@
 
 Run [check-models.sh](check-models.sh) from keel-spark to check the Lean sources and run the TLA+ suites under each experiment's model directory. The script uses the cached JRE, TLC and Lean under build/caps/tools. Set JAVA, TLA_JAR and LEAN to absolute paths to use external tools.
 
+To save the combined output at the local link below, run these commands from the repository root. The script also writes one log per suite and Lean file under `build/verification/`. A fresh checkout contains the model sources. The reports and screenshots linked throughout the guides are generated locally.
+
+```sh
+mkdir -p build/verification
+./check-models.sh >build/verification/current-models.log 2>&1
+```
+
 All **39 TLA+ models** completed their configured runs. The suites also observed **150 expected counterexamples** in intentionally broken variants. All thirteen Lean files checked. Of the 32 results queried with `#print axioms`, 30 reported no dependencies. The finite affinity check and the first future period boundary theorem reported propositional extensionality (`propext`). See the [run summary](build/verification/current-models.log). The models have different scopes and assumptions. A passing earlier model remains a statement about that particular design.
 
 ## Single initial actor and live desktop
 
 [The build check](kernel/initial/check-link.py) allowlists the privileged link inputs, then checks the compilation language and source for each unit. [Two negative links](kernel/initial/check-rejection.sh) exercise an extra C input and a renamed C input. [The desktop test](display/check-initial.py) compares the boot image prefix with the standalone kernel and runs the real display protocol on four and 36 TCG CPUs. It holds the clock input constant and checks that the clock credit stays fixed as the simulation moves between CPUs. It checks for actual steals over 40 updates without prescribing the order of the winners. It also checks completed scheduler turns, frame masks, trap traces, tickless idle, wakeup and three balanced receipts.
 
-[The parallel test](native/initial/parallel.adb) observed overlapping turns on four and ten CPUs under HVF and on four and 36 under TCG. The 36-CPU run exercised CPUs 1, 2 and 35. Tests also cover duplicate claims, stale identities, preemption, fault isolation, delegation and refund. See [the commands](kernel/initial/README.md#boundaries-and-evidence). GNATprove discharged **445 checks** in the [SPARK project](kernel/initial/initial.gpr) across the kernel, standalone actor examples, desktop bootstrap and ELF decoder. These include bounds, initialization, grant arithmetic and page permissions. The proof assumes the assembly interfaces and serialized kernel transitions. Startup, interrupt delivery, cache and translation maintenance, multicore interleavings and the Mac are outside its scope.
+[The parallel test](native/initial/parallel.adb) observed overlapping turns on four and ten CPUs under HVF and on four and 36 under TCG. The 36-CPU run exercised CPUs 1, 2 and 35. Tests also cover duplicate claims, stale identities, preemption, fault isolation, delegation and refund. See [the commands](kernel/initial/README.md#boundaries-and-evidence). GNATprove discharged **445 checks** in the [SPARK project](kernel/initial/initial.gpr) across the kernel, standalone actor examples, desktop bootstrap, service code, queue transitions and ELF decoder. These include bounds, initialization, grant arithmetic and page permissions. The proof assumes the assembly interfaces and serialized kernel transitions. Startup, interrupt delivery, cache and translation maintenance, multicore interleavings and the Mac are outside its scope.
 
 The [Drawterm check](display/terminal.py) measures the longest gap between new simulation pictures as well as the average frame rate. With the previous one-second initial grant window, a four-CPU guest repeatedly paused for 394–501 ms while the clock was visible. Killing the clock left the stalls intact. With the separate serial actor at 4 ms every 16 ms and a scheduler per CPU, two-second HVF samples gave the following results. Timing varies with host load.
 
@@ -30,9 +37,9 @@ The test also ran the local clock, simulation and UTC clock together under HVF, 
 | [TLA+](kernel/model/Queue.tla) | TLC explored 223 states with two peers, a sender and a sleeping receiver while the producer and home scheduler take no steps. Four broken variants admit a second claimant, erase a recheck, charge for a miss or require the home scheduler to continue. Completion assumes weak fairness of the remaining steps and finite work. |
 | [Lean](kernel/model/Queue.lean) | `exclusive` excludes a second winner even when a held channel has another wakeup. `noLostWake` preserves a pending request across any finite sequence with no successful new take. Both are axiom-free. |
 | [SPARK queue](display/initial/work_queues.ads) and [grants](kernel/initial/grants.ads) | GNATprove checks the bit transitions, including preservation of competing claims and rechecks, plus owner checks and replacement or extension of runner identities. [Machine.Run](kernel/initial/machine.adb) checks the current identity and slot and enforces one running frame. |
-| [Guest race](display/initial/outage.adb) | A test boot gives the CPU 0 scheduler 20 ms per 250 ms. CPU 1 yields a worker and checks that revocation prevents a further run. It then parks. After CPU 0 exhausts its allowance, two peers enter the production scheduler with the same observed queue. One comparison must fail. The worker resumes, yields six times and finishes with 42 before renewal. Only the first collection succeeds. The host checks the timestamps, turns, misses and refund on 4 and 36 TCG CPUs and 4 and 10 HVF CPUs. |
+| [Guest race](display/initial/outage.adb) | A test boot gives the CPU 0 scheduler 20 ms per 250 ms. CPU 1 yields a worker and checks that revocation prevents a further run. It then parks. After CPU 0 exhausts its allowance, two peers enter the production scheduler with the same observed queue. One comparison must fail. The worker resumes, yields six times and finishes with 42 before renewal. Only the first collection succeeds. The host checked the timestamps, turns, misses and refund on 4, 10 and 36 TCG CPUs and 4 and 10 HVF CPUs. |
 
-The [live protocol test](display/check-initial.py) uses the normal desktop. The race uses a separate EL0 fixture to stage contention. The models assume atomic publication, correct assembly and cooperative peers. They do not prove hardware ordering, fairness of a particular scheduler, recovery after failure while holding a claim or indefinite progress of a desktop without new input.
+After `./display/live-build.sh`, run `python3 -B display/check-initial.py` for the 4- and 36-CPU suite or `python3 -Bu display/check-initial.py --outage tcg --cpus 10` for the race alone. The [live protocol test](display/check-initial.py) uses the normal desktop. The race uses a separate EL0 fixture to stage contention. The models assume atomic publication, correct assembly and cooperative peers. They do not prove hardware ordering, fairness of a particular scheduler, recovery after failure while holding a claim or indefinite progress of a desktop without new input.
 
 ### Independent service budgets
 
@@ -72,6 +79,8 @@ The [coverage check](kernel/initial/check-coverage.py) examines GNATprove report
 
 ## Losing a CPU during a turn
 
+The next scheduling experiments use the [clerk guest](LOADER.md) and its own dispatcher. Its checkpoint protocol can replace a lost turn. The [desktop queue](#desktop-work-stealing) only transfers work between turns.
+
 [Fence.tla](native/model/Fence.tla) starts with one committed turn. Either of the next two turns can be interrupted by a revocation. The old CPU can stay away forever or return before or after settlement. The model checks that only committed turns consume credit, revocation restores the checkpoint, the old reply cannot publish and memory stays pinned until retirement. With weak fairness of the surviving execution steps, settlement does not require the old CPU to come back. TLC explored **51 distinct states**. The five [negative tests](build/verification/native.log) accept a stale reply, copy dirty state, bill the abandoned turn, replenish the grant or recycle the slot too soon.
 
 The [Lean theorem `fencedBill`](native/model/Migration.lean) gives the same bill for a committed prefix followed by proposals under the new generation as for the prefix plus a replacement using only the remaining credit with all proposals for the fenced generation deleted. It assumes exclusive, monotonically advancing generations and authentic stop samples.
@@ -80,7 +89,7 @@ The [Lean theorem `fencedBill`](native/model/Migration.lean) gives the same bill
 
 ## Stealing a queued turn
 
-[Steal.tla](native/model/Steal.tla) starts when the queue delay has elapsed. Three CPUs can retain proposals for a clerk with three turns. One CPU can finish several turns while another holds an old proposal. TLC visited **302 distinct states**. The model separates claiming the frame, stopping it and recording the next queue. It checks the original generation, placement, one debit and one step per winning stop, and that release waits for all readers. It checks completion under weak fairness of the next step. Five [negative tests](build/verification/native.log) refresh an old token, overwrite placement on a miss, charge a miss, release early or restart a saved computation.
+The clerk scheduler uses a delay before stealing. [Steal.tla](native/model/Steal.tla) starts when the queue delay has elapsed. Three CPUs can retain proposals for a clerk with three turns. One CPU can finish several turns while another holds an old proposal. TLC visited **302 distinct states**. The model separates claiming the frame, stopping it and recording the next queue. It checks the original generation, placement, one debit and one step per winning stop, and that release waits for all readers. It checks completion under weak fairness of the next step. Five [negative tests](build/verification/native.log) refresh an old token, overwrite placement on a miss, charge a miss, release early or restart a saved computation.
 
 The [Lean theorem `noReplay`](native/model/Migration.lean) covers an arbitrary list of later proposals. After a win, removing all later proposals for that generation preserves every sponsor's capped bill. The theorem assumes a serial order at the atomic claim and a generation that advances without wrapping.
 
@@ -88,7 +97,7 @@ The [Lean theorem `noReplay`](native/model/Migration.lean) covers an arbitrary l
 
 ## Independent scheduling on four CPUs
 
-[PerCPU.tla](native/model/PerCPU.tla) has four CPUs, each with a pending turn, a primary decision and a possible retry on a private standby. A CPU may remain inside a decision while its peers enter or leave theirs. TLC explored **4,096 distinct states**. It checked that a ready CPU can enter, only a failed CPU promotes its standby, each call bills the right account and all turns finish under weak fairness of the next step. [Three mutations](build/verification/native.log) expose a shared lock, a system-wide promotion and a debit to a peer. The model assumes a standby can reply. The separate deadline model below covers two failures.
+The [clerk policy model](native/model/PerCPU.tla) has four CPUs, each with a pending turn, a primary decision and a possible retry on a private standby. A CPU may remain inside a decision while its peers enter or leave theirs. TLC explored **4,096 distinct states**. It checked that a ready CPU can enter, only a failed CPU promotes its standby, each call bills the right account and all turns finish under weak fairness of the next step. [Three mutations](build/verification/native.log) expose a shared lock, a system-wide promotion and a debit to a peer. The model assumes a standby can reply. The separate deadline model below covers two failures.
 
 [The Lean theorem `concurrentBill`](native/model/Migration.lean) proves that any interleaving preserving the order of two interval lists bills a ticket the smaller of its cap and its total measured use across both lists. The theorem assumes authentic, unique intervals and immutable ticket identities.
 
@@ -263,6 +272,11 @@ GNATprove discharged 94 checks in the [network project](net/net.gpr), including 
 
 ## What Lean adds
 
+- [Claim.lean](kernel/model/Claim.lean) proves that a CPU holds at most one actor and an actor has at most one CPU in the abstract dispatch model.
+- [Queue.lean](kernel/model/Queue.lean) checks exclusive claims and preservation of wakeups during a desktop queue handoff.
+- [Service.lean](kernel/model/Service.lean) checks early retries, independent worker charges and replenishment of just one service window.
+- [Migration.lean](native/model/Migration.lean) checks clerk billing across slices, concurrent decisions, rejected proposals and replacement after a lost turn. It also covers renewed network grants.
+- [Affinity.lean](net/model/Affinity.lean) checks interrupt target selection for the 36 supported CPU slots under the QEMU topology assumption.
 - [Allowance.lean](net/model/Allowance.lean) proves that any late observation advances to the first future boundary for a positive period. Any positive number of resets without intervening activity leaves both accounts at their caps. The arithmetic assumes nonwrapping counters.
 - [Idle.lean](net/model/Idle.lean) checks responsibility for the next visit when a service yields.
 - [Wake.lean](net/model/Wake.lean) checks how notifications coalesce at the transition to idle.
@@ -272,6 +286,6 @@ GNATprove discharged 94 checks in the [network project](net/net.gpr), including 
 - [Delegation.lean](caps/model/Delegation.lean) checks lineage and attenuation at arbitrary depth, invalidation of descendants after a group epoch changes, and preservation of denied revoke authority.
 - [Burst.lean](coalesce/model/Burst.lean) reasons over arbitrary finite lists of successfully published withdrawals during one execution without a drain. Removing callers makes the prior version stale, cannot restore a removed caller, and gives exactly one send obligation starting from an empty notification field.
 
-Lean assumes serial publication and unbounded natural revisions in the Burst model. It does not establish the machine implementation of those assumptions. The guest rejects exhausted counters. The new guest's [136 SPARK checks](build/coalesce/proof.log) cover the executable transition and supporting code. SPARK, TLC and Lean do not prove that the handwritten assembly implements the models, that every ARM memory ordering is correct, or that an interrupt arrives within a deadline.
+Lean assumes serial publication and unbounded natural revisions in the Burst model. It does not establish the machine implementation of those assumptions. The coalescing guest rejects exhausted counters. Its [136 SPARK checks](build/coalesce/proof.log) cover the executable transition and supporting code. SPARK, TLC and Lean do not prove that the handwritten assembly implements the models, that every ARM memory ordering is correct, or that an interrupt arrives within a deadline.
 
 The [Helping model](coalesce/model/Helping.tla) checks notification progress even when CPU 2 stops after publishing. It assumes weak fairness for CPU 3's help and CPU 0's interrupt delivery. The [exclusive claim trace](build/coalesce/model/Exclusive.log) shows how CPU 2 can block progress by reserving the send. The guest forces a pause and a later resumption. Finding a helper in a deployed system and recovering the stalled caller's budget remain open.

@@ -4,13 +4,26 @@
 
 **For the native network, disk and SQL guests, start with [handle in dispatch.c](dispatch.c).** It receives an exception frame, CPU number, timestamp and interrupt flag. It returns the next frame and translation root to resume. [entry.S](entry.S) is the AArch64 side of that interface.
 
-This directory is the starting point for the configurable native image used by `(cadet.connect :hvf :native)`. The [original SPARK model](../src/keel.adb) and the other bootable experiments have their own entry points. The [native build](../native/build.sh) invokes the [shared image link step](../net/stack-build.sh).
+`(cadet.connect :hvf :native)` starts the clerk and network guest. The [original SPARK model](../src/keel.adb) and the other bootable experiments have their own entry points. The [native build](../native/build.sh) invokes the [shared image link step](../net/stack-build.sh).
 
 ## What belongs in Keel?
 
 **Keep application policy in user space.** Keel protects memory, transfers bounded messages, enforces CPU grants and arbitrates withdrawal. A change in CPU placement, Space naming, storage, pricing or supervisor policy should require no kernel change. In review, ask what authority the hardware or kernel must enforce. Put the rest in an actor.
 
-The following source table and the dispatcher walkthrough cover the original native profile. The [single-actor table](initial/README.md#what-keel-knows) covers the live desktop.
+### Live desktop and standalone kernel
+
+| Where to look | Responsibility |
+|---|---|
+| EL1 · [entry.S](initial/entry.S), [Machine](initial/machine.adb) | Bring up CPUs, enter and leave traps, check requests, save frames and arm deadlines. |
+| EL1 · [Grants](initial/grants.ads), [Regions](initial/regions.ads) | Check time transfers, runner identities, page descriptors and memory ranges. |
+| EL0 · [Start](../display/initial/start.adb), [Launch](../display/initial/launch.adb), [Desktop](../display/initial/desktop.adb) | Create the desktop services and admit client programs. |
+| EL0 · [Services](../display/initial/services.adb), [Work_Queues](../display/initial/work_queues.ads), [atomic operations](../display/initial/ports.S) | Drive the UART and choose, claim or steal the next turn. |
+
+[Trace the boot sequence](initial/README.md#one-actor-on-multiple-cpus) or look up [a system call](initial/README.md#what-keel-knows). The [build guard](initial/check-link.py) covers the privileged boot and runtime image.
+
+### Clerk, network and storage kernel
+
+The following source table and dispatcher walkthrough cover the original native profile.
 
 | Privileged mechanism | Source |
 |---|---|
@@ -57,6 +70,8 @@ The [two-guest test](../net/PAIR.md) uses the same image and a second set of cli
 
 ## Who replenishes dispatch credit?
 
+On the [desktop](initial/README.md#what-happens-when-serial-runs-out), each scheduler has an independent allowance. Keel enforces the window and checks the next eligible time before a service can resume. The following shared dispatch budget applies to the **clerk and network guest**.
+
 The [resident dispatcher](../native/scheduler.c) and issuer share [EL0 accounting code](../native/allowance.c) in a read-only `.runtime` page. Their writable state contains the boot's service and recovery counters. A CPU without dispatch credit releases its offers before asking for a timed `K_IDLE` if work is ready. A refill uses `K_ROUTE` to recheck ready queues. [The policy](../BUDGETS.md#how-does-the-machine-refuel-itself) defines periods and prices. No new system call, kernel budget type or periodic timer is involved.
 
 ## How does one CPU wake another?
@@ -69,7 +84,7 @@ An interrupt carries no dispatch token. Even a delayed interrupt only causes the
 
 ## How many CPUs can boot?
 
-The live guest uses one image for [4 through 36 CPUs](smp.h). The [host](../storage/link.inc) sets QEMU's `-smp`. The [boot loop](entry.S) asks PSCI to start each secondary until QEMU reports an absent target or the image reaches its capacity. This assumes contiguous QEMU virt GICv3 CPU groups of 16. CPU 35 is group 2, member 3. PSCI receives affinity `0x203` and an independent linear context ID of 35. The secondary keeps that ID in `TPIDR_EL1` for stack selection, redistributor setup and trap handling. Wake SGIs use the group plus a one-bit target list.
+Both main guests support [4 through 36 CPUs](../README.md#choose-a-cpu-count). For the desktop see [the SPARK boot path](initial/README.md#one-actor-on-multiple-cpus). The clerk and network guest uses one image for [all supported counts](smp.h). The [host](../storage/link.inc) sets QEMU's `-smp`. The [boot loop](entry.S) asks PSCI to start each secondary until QEMU reports an absent target or the image reaches its capacity. This assumes contiguous QEMU virt GICv3 CPU groups of 16. CPU 35 is group 2, member 3. PSCI receives affinity `0x203` and an independent linear context ID of 35. The secondary keeps that ID in `TPIDR_EL1` for stack selection, redistributor setup and trap handling. Wake SGIs use the group plus a one-bit target list.
 
 CPU 0 checks the [online mask](dispatch.c) after the secondary redistributors and timers are initialized. It publishes the count and starts the issuer with that value. The worker rejects a mismatched hello before admitting work. Each collective idle measurement checks that many waits. The [Lean model](../net/model/Affinity.lean) checks the target encoding. [The live test](../native/smp.fnl) exercises the final CPU and a wrap back to CPU 0.
 
@@ -77,7 +92,9 @@ CPU 0 checks the [online mask](dispatch.c) after the secondary redistributors an
 
 ## Who picks a CPU?
 
-**[EL0 code](../native/scheduler.c) picks the CPU.** CPU 0 boots the machine and starts its peers. Each online CPU enters the same loop with its own saved frame, stack and local timer. Each can run a loaded program, a loader or the serial endpoint. No CPU number confers authority over a service. Keel identifies a caller by the exception frame it owns.
+On the desktop, [worker schedulers](initial/README.md#can-work-continue-without-cpu-0) claim queued turns on their own CPUs. CPU 0 handles external requests and snapshots.
+
+**In the clerk and network guest, [EL0 code](../native/scheduler.c) picks the CPU.** CPU 0 boots the machine and starts its peers. Each online CPU enters the same loop with its own saved frame, stack and local timer. Each can run a loaded program, a loader or the serial endpoint. No CPU number confers authority over a service. Keel identifies a caller by the exception frame it owns.
 
 The transport and dispatcher share [39 user pages](../native/schedule.h) for placement, service selection and slice histories. The transport picks the first preferred CPU. The resident dispatcher checks the four network queues ahead of the eight clerk queues. It uses disjoint candidate masks and bypasses the clerk scheduler’s locks for network work. Its default 10 ms turns keep ordinary clerks on the chosen CPU and rotate grouped clerks. A [separately loaded policy](../native/choose.c) can choose an eligible candidate, migration target and turn length. Keel limits the requested interval to available credit.
 
@@ -136,7 +153,7 @@ The standalone formula and storage test images still use [their own dispatcher](
 
 ## Check the boundary
 
-From the repository root after [toolchain setup](../README.md#reproduce-on-apple-silicon), run
+For the desktop and standalone SPARK image, use the [privileged link and proof checks](initial/README.md#boundaries-and-evidence). For the clerk and network guest, run the following from the repository root after [toolchain setup](../README.md#reproduce-on-apple-silicon).
 
 ```sh
 ./native/build.sh
@@ -152,7 +169,7 @@ CADET_ACCEL=hvf ./spaces/repl.sh --fresh native/parallel.fnl
 CADET_ACCEL=hvf ./spaces/repl.sh --fresh native/routes.fnl
 ```
 
-The [linker script](../policy/map.ld) assigns privileged code to `.kernel` and the built-in user code to `.user` and `.dispatcher`. [The build check](check-layout.sh) verifies input object placement and checks the live kernel's C dependencies. Inspect `build/native/guest.map` for individual symbols. Section sizes include padding and read-only data. Writable state, stacks, translation tables and separately loaded actors have separate footprints.
+The [linker script](../policy/map.ld) assigns privileged code to `.kernel` and the built-in user code to `.user` and `.dispatcher`. [The build check](check-layout.sh) verifies input object placement and checks the clerk kernel's C dependencies. Inspect `build/native/guest.map` for individual symbols. Section sizes include padding and read-only data. Writable state, stacks, translation tables and separately loaded actors have separate footprints.
 
 [The policy test](../native/policy.fnl) changes direction and turn length within a single guest boot. Both scheduler ELFs are external to the boot image. Changing the resident fallback still takes a new build. See [the model and Lean results](../VERIFICATION.md#live-scheduler-replacement) for the accounting assumptions.
 

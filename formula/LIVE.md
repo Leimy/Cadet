@@ -2,7 +2,9 @@
 
 To have the guest request its program from storage and recover the result after reboot, see [Boot twice, compute once](../storage/README.md).
 
-The Mac owns the Space and its journal. The four-CPU guest runs a Fennel calculation against a snapshot of the fork's inputs. You get a ticket immediately, can keep editing, and choose when to collect the answer. Only the fork can receive the result. Merging into its parent is a separate operation.
+This guide uses the fixed four-CPU Lua guest opened by `(c.connect :hvf)`. The [clerk guest](../LOADER.md) and [live desktop](../display/README.md) have separate launchers and support [4–36 CPUs](../README.md#choose-a-cpu-count).
+
+The Mac owns the Space and its journal. The Lua guest runs a Fennel calculation against a snapshot of the fork's inputs. You get a ticket immediately, can keep editing, and choose when to collect the answer. Only the fork can receive the result. Merging into its parent is a separate operation.
 
 ## Start once
 

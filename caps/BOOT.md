@@ -1,6 +1,6 @@
 # Who grants the first capability?
 
-The [single-actor native boot](../kernel/initial/README.md) now exercises recursive construction and attenuated rights with one finite CPU grant. The older experiment below concerns IPC capabilities and revocation.
+The [standalone SPARK kernel example](../kernel/initial/README.md#recursive-creation) exercises recursive construction and attenuated rights with one finite CPU grant. The [live desktop](../kernel/initial/README.md#one-actor-on-multiple-cpus) also gives the initial actor authority to provision periodic services and share pages. The older experiment below concerns IPC capabilities and revocation.
 
 ## Running experiment
 
