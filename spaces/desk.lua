@@ -511,7 +511,7 @@ local commands={
     {"surrender"," grant","Return a reserved grant to the payer before transfer."},
     {"ledger-epoch"," :physics","Get this sponsor's deposit and local grant generation on the selected ledger."},
     {"compact-ledger"," :physics","Fold deposit and closed local grant receipts and advance the sponsor's epoch. Append the old epoch for a retry. Open local grants return busy."},
-    {"udp",' 7001 "Hello, Keel!"',"Send up to 1472 bytes. Launch the desktop with --peer HOST --portable for another Keel Station or omit --peer for the Mac test peer. Port 7000 echoes and 7001 uppercases ASCII. If a local actor is exhausted, refuel it. Call (cadet.udp) to collect a pending reply without resending."},
+    {"udp",' 7001 "Hello, Keel!"',"Send up to 1472 bytes. Attach with --station HOST. Use --peer HOST --portable for a temporary guest. Omit both for the Mac test peer. Port 7000 echoes and 7001 uppercases ASCII. If a local actor is exhausted, refuel it. Call (cadet.udp) to collect a pending reply without resending."},
     {"disconnect","","Leave admitted native work running through settlement. Direct Fennel submissions lose their uncollected reply."},
     {"define",' :main :total "(fn [s] (* (s.get :units) (s.get :rate)))"',"Save source. Each new definition starts unfunded."},
     {"fund"," :main :total :billing 5000","Give this formula a session allowance of Lua instructions and run pending work."},

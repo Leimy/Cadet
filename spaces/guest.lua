@@ -77,9 +77,9 @@ local function liveNetwork()
     r.peer={transport="test"}
     for line in lines do
         if line:match("^peer ") then
-            local host,id,n,failed=line:match("^peer (%S+) (b%x+) (%d+) ([01])$")
+            local host,id,n,failed,resident=line:match("^peer (%S+) (b%x+) (%d+) ([01]) ([01])$")
             assert(host and id~=boot,"invalid peer report")
-            r.peer={transport="udp",host=host,boot=id,cpus=tonumber(n),failed=failed=="1"}
+            r.peer={transport="udp",host=host,boot=id,cpus=tonumber(n),failed=failed=="1",resident=resident=="1"}
             break
         end
         local name,status,payer,attempt,grant,left=line:match("^(%w+) (%a+) (%S+) (%d+) (%d+) (%d+)$")

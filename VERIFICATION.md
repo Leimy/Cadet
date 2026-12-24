@@ -9,7 +9,7 @@ mkdir -p build/verification
 ./check-models.sh >build/verification/current-models.log 2>&1
 ```
 
-All **42 TLA+ models** completed their configured runs. The suites also observed **162 expected counterexamples** in intentionally broken variants. All sixteen Lean files checked. Of the 38 results queried with `#print axioms`, 35 reported no dependencies. The finite affinity, first future period boundary and LAN packet size theorems reported propositional extensionality (`propext`). See the [run summary](build/verification/current-models.log). The models have different scopes and assumptions. A passing earlier model remains a statement about that particular design.
+All **43 TLA+ models** completed their configured runs. The suites also observed **165 expected counterexamples** in intentionally broken variants. All seventeen Lean files checked. Of the 40 results queried with `#print axioms`, 35 reported no dependencies. The finite affinity, first future period boundary, LAN packet size and two return address results reported propositional extensionality (`propext`). See the [run summary](build/verification/current-models.log). The models have different scopes and assumptions. A passing earlier model remains a statement about that particular design.
 
 ## Single initial actor and live desktop
 
@@ -242,6 +242,17 @@ The [boundary tests](display/check.py) reject malformed rows and ELF segments. T
 The [SMP test](native/smp.fnl) passed on HVF and TCG. It checks a sponsored migration from CPU 1 to 0 to 35 to 0, the loaded policy limit, replacement while full and reading that bill on a five-CPU boot. With `CADET_SWEEP=1`, [HVF](build/net/smp-sweep-hvf.log) and [TCG](build/net/smp-sweep-tcg.log) both observed all 33 sizes from 4 to 36 in untimed waits. The [eight-clerk test](native/eight.fnl) checked migration and charges on 4, 10 and 36 vCPUs under both backends. The [two-Mac run](build/net/stud1-smp-final.log) checked every dispatcher's clerk receipt, an IPI on every secondary, and zero timed waits on both guests. The [17-to-33 TCG run](build/net/smp-tcg.log) also crossed both group boundaries.
 
 ## UDP between guests
+
+### Resident Station
+
+**A reply may reach only the still-attached client that sent its request, at most once.** The [host switch](net/resident.py) assigns each request a fresh virtual Ethernet return address. Its lifetime ends on reply or detach. The receiver uses one Keel boot for all clients. The kernel and network actor binaries are unchanged.
+
+* [Routes.tla](net/model/Routes.tla) checked [338 states](build/net/model/Routes.log) with two overlapping clients, a replacement, arbitrary reply order and up to four requests. Reusing a return address, retaining a detached route and crossing routes all violated the invariant. [Routes.lean](net/model/Routes.lean) proves address uniqueness and exclusion of late replies from empty or freshly reassigned slots. These results assume monotonic allocation, a guest returning the supplied address, and correct association of each host socket with its client. They do not establish eventual delivery or peer authentication.
+* [The deterministic test](net/check-switch.py) puts two requests from the same virtual IP and port in flight. It reverses replies, replaces a client, delivers a stale reply and a duplicate, and exercises counter exhaustion. The [SPARK checks](build/verification/resident-proof.log) cover 94 network obligations including [UDP bounds](net/datagrams.ads) on each guest. The Python switch, SSH console, C actors and device are outside the SPARK proof.
+* The [first LAN run](build/verification/resident-lan.log) and [second run](build/verification/resident-reconnect.log) each exercised two independent four-CPU Cadet guests on one sending Mac. The remote 36-CPU receiver recorded two requests in flight at once. Both clients detached after 12 checked exchanges each. A third client got 12 replies from the same boot and PID. The second run also closed an attachment without a detach command. All client slots were released. Guest actor balances held steady with no clients. This tests connection loss at the control pipe, without disabling the laptop's network interface.
+* Between these runs a [10-CPU Drawterm session](build/verification/resident-gui.log) used the same Station for four requests alongside three surfaces. [See the capture](build/display/udp-station.png) and [repeat the test](net/PAIR.md#keep-a-station-running).
+
+### Session-scoped peers
 
 **Drawterm on the LAN.** The [10-to-36 CPU run](build/verification/desktop-lan.log) used one HVF guest per Mac. The local guest ran two clocks and the simulation [alongside the prompt](build/display/udp-lan.png). The remote application handled two uppercase requests, an empty echo and a 1,472-byte binary echo. Both relays agreed on counts and cumulative frame CRCs in both directions. The receiver reported NIC interrupts, application CPU use and zero held time after shutdown. The [loopback loss test](display/lan.fnl) withheld the third reply from the client's NIC. The sender stayed pending with two completions, no new send, responsive Station reads and advancing graphics. [Reproduce the checks](net/PAIR.md#connect-a-live-desktop).
 

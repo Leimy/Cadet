@@ -54,7 +54,7 @@ exec "$dir/qemu" -L "$dir/share" "$@"
     bundle.addfile(entry, io.BytesIO(wrapper))
 
 
-def deploy(host, accel, portable, *, loan=False, initial=False, station=False):
+def package(portable, *, loan=False, initial=False, station=False, resident=False):
     files = ["net/pair.py", "net/pair.fnl", "disk/api.lua", "sql/api.lua", "build/policy/fennel", "build/spaces/cadet",
              "build/storage/store"]
     if initial:
@@ -68,6 +68,8 @@ def deploy(host, accel, portable, *, loan=False, initial=False, station=False):
     files += [actors + name + ".elf" for name in ("nic", "ipv4", "udp", "busy")]
     if station:
         files += ["net/station.fnl", actors + "service.elf"]
+    if resident:
+        files.append("net/resident.py")
     if loan:
         files += ["net/lend.py", "net/borrow.fnl", "build/net/stack/service.elf"]
     buf = io.BytesIO()
@@ -76,8 +78,17 @@ def deploy(host, accel, portable, *, loan=False, initial=False, station=False):
             bundle.add(path, recursive=False)
         if portable:
             add_qemu(bundle)
+    return buf
+
+
+def deploy(host, accel, portable, *, loan=False, initial=False, station=False):
+    buf = package(portable, loan=loan, initial=initial, station=station)
     # The UDP pair also uses the SSH connection's IPv4 addresses.
     command = "python3 -u -c " + shlex.quote(BOOTSTRAP) + " " + shlex.quote(accel) + (" lend" if loan else " pair")
+    return upload(host, command, buf)
+
+
+def upload(host, command, buf):
     process = subprocess.Popen(["ssh", "-4", "-T", "-o", "BatchMode=yes",
                                 "-o", "ConnectTimeout=8", "--", host, command],
                                stdin=subprocess.PIPE, stdout=subprocess.PIPE)

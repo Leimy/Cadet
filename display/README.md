@@ -8,21 +8,25 @@ The live guest boots [one initial actor on 4–36 CPUs](../kernel/initial/README
 
 ### Run against another Space Station
 
-From `keel-spark`, start a disposable desktop here and a network service on a second Apple Silicon Mac. This is the command tested with `stud1.local`.
+For a Station already running on `stud1.local`, use this command from `keel-spark`. It starts one local guest and attaches to the existing remote guest.
 
 ```sh
-./display/terminal.sh --live --fresh --cpus 10 --peer stud1.local --peer-cpus 36 --portable
+./display/terminal.sh --live --fresh --cpus 10 --station stud1.local
 ```
 
-Each machine boots one Keel guest. Our local guest runs the desktop and the network client together. The other guest runs a headless Station with its own NIC, IPv4, UDP and application actors. [See the Drawterm capture](../build/display/udp-lan.png).
+Close Drawterm with Ctrl-D on an empty line. Open it again with the same command. Compare `(. (c.network) :peer)` in both windows. The remote boot should be unchanged. [See the tested 10-to-36 CPU attachment](../build/display/udp-station.png). A second desktop can attach while the first is open. Use `--fresh` to give each a separate collection. Omit it for a saved local desktop.
 
-* The launcher needs working IPv4 SSH access and Python 3 on the other Mac. `--portable` includes a temporary copy of Homebrew QEMU. Omit it if that Mac has QEMU. This launches a new receiver for this session. Closing the window shuts it down and removes its temporary ledger.
-* SSH handles startup and observations. **The application traffic runs over unencrypted UDP on your LAN.** Use a trusted link and non-sensitive data. The [two relays](../net/PAIR.md#connect-a-live-desktop) pass Ethernet frames between the two guest NICs. Neither Mac computes the reply.
-* For the **local test peer** instead, run `./display/terminal.sh --live --fresh --cpus 10`. Omitting `--fresh` opens your saved local desktop. The default guest size is four CPUs. Both counts accept 4–36.
+| Desired destination | Launcher options | When you close Drawterm |
+|---|---|---|
+| [Existing Station](../net/PAIR.md#keep-a-station-running) | `--station stud1.local` | Only your client detaches. The remote grants, other clients and receiver continue. |
+| [Temporary second guest](../net/PAIR.md#connect-a-live-desktop) | `--peer stud1.local --peer-cpus 36 --portable` | Its separate VM and temporary ledger go away. |
+| [Mac test peer](../storage/desktop-net.inc) | Omit both options | Everything is local. |
+
+The receiver hosts four actors for the NIC, IPv4, UDP and application. SSH sets up the route through the owner's account. **Application traffic crosses the LAN as unencrypted UDP**. Use a trusted network and non-sensitive data. A new attachment has a fresh return address. You can send a new request after reconnecting, but a pending reply belongs to your old connection.
 
 ### Fund the network actors
 
-**The REPL is already attached.** The first form shows the selected destination. Expect `:host "stud1.local"`, `:transport "udp"` and a distinct remote boot ID on the LAN. The local fixture reports `:transport "test"`. A failed LAN setup never falls back to the fixture. In the same window as your clock and simulation, try
+**The REPL is already attached.** The first form shows the selected destination. Expect `:host "stud1.local"`, `:transport "udp"` and a distinct remote boot ID on the LAN. Check for `:resident true` when using `--station`. The local fixture reports `:transport "test"`. A failed LAN setup never falls back to the fixture. In the same window as your clock and simulation, try
 
 ```fennel
 (. (c.network) :peer)
@@ -39,7 +43,7 @@ Expect `"HELLO FROM DRAWTERM!"` and `true`. The last form compares the boot iden
 * `:uplink` is a sponsor name you choose. The deposit adds 400 ms. The loop reserves 100 ms per actor and uses each actor's name as a distinct grant reference. On a saved desktop the deposit and named grants are retryable. For a **new** grant after a reboot, omit the final `a` in the refuel call to generate a fresh reference. Check `(c.balance :uplink)` first.
 * The [guest application](../net/client-service.c), [UDP](../net/client-udp.c), [IPv4](../net/client-ipv4.c) and [NIC](../net/client-nic.c) actors build and check the exchange. On the LAN the [other guest's application](../net/service.c) echoes bytes on port 7000 and uppercases ASCII on 7001. The [Mac test peer](../storage/desktop-net.inc) offers the same operations locally. Payloads can contain 0–1,472 bytes. The session gives you one peer. You cannot address arbitrary LAN hosts from the prompt.
 * **If the result is `{:pending true :status "pending"}`**, use `(c.udp)` to collect the reply later. A short wait in the shell leaves the desktop running. Silence alone tells you nothing about the other actor's budget. A lost reply can leave this one request pending until shutdown. Collection never sends another packet.
-* If a local grant expires, the reply names the actor. For example, after checking the account, use `(c.refuel :nic :uplink 25)`. If `:pending` was true, collect with `(c.udp)`. Otherwise send the request again. Only one UDP request can be outstanding. Its state is lost on shutdown. A clean exit settles both services' grants.
+* If a local grant expires, the reply names the actor. For example, after checking the account, use `(c.refuel :nic :uplink 25)`. If `:pending` was true, collect with `(c.udp)`. Otherwise send the request again. Each client can have one outstanding request. Exiting settles the local drawing and network grants. A resident receiver settles independently.
 * `(c.station)` lists the owner's network access. `(c.show :station)` reads the guest drawing providers' publications. A clock gets its own service view. Funding the NIC gives the clock no new rights.
 
 The guest can still draw with a drained NIC grant, and UDP can still work with an empty compositor grant. Both depend on the scheduler group and the serial actor for console commands. The [verification notes](../VERIFICATION.md#one-desktop-and-network-boot) cover what we tested.

@@ -18,9 +18,24 @@
 (local first (sample))
 (assert (= 0 first.frames first.received))
 (print :ready boot vm.pid cpus)
+;; Only the owner can renew exhausted grants. A client attaching to a
+;; running receiver never makes a deposit. The prior attempt names a refill.
+(fn renew [n]
+  (each [_ a (ipairs [:nic :ipv4 :udp :application])]
+    (local grant (. n.actors a))
+    (when (= grant.status :exhausted)
+      (local ref (.. "renew-" a "-" grant.attempt))
+      (c.deposit grant.sponsor 250 ref)
+      (assert (= :funded (. (c.refuel a grant.sponsor 250 ref) :status))))))
+(fn report [n]
+  (print :report boot n.received n.frames n.nic_irqs vm.frequency
+         n.remaining_ticks.nic n.remaining_ticks.ipv4 n.remaining_ticks.udp
+         n.remaining_ticks.application))
 (each [command (io.lines)]
   (local n (sample))
   (match command
+    :status (report n)
+    :refuel (do (renew n) (report (sample)))
     :sample (print :sample boot n.received n.frames n.nic_irqs n.actors.application.spent_ticks)
     :finish (do
               (c.disconnect)

@@ -2,9 +2,52 @@
 
 What can the sender learn when the receiver runs out of CPU time? **It knows only that it is still waiting.** In this experiment one guest receives a request, spends its last tick and keeps the partial computation. Renewing its grant lets the reply reach the original caller. We can then deliberately lose another packet and compare the two observations.
 
+## Keep a Station running
+
+The resident receiver runs one headless Keel guest under your account. Starting another desktop, closing the laptop or switching clients leaves this guest in place. From a prepared Apple Silicon checkout, ask for its status first if it is already installed.
+
+```sh
+python3 -Bu net/stationctl.py status stud1.local
+```
+
+For first installation or a deliberate new boot after stopping the receiver, build locally and run
+
+```sh
+./display/live-build.sh
+./spaces/repl.sh --build
+python3 -Bu net/stationctl.py start stud1.local --cpus 36 --portable
+```
+
+The [owner command](stationctl.py) uses existing IPv4 SSH access and Python 3 on the second Mac. `--portable` includes Homebrew QEMU and its libraries. The [receiver](resident.py) runs independently of the launching SSH process. A lock prevents a second start from replacing an active runtime. No system service or login item is installed. After a reboot of the receiving **Mac**, start it again. That creates a new guest boot.
+
+**From each client**, start the [Drawterm walkthrough](../display/README.md#fund-the-network-actors) with
+
+```sh
+./display/terminal.sh --live --fresh --station stud1.local
+```
+
+The [Fennel receiver](station.fnl) and its sponsor ledger live on the remote Mac. The owner's private `~/.cadet-station/` holds the runtime, log, local control socket and one collection per boot, including its SQLite receipts. The owner funds four actors once at startup. Client attachments create no deposits. Run `status` to see the guest boot, QEMU PID, active clients, outstanding requests, peak overlap, completed frames and remaining milliseconds per actor.
+
+* `python3 -Bu net/stationctl.py refuel stud1.local` deposits and grants 250 ms for each exhausted receiver actor. It leaves active grants alone. The guest can then resume retained work.
+* `python3 -Bu net/stationctl.py stop stud1.local` refuses while clients are attached. After they leave, it settles the remaining grants and stops the receiver. Receipts stay on disk.
+* This prototype requires SSH access to the owning account. Use it with trusted clients. It provides no separate remote user identities. The client’s UDP route can only use the two application ports. SSH access to the owner account carries administrative authority independently of that route.
+
+### How a reply finds the right client
+
+The Mac accepts up to eight simultaneous attachments, each with one request outstanding. There is no public control listener. A private Unix socket accepts a connection from each SSH session. Each gets a fresh session identifier and a UDP socket connected to its client address and port. A small bidirectional UDP exchange checks the path before the client VM starts. Only this setup exchange may retry. A host heartbeat on SSH every 30 seconds lets an abandoned route expire after 120 seconds of silence. No heartbeat calls into Keel or spends an actor grant. With no attached clients the host waits for events.
+
+Two fresh clients can both send from port 40001 with the same virtual addresses. The [switch](resident.py) gives each admitted frame a unique Ethernet source address with a 40-bit counter. The guest [replies to that address](ethernet.h). The switch restores the client's virtual MAC on the way out. The IP packet, UDP ports and application bytes remain intact. The switch consumes the return address once, forgets it on detach and refuses counter wrap. An old reply cannot follow a new attachment. This is a point-to-point virtual Ethernet service for UDP, with no general IP routing or durable reply mailbox.
+
+Run the [overlap and reconnect test](check-resident.py) against a running Station. Omit the hostname to use a disposable local receiver. The second command checks delayed and reordered replies without booting a guest.
+
+```sh
+python3 -Bu net/check-resident.py stud1.local
+python3 -B net/check-switch.py
+```
+
 ## Connect a live desktop
 
-To type your own requests while the clocks and simulation run, follow [Send UDP from Drawterm](../display/README.md#send-udp-from-drawterm). Use `--peer stud1.local --peer-cpus 36 --portable` on the live desktop command. The local desktop keeps its existing kernel, serial actor and scheduler group. The [launcher](station.py) starts a headless `:network` Station on the peer using the same image and a separate temporary collection. The [receiving owner](station.fnl) funds four EL0 actors, including the normal [service ELF](service.c) without the deliberate delay in the experiment below.
+To type your own requests while the clocks and simulation run, follow [Send UDP from Drawterm](../display/README.md#send-udp-from-drawterm). For a separate **temporary** receiver use `--peer stud1.local --peer-cpus 36 --portable` on the live desktop command. Use `--station stud1.local` to share the running one. The local desktop keeps its existing kernel, serial actor and scheduler group. The [launcher](station.py) starts a headless `:network` Station on the peer using the same image and a separate temporary collection. The [receiving owner](station.fnl) funds four EL0 actors, including the normal [service ELF](service.c) without the deliberate delay in the experiment below.
 
 **What crosses the LAN?** The [relays](pair.py) run on the Macs. Each sees a private QEMU socket and one connected UDP socket. They forward Ethernet frames between the guest NICs. The inner guest addresses remain `192.0.2.1` and `192.0.2.2`. The outer UDP packets use the Macs' LAN addresses and ephemeral ports. SSH carries the temporary runtime, endpoint setup and observations. It carries no request or reply payload. The LAN data is unencrypted. Use a trusted network.
 

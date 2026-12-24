@@ -5,7 +5,7 @@ out=$PWD/build/net/model
 java=${JAVA:-$PWD/build/caps/tools/jre/Contents/Home/bin/java}
 jar=${TLA_JAR:-$PWD/build/caps/tools/tla2tools.jar}
 mkdir -p "$out"
-cp net/model/Dma.* net/model/Channel.* net/model/Sleep.* net/model/Wake.* net/model/Idle.* net/model/Session.* net/model/Refuel.* net/model/Pair.* net/model/Carrier.* net/model/Allowance.* "$out/"
+cp net/model/Dma.* net/model/Channel.* net/model/Sleep.* net/model/Wake.* net/model/Idle.* net/model/Session.* net/model/Refuel.* net/model/Pair.* net/model/Carrier.* net/model/Routes.* net/model/Allowance.* "$out/"
 cd "$out"
 model=Dma
 run_model() {
@@ -91,6 +91,12 @@ run_model Carrier
 run_model AcceptOldPiece 'Invariant Whole is violated'
 run_model CountCopy 'Invariant Whole is violated'
 run_model KeepPrefix 'Invariant Whole is violated'
+
+model=Routes
+run_model Routes
+run_model Recycle 'Invariant Matched is violated'
+run_model KeepRoute 'Invariant Matched is violated'
+run_model CrossRoute 'Invariant Matched is violated'
 
 model=Allowance
 run_model Allowance

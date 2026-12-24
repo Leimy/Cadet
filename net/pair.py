@@ -92,6 +92,8 @@ def observe(frame, request, index, station=False):
 # part fits in a 1280-byte path MTU with the session token and IPv4/UDP.
 PART = 1200
 HEADER = struct.Struct("!QHB")
+# These route setup markers are shorter than any carrier header.
+HELLO, READY = b"hello", b"ready"
 
 
 def pieces(index, frame):
@@ -197,9 +199,9 @@ class Relay:
 
 
 @contextlib.contextmanager
-def guest(link, token, role, accel, cpus, message=None, drop=False, initial=False, station=False):
-    with tempfile.TemporaryDirectory(prefix="keel-space-") as root, \
-            contextlib.ExitStack() as stack:
+def owner(root, role, accel, cpus, message=None, initial=False, station=False):
+    """Launch a single guest and issue serial commands independently of its NIC."""
+    with contextlib.ExitStack() as stack:
         stream, inherited = socket.socketpair()
         stack.enter_context(stream)
         stack.enter_context(inherited)
@@ -216,25 +218,36 @@ def guest(link, token, role, accel, cpus, message=None, drop=False, initial=Fals
                                    pass_fds=(inherited.fileno(),), env=env,
                                    stdin=subprocess.PIPE, stdout=subprocess.PIPE)
         inherited.close()
-        relay = Relay(stream, link, token, role == "client", drop, station)
-        thread = threading.Thread(target=relay.run, daemon=True)
-        thread.start()
 
-        def step(command):
-            if command == "discarded":
-                require(relay.discarded.wait(5), "third request never reached the receiving Mac")
+        def control(command):
             if command != "ready":
                 write_line(process, command)
-            result = read_line(process)
-            if relay.failure:
-                raise relay.failure
-            return dict(result=result, tx=list(relay.tx), rx=list(relay.rx))
+            return read_line(process)
 
         try:
-            yield step
+            yield stream, control
         finally:
             stop(process)
-            thread.join(timeout=3)
+
+
+@contextlib.contextmanager
+def guest(link, token, role, accel, cpus, message=None, drop=False, initial=False, station=False):
+    with tempfile.TemporaryDirectory(prefix="keel-space-") as root:
+        with owner(root, role, accel, cpus, message, initial, station) as (stream, control):
+            relay = Relay(stream, link, token, role == "client", drop, station)
+            thread = threading.Thread(target=relay.run, daemon=True)
+            thread.start()
+
+            def step(command):
+                if command == "discarded":
+                    require(relay.discarded.wait(5), "third request never reached the receiving Mac")
+                result = control(command)
+                if relay.failure:
+                    raise relay.failure
+                return dict(result=result, tx=list(relay.tx), rx=list(relay.rx))
+
+            yield step
+        thread.join(timeout=3)
 
 
 def output(data):

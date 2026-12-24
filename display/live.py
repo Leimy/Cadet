@@ -392,7 +392,7 @@ class Display:
         if slot == 9:
             if self.peer:
                 p = self.peer
-                rows.append(f"peer {p.host} {p.boot} {p.cpus} {int(p.relay.failure is not None)}")
+                rows.append(f"peer {p.host} {p.boot} {p.cpus} {int(p.relay.failure is not None)} {int(p.resident)}")
             return "\n".join(rows)
         if slot < 14:
             return self.report(STATUS[state], attempt)

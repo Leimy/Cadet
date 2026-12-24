@@ -14,7 +14,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]/"net"))
 from station import station
 
 
-def console(folder, d, script):
+def console(folder, d, script, barrier=None):
     # Same owner protocol as the Drawterm window. Keep the display still
     # during the Fennel assertions, then drive the funded guest below.
     endpoint = str(folder/"control")
@@ -30,6 +30,8 @@ def console(folder, d, script):
                 except socket.timeout:
                     continue
                 with link, link.makefile("rb") as stream:
+                    if barrier and stream.peek(4).startswith(b"udp "):
+                        barrier.wait(timeout=10)
                     d.respond(link, stream)
             assert shell.returncode == 0
 

@@ -1,18 +1,23 @@
-"""A desktop's single, session-scoped route to another Keel guest."""
+"""One desktop route to a resident or disposable Keel guest."""
 from contextlib import contextmanager
+import json
+from pathlib import Path
 import socket
+import subprocess
 import threading
 
-from pair import Relay, connection, require
+from pair import HELLO, READY, Relay, connection, read_line, require, stop, write_line
+from stationctl import command
 
 
 class Peer:
-    def __init__(self, host, cpus, remote, relay, endpoint):
-        self.host = host or "loopback"
+    def __init__(self, host, cpus, remote, relay, endpoint, resident):
+        self.resident = resident
+        self.host = "loopback" if isinstance(host,Path) else host or "loopback"
         self.remote, self.relay, self.endpoint = remote, relay, endpoint
         status, boot, pid, online = remote("ready")["result"].split("\t")
-        require(status == "ready" and int(online) == cpus, "wrong receiver boot")
-        self.boot_id, self.pid, self.cpus = int(boot), int(pid), cpus
+        require(status == "ready" and (resident or int(online)==cpus), "wrong receiver boot")
+        self.boot_id, self.pid, self.cpus = int(boot), int(pid), int(online)
         self.boot = f"b{self.boot_id:024x}"
         self.initial = self.sample()
 
@@ -42,8 +47,10 @@ class Peer:
 
     def verify(self, count):
         r = self.sample()
+        # Other desktops may have advanced the guest's global counters.
         require(self.relay.failure is None and
-                r["received"] == r["frames"] == self.relay.rx[0] == self.relay.tx[0] == count and
+                r["received"] >= r["frames"] >= self.initial["frames"] + count and
+                self.relay.rx[0] == self.relay.tx[0] == count and
                 r["tx"] == self.relay.rx and r["rx"] == self.relay.tx and
                 r["irq"] > self.initial["irq"] and r["spent"] > self.initial["spent"],
                 f"unmatched guest traffic or charges: {r}")
@@ -52,6 +59,11 @@ class Peer:
               f"frame CRCs {r['rx'][1]:08x}/{r['tx'][1]:08x}", flush=True)
 
     def finish(self):
+        if self.resident:
+            report = self.remote("detach")
+            require(report["status"]=="detached" and report["boot"]==self.boot, "unexpected detach")
+            print(f"Detached from {self.host}, Station {self.boot} remains running", flush=True)
+            return
         status, boot, received, frames, spent = self.remote("finish")["result"].split("\t")
         require(status == "closed" and int(boot) == self.boot_id, "unexpected Station shutdown")
         print(f"{self.host} settled {spent} ns for service, {received} received, "
@@ -59,14 +71,72 @@ class Peer:
 
 
 @contextmanager
-def station(host, accel, cpus, portable=False):
+def attachment(host):
+    """Only the client route, never the Station, is tied to this SSH session."""
+    process = subprocess.Popen(command(host,"attach"),stdin=subprocess.PIPE,stdout=subprocess.PIPE)
+    try:
+        ready = json.loads(read_line(process))
+        require(isinstance(ready,list), f"{host} Station offline. Start it with net/stationctl.py")
+        src, dst = ready
+        with socket.socket(socket.AF_INET,socket.SOCK_DGRAM) as link:
+            link.bind((src,0))
+            write_line(process,str(link.getsockname()[1]))
+            route = json.loads(read_line(process))
+            require("port" in route, "no free Station routes")
+            link.connect((dst,route["port"]))
+            token = bytes.fromhex(route["token"])
+            # Confirm that the LAN carries UDP both ways before starting
+            # the client guest. Only the setup marker can be repeated.
+            link.settimeout(1)
+            for _ in range(3):
+                link.send(token + HELLO)
+                try:
+                    if link.recv(128)==token + READY:
+                        break
+                except socket.timeout:
+                    pass
+            else:
+                raise RuntimeError(f"No UDP path to the Station on {host}")
+            link.settimeout(None)
+            closed = threading.Event()
+            lock = threading.Lock()
+
+            def remote(action):
+                if action=="ready":
+                    return route
+                with lock:
+                    write_line(process,action)
+                    return json.loads(read_line(process))
+
+            def heartbeat():
+                while not closed.wait(30):
+                    with lock:
+                        try:
+                            write_line(process,"alive")
+                        except OSError:
+                            break
+
+            thread = threading.Thread(target=heartbeat,daemon=True)
+            thread.start()
+            try:
+                yield link, token, remote
+            finally:
+                closed.set()
+                thread.join(timeout=1)
+    finally:
+        stop(process)
+
+
+@contextmanager
+def station(host, accel, cpus=None, portable=False, *, resident=False):
     """Use the SSH connection for staging and receipts, UDP for every frame."""
-    with connection(host, accel, portable, cpus, True, station=True) as (link, token, remote):
+    session = attachment(host) if resident else connection(host, accel, portable, cpus, True, station=True)
+    with session as (link, token, remote):
         stream, endpoint = socket.socketpair()
         with stream, endpoint:
             relay = Relay(stream, link, token, True, False, station=True)
-            peer = Peer(host, cpus, remote, relay, endpoint)
-            print(f"UDP peer {peer.host}, {cpus} CPUs, boot {peer.boot}", flush=True)
+            peer = Peer(host, cpus, remote, relay, endpoint, resident)
+            print(f"UDP peer {peer.host}, {peer.cpus} CPUs, boot {peer.boot}", flush=True)
             thread = threading.Thread(target=relay.run, daemon=True)
             thread.start()
             try:

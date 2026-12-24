@@ -507,6 +507,8 @@ def desktop(t, check, program=None):
         t.paint(save=True)
         verify_views(t, ("watch","lab","sky"))
         capture = "udp-lan.png" if d.peer else "udp-desktop.png"
+        if d.peer and d.peer.resident:
+            capture = "udp-station.png"
         (BUILD/capture).write_bytes((BUILD/"live.png").read_bytes())
         if d.peer:
             d.peer.verify(1)
@@ -618,15 +620,19 @@ def main():
     parser.add_argument("--program", type=Path, metavar="FILE.adb",
                          help="preview a SPARK drawing program in a disposable desktop")
     parser.add_argument("--cpus", type=int, metavar="N", help="4..36 vCPUs for native guests (default CADET_CPUS or 4)")
-    parser.add_argument("--peer", metavar="HOST", help="start a second Keel Station over SSH and use its UDP link")
+    target = parser.add_mutually_exclusive_group()
+    target.add_argument("--peer", metavar="HOST", help="start a temporary Keel Station over SSH")
+    target.add_argument("--station", metavar="HOST", help="attach to an already running Keel Station")
     parser.add_argument("--peer-cpus", type=int, metavar="N", help="4..36 vCPUs on the other Station")
     parser.add_argument("--portable", action="store_true", help="include temporary Homebrew QEMU on the receiving Mac")
     args = parser.parse_args()
-    if args.peer is not None:
-        if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_.@-]{0,252}", args.peer):
+    host = args.station if args.station is not None else args.peer
+    if host is not None:
+        if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_.@-]{0,252}", host):
             parser.error("expected an SSH hostname or user@host")
         if not (args.live or args.check_live or args.program):
-            parser.error("--peer requires --live, --check-live or --program")
+            parser.error("choose --live, --check-live or --program for networking")
+    if args.peer is not None:
         if args.peer_cpus is None:
             args.peer_cpus = int(os.getenv("CADET_PEER_CPUS", os.getenv("CADET_CPUS", "4")))
         if not 4 <= args.peer_cpus <= 36:
@@ -645,7 +651,8 @@ def main():
     root = Path(".cadet-live" if live else ".cadet") if saved else None
     opened = False
     try:
-        with session(root, live, args.program, args.check_live, args.peer, args.peer_cpus, args.portable) as t:
+        with session(root, live, args.program, args.check_live, host, args.peer_cpus,
+                     args.portable, resident=bool(args.station)) as t:
             opened = True
             if args.demo or args.check:
                 demo(t,args.check)
@@ -659,7 +666,7 @@ def main():
 
 
 @contextlib.contextmanager
-def session(root, live, program=None, check=False, host=None, peer_cpus=None, portable=False):
+def session(root, live, program=None, check=False, host=None, peer_cpus=None, portable=False, *, resident=False):
     with contextlib.ExitStack() as stack:
         tmp = Path(stack.enter_context(tempfile.TemporaryDirectory(prefix="cadet-",dir="/tmp")))
         listener = stack.enter_context(socket.socket(socket.AF_UNIX))
@@ -683,7 +690,7 @@ def session(root, live, program=None, check=False, host=None, peer_cpus=None, po
             peer = None
             if host:
                 from station import station
-                peer = stack.enter_context(station(host, mode, peer_cpus, portable))
+                peer = stack.enter_context(station(host, mode, peer_cpus, portable, resident=resident))
             display = stack.enter_context(guest(collection/"sponsors.sqlite",mode, program=program, peer=peer))
             env["CADET_LIVE"] = endpoint
             env["CADET_IMAGES"] = str(display.images)
