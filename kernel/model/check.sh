@@ -5,17 +5,17 @@ out=$PWD/build/kernel/model
 java=${JAVA:-$PWD/build/caps/tools/jre/Contents/Home/bin/java}
 jar=${TLA_JAR:-$PWD/build/caps/tools/tla2tools.jar}
 mkdir -p "$out"
-cp kernel/model/Claim.tla kernel/model/Claim.cfg "$out/"
+cp kernel/model/*.tla kernel/model/*.cfg "$out/"
 cd "$out"
 check() {
     name=$1
-    if [ "$name" != Claim ]; then
-        sed "s/$name = FALSE/$name = TRUE/" Claim.cfg >"$name.cfg"
+    if [ "$name" != "$model" ]; then
+        sed "s/$name = FALSE/$name = TRUE/" "$model.cfg" >"$name.cfg"
     fi
     status=0
     "$java" -Xmx512m -XX:+UseParallelGC -cp "$jar" tlc2.TLC -workers 1 -cleanup \
-        -config "$name.cfg" Claim.tla >"$name.log" 2>&1 || status=$?
-    if [ "$name" = Claim ]; then
+        -config "$name.cfg" "$model.tla" >"$name.log" 2>&1 || status=$?
+    if [ "$name" = "$model" ]; then
         [ "$status" = 0 ] || { tail -30 "$name.log"; exit 1; }
         grep 'distinct states found' "$name.log" | tail -1
     else
@@ -25,6 +25,13 @@ check() {
         grep '^State ' "$name.log"
     fi
 }
+model=Claim
 check Claim
 check IgnoreActor Exclusive
 check IgnoreCPU NoDisplacement
+model=Service
+check Service
+check EarlyRetry Eligible
+check ChargeOther Independent
+check ReplayByte Prefix
+check DropSignal NoLostWake

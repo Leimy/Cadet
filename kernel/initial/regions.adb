@@ -11,7 +11,8 @@ package body Regions with SPARK_Mode is
       case J is
          when 1   => return Root (I) + 4096 + 3;
          when 512 => return Root (I) + 8192 + 3;
-         when 513 => return Roots or (Kernel_RW - 2); -- privileged 2 MiB block
+         when 513 | 515 | 516 =>
+            return (16#4000_0000# + Word (J - 512) * 2 ** 21) or (Kernel_RW - 2);
          when 514 => return 16#4040_0000# or (Kernel_RW - 2) or Pages.Readonly;
          when 1024 .. 1535 =>
             case VA is

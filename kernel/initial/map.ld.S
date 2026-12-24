@@ -19,7 +19,7 @@ SECTIONS {
     image_size = . - _start;
     /* See Regions.Descriptor. The data alias is inaccessible from EL0. */
     boot_grant = 0x400a0000;
-    initial_tables = 0x40200000;
+    initial_tables = 0x40600000; /* 48 x 12 KiB */
     first_backing = 0x40220000;
     data_template = 0x400f0000;
     ASSERT(CODE_BASE == 0x400a1000 && DATA_BASE == 0x40100000 &&

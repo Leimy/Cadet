@@ -34,18 +34,19 @@ package body Machine with SPARK_Mode is
    type Target is array (0 .. 2) of Word;
    subtype CPU is Word range 0 .. 35;
    Here, Last_CPU : CPU := 0;
-   Service_Grant, Awaiting : Boolean := False;
-   --  Optional periodic grant supplied by the board. No maintenance tick.
-   Allowance : Ticks := 0;
-   Period, Window_End : Word := 0;
-   Alarm : Word := 0 with Export, Convention => C, External_Name => "initial_alarm";
+   Service_Grant : Boolean := False;
+   Issuer : Slot := 0;
+   Alarm : array (CPU) of Word := (others => 0)
+     with Export, Convention => C, External_Name => "initial_alarm";
    type Port_Set is array (0 .. 7) of Word;
    type Extra is record
       Detached, Installed, Started, Asleep, Pending : Boolean;
       ASID : Word;
+      Core : CPU;
+      Funding : Window;
       Links : Port_Set;
    end record;
-   Clear : constant Extra := (False, False, False, False, False, 0, (others => 0));
+   Clear : constant Extra := (False, False, False, False, False, 0, 0, Once, (others => 0));
    More : array (Slot) of Extra := (others => Clear);
    Targets : array (CPU) of Target := (others => (others => 0))
      with Export, Convention => C, External_Name => "initial_target";
@@ -66,7 +67,7 @@ package body Machine with SPARK_Mode is
        and Targets (Index) (2) = Word'Min (Pool (I).Credit.Left, Pool (I).Turn)
        and (for all C in CPU => (if C /= Index then Targets (C) = Targets'Old (C)))
    is
-      Tag : constant Word := (if More (I).Installed then More (I).ASID else I + 1);
+      Tag : constant Word := (if More (I).Installed then More (I).ASID else 128 + I);
    begin
       Targets (Index) := (I, Regions.Root (I) or (Tag * 2 ** 48),
                           Word'Min (Pool (I).Credit.Left, Pool (I).Turn));
@@ -95,7 +96,7 @@ package body Machine with SPARK_Mode is
    begin
       More (I) := Clear;
       Regions.Build (Map (I), I, G.Mask, Program);
-      Frames (I) := ((Arg, G.Mask, G.Free, G.Left, Frequency, others => 0),
+      Frames (I) := ((Arg, G.Mask, G.Free, G.Left, Frequency, Last_CPU + 1, others => 0),
                      Regions.Stack_Top, Regions.Code_Base, 16#340#);
       Pool (I) := (Ready, Last_Id, Current, Current, (Pool (Current).Id, 0),
                    G, 0, OK, 0);
@@ -120,8 +121,6 @@ package body Machine with SPARK_Mode is
          Targets (Here) := (others => 0);
          return;
       end if;
-      Allowance := Budget;
-      Period := Hz * Period_MS / 1000;
       Frequency := Hz;
       Last_CPU := CPUs - 1;
       Service_Grant := Endowment = 1;
@@ -129,12 +128,13 @@ package body Machine with SPARK_Mode is
       Last_Id := 1;
       Last_Image := Images;
       Prepare (0, 0, 0, (Mask, Spare, Budget));
-      Frames (0).X (5) := CPUs;
+      More (0).Funding := (Budget, Hz * Period_MS / 1000, 0);
+      Frames (0).X (6) := More (0).Funding.Period;
       if Service_Grant then
          Regions.Endow (Map (0));
       end if;
       Pool (0).State := Running;
-      Pool (0).Turn := Budget;
+      Pool (0).Turn := (if Period_MS = 0 then Budget else Ticks'Last);
       Select_Frame;
       --  Entry code activates the first root before copying the template.
    end Boot;
@@ -177,7 +177,7 @@ package body Machine with SPARK_Mode is
       Code : Status;
    begin
       if I = 0 or I = J or Pool (I).State /= Ready or
-        (To /= 0 and (J = 0 or Pool (J).State /= Ready))
+        (To /= 0 and (J = 0 or Pool (J).State not in Ready | Running))
       then
          Reply (Denied);
          return;
@@ -186,22 +186,43 @@ package body Machine with SPARK_Mode is
       Reply (Code);
    end Delegate;
 
-   procedure Run (Id, Limit : Word) is
+   procedure Run (Id, Limit, Now : Word)
+     with Post =>
+       (for all C in CPU => (if C /= Here then Targets (C) = Targets'Old (C)))
+       and then (if Current /= Current'Old then
+         Pool'Old (Current).State = Ready and Pool'Old (Current).Id = Id
+         and May_Run (Pool'Old (Current).Rule, Pool'Old (Current'Old).Id)
+         and Pool (Current'Old).State = Waiting and Pool (Current).Caller = Current'Old
+         and Targets (Here) (2) in 1 .. Limit
+         and (Pool'Old (Current).Credit.Left > 0
+              or Now >= More'Old (Current).Funding.Deadline)
+         and (for all J in Slot =>
+              (if J /= Current then Pool (J).Credit = Pool'Old (J).Credit)))
+   is
       I : constant Slot := Find (Id);
+      Bill : Word;
    begin
       if I = 0 or else not May_Run (Pool (I).Rule, Pool (Current).Id) then
          Reply (Denied);
-      elsif More (I).Installed or Pool (I).State /= Ready then
+      elsif Pool (I).State /= Ready or More (I).Asleep then
          Reply (Busy);
       elsif Limit not in 1 .. Ticks'Last then
          Reply (No_Time);
       else
+         Account (Pool (I).Credit, More (I).Funding, Now, 0, Bill);
+         pragma Assert (Bill = 0);
+         if Pool (I).Credit.Left = 0 then
+            Reply (No_Time, More (I).Funding.Deadline);
+            return;
+         end if;
          Pool (Current).State := Waiting;
          Pool (I).Caller := Current;
          Pool (I).State := Running;
          Pool (I).Turn := Limit;
+         More (I).Core := Here;
+         More (I).Started := True;
          Current := I;
-         Select_Frame;
+         Choose (Here, I);
       end if;
    end Run;
 
@@ -231,10 +252,6 @@ package body Machine with SPARK_Mode is
       if More (Current).Detached then
          More (Current).Detached := False;
          Targets (Here) := (others => 0);
-         if Awaiting then
-            Awaiting := False;
-            Wake (0);
-         end if;
          return;
       end if;
       Current := Pool (Current).Caller;
@@ -275,7 +292,7 @@ package body Machine with SPARK_Mode is
       for J in Slot range 1 .. Slot'Last loop
          if Within (J, I) then
             Child := Pool (J).Credit;
-            if Pool (J).State not in Ready | Finished
+            if More (J).Funding.Period /= 0 or Pool (J).State not in Ready | Finished
               or Account.Free + Child.Free + 1 > Slot'Last
               or Account.Left + Child.Left > Ticks'Last
             then
@@ -329,10 +346,13 @@ package body Machine with SPARK_Mode is
          Reply (Denied);
       elsif Targets (Index) (2) /= 0 or Pool (I).State /= Ready or More (I).Asleep then
          Reply (Busy);
-      elsif Limit not in 1 .. Ticks'Last or Pool (I).Credit.Left = 0 then
+      elsif Limit not in 1 .. Ticks'Last or Pool (I).Credit.Left = 0
+        or (More (I).Funding.Period /= 0 and Limit < More (I).Funding.Allowance)
+      then
          Reply (No_Time);
       else
          More (I).Detached := True;
+         More (I).Core := Index;
          More (I).Started := True;
          Pool (I).State := Running;
          Pool (I).Turn := Limit;
@@ -347,7 +367,7 @@ package body Machine with SPARK_Mode is
    procedure Install (PC, Tag : Word) is
    begin
       if PC not in Regions.Code_Base .. Regions.Code_Base + 32767
-        or PC mod 4 /= 0 or Tag not in 16 .. 255
+        or PC mod 4 /= 0 or Tag not in 16 .. 127
       then Reply (Denied); return; end if;
       if Last_Id = Word'Last or Pool (Current).Credit.Free = 0 then
          Reply (No_Space); return;
@@ -373,26 +393,77 @@ package body Machine with SPARK_Mode is
       Reply (No_Space);
    end Install;
 
-   --  Only the explicitly endowed principal can issue external grants,
-   --  map its own frame pool, or connect its children. No actor names,
-   --  device protocols, account identities or scheduler queues live here.
+   --  Board authority may provision an unstarted child. Optionally give
+   --  one constructor access to the staging pool, or make that constructor
+   --  the child's owner while retaining a run right for the creator.
+   procedure Provision (I : Slot; Amount, Period, Owner : Word) is
+      J : constant Slot := Find (Owner);
+   begin
+      if Current /= 0 or I = 0 or More (I).Started or More (I).Installed
+        or Pool (I).Parent /= 0 or More (I).Funding.Period /= 0
+        or Amount not in 1 .. Ticks'Last or Period < Amount or Period > Ticks'Last
+      then
+         Reply (Denied);
+         return;
+      end if;
+      if Owner = Pool (0).Id and (Pool (I).Credit.Mask and Construct) /= 0 and Issuer = 0 then
+         Issuer := I;
+         Regions.Endow (Map (I));
+      elsif J /= 0 and J = Issuer and J /= I then
+         Pool (I).Parent := J;
+         Pool (I).Rule := (Owner, Pool (0).Id);
+      else
+         Reply (Denied);
+         return;
+      end if;
+      More (I).Funding := (Amount, Period, 0);
+      Pool (I).Credit.Left := Amount;
+      Reply (OK);
+   end Provision;
+
+   procedure Delay_Until (Deadline : Word) is
+   begin
+      Alarm (Here) := Deadline;
+      Targets (Here) (2) := Targets (Here) (2) or 2 ** 62;
+   end Delay_Until;
+
+   --  A notification can race the receiver's cutoff between a mailbox
+   --  read and Park. Latch it even if the recipient is off CPU. Only a
+   --  committed interrupt wait needs a hardware wake.
+   procedure Signal (I : Slot)
+     with Post => (if not More'Old (I).Asleep then More (I).Pending)
+   is
+   begin
+      if not More (I).Asleep then
+         More (I).Pending := True;
+      elsif More (I).Funding.Period /= 0 then
+         Wake (More (I).Core);
+      else
+         More (I).Asleep := False;
+      end if;
+   end Signal;
+
    procedure Control (Op, Id, A, B, D : Word) is
       I : constant Slot := Find (Id);
       J : Pages.Slot;
    begin
-      if Current /= 0 or not Service_Grant then
-         Reply (Denied);
-      elsif Op = 8 then
-         Install (Id, A);
-      elsif Op = 14 then
-         --  Test and arm under the same lock as remote completion.
-         --  A peripheral wait is also allowed with no active child.
-         Awaiting := (for some K in CPU range 1 .. Last_CPU => Targets (K) (2) /= 0);
-         Reply (OK, Boolean'Pos (Awaiting));
-         if Awaiting or Id = 1 then
+      if Op = 14 and More (Current).Funding.Period /= 0 then
+         Reply (OK);
+         if Id /= 0 then
+            Delay_Until (Id);
+         elsif More (Current).Pending then
+            More (Current).Pending := False;
+         else
+            More (Current).Asleep := True;
             Targets (Here) (2) := Targets (Here) (2) or 2 ** 63;
          end if;
-      elsif I = 0 or not More (I).Installed or Pool (I).Rule.Owner /= Pool (Current).Id then
+      elsif not Service_Grant or (Current /= 0 and Current /= Issuer) then
+         Reply (Denied);
+      elsif Op = 18 then
+         Provision (I, A, B, D);
+      elsif Op = 8 then
+         Install (Id, A);
+      elsif I = 0 or Pool (I).Rule.Owner /= Pool (Current).Id then
          Reply (Denied);
       elsif Op = 9 and not More (I).Started and A in Regions.Page_Number
         and B in 16#4000_0000# .. 16#401F_FFFF# and B mod 4096 = 0 and D <= 1
@@ -401,9 +472,16 @@ package body Machine with SPARK_Mode is
          if Map (I) (J) /= 0 then Reply (Denied); return; end if;
          Map (I) (J) := Regions.Shared_Leaf (A, D = 1);
          Reply (OK);
-      elsif Op = 10 and A < 8 and More (Find (B)).Installed and Id /= B then
+      elsif Op = 10 and A < 8 and Find (B) /= 0 and Id /= B
+        and Pool (Find (B)).Rule.Owner = Pool (Current).Id
+      then
          More (I).Links (Natural (A)) := B;
          Reply (OK);
+      elsif Op = 17 then
+         Signal (I);
+         Reply (OK);
+      elsif not More (I).Installed then
+         Reply (Denied);
       elsif Op = 11 and A in 1 .. Ticks'Last and Pool (I).State = Ready
         and Pool (I).Credit.Left = 0
       then
@@ -422,10 +500,6 @@ package body Machine with SPARK_Mode is
          Pool (Current).Credit.Free := Pool (Current).Credit.Free + 1;
          Pool (I) := Unused;
          More (I) := Clear;
-      elsif Op = 17 then
-         More (I).Asleep := False;
-         More (I).Pending := True;
-         Reply (OK);
       else
          Reply (Denied);
       end if;
@@ -437,8 +511,7 @@ package body Machine with SPARK_Mode is
       if Port < 8 then
          I := Find (More (Current).Links (Natural (Port)));
          if I /= 0 then
-            More (I).Pending := not More (I).Asleep;
-            More (I).Asleep := False;
+            Signal (I);
          end if;
       end if;
       Select_Frame;
@@ -453,33 +526,33 @@ package body Machine with SPARK_Mode is
          Caller : constant Slot := Current;
          F : Frame renames Frames (Caller);
          C : Context renames Pool (Caller);
-         Bill : Word := Elapsed;
+         W : Window renames More (Caller).Funding;
+         Bill : Word;
       begin
-         if Caller = 0 and Period > 0 then
-            if Window_End = 0 then Window_End := Now - Elapsed + Period; end if;
-            if Now >= Window_End then
-               --  Retain only the present window, even after a long sleep.
-               Bill := Word'Min (Elapsed, (Now - Window_End) mod Period);
-               Window_End := Now - (Now - Window_End) mod Period + Period;
-               C.Credit.Left := Allowance;
-               C.Turn := Allowance;
-            end if;
+         --  Reaching a trap proves any previous WFI has returned.
+         if W.Period /= 0 then More (Caller).Asleep := False; end if;
+         Account (C.Credit, W, Now, Elapsed, Bill);
+         --  A periodic remote reservation is bounded by its own allowance.
+         --  Ordinary remote and nested runs retain a single finite turn.
+         if W.Period = 0 or else (Caller /= 0 and not More (Caller).Detached) then
+            C.Turn := C.Turn - Word'Min (Bill, C.Turn);
          end if;
-         Charge (C.Credit, Bill);
-         C.Turn := C.Turn - Word'Min (Bill, C.Turn);
-         if Caller = 0 and Period > 0 and C.Credit.Left = 0 and Cause <= 17 then
-            --  Arm exactly one deadline, only when throttled. The next
-            --  grant is inaccessible until the architecture wait completes.
+         if W.Period /= 0 and C.Credit.Left = 0 and Cause <= 18 then
             if Cause /= 0 then F.PC := F.PC - 4; end if;
-            Alarm := Window_End;
-            Window_End := Window_End + Period;
-            C.Credit.Left := Allowance;
-            C.Turn := Allowance;
-            Select_Frame;
-            Targets (0) (2) := Targets (0) (2) or 2 ** 62;
-         elsif C.Credit.Left = 0 and not More (Caller).Installed then
+            if Caller = 0 or More (Caller).Detached then
+               --  No synchronous caller. Only this PE waits for renewal.
+               C.Credit.Left := W.Allowance;
+               Select_Frame;
+               Delay_Until (W.Deadline);
+               W.Deadline := W.Deadline + W.Period;
+            else
+               --  Return immediately. Run checks the deadline on every retry.
+               Stop (Paused);
+               Reply (No_Time, W.Deadline);
+            end if;
+         elsif C.Credit.Left = 0 and W.Period = 0 and not More (Caller).Installed then
             Stop (Expired);
-         elsif Cause > 17 then
+         elsif Cause > 18 then
             Stop (Fault);
          elsif C.Turn = 0 or C.Credit.Left = 0 then
             --  A trapped call lost to the cutoff. Retry it on renewal.
@@ -491,7 +564,7 @@ package body Machine with SPARK_Mode is
                when 1 => Create (F.X (0), F.X (1), F.X (2), F.X (3), F.X (4), F.X (5));
                when 2 => Stop (OK, F.X (0));
                when 3 => Delegate (F.X (0), F.X (1));
-               when 4 => Run (F.X (0), F.X (1));
+               when 4 => Run (F.X (0), F.X (1), Now);
                when 5 => Collect (F.X (0));
                when 6 => Stop (Paused);
                when 7 => Send (F.X (0), F.X (1), F.X (2));

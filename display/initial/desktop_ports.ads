@@ -16,12 +16,20 @@ package Desktop_Ports with SPARK_Mode is
        Global => (In_Out => Environment, Input => (Staging, Startup)), Always_Terminates => False;
    procedure Fail with Import, Convention => C, External_Name => "__gnat_last_chance_handler",
      No_Return, Global => (In_Out => Environment);
+   procedure Pause_Turn with Import, Convention => C, External_Name => "pause_turn",
+     Global => (In_Out => Environment), Always_Terminates => False;
+   procedure Notify_Owner with Import, Convention => C, External_Name => "notify_owner",
+     Global => (In_Out => Environment), Always_Terminates;
+   function Core return Word with Import, Convention => C, External_Name => "core",
+     Volatile_Function, Global => (Input => Environment);
+   function Readable return Word with Import, Convention => C, External_Name => "readable",
+     Volatile_Function, Global => (Input => Environment);
    procedure Init with Import, Convention => C, External_Name => "uart_start",
      Global => (In_Out => Environment), Always_Terminates;
    function Octet return Word with Import, Convention => C, External_Name => "octet",
      Side_Effects, Global => (In_Out => Environment), Always_Terminates => False;
    --  Send one 64-bit little-endian protocol word.
-   procedure Put (V : Word) with Import, Convention => C, External_Name => "transmit_word",
+   procedure Transmit (V : Word) with Import, Convention => C, External_Name => "transmit_word",
      Global => (In_Out => Environment), Always_Terminates => False;
    function Stamp return Word with Import, Convention => C, External_Name => "stamp",
      Volatile_Function, Global => (Input => Environment);

@@ -2,7 +2,7 @@
 
 **Want both clocks and the simulation?** Start with `./display/terminal.sh --live`, then [add the UTC clock](#load-a-utc-clock-without-rebooting) and [edit its source in Fennel](#edit-source-in-a-hosted-space). Next time, [reopen your saved clock](#reopen-a-saved-clock) with two Fennel commands.
 
-The live guest boots [one initial actor on 4–36 CPUs](../kernel/initial/README.md#one-actor-on-multiple-cpus). Try `./display/terminal.sh --live --fresh --cpus 10` for a disposable desktop. The [initial actor](initial/desktop.adb) loads the drawing programs and chooses which CPUs run them. Keel's privileged boot and trap code use SPARK and AArch64 assembly.
+The live guest boots [one initial actor on 4–36 CPUs](../kernel/initial/README.md#one-actor-on-multiple-cpus). Try `./display/terminal.sh --live --fresh --cpus 10` for a disposable desktop. The [initial actor](initial/start.adb) starts a scheduler on every CPU and a separate serial actor, then waits. The [CPU 0 scheduler](initial/desktop.adb) loads drawing programs and places work on the other CPUs. Keel's privileged boot and trap code use SPARK and AArch64 assembly.
 
 ## Run your own program
 
@@ -74,7 +74,7 @@ Continue in the same session. Each line below is a separate expression.
 
 The history shows `Create`, `Delete`, `Create`. A bare key follows the current provider. Saving a record pins a particular boot and generation. `(c.ask sun)` is shorthand for `(c.get :outputs sun)`. Before the first result it returns `nil` and `"pending"`. A saved record never grants permission to read the result.
 
-A service that runs out of credit pauses. Its last published result remains readable. A final receipt for a kill or exit withdraws both records. The [desktop initial actor](initial/desktop.adb) reports the end of the execution on a protected channel. The [SPARK registry](live/registry.adb) derives the key from the endpoint, closes the generation and rejects stale publications. Even after older events are compacted, its record of the closed generation remains.
+A service that runs out of credit pauses. Its last published result remains readable. A final receipt for a kill or exit withdraws both records. The [CPU 0 scheduler](initial/desktop.adb) reports the end of the execution on a protected channel. The [SPARK registry](live/registry.adb) derives the key from the endpoint, closes the generation and rejects stale publications. Even after older events are compacted, its record of the closed generation remains.
 
 #### Share the descriptions
 
@@ -308,7 +308,7 @@ A **name** such as `:simulation` targets the current execution of that actor. A 
 
 Restart resolves the surviving namespace's current `:surface` binding. You can bind a different free surface before restarting. A missing or occupied surface leaves the old execution retired. An active client returns `:active`. If the compositor has exhausted its grant, restart returns `:busy`. Refuel `:display` and retry. Use `restart` for the last program on that channel and `start` to resolve a fresh `:program` binding.
 
-The [host worker](../storage/resident.inc) retains the last accepted image per channel. The [initial actor](initial/desktop.adb) receives a replacement over the private serial link and [validates the ELF](initial/images.adb) in its staging area. It waits for outstanding turns before changing bindings. On acceptance it installs a suspended child with a fresh identity, clears the channel's two pages, maps them with directional permissions and connects its notification ports. The new actor needs its own grant. The [SPARK compositor](live/compositor.adb) clears the prior picture, applies the selected input profile and checks the generation on each request and reply. The clients also check the ticket on the shared page. An old notification may wake a reader, but it cannot authorize an old frame.
+The [host worker](../storage/resident.inc) retains the last accepted image per channel. The [CPU 0 scheduler](initial/desktop.adb) receives a replacement over the private serial link and [validates the ELF](initial/images.adb) in its staging area. It waits for outstanding turns before changing bindings. On acceptance it installs a suspended child with a fresh identity, clears the channel's two pages, maps them with directional permissions and connects its notification ports. The new actor needs its own grant. The [SPARK compositor](live/compositor.adb) clears the prior picture, applies the selected input profile and checks the generation on each request and reply. The clients also check the ticket on the shared page. An old notification may wake a reader, but it cannot authorize an old frame.
 
 ### Frame rate and credit
 
@@ -320,9 +320,9 @@ To watch CPU placement and frame numbers, run this twice a moment apart.
 (c.display :simulation)
 ```
 
-`:frame` counts pictures. `:last-cpu` samples the guest CPU of the actor's most recent completed turn, starting with the first frame update after it runs. CPU 0 runs the initial actor. A single simulation runs on one worker CPU at a time and can move at the next turn. Try `(c.hide :clock)` and later `(c.present :clock)`. The simulation keeps moving while the clock sleeps.
+`:frame` counts pictures. `:last-cpu` samples the guest CPU of the actor's most recent completed turn, starting with the first frame update after it runs. CPU 0 runs the coordinator and the serial actor in separate address spaces. A single simulation runs on one worker CPU at a time and can move at the next turn. Try `(c.hide :clock)` and later `(c.present :clock)`. The simulation keeps moving while the clock sleeps.
 
-The initial actor schedules work and sends pictures over the guest's serial port. With the original one-second grant window, both could pause for hundreds of milliseconds after a burst of output. The board now spreads the same 25% allowance over 16 ms windows. A regular update sends only the surfaces whose tickets changed. Each changed surface still carries its complete drawing. Waiting for input remains tickless.
+The [serial actor](initial/services.adb) handles input and output. When its 4 ms grant runs out, pictures and new commands can pause until the next 16 ms window. The interrupted transfer resumes automatically. Already dispatched jobs can keep running on other CPUs. If `:display` itself runs out, it needs a new grant. See [the difference between the two budgets](../kernel/initial/README.md#what-happens-when-serial-runs-out).
 
 On a new live desktop the simulation starts with **50 milliseconds of guest CPU time** so you have time to type the example. It can take many minutes of wall time to spend that grant. When the label changes to **exhausted**, the last complete picture stays put. The clock keeps time and the prompt still works. Enter this to resume it.
 
@@ -416,9 +416,9 @@ The shell owns the routes. Binding a name selects a destination for the next `pr
 
 Hiding withdraws the view immediately. One outstanding request can finish. Further drawing requests stop until presentation resumes. Explicit Station queries can still wake a hidden client. The actor keeps its state, last picture and credit. Rebinding or removing a name alone leaves the issued route intact. Hiding does not revoke the actor's private guest pages. Those mappings end with the guest.
 
-The [initial actor](initial/desktop.adb) gives each client a read-only request page and a writable reply page. The addresses are identical in each actor, backed by different memory. The trusted initial actor owns the page pool. Among the drawing programs, only the [display actor](live/compositor.adb) can collect all three replies. It copies and validates each list before publishing, keeps the previous complete image if the next one is pending, and never takes a destination from a client. Each actor parks between turns. Keel's timer can preempt any of them and preserve its continuation for renewal.
+The [CPU 0 scheduler](initial/desktop.adb) gives each client a read-only request page and a writable reply page. The addresses are identical in each actor, backed by different memory. Init shares the page pool with that scheduler. Among the drawing programs, only the [display actor](live/compositor.adb) can collect all three replies. It copies and validates each list before publishing, keeps the previous complete image if the next one is pending, and never takes a destination from a client. Each actor parks between turns. Keel's timer can preempt any of them and preserve its continuation for renewal.
 
-The [clock](live/timepiece.adb) and [simulation](live/particles.adb) produce rectangles and discs in SPARK. The trusted [Mac adapter](live.py) supplies time, requests frames over the private QEMU serial channel and rasterizes those bounded lists for Drawterm. Sponsors pay for each drawing actor's EL0 execution. The initial actor has its own board grant of 4 ms every 16 ms for serial transport, loading and scheduling. This is separate from the compositor's `:desktop` sponsor. The machine pays for kernel and host work, including compilation. This profile runs without a NIC. The compositor stays resident while individual clients can be replaced.
+The [clock](live/timepiece.adb) and [simulation](live/particles.adb) produce rectangles and discs in SPARK. The trusted [Mac adapter](live.py) supplies time, requests frames over the private QEMU serial channel and rasterizes those bounded lists for Drawterm. Sponsors pay for each drawing actor's EL0 execution. Each scheduler has its own 4 ms per 10 ms allowance. The serial actor and schedulers use board grants independent of the compositor's `:desktop` sponsor. The machine pays for kernel and host work, including compilation. This profile runs without a NIC. The compositor stays resident while individual clients can be replaced.
 
 ## Edit at the Fennel prompt
 

@@ -305,7 +305,7 @@ selected:
     adr x9,guard
     stlr xzr,[x9]
     tbnz x2,#62,throttled
-    tbnz x2,#63,park_root
+    tbnz x2,#63,park_actor
     cbnz x2,resume
     cbnz x8,idle
     b off
@@ -313,7 +313,7 @@ throttled:
     // Only the preemption timer is unmasked in the priority register.
     // The trap lock is free and other CPUs may finish their own turns.
     adr x9,initial_alarm
-    ldr x9,[x9]
+    ldr x9,[x9,x8,lsl #3]
     msr cntv_cval_el0,x9
     mov x9,#1
     msr cntv_ctl_el0,x9
@@ -330,8 +330,8 @@ throttled:
     isb
     bic x2,x2,#(1<<62)
     b resume
-park_root:
-    // Only CPU zero may wait here. The low bits hold its remaining ticks.
+park_actor:
+    // The low bits hold the parked actor's remaining ticks.
     bl sleep
     bic x2,x2,#(1<<63)
     b resume

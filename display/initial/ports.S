@@ -3,9 +3,11 @@
 .text
 .global _start, __gnat_last_chance_handler, control, uart_start, octet, transmit_word, stamp
 _start:
-    mov x0,x4
-    mov x1,x5
-    bl _ada_desktop
+    // x0 = entry argument, x3 = grant, x6 = root renewal period
+    mov x1,x4
+    mov x2,x5
+    mov x4,x6
+    bl _ada_start
     svc #2
 __gnat_last_chance_handler:
     brk #0
@@ -17,7 +19,18 @@ control:
     mov x1,x2
     mov x2,x3
     mov x3,x4
-    .irp op,7,8,9,10,11,12,13,14,17
+    // Create from our own image, using the requested initial credit.
+    cmp x6,#1
+    b.ne 1f
+    mov x7,x5
+    mov x4,x0
+    mov x0,#1
+    mov x5,#0
+    svc #1
+    mov x5,x7
+    b return_words
+1:
+    .irp op,2,3,4,5,7,8,9,10,11,12,13,14,17,18
     cmp x6,#\op
     b.ne 1f
     svc #\op
@@ -28,6 +41,23 @@ control:
 return_words:
     stp x0,x1,[x5]
     stp x2,x3,[x5,#16]
+    ret
+.global pause_turn, notify_owner, readable, core
+pause_turn:
+    svc #6
+    ret
+notify_owner:
+    mov x0,#0
+    svc #16
+    ret
+core:
+    mrs x0,tpidrro_el0
+    ret
+readable:
+    ldr x4,=SERIAL_PAGE
+    ldr w0,[x4,#24]
+    ubfx w0,w0,#4,#1
+    eor w0,w0,#1
     ret
 stamp:
     isb
@@ -54,7 +84,7 @@ uart_start:
     mov w1,#\mask
     str w1,[x4,#56]
     dsb sy
-    mov x0,#1
+    mov x0,#0
     svc #14
     str wzr,[x4,#56]
     dsb sy

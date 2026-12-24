@@ -2,24 +2,37 @@
 
 Run [check-models.sh](check-models.sh) from keel-spark to check the Lean sources and run the TLA+ suites under each experiment's model directory. The script uses the cached JRE, TLC and Lean under build/caps/tools. Set JAVA, TLA_JAR and LEAN to absolute paths to use external tools.
 
-All **37 TLA+ models** completed their configured runs. The suites also observed **142 expected counterexamples** in intentionally broken variants. All eleven Lean files checked. Of the 28 results queried with `#print axioms`, 26 reported no dependencies. The finite affinity check and the first future period boundary theorem reported propositional extensionality (`propext`). See the [run summary](build/verification/summary.log). The models have different scopes and assumptions. A passing earlier model remains a statement about that particular design.
+All **38 TLA+ models** completed their configured runs. The suites also observed **146 expected counterexamples** in intentionally broken variants. All twelve Lean files checked. Of the 30 results queried with `#print axioms`, 28 reported no dependencies. The finite affinity check and the first future period boundary theorem reported propositional extensionality (`propext`). See the [run summary](build/verification/current-models.log). The models have different scopes and assumptions. A passing earlier model remains a statement about that particular design.
 
 ## Single initial actor and live desktop
 
-[The build check](kernel/initial/check-link.py) allowlists the privileged link inputs, then checks the compilation language and source for each unit. [Two negative links](kernel/initial/check-rejection.sh) exercise an extra C input and a renamed C input. [The desktop test](display/check-initial.py) compares the boot image prefix with the standalone kernel and runs the real display protocol on four TCG CPUs. It holds the clock input constant and verifies that its credit stays fixed while nine consecutive simulation pictures arrive across CPUs 1, 2 and 3. It also checks the frame masks, the per-CPU trap trace, an idle interval spanning multiple grant periods with no further exceptions, wakeup and three balanced receipts. A second boot reduces the initial grant to 1 ms every 20 ms and requires CPU 0 timer traps and successful completion.
+[The build check](kernel/initial/check-link.py) allowlists the privileged link inputs, then checks the compilation language and source for each unit. [Two negative links](kernel/initial/check-rejection.sh) exercise an extra C input and a renamed C input. [The desktop test](display/check-initial.py) compares the boot image prefix with the standalone kernel and runs the real display protocol on four and 36 TCG CPUs. It holds the clock input constant and checks that the clock credit stays fixed as the simulation moves across all secondary CPUs. It also checks completed scheduler turns, frame masks, trap traces, tickless idle, wakeup and three balanced receipts.
 
-[The parallel test](native/initial/parallel.adb) observed overlapping turns on four and ten CPUs under HVF and on four and 36 under TCG. The 36-CPU run exercised CPUs 1, 2 and 35. Tests also cover duplicate claims, stale identities, preemption, fault isolation, delegation and refund. See [the commands](kernel/initial/README.md#boundaries-and-evidence). GNATprove discharged **334 checks** in the [SPARK project](kernel/initial/initial.gpr) across the kernel, standalone actor examples, desktop bootstrap and ELF decoder. These include bounds, initialization, grant arithmetic and page permissions. The proof assumes the assembly interfaces and serialized kernel transitions. Startup, interrupt delivery, cache and translation maintenance, multicore interleavings and the Mac are outside its scope.
+[The parallel test](native/initial/parallel.adb) observed overlapping turns on four and ten CPUs under HVF and on four and 36 under TCG. The 36-CPU run exercised CPUs 1, 2 and 35. Tests also cover duplicate claims, stale identities, preemption, fault isolation, delegation and refund. See [the commands](kernel/initial/README.md#boundaries-and-evidence). GNATprove discharged **379 checks** in the [SPARK project](kernel/initial/initial.gpr) across the kernel, standalone actor examples, desktop bootstrap and ELF decoder. These include bounds, initialization, grant arithmetic and page permissions. The proof assumes the assembly interfaces and serialized kernel transitions. Startup, interrupt delivery, cache and translation maintenance, multicore interleavings and the Mac are outside its scope.
 
-The [Drawterm check](display/terminal.py) measures the longest gap between new simulation pictures as well as the average frame rate. With the previous one-second initial grant window, a four-CPU guest repeatedly paused for 394–501 ms while the clock was visible. Killing the clock left the stalls intact. With a 4 ms grant every 16 ms, changed surface lists and batched FIFO writes, two-second HVF samples gave the following results. Timing varies with host load.
+The [Drawterm check](display/terminal.py) measures the longest gap between new simulation pictures as well as the average frame rate. With the previous one-second initial grant window, a four-CPU guest repeatedly paused for 394–501 ms while the clock was visible. Killing the clock left the stalls intact. With the separate serial actor at 4 ms every 16 ms and a scheduler per CPU, two-second HVF samples gave the following results. Timing varies with host load.
 
 | Guest CPUs | Clock | Simulation frames/s | Longest gap | Simulation CPUs observed |
 |---|---|---:|---:|---|
-| 4 | Visible | 53.2 | 31.1 ms | 1–3 |
-| 4 | Hidden | 53.4 | 34.0 ms | 1–3 |
-| 10 | Visible | 52.9 | 29.4 ms | 1–9 |
-| 10 | Hidden | 52.9 | 20.5 ms | 1–9 |
+| 4 | Visible | 52.4 | 32.9 ms | 1–3 |
+| 4 | Hidden | 52.4 | 20.8 ms | 1–3 |
+| 10 | Visible | 53.0 | 35.3 ms | 1–9 |
+| 10 | Hidden | 53.4 | 21.9 ms | 1–9 |
 
 The test also ran the local clock, simulation and UTC clock together under HVF, edited and reloaded the UTC program and checked pixels through Drawterm. [The captured desktop](build/display/three-surfaces.png) shows all three channels. The four-CPU [reopen check](display/check-reopen.py) exercised three boots on a temporary collection and recovered the edited clock with compilation disabled.
+
+### Independent service budgets
+
+**An empty periodic grant cannot run before its deadline. Retrying cannot charge a peer.** A completion arriving between a mailbox check and a wait must remain observable, including across a cutoff.
+
+| Evidence | Scope |
+|---|---|
+| [TLA+](kernel/model/Service.tla) | TLC explored 28 states with a three-step output, two credit windows and an independent worker. Four broken variants accept an early retry, charge a peer, replay a byte or drop a signal. Completion assumes weak fairness of dispatch, execution, renewal, the worker and the wait step. |
+| [Lean](kernel/model/Service.lean) | `stopped` proves that any finite interleaving of early retries and worker charges leaves the saved cursor and zero balance intact. The peer pays exactly for its own steps. `oneWindow` gives a late run one allowance. Neither result depends on axioms. |
+| [Grants.Account](kernel/initial/grants.ads) and [Machine](kernel/initial/machine.adb) | GNATprove checks the pre-deadline debit and the new window's capped credit. A successful local `Run` needs an authorized, ready target with prior credit or a reached deadline. Other credits and CPU targets stay unchanged. `Signal` latches notifications outside a committed wait. |
+| [Live boot and overlap test](display/check-initial.py) | A temporary 1 ms per 20 ms grant forces serial cutoffs. The CPU 0 scheduler counts returns from the driver and completed exchanges. A single exchange can span several windows. The [test coordinator](display/initial/exercise.adb) uses 1 ms every 100 ms, retries early and collects a worker on CPU 3 or 35 before the first deadline. The host checks every byte after resumption. |
+
+The overlap test substitutes the CPU 0 policy in user mode. The normal desktop waits for the serial reply and still depends on host input for new frames. The models abstract timer precision, saved instructions, UART behavior and counter wrap. Agreement with implementation is checked by review and guest tests.
 
 ### Exclusive dispatch
 

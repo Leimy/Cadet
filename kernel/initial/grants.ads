@@ -9,7 +9,7 @@ package Grants with Pure, SPARK_Mode is
    Console   : constant Word := 2;
    subtype Rights is Word range 0 .. Construct + Console;
    subtype Ticks is Word range 0 .. 2 ** 31 - 1;
-   subtype Slot is Word range 0 .. 7;
+   subtype Slot is Word range 0 .. 47;
    type Grant is record
       Mask : Rights;
       Free : Slot;  -- uncommitted context reservations
@@ -65,6 +65,27 @@ package Grants with Pure, SPARK_Mode is
      with Global => null,
        Post => G.Mask = G'Old.Mask and G.Free = G'Old.Free
          and G.Left = G'Old.Left - Word'Min (Elapsed, G'Old.Left);
+
+   type Window is record
+      Allowance : Ticks;
+      Period, Deadline : Word;
+   end record;
+   Once : constant Window := (0, 0, 0);
+   --  Skip old windows without accumulating credit. A zero elapsed
+   --  sample checks eligibility when a suspended child is requested.
+   procedure Account (G : in out Grant; W : in out Window;
+                      Now, Elapsed : Word; Bill : out Word)
+     with Global => null,
+       Post => G.Mask = G'Old.Mask and G.Free = G'Old.Free
+         and W.Period = W'Old.Period and W.Allowance = W'Old.Allowance
+         and Bill <= Elapsed
+         and (if W'Old.Deadline /= 0 and Now < W'Old.Deadline
+              then W.Deadline = W'Old.Deadline)
+         and (if W.Period = 0 or else (W'Old.Deadline /= 0 and Now < W'Old.Deadline)
+              then G.Left = G'Old.Left - Word'Min (Elapsed, G'Old.Left)
+              else G.Left <= Word'Max (G'Old.Left, W.Allowance))
+         and (if W.Period > 0 and W'Old.Deadline /= 0 and Now >= W'Old.Deadline
+              then G.Left = W.Allowance - Word'Min (Bill, W.Allowance));
 
    procedure Reclaim (Parent, Child : in out Grant)
      with Global => null,

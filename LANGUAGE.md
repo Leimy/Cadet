@@ -6,7 +6,7 @@
 
 ## What runs today
 
-The live desktop and [single-actor examples](kernel/initial/README.md) use SPARK and AArch64 assembly throughout privileged boot and execution. The [link check](kernel/initial/check-link.py) rejects any other object or language. The [desktop initial actor](display/initial/desktop.adb) and [ELF decoder](display/initial/images.adb) run in user mode. The loadable clients still use a small C runtime and the Mac hosts the REPL and storage. The separate network, disk and SQL guests still have C in [dispatch](kernel/dispatch.c) and [initial page setup](kernel/native-pages.c). ELF imposes no such requirement.
+The live desktop and [single-actor examples](kernel/initial/README.md) use SPARK and AArch64 assembly throughout privileged boot and execution. The [link check](kernel/initial/check-link.py) rejects any other object or language. The [desktop bootstrap](display/initial/start.adb), [schedulers and serial driver](display/initial/services.adb) and [ELF decoder](display/initial/images.adb) run in user mode. The loadable clients still use a small C runtime and the Mac hosts the REPL and storage. The separate network, disk and SQL guests still have C in [dispatch](kernel/dispatch.c) and [initial page setup](kernel/native-pages.c). ELF imposes no such requirement.
 
 ## Why we chose SPARK
 

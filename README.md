@@ -13,7 +13,7 @@ Keel protects address spaces, passes messages, enforces CPU grants and decides w
 | Where it runs | Where to look |
 |---|---|
 | Guest kernel (EL1) | [Kernel source map](kernel/README.md) including shared AArch64 and SPARK code |
-| Guest user mode (EL0) | [Desktop bootstrap and scheduling](display/initial/desktop.adb), [desktop ELF decoder](display/initial/images.adb), [loadable policy](native/choose.c), [dispatcher and fallback](native/scheduler.c), [serial I/O](native/transport.c), [ELF loader](native/loader.c), [display compositor](display/live/compositor.adb), [supervisor](native/router.c), [clerk](native/clerk.c), [linkable runtime](native/runtime.c) and [SQLite actor](sql/engine.c) |
+| Guest user mode (EL0) | [Desktop bootstrap](display/initial/start.adb), [schedulers and serial driver](display/initial/services.adb), [desktop coordinator](display/initial/desktop.adb), [desktop ELF decoder](display/initial/images.adb), [loadable policy](native/choose.c), [dispatcher and fallback](native/scheduler.c), [serial I/O](native/transport.c), [ELF loader](native/loader.c), [display compositor](display/live/compositor.adb), [supervisor](native/router.c), [clerk](native/clerk.c), [linkable runtime](native/runtime.c) and [SQLite actor](sql/engine.c) |
 | Mac | [Fennel REPL](spaces/REPL.md), [hosted Spaces](spaces/SPACES.md), [compiler service](spaces/compiler.lua) and [SQLite storage and sponsor ledger](storage/README.md) |
 
 The repository contains many independently bootable experiments. [The original SPARK probe](PROBE.md) in [src/keel.adb](src/keel.adb) demonstrates budget transfer on one CPU. See [Cadet design principles](CADET.md), [language choices](LANGUAGE.md) and [verification scope](VERIFICATION.md) for how that work fits together.

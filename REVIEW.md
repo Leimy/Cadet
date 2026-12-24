@@ -2,7 +2,7 @@
 
 **Keel decides whether an execution may run, touch memory or signal a neighbor. Cadet decides what that execution means.** A quote, an invoice and a sponsor account are all Cadet concepts. Take the remote clerk as a test. We changed the machines that agree to pay for a computation, yet both kernels still see a local grant in timer ticks.
 
-**Update for the bootstrap review.** [Boot one actor](kernel/initial/README.md) now separates creation, delegation, execution and collection. The [SPARK scheduler](native/initial/policy.adb) runs in its own address space and has no special kernel role. The live desktop now boots that same kernel on multiple CPUs. The [desktop initial actor](display/initial/desktop.adb) loads, connects and schedules its children. The network, disk and SQL profiles retain the original bootstrap. The table below describes those profiles except where it names the desktop.
+**Update for the bootstrap review.** [Boot one actor](kernel/initial/README.md) now separates creation, delegation, execution and collection. The [SPARK scheduler](native/initial/policy.adb) runs in its own address space and has no special kernel role. The live desktop now boots that same kernel on multiple CPUs. The [desktop initial actor](display/initial/start.adb) starts a scheduler per CPU and a separate serial actor, then waits. The network, disk and SQL profiles retain the original bootstrap. The table below describes those profiles except where it names the desktop.
 
 ## What makes Keel a microkernel?
 
@@ -15,7 +15,7 @@ The distinction is the authority required to do a job. Only privileged code can 
 | Who stops a turn and counts it? | The timer traps into Keel. It saves registers, accounts for the elapsed interval with [SPARK credit routines](budget/credit.adb) and returns a continuation or final receipt. |
 | Who should run next? | The [user-mode dispatcher](native/scheduler.c) and optional [loadable policy](native/choose.c) select work and placement. Keel enforces the claim, deadline and remaining credit. |
 | What wakes a quiet CPU? | Keel [latches notifications](kernel/notify.inc), handles interrupts and can wake another CPU. The dispatcher chooses a deadline or indefinite sleep. A wakeup grants no credit. |
-| Who builds and loads a drawing program? | The [hosted compiler](spaces/compiler.lua) runs GNAT on the Mac. The [desktop initial actor](display/initial/desktop.adb) validates the ELF with its [SPARK decoder](display/initial/images.adb). The owner selects the surface and funds the execution separately. |
+| Who builds and loads a drawing program? | The [hosted compiler](spaces/compiler.lua) runs GNAT on the Mac. The [CPU 0 scheduler](display/initial/desktop.adb) validates the ELF with its [SPARK decoder](display/initial/images.adb). The owner selects the surface and funds the execution separately. |
 | What does a message mean? | Guest user-mode programs implement [networking](net/STACK.md), [display](display/README.md), [storage](disk/README.md) and [bookkeeping](sql/book.c). |
 | Who owns the names and decides who pays? | The hosted [namespace service](spaces/desk.lua), [ledger bindings](spaces/ledgers.lua), owner console and the selected account service. The remote test uses two trusted consoles. |
 

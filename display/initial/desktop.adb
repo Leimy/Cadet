@@ -1,9 +1,9 @@
 with Pages; use Pages;
 with Images;
 with Desktop_Ports; use Desktop_Ports;
---  This is the only ELF present at boot. It owns the UART, a pool of
---  data pages, the program staging windows and the grant issuer right.
---  Slots, surface policy and the Mac wire format are all local to EL0.
+with Services; use Services;
+--  CPU zero schedules the serial actor, handles the desktop protocol,
+--  installs programs and assigns work to the local run queues.
 procedure Desktop (Hz, CPUs : Word) with SPARK_Mode is
    subtype Channel is Natural range 0 .. 3;
    subtype Client is Channel range 1 .. 3;
@@ -16,7 +16,7 @@ procedure Desktop (Hz, CPUs : Word) with SPARK_Mode is
    Jobs : array (Channel) of Job := (others => Empty);
    Span : constant Word := 2 ** 32;
    Source : Images.Buffer with Import, External_Name => "elf_file";
-   Shared : constant Word := 16#4016_0000#;
+   Port : Link := (others => 0);
    Reply : constant Word := Shared + 6 * 4096;
    Request : constant Word := Shared + 7 * 4096;
    Next_CPU : Word := 1;
@@ -26,17 +26,10 @@ procedure Desktop (Hz, CPUs : Word) with SPARK_Mode is
    Network : constant Word := Word'Last - 8;
    Upper : constant Word := 65536;
 
-   procedure Require (OK : Boolean) is
+   procedure Put (V : Word) is
    begin
-      if not OK then Fail; end if;
-   end Require;
-
-   procedure Call (Op, Id : Word; A, B, D : Word := 0) is
-      R : Report;
-   begin
-      Control (Op, Id, A, B, D, R);
-      Require (R.Status = 0);
-   end Call;
+      Send (Port, V);
+   end Put;
 
    procedure Read (Value : out Word) is
       V : Word;
@@ -44,7 +37,7 @@ procedure Desktop (Hz, CPUs : Word) with SPARK_Mode is
    begin
       Value := 0;
       for I in 1 .. 8 loop
-         V := Octet;
+         Receive (Port, V);
          Value := Value + V * Scale;
          Scale := Scale * 256;
       end loop;
@@ -58,9 +51,9 @@ procedure Desktop (Hz, CPUs : Word) with SPARK_Mode is
    begin
       if Size not in 1 .. 65536 then Fail; end if;
       while Pos < Size loop
-         V := Octet;
+         Receive (Port, V);
          N := 1;
-         if V = 0 then N := Octet; end if;
+         if V = 0 then Receive (Port, N); end if;
          if N not in 1 .. Size - Pos then Fail; end if;
          for K in Word range 0 .. N - 1 loop
             Source (Natural (Pos + K)) := Images.Byte'Mod (V);
@@ -134,15 +127,17 @@ procedure Desktop (Hz, CPUs : Word) with SPARK_Mode is
       for V of Jobs (I).Final loop Put (V); end loop;
    end Final;
 
-   --  Scheduling policy. Dispatch up to one turn per available worker PE.
-   --  Drain a wave before inspecting the shared pages or changing any links.
+   --  Give each child exactly one runner before publishing a wave.
+   --  Keep page and link changes outside that wave.
    procedure Settle is
       R : Report;
-      Count : Word;
+      Dest : array (Channel) of Word;
       Changed : Boolean;
+      Runner, Pending : Word;
    begin
+      if CPUs < 2 then Fail; end if;
       loop
-         Count := 0;
+         Dest := (others => 0);
          Changed := False;
          for I in Channel loop
             if Jobs (I).Id /= 0 then
@@ -154,22 +149,33 @@ procedure Desktop (Hz, CPUs : Word) with SPARK_Mode is
                   Close (I);
                   Exits := Exits or 2 ** I;
                   Changed := True;
-               elsif R.Value = 1 and Count < CPUs - 1 then
-                  Call (7, Jobs (I).Id, Next_CPU, Hz / 500);
+               elsif R.Value = 1 then
+                  Runner := Load (Box (Next_CPU));
+                  Call (3, Jobs (I).Id, Runner);
+                  Dest (I) := Next_CPU;
                   Jobs (I).Core := Next_CPU;
                   Next_CPU := Next_CPU mod (CPUs - 1) + 1;
-                  Count := Count + 1;
+                  Changed := True;
                end if;
             end if;
          end loop;
-         exit when Count = 0 and not Changed;
-         if Count /= 0 then
-            loop
-               Control (14, 0, 0, 0, 0, R);
-               Require (R.Status = 0);
-               exit when R.Value = 0;
-            end loop;
-         end if;
+         exit when not Changed;
+         for I in Channel loop
+            if Dest (I) /= 0 then
+               Store (Entry_At (Dest (I), Word (I)), Jobs (I).Id);
+               Runner := Load (Box (Dest (I)));
+               Call (17, Runner);
+            end if;
+         end loop;
+         for I in Channel loop
+            if Dest (I) /= 0 then
+               loop
+                  Pending := Load (Entry_At (Dest (I), Word (I)));
+                  exit when Pending = 0;
+                  Call (14, 0);
+               end loop;
+            end if;
+         end loop;
       end loop;
    end Settle;
 
@@ -222,10 +228,14 @@ procedure Desktop (Hz, CPUs : Word) with SPARK_Mode is
       Value := Stamp;
       Put (Value); Put (0);
       for J of Jobs loop Put (J.Left); end loop;
-      --  Reserved hardware diagnostics in the shared transport format.
-      for K in 1 .. 4 loop Put (0); end loop;
+      --  Desktop-specific diagnostics in the reserved hardware words.
+      Put (Port.Cutoffs); Put (Port.Renewals); Put (Port.Id); Put (CPUs);
       Put (Frames); Put (Received);
-      for K in Word range 1 .. CPUs loop Put (0); end loop;
+      Put (Port.Turns);
+      for K in Word range 1 .. CPUs - 1 loop
+         Value := Load (Box (K) + 16);
+         Put (Value);
+      end loop;
       Put (Exits);
       for I in Client loop
          if (Exits and 2 ** I) /= 0 then Final (I); end if;
@@ -256,7 +266,14 @@ procedure Desktop (Hz, CPUs : Word) with SPARK_Mode is
 begin
    Require (CPUs in 2 .. 36 and Hz >= 1000);
    for K in Word range 0 .. 4095 loop Store (Shared + K * 8, 0); end loop;
-   Init;
+   Port.Id := Load (Queues);
+   for CPU in Word range 1 .. CPUs - 1 loop
+      loop
+         Value := Load (Box (CPU) + 8);
+         exit when Value = CPU;
+         Call (14, 0);
+      end loop;
+   end loop;
    Put (16#4341_4445_544E_08#); Put (CPUs); Put (Hz);
    Read (Value);
    Require (Value = Word'Last);
@@ -316,4 +333,6 @@ begin
    for I in Channel loop
       if Jobs (I).Final (0) /= 0 then Final (I); end if;
    end loop;
+   Flush (Port);
+   Require (Port.Unsent = 0);
 end Desktop;

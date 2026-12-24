@@ -9,14 +9,22 @@ package Regions with Pure, SPARK_Mode is
    Data_Base  : constant Word := 16#4010_0000#;
    Stack_Base : constant Word := 16#4012_0000#;
    Stack_Top  : constant Word := Stack_Base + 16#4000#;
-   Roots      : constant Word := 16#4020_0000#;
+   Roots      : constant Word := 16#4060_0000#;
    function Root (I : Slot) return Word is (Roots + I * 16#3000#);
    Extent : constant Word := 16#C000#;
-   function Backing (I : Slot) return Word is (16#4022_0000# + I * Extent)
+   Count : constant Word := Slot'Last + 1;
+   Extra_Base : constant Word := Roots + Count * 16#3000#;
+   Images_Base : constant Word := Extra_Base + (Count - 8) * Extent;
+   pragma Compile_Time_Error
+     (Images_Base + Count * 32768 > 16#40A0_0000#, "context pool exceeds kernel mapping");
+   function Private_Base (I : Slot) return Word is
+     (if I < 8 then 16#4022_0000# + I * Extent
+      else Extra_Base + (I - 8) * Extent);
+   function Backing (I : Slot) return Word is (Private_Base (I))
      with Post =>
        (for all J in Slot =>
-          (if J /= I then Backing'Result + Extent <= 16#4022_0000# + J * Extent
-           or else 16#4022_0000# + (J + 1) * Extent <= Backing'Result));
+          (if J /= I then Backing'Result + Extent <= Private_Base (J)
+           or else Private_Base (J) + Extent <= Backing'Result));
 
    --  Slot zero is the original boot ELF. Two optional ELF images have
    --  identical virtual windows and their own physical RX and RW templates.
@@ -57,7 +65,7 @@ package Regions with Pure, SPARK_Mode is
    --  and private staging windows. EL0 selects links and image contents.
    subtype Page_Number is Word range 0 .. 15;
    procedure Endow (T : in out Pages.Tables);
-   function Image_Base (I : Slot) return Word is (16#4028_0000# + I * 32768);
+   function Image_Base (I : Slot) return Word is (Images_Base + I * 32768);
    function Shared_Leaf (N : Page_Number; Writable : Boolean) return Word
      with Post =>
        (Shared_Leaf'Result and 16#FFFF_F000#) = 16#402D_0000# + N * 4096
