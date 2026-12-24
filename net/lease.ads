@@ -44,20 +44,21 @@ package Lease with SPARK_Mode, Pure is
 
    -- The full L1/L2/L3 translation tree, including every invalid entry.
    -- Board 0 is the original loan test. Board 1 is the SMP guest.
-   -- Its 32 KiB pool and three table pages sit above all actor memory.
+   -- Board 2 gives the second requester only two pages, with a separate root.
    Stack_Pool : constant Word := 16#4040_0000#;
    function Entry_At (I : Slot; Board : Word) return Word is
      (case I is
-        when 0 => (if Board = 0 then 16#4008_D003# else 16#4040_9003#),
-        when Entries + 1 => (if Board = 0 then 16#4008_E003# else 16#4040_A003#),
+        when 0 => (if Board = 0 then 16#4008_D003# elsif Board = 2 then 16#4041_1003# else 16#4040_9003#),
+        when Entries + 1 => (if Board = 0 then 16#4008_E003# elsif Board = 2 then 16#4041_2003# else 16#4040_A003#),
         when 2 * Entries .. 2 * Entries + 7 =>
-           (if Board = 0 then Pool_Base else Stack_Pool)
-           + Word (I - 2 * Entries) * Page_Size + Attr,
+           (if Board = 2 and I >= 2 * Entries + 2 then 0 else
+             (if Board = 0 then Pool_Base elsif Board = 2 then 16#4041_3000# else Stack_Pool)
+             + Word (I - 2 * Entries) * Page_Size + Attr),
         when others => 0);
 
    procedure Build (T : out Tables; Board : Word)
      with Global => null, Export, Convention => C, External_Name => "build_dma",
-          Pre => Board <= 1,
+          Pre => Board <= 2,
           Relaxed_Initialization => T,
           Post => T'Initialized and then
             (for all I in Slot => T (I) = Entry_At (I, Board));

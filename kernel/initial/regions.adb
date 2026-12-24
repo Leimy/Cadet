@@ -76,6 +76,11 @@ package body Regions with SPARK_Mode is
       T (J) := 16#3F00_8000# or User_RW or 4;
       T (J + 1) := 16#0905_0000# or User_RW or 4;
       T (J + 2) := Resource_Entry (8);
+      T (J + 3) := 16#3F01_0000# or User_RW or 4;
+      T (J + 4) := 16#1000_4000# or User_RW or 4;
+      for N in 5 .. 7 loop
+         T (J + N) := (16#4041_0000# + Word (N - 5) * 4096) or User_RW;
+      end loop;
       for N in 8 .. 13 loop
          T (J + N) := (16#4040_0000# + Word (N) * 4096) or User_RW;
       end loop;
@@ -100,6 +105,34 @@ package body Regions with SPARK_Mode is
       end loop;
       Success := True;
    end Attach;
+
+   function Extra (Kind : Extension; J : Pages.Slot) return Word is
+   begin
+      if Kind = Large_Image then
+         if J = 517 then return 16#40A0_0000# or (User_RX - 2); end if;
+         if J = 518 then return 16#40C0_0000# or (User_RW - 2); end if;
+      elsif J in Leaf (0) .. Leaf (1) then
+         return (16#4041_3000# + Word (J - Leaf (0)) * 4096) or User_RW;
+      elsif J in Leaf (8) .. Leaf (11) then
+         return (16#1000_4000# + Word (J - Leaf (8)) * 4096) or User_RW or 4;
+      end if;
+      return 0;
+   end Extra;
+
+   procedure Attach_Extra (T : in out Pages.Tables; Kind : Extension; Success : out Boolean) is
+   begin
+      Success := False;
+      for J in Pages.Slot loop
+         if Extra (Kind, J) /= 0 and T (J) /= 0 then return; end if;
+         pragma Loop_Invariant (for all K in 0 .. J => Extra (Kind, K) = 0 or T (K) = 0);
+      end loop;
+      for J in Pages.Slot loop
+         if Extra (Kind, J) /= 0 then T (J) := Extra (Kind, J); end if;
+         pragma Loop_Invariant (for all K in 0 .. J =>
+           T (K) = (if Extra (Kind, K) = 0 then T'Loop_Entry (K) else Extra (Kind, K)));
+      end loop;
+      Success := True;
+   end Attach_Extra;
 
    function Sealed (I : Slot; J : Word) return Word is
      ((Image_Base (I) + J * 4096) or User_RX);

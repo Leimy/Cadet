@@ -1,16 +1,20 @@
-// This actor sees just an operation and up to 1472 bytes of data.
+// UDP delivers one operation and at most 1472 bytes. The resident build
+// also owns the private SQLite extension and a block endpoint.
 #include "channel.h"
 #ifdef STATION_SPACE
-#include "space-service.h"
+void station_open(void);
+unsigned reconcile(u8 *body,unsigned n);
+__attribute__((section(".text.main_entry"),noreturn))
+void sql_main(const Startup *start) {
+    station_open();
+    cadet_reply(actor(start));
+}
 #endif
 
 long actor(const Startup *start) {
     (void)start;
     Message m;
     unsigned received=0,replies=0;
-#ifdef STATION_SPACE
-    u64 storage_seq=0;
-#endif
 #ifdef PAIR_WORK
     // Test ELF only. Force a preemption inside the first uppercase
     // request. This loop cannot advance while the grant is empty.
@@ -26,8 +30,8 @@ long actor(const Startup *start) {
         if (m.kind==SPACE && m.len>SPACE_TAG && m.bytes[0]=='C' && m.bytes[1]=='S' &&
             m.bytes[2]=='1' && m.bytes[3]==' ' && m.bytes[SPACE_TAG-1]==' ') {
             u8 *body=m.bytes+SPACE_TAG;
-            unsigned n=reconcile(&storage_seq,body,m.len-SPACE_TAG);
-            m.len=SPACE_TAG+(n ? n : text(body,"invalid"));
+            unsigned n=reconcile(body,m.len-SPACE_TAG);
+            m.len=SPACE_TAG+n;
             m.kind=DATA;
             replies++;
         } else

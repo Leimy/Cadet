@@ -15,7 +15,18 @@ static uint64_t serial;
 static const uint64_t magic=0x3153465654444343ULL;
 Stats io;
 
+#ifdef STATION_SPACE
+extern uint64_t local_sectors(uint64_t op,uint64_t lba,uint64_t count);
+#endif
 static int transfer(int op,unsigned lba,unsigned count,Buffer *b) {
+#ifdef STATION_SPACE
+    // Same Cadet VFS and block format. The resident owns its queue,
+    // so its staging buffer is in its own private data window.
+    volatile uint64_t *stage=(volatile uint64_t *)(0x40100000+1280+32);
+    if (op==WRITE) for (unsigned i=0;i<count*64;i++) stage[i]=b->w[i];
+    serial++;
+    if (!local_sectors(op,lba,count)) return SQLITE_IOERR;
+#else
     release_word(TX+8,op);
     release_word(TX+16,lba);
     release_word(TX+24,count);
@@ -25,8 +36,13 @@ static int transfer(int op,unsigned lba,unsigned count,Buffer *b) {
     cadet_signal(0);
     while (acquire_word(RX)!=serial) cadet_wait();
     if (acquire_word(RX+8)) return SQLITE_IOERR;
+#endif
     if (op==READ) {
+#ifdef STATION_SPACE
+        for (unsigned i=0;i<count*64;i++) b->w[i]=stage[i];
+#else
         for (unsigned i=0;i<count*64;i++) b->w[i]=acquire_word(RX+32+i*8);
+#endif
         io.reads++;
     } else if (op==WRITE) io.writes++;
     else io.flushes++;

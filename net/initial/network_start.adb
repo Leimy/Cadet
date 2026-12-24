@@ -23,45 +23,58 @@ procedure Network_Start (Role, Hz, CPUs, Grant, Period : Word) with SPARK_Mode i
    procedure Barrier with Import, Convention => C, External_Name => "barrier",
      Global => (In_Out => Environment), Always_Terminates;
 
-   procedure Configure is
+   Other : constant Word := PCI + 16#3000#;
+   Disk_Tables : Pages.Tables with Import, External_Name => "disk_tables";
+   procedure Endpoint (Config, Window, Base : Word) is
       P, Kind, Flags, Page, V : Word;
-      Stream : constant Word := PCI + 16#B000#;
-      Device : constant Word := Stream + 8 * 64;
    begin
-      V := Read_Word (PCI);
-      Require (V = 16#1041_1AF4#);
-      Half (PCI + 4, 0);
-      P := Read_Byte (PCI + 16#34#);
+      Half (Config + 4, 0);
+      P := Read_Byte (Config + 16#34#);
       Flags := 0;
       for I in 1 .. 32 loop
          exit when P = 0;
          Require (P in 64 .. 252 and P mod 4 = 0);
-         V := Read_Byte (PCI + P);
+         V := Read_Byte (Config + P);
          if V = 9 then
-            Kind := Read_Byte (PCI + P + 3);
+            Kind := Read_Byte (Config + P + 3);
             if Kind in 1 .. 4 then
                Page := (case Kind is when 1 => 0, when 2 => 3, when 3 => 1, when others => 2);
-               V := Read_Byte (PCI + P + 4);
+               V := Read_Byte (Config + P + 4);
                Require (V = 4);
-               V := Read_Word (PCI + P + 8);
+               V := Read_Word (Config + P + 8);
                Require (V = 4096 * Page);
                if Kind = 2 then
-                  V := Read_Word (PCI + P + 16);
+                  V := Read_Word (Config + P + 16);
                   Require (V = 4);
                end if;
                Flags := Flags or 2 ** Natural (Kind);
             end if;
          end if;
-         P := Read_Byte (PCI + P + 1);
+         P := Read_Byte (Config + P + 1);
       end loop;
       Require (Flags = 30);
-      Write (PCI + 32, 16#1000_0000#);
-      Write (PCI + 36, 0);
-      Half (PCI + 4, 2);
-      Write (MMIO, 1);
-      V := Read_Word (MMIO + 4);
+      Write (Config + 32, Base);
+      Write (Config + 36, 0);
+      Half (Config + 4, 2);
+      Write (Window, 1);
+      V := Read_Word (Window + 4);
       Require ((V and 2) /= 0); -- ACCESS_PLATFORM
-      Write (MMIO, 0);
+      Write (Window, 0);
+   end Endpoint;
+
+   procedure Configure is
+      Stream : constant Word := PCI + 16#B000#;
+      Device : constant Word := Stream + 8 * 64;
+      Second : constant Word := Stream + 16 * 64;
+      V : Word;
+      Block : Boolean;
+   begin
+      V := Read_Word (PCI);
+      Require (V = 16#1041_1AF4#);
+      Endpoint (PCI, MMIO, 16#1000_0000#);
+      V := Read_Word (Other);
+      Block := V = 16#1042_1AF4#;
+      if Block then Endpoint (Other, PCI + 16#4000#, 16#1000_4000#); end if;
       V := Read_Word (MMU);
       Require ((V and 1) /= 0);
       V := Read_Word (MMU + 16#24#);
@@ -77,6 +90,13 @@ procedure Network_Start (Role, Hz, CPUs, Grant, Period : Word) with SPARK_Mode i
       Store (Device + 16, 1 + 16#23559# * 2 ** 32 + 2 ** 51 + 2 ** 58);
       Store (Device + 24, 16#4040_8000#);
       Store (Device, 13);
+      if Block then
+         Lease.Build (Disk_Tables, 2);
+         Require (Disk_Tables (1026) = 0);
+         Store (Second + 16, 2 + 16#23559# * 2 ** 32 + 2 ** 51 + 2 ** 58);
+         Store (Second + 24, 16#4041_0000#);
+         Store (Second, 13);
+      end if;
       Barrier;
       Write (MMU + 16#44#, 2 ** 31 + 2 ** 20);
       Double (MMU + 16#80#, 16#4040_B000#);
@@ -87,6 +107,7 @@ procedure Network_Start (Role, Hz, CPUs, Grant, Period : Word) with SPARK_Mode i
       Barrier;
       V := Read_Word (MMU + 16#24#);
       Require (V = 13);
+      if Block then Half (Other + 4, 16#406#); end if; -- polled completion, INTx disabled
       Half (PCI + 4, 6); -- enable bus mastering only after translation
       Barrier;
    end Configure;

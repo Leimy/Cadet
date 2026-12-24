@@ -27,10 +27,10 @@ package body Virtblk with SPARK_Mode is
    procedure Rearm with Import, Convention => C, Always_Terminates,
      External_Name => "cadet_rearm", Global => (In_Out => Bus);
 
-   procedure Start (Q : out Queue; Split : Boolean := False) is
+   procedure Start (Q : out Queue; Split : Boolean := False; Local : Boolean := False) is
       V, High : Word;
    begin
-      Q := (False, Split, 0, 0);
+      Q := (False, Split, Local, 0, 0);
       W8 (BAR+20, 0);
       for I in 1 .. 1024 loop
          V := R8 (BAR+20);
@@ -59,6 +59,7 @@ package body Virtblk with SPARK_Mode is
       for I in 0 .. 1023 loop
          W64 (Pool + 8*Word (I), 0);
       end loop;
+      if Local then W16 (Avail, 1); end if; -- NO_INTERRUPT
       W16 (BAR+22, 0);
       V := R16 (BAR+24);
       if V < 8 then return; end if;
@@ -110,7 +111,7 @@ package body Virtblk with SPARK_Mode is
          if Op = Disk_Write then
             for I in Page_Index loop
                exit when Word (I)*8 >= Size;
-               V := Load ((if Lower then Down_In else Up_In) + IO_Offset + 32 + Word (I)*8);
+               V := Load ((if Q.Local then Scratch elsif Lower then Down_In else Up_In) + IO_Offset + 32 + Word (I)*8);
                Store (Data + Word (I)*8, V);
             end loop;
          end if;
@@ -129,10 +130,10 @@ package body Virtblk with SPARK_Mode is
          -- A wake from an IPC peer alone cannot complete this request.
          V := R8 (BAR+16#1000#);
          if (V and 2) /= 0 then Q.Ready := False; end if;
-         Rearm;
+         if not Q.Local then Rearm; end if;
          Completion := R16 (Used+2);
          exit when Completion = Q.Head;
-         Sleep;
+         if not Q.Local then Sleep; end if;
       end loop;
       Fence;
       Id := R32 (Pos);
@@ -145,7 +146,7 @@ package body Virtblk with SPARK_Mode is
          for I in Page_Index loop
             exit when Word (I)*8 >= Size;
             V := Load (Data + Word (I)*8);
-            Store ((if Lower then Down_Out else Up_Out) + IO_Offset + 32 + Word (I)*8, V);
+            Store ((if Q.Local then Scratch elsif Lower then Down_Out else Up_Out) + IO_Offset + 32 + Word (I)*8, V);
          end loop;
       end if;
       Success := True;

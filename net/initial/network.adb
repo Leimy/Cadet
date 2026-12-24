@@ -24,7 +24,7 @@ package body Network with SPARK_Mode is
    --  The headless profile leaves the drawing pages unallocated.
    Outbox : constant Word := Shared;
    Inbox : constant Word := Shared + 4096;
-   Returned : Word := 0;
+   Volume : Boolean := False;
    Seen : Word := 0;
    Empty : Boolean := True;
 
@@ -65,9 +65,14 @@ package body Network with SPARK_Mode is
          Call (9, Id, N, 16#400B_2000#, 1);
          Call (9, Id, N + 1, 16#400B_3000#, 0);
       end if;
-      if Offset = 0 and I = Channel'Last then
+      if Volume and I = Channel'Last then
          --  A single writer per page. No NIC or protocol actor has a map.
-         Store (Outbox, 0); Store (Inbox, 0); Returned := 0;
+         Store (Outbox, 0);
+         for Kind in Word range 1 .. 2 loop
+            Call (20, Id, Kind);
+            Control (20, Actors (1).Id, Kind, 0, 0, R);
+            Require (R.Status = 1);
+         end loop;
          Call (9, Id, 0, 16#400B_2000#, 1);
          Call (9, Id, 1, 16#400B_3000#, 0);
       end if;
@@ -159,7 +164,7 @@ package body Network with SPARK_Mode is
       end if;
    end Sample;
 
-   procedure Open (Serial : in out Link; Rate, Count : Word; With_Desktop : Boolean) is
+   procedure Open (Serial : in out Link; Rate, Count : Word; With_Desktop, With_Volume : Boolean) is
       Size, PC : Word;
    begin
       Port := Serial;
@@ -168,6 +173,12 @@ package body Network with SPARK_Mode is
       Seen := 0;
       CPUs := Count;
       Offset := (if With_Desktop then 4 else 0);
+      Volume := With_Volume;
+      if Volume then
+         Require (not With_Desktop);
+         Read (Size); Store (Inbox, Size);
+         Read (Size); Store (Inbox + 8, Size);
+      end if;
       for K in Word range 0 .. 4095 loop Store (Base + K * 8, 0); end loop;
       for I in Channel loop
          Read (Size);
@@ -196,36 +207,17 @@ package body Network with SPARK_Mode is
          Call (11, Actors (Which).Id, Msg (3));
          Actors (Which).Grant := Msg (3);
          Settle;
-      elsif Offset = 0 and Msg (4) in Mailbox .. Mailbox + 1472 then
-         --  Local storage adapter. A poll never waits for a packet or
-         --  grants CPU. Only an answer wakes the parked application.
-         Size := Msg (4) - Mailbox;
-         if Size > 0 then
-            V := Load (Outbox);
-            Require (V = Returned + 1);
-            for K in Word range 1 .. (Size + 7) / 8 loop
-               Read (V, True, Size - (K - 1) * 8);
-               Store (Inbox + 8 + 8 * K, V);
-            end loop;
-            Store (Inbox + 8, Size);
-            Returned := Returned + 1;
-            Store (Inbox, Returned);
-            Call (17, Actors (Channel'Last).Id);
-            Settle;
-         end if;
+      elsif Volume and Msg (4) = Mailbox then
+         --  Read-only telemetry from a settled actor. No disk traffic
+         --  crosses this channel, even during journal recovery.
          Events;
-         V := Load (Outbox);
-         if V = Returned + 1 then
-            Size := Load (Outbox + 8);
-            Require (Size in 1 .. 1472);
-            Put (Size);
-            for K in Word range 1 .. (Size + 7) / 8 loop
-               V := Load (Outbox + 8 + 8 * K);
-               Put (V);
-            end loop;
-         else
-            Put (if Empty then Word'Last else 0);
-         end if;
+         Size := Load (Outbox);
+         Require (Size <= 256);
+         Put (Size);
+         for K in Word range 1 .. (Size + 7) / 8 loop
+            V := Load (Outbox + 8 * K);
+            Put (V);
+         end loop;
          Serial := Port;
          return;
       elsif Msg (4) not in 0 | Word'Last then

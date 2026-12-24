@@ -494,7 +494,7 @@ static void live(const char *mode) {
         } else if (wire>=0 && (key[1]==NETWORK_PREFIX || key[1]==REFUEL_PREFIX)) {
             if (!network_report(hz,key[1]==REFUEL_PREFIX)) break;
         } else if (network_only && key[1]==STORE_PREFIX) {
-            if (!mailbox((unsigned char)key[2]+256u*(unsigned char)key[3])) break;
+            if (!volume_report()) break;
         } else if (wire>=0 && (key[1]==UDP_PREFIX || key[1]==RESUME_PREFIX)) {
             if (!datagram(hz,key[1]==RESUME_PREFIX,7000+(unsigned char)key[2],
                           (unsigned char)key[3]+256u*(unsigned char)key[4])) break;

@@ -38,6 +38,7 @@ package body Machine with SPARK_Mode is
    Issuer : Slot := 0;
    Board_Grant : Boolean := False;
    Bound : Word := 0;
+   Pinned : array (Regions.Extension) of Word := (others => 0);
    type Bits is mod 2 ** 32;
    Enable_Line : Bits with Volatile, Import, External_Name => "device_enable",
      Async_Readers, Effective_Writes;
@@ -525,8 +526,24 @@ package body Machine with SPARK_Mode is
          Reply (OK);
       elsif not More (I).Installed then
          Reply (Denied);
-      elsif Op = 20 and Issuer /= 0 and Current = Issuer then
+      elsif Op = 20 and A = 0 and Issuer /= 0 and Current = Issuer then
          Bind_Device (I);
+      elsif Op = 20 and Issuer /= 0 and Current = Issuer and A in 1 .. 2 then
+         declare
+            Kind : constant Regions.Extension := Regions.Extension'Val (A - 1);
+            Mapped : Boolean := False;
+         begin
+            if Can_Bind (Board_Grant, More (I).Installed, More (I).Started,
+                         Pinned (Kind), Pool (I).Id, Pool (I).Rule.Owner, Pool (Current).Id)
+            then
+               Regions.Attach_Extra (Map (I), Kind, Mapped);
+            end if;
+            if Mapped then
+               Pinned (Kind) := Pool (I).Id;
+               Reply (OK);
+            else Reply (Denied);
+            end if;
+         end;
       elsif Op = 11 and A in 1 .. Ticks'Last and Pool (I).State = Ready
         and Pool (I).Credit.Left = 0
       then

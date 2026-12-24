@@ -2,6 +2,13 @@ project Disk is
    for Target use "aarch64-elf";
    for Runtime ("Ada") use Disk'Project_Dir & "../build/rts";
    for Source_Dirs use (".", "../sql");
+   --  The separate receipt_adapters project checks the SQLite ledger
+   --  adapter with its storage dependencies. Only hub and front use disk.
+   for Source_Files use
+     ("channels.ads", "channels.adb", "virtblk.ads", "virtblk.adb",
+      "local_block.ads", "local_block.adb", "driver.adb", "editor.adb",
+      "journal.ads", "journal.adb", "programs.ads", "programs.adb",
+      "volume.adb", "hub.adb", "front.adb");
    for Object_Dir use "../build/disk/proof";
    package Builder is
       for Global_Compilation_Switches ("Ada") use

@@ -1,5 +1,19 @@
 # SQLite inside Keel
 
+## The resident Station
+
+The [Station program](../net/space-service.c) runs SQLite 3.55.0 in the same SPARK-kernel guest that receives UDP. Its `open_space` calls `sqlite3_open_v2` with the Cadet VFS, runs `quick_check` and recovers the Space identity and highest revision, including deletions. Reads and commits use prepared statements. Network clients can propose key changes and read pages. They cannot submit SQL or choose disk addresses.
+
+**Where the data lives.** QEMU presents `~/.cadet-station/shared.raw` as a second VirtIO PCI device. The [VFS](vfs.c) reserves half of the 1 MiB image for the main database and half for its rollback journal. Each half has a 512-byte header, leaving 511.5 KiB of file capacity. The actor uses `synchronous=FULL` and `journal_mode=DELETE`. It replies after commit. Unavailable storage or a full volume cannot produce a `stored` receipt.
+
+**Who pays.** The Station's application actor holds both the database and its dedicated [SPARK driver](../disk/virtblk.adb) in one address space. Its `:service` sponsor pays for both, including polling for completion during an active transfer. There is no idle disk poll. The NIC has separate mappings and its own interrupt. The Mac still runs the management REPL and the per-boot sponsor ledger.
+
+**Upgrade and recovery.** Follow [the Station startup instructions](../net/PAIR.md#keep-a-station-running). On first upgrade, [provisioning](../net/shared.py) copies a closed, compatible `shared.sqlite` into the main extent and keeps the original untouched. Sidecar journals and oversized files stop the import. `shared.provisioned` prevents a missing disk from silently reverting to an obsolete copy. Back up the raw image while the Station is stopped. The old file will not receive future changes.
+
+Use `python3 -Bu net/stationctl.py status stud1.local` to compare the guest boot, SQLite version, Space ID, cursor and VFS read, write and flush counts. Run `python3 -Bu net/check-shared.py --legacy` for a disposable migration and reboot. The optional `python3 -Bu net/check-shared.py stud1.local --reboot` **restarts an idle remote receiver** from the local build while the test clients are disconnected. It leaves deletion markers for its generated keys.
+
+## The separate SQL and ledger demonstration
+
 The Fennel prompt sends SQL to a native guest. Two isolated AArch64 actors run SQLite 3.55.0. One executes your SQL. The other owns this guest's sponsor ledger. The Mac relays commands and supplies the raw disk. This guest never opens the Mac's `sponsors.sqlite`.
 
 For [structured state](../REVIEW.md#what-survives-and-where) start with Space operations. The raw SQL examples below exercise the engine and its recovery path. [Remote CPU reservations](../BUDGETS.md#one-job-on-another-machine) use typed operations on the private ledger.

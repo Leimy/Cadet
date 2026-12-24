@@ -1,5 +1,6 @@
 """Two independent saved desktops, real guest boots and a durable Station."""
 import argparse
+import json
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import ExitStack
 import os
@@ -11,47 +12,13 @@ import sys
 import tempfile
 import time
 
-from shared import Shared
 from station import station
-from stationctl import command, manage
+from stationctl import command, manage, start
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0,str(ROOT/"display"))
 from live import guest
 console = runpy.run_path(str(ROOT/"display/check-grants.py"))["console"]
-
-
-def check_store():
-    with tempfile.TemporaryDirectory() as tmp:
-        path = Path(tmp) / "shared.sqlite"
-        db = Shared(path)
-        space = db.identity
-        put = f"commit {space} 0 0 rate 0-0 a 6"
-        assert db.request(put) == "stored 1"
-        db.close()  # Forget the reply, then reconnect to the same file.
-        db = Shared(path)
-        assert db.identity == space and db.request(put) == "already"
-        assert db.request("read 0 0") == f"{space} 1;1 rate a 6"
-        for i in range(1, 9):
-            assert db.request(f"commit {space} {i} 1 k{i} 0-0 op{i} 1") == f"stored {i+1}"
-        assert len(db.request("read 0 0").split(";")) == 4
-        assert db.request("read 9 8") == f"{space} 9;9 k8 op8 1"
-        remove = f"commit {space} 9 1 rate 1-1 b !"
-        assert db.request(remove) == "stored 10"
-        db.close()
-        db = Shared(path)
-        try:
-            assert db.request("read 9 8") == "retry"
-            assert db.request(remove) == "already"
-            assert db.request(put) == "retry"
-            assert db.request(f"commit {space} 10 1 rate 1-1 c 8") == "deleted"
-            assert db.request(f"commit {space} 10 0 rate 0-0 d 8") == "deleted"
-            assert db.request(f"commit {space} 10 10 rate 0-0 e 8") == "stored 11"
-            assert db.request(f"commit {space} 11 1 rate 1-1 b !") == "changed"
-            assert db.request("read 11 10") == f"{space} 11;11 rate e 8"
-        finally:
-            db.close()
-    print("PASS durable values, receipt retries, snapshot pages and deletion markers")
 
 
 def rpc(desktop, text, lose=False):
@@ -91,9 +58,10 @@ def race(desktops, sid, prefix, version):
     print("PASS concurrent submissions, single append, stale retry refused")
 
 
-def check(host,mode):
+def check(host,mode,reboot=None):
     before = manage(host,"status")
-    assert before["status"]=="running"
+    assert before["status"]=="running" and before["sqlite"]=="3.55.0"
+    assert before["disk"]["reads"]>0
     prefix="test-"+secrets.token_hex(5)
     with tempfile.TemporaryDirectory(dir="/tmp") as tmp:
         paths = [Path(tmp)/name for name in ("a","b")]
@@ -123,6 +91,14 @@ def check(host,mode):
   (assert (= :funded (. (c.refuel a :uplink 100 (.. boot "-" a)) :status))))
 """)
                 if not online:
+                    if reboot:
+                        saved=manage(host,"status")
+                        assert saved["disk"]["writes"] and saved["disk"]["flushes"]
+                        before=reboot(saved)
+                        assert before["boot"]!=saved["boot"]
+                        assert before["space"]==saved["space"] and before["cursor"]==saved["cursor"]
+                        assert before["disk"]["reads"]>0
+                        print("PASS new Station boot, recovered",before["space"],"cursor",before["cursor"],before["disk"])
                     run(0, """
 (c.put :draft :KEY-rate 7)
 (c.remove :draft :KEY-note)
@@ -135,6 +111,7 @@ def check(host,mode):
 (c.put :draft :KEY-note :late)
 (c.put :draft :KEY-new :stale)
 (c.put :draft :KEY-extra 42)
+(c.put :draft :KEY-gone :late)
 (c.compact :draft)
 (assert (= 8 (c.get :draft :KEY-rate)))
 (assert (not (pcall c.diff :draft)))
@@ -145,7 +122,8 @@ def check(host,mode):
 (c.fork :shared :seed)
 (c.put :seed :KEY-rate 6)
 (c.put :seed :KEY-note :original)
-(c.merge :seed [:KEY-rate :KEY-note])
+(c.put :seed :KEY-gone :before)
+(c.merge :seed [:KEY-rate :KEY-note :KEY-gone])
 """)
                     for i in (0,1):
                         run(i, """
@@ -154,10 +132,22 @@ def check(host,mode):
 (assert (= 6 (c.get :draft :KEY-rate)))
 (assert (= :original (c.get :draft :KEY-note)))
 """)
+                    run(0, """
+(c.fork :shared :withdraw)
+(c.remove :withdraw :KEY-gone)
+(c.merge :withdraw [:KEY-gone])
+""")
                     sid, cut = rpc(desktops[1],"read 0 0").split(";")[0].split()
                     lost = f"commit {sid} {cut} {cut} {prefix}-lost 0-0 {prefix}-once 19"
                     rpc(desktops[1], lost, lose=True)
                 else:
+                    run(1, """
+(assert (= 6 (c.get :shared :KEY-rate)))
+(assert (= 19 (c.get :shared :KEY-lost)))
+(assert (= :deleted (. (c.merge :draft [:KEY-gone]) :KEY-gone)))
+(assert (= nil (c.get :shared :KEY-gone)))
+(print "PASS reopened values and deletion fence")
+""")
                     assert rpc(desktops[0],lost)=="already"
                     print("PASS discarded UDP acknowledgement, retry from a new guest")
                     race(desktops, sid, prefix, int(cut)+1)
@@ -217,17 +207,51 @@ if __name__=="__main__":
     parser=argparse.ArgumentParser(description=__doc__)
     parser.add_argument("host",nargs="?")
     parser.add_argument("--accel",default="hvf",choices=["hvf","tcg"])
+    parser.add_argument("--legacy",action="store_true",help="seed a disposable old-format fixture")
+    parser.add_argument("--reboot",action="store_true",help="restart an idle remote Station from this build")
     args=parser.parse_args()
-    check_store()
     if args.host:
-        check(args.host,args.accel)
+        if args.legacy: parser.error("--legacy is local only")
+        def restart(saved):
+            assert not saved["clients"] and manage(args.host,"stop")["status"]=="stopped"
+            return start(args.host,saved["cpus"],args.accel,True)
+        check(args.host,args.accel,restart if args.reboot else None)
     else:
-        with tempfile.TemporaryDirectory(dir="/tmp") as tmp:
+        with tempfile.TemporaryDirectory(dir="/tmp") as tmp, ExitStack() as stack:
             home=Path(tmp)
-            with subprocess.Popen(command(home,"serve")+["--accel",args.accel],stdout=subprocess.PIPE) as proc:
-                assert proc.stdout.readline()
-                try:
-                    check(home,args.accel)
-                finally:
+            if args.legacy:
+                # Test fixture only. The owner never opens this file with SQLite.
+                import sqlite3
+                legacy=home/"shared.sqlite"
+                db=sqlite3.connect(legacy)
+                db.executescript("""
+                    CREATE TABLE identity(id TEXT PRIMARY KEY);
+                    INSERT INTO identity VALUES('1234567890abcdef1234567890abcdef');
+                    CREATE TABLE tip(key TEXT PRIMARY KEY, rev INTEGER UNIQUE NOT NULL,
+                                     operation TEXT NOT NULL,value TEXT);
+                    INSERT INTO tip VALUES('old',19,'old-value','5'),('retired',24,'gone',NULL);
+                """)
+                db.close()
+                original=legacy.read_bytes()
+            def launch():
+                proc=stack.enter_context(subprocess.Popen(command(home,"serve")+["--accel",args.accel],
+                                                           stdout=subprocess.PIPE))
+                return proc,json.loads(proc.stdout.readline())
+            proc,first=launch()
+            if args.legacy:
+                assert first["space"]=="1234567890abcdef1234567890abcdef" and first["cursor"]==24
+            def restart(saved):
+                global proc
+                assert manage(home,"stop")["status"]=="stopped"
+                assert proc.wait(timeout=10)==0
+                proc,new=launch()
+                return new
+            try:
+                check(home,args.accel,restart)
+            finally:
+                if proc.poll() is None:
                     assert manage(home,"stop")["status"]=="stopped"
                     assert proc.wait(timeout=10)==0
+            if args.legacy:
+                assert legacy.read_bytes()==original
+                print('PASS migration from a hosted database, original unchanged')

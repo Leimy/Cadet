@@ -20,6 +20,7 @@ local function query(text)
     end
     assert(response and response:sub(1,#tag)==tag,"wrong Station reply")
     local line=response:sub(#tag+1)
+    assert(line~="offline","guest database unavailable. Check the Station volume and retry.")
     assert(line~="invalid","invalid Station request")
     return line
 end

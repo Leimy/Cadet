@@ -10,7 +10,7 @@ The resident receiver runs one headless Keel guest under your account. Starting 
 python3 -Bu net/stationctl.py status stud1.local
 ```
 
-For an upgrade from the earlier SSH Space protocol, close connected desktops and run `python3 -Bu net/stationctl.py stop stud1.local` first. The new guest reopens the same database. Upgrade both ends together, since the resident carrier format changed.
+For an upgrade from a hosted Station database, close connected desktops and run `python3 -Bu net/stationctl.py stop stud1.local` first. The [volume importer](shared.py) copies a closed legacy database into a new raw disk once. Keep the old file as a backup. Upgrade both ends together.
 
 For first installation or a deliberate new boot after stopping the receiver, build locally and run
 
@@ -49,22 +49,22 @@ python3 -B net/check-switch.py
 
 ## Persistent Station Space
 
-[Try the two-window walkthrough](../display/README.md#work-offline-with-a-station-space). The resident [owner process](resident.py) opens [a SQLite Space](shared.py) at `~/.cadet-station/shared.sqlite` on the receiving Mac. It outlives the per-boot guest and its grants. Compare `space` and `cursor` in `status` before and after a restart. A new boot may reopen the same Space. A replacement database has a new ID and rejects old forks.
+[Try the two-window walkthrough](../display/README.md#work-offline-with-a-station-space). The [Station application](space-service.c) inside Keel opens SQLite through the [Cadet VFS](../sql/vfs.c). The receiving Mac supplies QEMU with `~/.cadet-station/shared.raw`. Compare `space` and `cursor` in `status` before and after a restart. The boot ID and grants change, while the Space identity and committed revisions survive. See [volume layout, migration and limits](../sql/README.md#the-resident-station).
 
-The [Fennel adapter](../spaces/shared.lua) mounts this parent for the connected owner as `:shared`. Each desktop keeps its fork point, branch ID, deletion markers and journal locally. Only a resident attachment provides this mount. Both desktops share owner authority. Each side pays for its own guest network actors. The Mac pays for Fennel, the Ethernet relay and SQLite.
+The [Fennel adapter](../spaces/shared.lua) mounts this parent for the connected owner as `:shared`. Each desktop keeps its fork point, branch ID, deletion markers and journal locally. Only a resident attachment provides this mount. Both desktops share owner authority. Each side pays for its own guest network actors. The receiver's application grant covers SQLite and the block driver. The Mac pays for Fennel, QEMU, the Ethernet relay and the separate sponsor ledger.
 
-**Follow a merge.** The local REPL asks its [guest application](client-service.c) to send a tagged request. The two VirtIO NICs exchange UDP via the Mac relays. The receiver's [UDP actor](udp.c) delivers port 7002 to the [Station application](space-service.h). That actor asks its local disk adapter for the current row, checks the [SPARK merge rule](space_guard.ads) and requests a conditional append only if accepted. A success response goes back through the guest stack after the SQLite commit. The sending guest checks the UDP ports, checksum and 128-bit request tag before releasing the reply.
+**Follow a merge.** The local REPL asks its [guest application](client-service.c) to send a tagged request. The two VirtIO NICs exchange UDP via the Mac relays. The receiver's [UDP actor](udp.c) delivers port 7002 to the [Station application](space-service.c). The actor starts a SQLite transaction, reads the current row, checks the [SPARK merge rule](space_guard.ads) and writes only if accepted. A success response goes back through the guest stack after the SQLite commit. The sending guest checks the UDP ports, checksum and 128-bit request tag before releasing the reply.
 
-The receiver uses two separate [EL0 mailbox pages](initial/network.adb) between the application and the local serial coordinator. The host services this mailbox while a Space request is outstanding. It pauses when a guest actor needs refueling. Idle guests need no polling. The privileged kernel knows nothing about the protocol. SQLite remains on the receiving Mac. This is a single-authority Space with offline forks, with no peer election or independent remote users.
+One page carries a random candidate ID for first creation. The reverse page carries read-only diagnostics such as the SQLite version and block counters. Neither participates in a merge. The receiver sleeps between requests. This is a single-authority Space with offline forks.
 
 1. A fork reads up to three rows per UDP reply. If the cursor moves between pages, the client discards the partial snapshot and retries.
-2. `c.diff` compares each edited key against its base and the current parent. `c.merge` rechecks the plan. The storage adapter rechecks the guest decision and serializes each selected key in a SQLite transaction and checks the Space ID, current cursor and inherited revision. If the cursor moves, the client rereads and replans. After four attempts it may return `retry`. Other keys can succeed independently.
+2. `c.diff` compares each edited key against its base and the current parent. `c.merge` rechecks the plan. The guest checks the Space ID, current cursor and inherited revision. Each selected key commits independently. If the cursor moves, the client rereads and replans. After four attempts it may return `retry`. Other keys can succeed independently.
 3. The latest operation ID and value let a client recognize a lost reply while its change is still current. After another change the client sees the new state and must reconcile. This is no permanent receipt history.
 4. A delete leaves one revision marker for that name. A writer that saw the key must match its live revision. A writer that saw absence may create only while the key is still absent and its last deletion is no newer than the fork. Local compaction preserves this rule. The Station retains one row per distinct key, including deleted names. Arbitrarily old offline forks make it unsafe to forget these markers without a retirement protocol.
 
 This first mount publishes scalar data. Keep formulas, program blobs, dependency history and capabilities local. Reconnect explicitly by reopening the saved desk. A successful local write needs no remote acknowledgement. A disconnected merge has an uncertain outcome until you inspect the parent and retry.
 
-Run `python3 -Bu net/check-shared.py stud1.local` against a resident Station or omit the host to use a disposable local one. The test removes the live keys it creates and leaves their deletion markers.
+Run `python3 -Bu net/check-shared.py stud1.local` against a resident Station or omit the host to use a disposable local one. The test removes the live keys it creates and leaves their deletion markers. A disposable receiver restarts during the test. To reboot the remote Station as well, [see the recovery test](../sql/README.md#the-resident-station).
 
 ## Connect a live desktop
 

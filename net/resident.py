@@ -1,7 +1,6 @@
 """One headless Station, with a private owner console and per-attachment UDP links."""
 import argparse
-from contextlib import closing
-from shared import Shared
+from shared import volume
 import fcntl
 import json
 import os
@@ -88,8 +87,7 @@ def send(conn, value):
 
 
 class Station:
-    def __init__(self, stream, control, shared):
-        self.shared = shared
+    def __init__(self, stream, control):
         self.stream, self.control = stream, control
         self.ready = control("ready")
         state, boot, pid, cpus = self.ready.split("\t")
@@ -100,16 +98,18 @@ class Station:
         self.consoles, self.links = {}, {}
         self.peak = 0
         self.running = True
-        self.storage_due = 0
-        self.parked = False
 
     def status(self, action="status"):
         fields = self.control(action).split("\t")
         require(fields[0]=="report" and f"b{int(fields[1]):024x}"==self.boot, "wrong Station boot")
         received, frames, irqs, hz, *left = map(int, fields[2:])
         names = ("nic","ipv4","udp","application")
+        report = self.control("volume").split()
+        require(len(report)==6, f"guest volume failed to open: {report}")
+        identity, cursor, reads, writes, flushes, version = report
         return dict(status="running", boot=self.boot, pid=self.pid, cpus=self.cpus,
-                    space=self.shared.identity, cursor=self.shared.head(),
+                    space=identity, cursor=int(cursor), sqlite=version,
+                    disk=dict(reads=int(reads),writes=int(writes),flushes=int(flushes)),
                     clients=len(self.links), peak_clients=self.peak,
                     pending=len(self.switch.waiting), peak_pending=self.switch.peak,
                     late=self.switch.late, received=received, frames=frames, irqs=irqs,
@@ -156,8 +156,6 @@ class Station:
             return True
         if action in ("status","refuel"):
             send(conn,self.status(action))
-            if action=="refuel":
-                self.parked = False
         elif action == "stop" and not self.links:
             receipt = self.control("finish")
             require(receipt.startswith("closed\t"), "receiver settlement failed")
@@ -167,22 +165,10 @@ class Station:
             send(conn,dict(status="busy",clients=len(self.links),limit=LIMIT))
         return False
 
-    def pump(self):
-        # Ask only the guest for storage work. Never read the payload
-        # from the carrier. A queued packet can outlive its attachment.
-        answer = ""
-        while True:
-            query = self.control("disk " + answer)
-            if query in ("", "blocked"):
-                self.parked = query=="blocked"
-                return
-            answer = self.shared.exchange(query)
-
     def run(self, listener):
         try:
             while self.running:
-                timeout = 0.002 if self.storage_due and not self.parked else None
-                ready,_,_ = select.select([listener,self.stream,*self.links,*self.consoles],[],[],timeout)
+                ready,_,_ = select.select([listener,self.stream,*self.links,*self.consoles],[],[])
                 for conn in ready:
                     if conn == listener:
                         client,_ = listener.accept()
@@ -192,8 +178,6 @@ class Station:
                         size, = struct.unpack("!I", read_exact(conn,4))
                         require(60<=size<=1514, "invalid VirtIO frame size")
                         frame = read_exact(conn,size)
-                        if frame[34:36] == struct.pack("!H",7002):
-                            self.storage_due -= 1
                         try:
                             self.switch.deliver(frame)
                         except OSError:
@@ -208,8 +192,6 @@ class Station:
                             continue
                         if frame:
                             self.stream.sendall(struct.pack("!I",len(frame))+frame)
-                            if frame[36:38] == struct.pack("!H",7002):
-                                self.storage_due += 1
                     elif conn in self.consoles:
                         try:
                             if self.command(conn):
@@ -219,8 +201,6 @@ class Station:
                         self.close(conn)
                     if not self.running:
                         break
-                if self.running and self.storage_due and not self.parked:
-                    self.pump()
         finally:
             for conn in list(self.consoles):
                 self.close(conn)
@@ -237,9 +217,9 @@ def serve(root, cpus, accel):
         os.environ["CADET_RESIDENT"] = "1"
         collection = tempfile.mkdtemp(prefix="boot-",dir=root)
         path = root/"control"
-        with closing(Shared(root/"shared.sqlite")) as shared, \
-                owner(collection, "server", accel, cpus, initial=True, station=True) as (stream, control):
-            station = Station(stream,control,shared)
+        os.environ["CADET_STATION_VOLUME"] = volume(root)
+        with owner(collection, "server", accel, cpus, initial=True, station=True) as (stream, control):
+            station = Station(stream,control)
             with socket.socket(socket.AF_UNIX) as listener:
                 if path.is_socket():
                     path.unlink()

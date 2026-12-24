@@ -23,10 +23,12 @@ fetch sqlite.zip https://www.sqlite.org/2026/sqlite-amalgamation-3550000.zip \
     sha3_256 d1ae05ff834bde94ce8d795034d3727ea12fae09711b96703539ba580b824214
 fetch compiler-rt.tar.xz "https://github.com/llvm/llvm-project/releases/download/llvmorg-21.1.8/$rt.tar.xz" \
     sha256 dd54ae21aee1780fac59445b51ebff601ad016b31ac3a7de3b21126fd3ccb229
-if [ "${1:-}" != --engine ]; then
+mode=${1:-}
+if [ "$mode" != --engine ] && [ "$mode" != --station ]; then
     ./disk/build.sh
     ./net/stack-build.sh --extended
 fi
+# The resident profile reuses the same freestanding engine and VFS.
 # Use the target C headers only. All arithmetic stays in general registers.
 set -- -target aarch64-none-elf -mabi=aapcs-soft -mgeneral-regs-only -ffp-contract=off \
     -ffreestanding -fno-pie -ffunction-sections -fdata-sections -fno-stack-protector -fno-asynchronous-unwind-tables -Os -std=gnu11 \
@@ -39,7 +41,7 @@ set -- -target aarch64-none-elf -mabi=aapcs-soft -mgeneral-regs-only -ffp-contra
     -DSQLITE_OMIT_DEPRECATED -DSQLITE_OMIT_TRACE -DSQLITE_OMIT_LOCALTIME \
     -DSQLITE_OMIT_TCL_VARIABLE \
     -DSQLITE_MAX_EXPR_DEPTH=48 -DSQLITE_MAX_COMPOUND_SELECT=24 -DSQLITE_MAX_COLUMN=128
-if [ "${1:-}" != --engine ] || [ ! -f "$d/sqlite3.o" ] || [ sql/build.sh -nt "$d/sqlite3.o" ]; then
+if [ ! -f "$d/sqlite3.o" ] || [ sql/build.sh -nt "$d/sqlite3.o" ]; then
     unzip -oq "$d/sqlite.zip" -d "$d"
     tar -xf "$d/compiler-rt.tar.xz" -C "$d" "$rt/lib/builtins" "$rt/LICENSE.TXT"
     clang "$@" -c "$s/sqlite3.c" -o "$d/sqlite3.o"
@@ -50,6 +52,25 @@ for f in adddf3 divdf3 comparedf2 fixdfdi fixdfsi fixunsdfdi floatdidf floatundi
     objects="$objects $d/rt-$f.o"
     clang "$@" -c "$d/$rt/lib/builtins/$f.c" -o "$d/rt-$f.o"
 done
+if [ "$mode" = --station ]; then
+    out=build/net/initial
+    for unit in virtblk local_block; do
+        aarch64-elf-gcc --RTS=build/rts -gnat2022 -mgeneral-regs-only -Os -fno-pie \
+            -fno-tree-loop-distribute-patterns -Idisk -c "disk/$unit.adb" -o "$out/$unit.o"
+    done
+    aarch64-elf-gcc -c disk/registers.S -o "$out/registers.o"
+    for src in net/service net/space-service sql/vfs sql/libc; do
+        clang "$@" -Wall -Wextra -Werror -DSTATION_SPACE -c "$src.c" -o "$out/${src##*/}.o"
+    done
+    aarch64-elf-ld -z max-page-size=4096 --gc-sections --defsym=station_image=1 -T sql/engine.ld \
+        "$out/service.o" "$out/space-service.o" "$out/vfs.o" "$out/libc.o" \
+        "$out/virtblk.o" "$out/local_block.o" "$out/registers.o" build/display/initial/space_guard.o \
+        "$d/sqlite3.o" $objects build/native/libcadet.a -o "$out/space.elf"
+    id=$(shasum -a 256 "$out/space.elf" | cut -d ' ' -f1)
+    ./native/link.sh "$out/station.elf" sql/start.S -DSTATION_SPACE "-DENGINE_ID=\"$id\""
+    aarch64-elf-size "$out/space.elf"
+    exit
+fi
 # The hosted ledger and this native EL0 actor use the same SPARK policy.
 for unit in storage/grants storage/reconciliation storage/receipt_store sql/receipt_actor; do
     aarch64-elf-gcc --RTS=build/rts -gnat2022 -mgeneral-regs-only -Os -fno-pie \

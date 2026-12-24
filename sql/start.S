@@ -3,9 +3,15 @@
 .text
 .global actor
 actor:
+#ifdef STATION_SPACE
+    ldr x9,=0x40e00000
+    mov sp,x9
+    ldr x9,=0x40a00000
+#else
     ldr x9,=0x40c00000
     mov sp,x9
     ldr x9,=0x40800000
+#endif
     br x9
 .section .rodata
 .asciz "engine-sha256:" ENGINE_ID

@@ -241,7 +241,7 @@ begin
    end loop;
    Put (16#4341_4445_544E_08#); Put (CPUs); Put (Hz);
    Read (Value);
-   Require (Value in Word'Last | Network.Combined);
+   Require (Value in Word'Last | Network.Combined | Network.Persistent);
    Drawing := Value = Network.Combined;
    if Drawing then
       for I in Channel range 0 .. 2 loop
@@ -253,7 +253,7 @@ begin
       Jobs (3).Ticket := 4;
       Life (3, 1, 0);
    end if;
-   Network.Open (Port, Hz, CPUs, Drawing);
+   Network.Open (Port, Hz, CPUs, Drawing, Value = Network.Persistent);
    Put (16#4341_4445_544E_02#);
    Put (16#4341_4445_540F#); Put (Hz); Put (183);
    loop

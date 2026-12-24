@@ -109,7 +109,20 @@ static int start_network(int hvf) {
         "-smp",count,"-m","1G","-nodefaults","-display","none","-no-reboot",
         "-serial","stdio","-cpu",hvf?"host":"cortex-a53","-accel",hvf?"hvf":"tcg",
         "-netdev",backend,"-device",device,"-kernel",
-        (display_mode || network_only)?"build/display/live.img":"build/native/guest.img",NULL};
+        (display_mode || network_only)?"build/display/live.img":"build/native/guest.img",
+        NULL,NULL,NULL,NULL,NULL,NULL,NULL};
+    char drive[PATH_MAX+80];
+    if (network_only && paired && !initiator && getenv("CADET_RESIDENT")) {
+        const char *volume=getenv("CADET_STATION_VOLUME");
+        if (!volume || *volume!='/' || strchr(volume,',') || strlen(volume)>=PATH_MAX)
+            die("invalid Station volume");
+        snprintf(drive,sizeof drive,"if=none,id=state,format=raw,cache=writeback,file=%s",volume);
+        unsigned n=sizeof args/sizeof *args-7;
+        args[n++]="-drive"; args[n++]=drive;
+        args[n++]="-device";
+        args[n++]="virtio-blk-pci,addr=2.0,drive=state,iommu_platform=on,disable-legacy=on,vectors=0";
+        args[n++]="-device"; args[n]="loader,file=build/net/initial/space.elf";
+    }
     int err=start_child(args,0,&guest_pid,&guest_fd);
     close(link[1]);
     if (err) close(link[0]);
@@ -139,9 +152,15 @@ static void start_actors(void) {
     }
     if (paired && !initiator && !getenv("CADET_PAIR_STATION")) names[APPLICATION_SLOT]="busy";
     word hello[3],option=display_mode ? REPL_STACK-1 : REPL_STACK,ack;
+    if (network_only && paired && !initiator && getenv("CADET_RESIDENT")) option=REPL_STACK-2;
     if (!transfer(guest_fd,hello,sizeof hello,0) || hello[0]!=STACK_HELLO ||
         hello[1]!=cpus || !hello[2] || !transfer(guest_fd,&option,sizeof option,1))
         die("network bootstrap or online CPU count mismatch");
+    if (option==REPL_STACK-2) {
+        byte seed[16];
+        arc4random_buf(seed,sizeof seed);
+        if (!transfer(guest_fd,seed,sizeof seed,1)) die("missing Station seed");
+    }
     for (unsigned slot=0;slot<(display_mode ? 8 : residents);slot++) {
         group=slot>=MEMBERS ? &uplink : &primary;
         unsigned i=slot%MEMBERS;
@@ -169,19 +188,15 @@ static void start_actors(void) {
 
 #include "network.inc"
 
-// Local Station adapter, reachable only from the headless owner's
-// private console. It carries no Ethernet frames or LAN destinations.
-static int mailbox(unsigned length) {
-    byte body[1472];
-    word count,msg[5]={selector(),0,0,0,STORE_MAILBOX+length};
-    if (!network_only || !paired || initiator || !getenv("CADET_RESIDENT") || length>sizeof body)
+// Pull a bounded guest report, never a storage request.
+static int volume_report(void) {
+    byte body[256];
+    word count,msg[5]={selector(),0,0,0,STORE_MAILBOX};
+    if (!network_only || !paired || initiator || !getenv("CADET_RESIDENT"))
         die("not a resident Station");
-    if ((length && !io(0,body,length,0)) || !transfer(guest_fd,msg,sizeof msg,1) ||
-        (length && !transfer(guest_fd,body,length,1)) || !transfer(guest_fd,&count,8,0))
-        return 0;
-    if (count==BLOCKED || count==0) return io(0,&count,8,1);
-    return count<=sizeof body && transfer(guest_fd,body,(count+7)&~7UL,0) &&
-           io(0,&count,8,1) && io(0,body,count,1);
+    return transfer(guest_fd,msg,sizeof msg,1) && transfer(guest_fd,&count,8,0) &&
+           count<=sizeof body && (!count || transfer(guest_fd,body,(count+7)&~7UL,0)) &&
+           io(0,&count,8,1) && (!count || io(0,body,count,1));
 }
 
 // In paired mode the worker can only submit application bytes over

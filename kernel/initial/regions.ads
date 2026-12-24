@@ -93,6 +93,20 @@ package Regions with Pure, SPARK_Mode is
        and ((Resource_Entry'Result and 4) /= 0) = (N >= 8);
    Board_Base : constant Pages.Slot := 1024 + 16#170#; -- VA 0x40170000
    subtype Setup is Pages.Slot range Board_Base .. Board_Base + 13;
+   --  Two independent, boot-pinned resources. A large RX/RW image
+   --  occupies two L2 blocks above the context pool. The second device
+   --  has its own two DMA pages and four register pages, without an IRQ.
+   type Extension is (Large_Image, Second_Device);
+   function Extra (Kind : Extension; J : Pages.Slot) return Word
+     with Post => (if Extra'Result /= 0 then
+        (Extra'Result and (Pages.User or Pages.PXN)) = (Pages.User or Pages.PXN)
+        and ((Extra'Result and Pages.UXN) = 0) = (Kind = Large_Image and J = 517)
+        and ((Extra'Result and Pages.Readonly) /= 0) = (Kind = Large_Image and J = 517));
+   procedure Attach_Extra (T : in out Pages.Tables; Kind : Extension; Success : out Boolean)
+     with Post => (for all J in Pages.Slot =>
+       (if Success and then Extra (Kind, J) /= 0 then
+          T'Old (J) = 0 and T (J) = Extra (Kind, J)
+        else T (J) = T'Old (J)));
    procedure Board (T : in out Pages.Tables);
    procedure Close_Board (T : in out Pages.Tables)
      with Post =>

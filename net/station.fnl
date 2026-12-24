@@ -32,8 +32,8 @@
          n.remaining_ticks.nic n.remaining_ticks.ipv4 n.remaining_ticks.udp
          n.remaining_ticks.application))
 (each [command (io.lines)]
-  (if (= "disk " (string.sub command 1 5))
-    (print (storage_mailbox (string.sub command 6)))
+  (if (= :volume command)
+    (print (volume_status))
     (let [n (sample)]
       (match command
         :status (report n)

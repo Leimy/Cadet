@@ -41,7 +41,9 @@ Both the live desktop and the headless `:network` profile use this sequence. The
 3. The [CPU 0 scheduler](../../net/initial/network.adb) admits four network ELFs through the [shared loader](../../display/initial/receive_image.adb). It links adjacent actors with data pages and notifications. Only the NIC receives the eight DMA pages and four device register pages. The grant is pinned to that execution until reset. Reusing a context gives the new actor no device rights.
 4. The driver arms the line. When CPU 0 takes the level interrupt, [entry.S](entry.S) masks it, advances an event counter and acknowledges it. The scheduler checks the counter across serial and queue waits, wakes the NIC and publishes work. The NIC clears the device status, rearms the line and drains both rings. A wake grants no CPU time. Further packet processing can wait for sponsorship.
 
-Keel knows one fixed board resource and interrupt line. User code knows the PCI protocol, VirtIO queues, actor order, packets and prices. There is no hot reassignment or device reset protocol. See [checks and assumptions](../../VERIFICATION.md#device-ownership-and-interrupts).
+The [resident Station](../../sql/README.md#the-resident-station) also uses a second device. Init assigns requester 16 a distinct translation root, VMID and two DMA pages at physical `0x40413000`. Only the Station application receives its register window and pool. The block queue requests no interrupt. It checks completions during an active transfer on the application's budget.
+
+Keel knows the fixed resource windows and one interrupt line. User code knows the PCI protocol, VirtIO queues, actor order, packets and prices. There is no hot reassignment or device reset protocol. See [checks and assumptions](../../VERIFICATION.md#device-ownership-and-interrupts).
 
 ### Can work continue without CPU 0?
 
@@ -113,11 +115,13 @@ The next tests give a scheduler a live run right and try a direct read of the wo
 | Notify · `#17` | The endowed owner can wake a child after publishing input. |
 | Provision · `#18` | Endowed init sets a periodic allowance on an unstarted child. It may endow one constructor and place subsequent services under that constructor while retaining a run right. |
 | Add runner · `#19` | Apply the same ownership and state checks as `#3`, preserving other grants. The recipient's slot and boot identity must both match. |
-| Bind device · `#20` | The endowed constructor can map the resource once into its own installed, unstarted child. All twelve destination pages must be empty. |
+| Bind board resource · `#20` | The endowed constructor selects the primary device (0), a preloaded image (1) or the secondary device (2). Each can be mapped once per boot into an owned, installed, unstarted child. Occupied destinations reject the whole grant. |
 | Rearm · `#21` | Only the pinned identity may enable the line. The native runtime's `svc #0` with `x8 = 22` calls the same operation. |
 | Read event sequence · `#22` | Init or the endowed constructor may observe the board event count when the device grant is present. |
 
 [User stubs](../../native/initial/ports.S) pass registers only. On entry `x0–x4` carry an application word, rights, spare capacity, ticks and timer frequency. The online CPU count is in `x5` and init receives the period in ticks in `x6`. Creation takes a constructor selector, rights, spare count, ticks, argument and image number in `x0–x5`. The [receipt](../../native/initial/actors.ads) in `x0–x3` holds status, value, the caller's balance and a refund. `Run` normally zeros the value and refund. On a periodic cutoff the value holds the deadline. A fault or timeout is reported without exposing the stopped registers.
+
+The optional large image uses two 2 MiB blocks above the context pool. The first is read-only EL0 code at `0x40a00000`. The second holds private non-executable data and stack at `0x40c00000`. Both deny privileged execution. QEMU loads the trusted extension before boot. Only a small entry ELF travels through the normal loader. The kernel has no SQLite, disk format, PCI programming or Space operations. This fixed layout is a limit of the experiment.
 
 ## Recursive creation
 
