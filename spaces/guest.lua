@@ -227,6 +227,7 @@ local function database(path)
     assert(type(path)=="string" and #path>0 and not path:find("%z"),"expected database path")
     return "'"..path:gsub("'","'\\''").."'"
 end
+local receipts=dofile("spaces/receipt_wire.lua")
 local function ledgerCommand(op,sponsor,seen)
     local command=("build/storage/store %s %s %s %s"):format(op,database(account_path()),label(sponsor),seen or "")
     local pipe=assert(io.popen(command,"r"))
@@ -247,7 +248,9 @@ end
 api["ledger-epoch"]=function(sponsor) return ledgerEpoch(sponsor) end
 api["forget-receipts"]=function(sponsor,seen)
     assert(math.type(seen)=="integer" and seen>0,"specify the closed generation to forget")
-    local status,current=ledgerCommand("forget-receipts",sponsor,seen):match("^(%a+) (%d+)$")
+    local line=ledgerCommand("forget-receipts",sponsor,seen)
+    if line:match("^%d") then return receipts.host(line) end
+    local status,current=line:match("^(%a+) (%d+)$")
     return {status=assert(status),sponsor=sponsor,epoch=seen,generation=tonumber(current)}
 end
 api["compact-ledger"]=function(sponsor,seen)
@@ -324,6 +327,7 @@ local function account(command,sponsor,lookup)
     local pipe=assert(io.popen(command,"r"))
     local report=pipe:read("a")
     assert(pipe:close(),"SQLite account operation failed")
+    if report:match("^%d") then return receipts.host(report) end
     local result={sponsor=sponsor,unit="ns",status=report:match("^status=(%a+)") or "ok"}
     for key,amount in report:gmatch("(%a+)=(%d+)") do result[key]=tonumber(amount) end
     result.outcome=report:match("outcome=([%a-]+)")
@@ -333,18 +337,27 @@ local function account(command,sponsor,lookup)
     else assert(result.available,"missing balance") end
     return result
 end
-local function deposit(sponsor,ms,id,path,seen,lookup)
+local function deposit(sponsor,ms,id,path,seen,lookup,actor)
     assert(math.type(ms)=="integer" and ms>=1 and ms<=1000000000,"deposit 1..1000000000 milliseconds")
     if seen==nil then seen=1 end
     assert(math.type(seen)=="integer" and seen>0,"expected a positive ledger epoch")
     local op=lookup and "receipt" or "fund"
     local flag=lookup and "" or "--receipt "
-    local r=account(("build/storage/store %s %s %s %d %s %s%d"):format(
-        op,database(account_path(path)),label(sponsor),ms,label(id),flag,seen),sponsor,lookup)
+    local r=account(("build/storage/store %s %s %s %d %s %s%d%s"):format(
+        op,database(account_path(path)),label(sponsor),ms,label(id),flag,seen,
+        lookup and "" or " "..label(actor or "user")),sponsor,lookup)
     r.ref,r.epoch,r.ms=id,seen,ms
     return r
 end
-function api.deposit(sponsor,ms,id,path,seen) return deposit(sponsor,ms,id,path,seen,false) end
+function api.deposit(sponsor,ms,id,path,seen,actor) return deposit(sponsor,ms,id,path,seen,false,actor) end
+local function reconcile(op,path,actor,sponsor,ms,ref,seen,target)
+    local base=("build/storage/store %s %s %s "):format(op,database(account_path(path)),label(sponsor))
+    if op=="receipt-status" then return account(base..seen,sponsor) end
+    if op=="unacked" then return account(base..label(actor),sponsor) end
+    local args=("%d %s %d %s"):format(ms,label(ref),seen,label(actor))
+    if op=="ack" then args=args.." "..target end
+    return account(base..args,sponsor)
+end
 function api.receipt(sponsor,ms,id,path,seen) return deposit(sponsor,ms,id,path,seen,true) end
 function api.balance(sponsor,path)
     return account(("build/storage/store balance %s %s"):format(database(account_path(path)),label(sponsor)),sponsor)
@@ -446,6 +459,7 @@ local function mountPrograms(directory,seed,physics_ms)
         -- The initial deposit is idempotent across boots. Never top up
         -- an exhausted account or reuse a previous execution's grant.
         local account=api.deposit(payer,500,"initial",1)
+        if account.status=="receipt-full" then account=api.balance(payer) end
         local amount=math.min(ms,account.available//1000000)
         if amount>0 and api.refuel(actor,payer,amount,ref).status=="funded" then return end
         print(":"..actor.." needs credit. Check (c.balance :"..payer..") and (c.help :refuel).")
@@ -987,6 +1001,6 @@ end
 local function connection()
     if hz then return arch and "native" or "lua" end
 end
-return withdraw,account_path,{endpoint=endpoint,issue=remote,id=new_id,
+return withdraw,account_path,{endpoint=endpoint,issue=remote,id=new_id,reconcile=reconcile,
                               accounts=accounts,hostExists=hostExists,connection=connection,retiredViews=retiredViews,inspect=inspect,
                               desktop=displayRequest,mountPrograms=mountPrograms}

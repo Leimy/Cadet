@@ -106,6 +106,10 @@ function grants.reserve(payer,ms,ref,seen)
     return issue(reserve,payer,ms,ref or new_id(),seen,nil,new_id())
 end
 function grants.owns(g) return handles[g]~=nil end
+function grants.reconcile(actor,payer,ms,ref,seen,target)
+    return command(23,ms or 0,label(payer),ref or "",
+                   string.pack(format,seen or 0,target,label(actor),0))
+end
 function grants.give(actor,g)
     local h=handles[g]
     return issue(give,h.payer,h.ms,h.ref,h.epoch,actor,h.ticket)

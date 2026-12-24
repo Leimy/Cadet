@@ -46,6 +46,8 @@ Start `./spaces/repl.sh --fresh`. A fresh session is useful for leaving personal
 
 The **50 ms** in `install` caps one attempt. The **100 ms** in `deposit` funds the sponsor across all Spaces in this database. Neither installation nor reboot adds credit. The same sponsor can retry deposit `:initial` with the same amount safely. A different amount with that ID returns `:conflict` in Fennel. The standalone `store fund` command exits with an error. Use a fresh ID within each generation. The database survives even a `--fresh` session. After [compacting a sponsor](../BUDGETS.md#reuse-a-deposit-name), supply the new generation after the database path in Fennel, or append `--receipt 2` to `store fund` for generation 2. Omitting the generation always means 1. For a [lost reply](../BUDGETS.md#did-my-deposit-go-through), use `(c.receipt :billing 100 :initial "build/storage/shop.sqlite" 1)` or `build/storage/store receipt build/storage/shop.sqlite billing 100 initial 1`. Both check the exact original request.
 
+After recording the result, pass that reply to `(c.ack reply)` on the hosted ledger. The console remembers the explicit database for the original reply table. Use `(c.unacked :billing "build/storage/shop.sqlite")` after reconnecting and fetch the receipt from that same database. The [hosted SPARK entry point](receipt_host.adb) and [guest actor](../sql/receipt_actor.adb) share the same [acknowledgement policy](../BUDGETS.md#when-can-we-reclaim-a-receipt).
+
 You can exit the REPL. Alternatively, install and fund from a terminal using a source file and a temporary Space. Use one installation method for each revision.
 
 ```sh

@@ -154,6 +154,9 @@ function M.install(api,open,write,label,exists,namespaceOf,limited,accountPath,c
         assert(not b.sponsor or b.sponsor==payer,"wrong sponsor for this grant")
         return b
     end
+    -- A console receipt may come from an explicit hosted database. Keep
+    -- its location private and never redirect an ACK to a different file.
+    local locations=setmetatable({},{__mode="k"})
     local function account(actor,op,payer,ms,ref,override,seen)
         label(payer)
         local b=authorize(actor,op=="receipt" and "deposit" or op,payer)
@@ -164,15 +167,67 @@ function M.install(api,open,write,label,exists,namespaceOf,limited,accountPath,c
         end
         local result
         if op=="deposit" or op=="receipt" then
-            if b.ledger=="host" then result=host[op](payer,ms,ref,override or path(b),seen)
-            else result=sql[op](payer,ms,ref,seen) end
+            if b.ledger=="host" then result=host[op](payer,ms,ref,override or path(b),seen,actor)
+            else result=sql[op](payer,ms,ref,seen,actor) end
         elseif b.ledger=="host" then result=host.balance(payer,override or path(b))
         else result=sql.balance(payer) end
         if not b.rights.balance then
             result={status=result.status,epoch=result.epoch,ref=result.ref,ms=ms,outcome=result.outcome}
         end
-        result.ledger=b.ledger
+        if actor=="user" and b.ledger=="host" and op~="balance" then
+            locations[result]=override or path(b)
+        end
+        result.ledger,result.sponsor=b.ledger,payer
         return result
+    end
+    -- Always derive the principal from dispatch. A printed receipt
+    -- identifies the transaction but conveys no acknowledgement rights.
+    local targets={committed=2,["not-committed"]=3,conflict=4}
+    local function reconcile(actor,op,payer,ms,ref,seen,outcome,override)
+        local b=authorize(actor,"deposit",label(payer))
+        if override~=nil then
+            assert(actor=="user","ledger path is owner-only")
+            b.ledger="host"
+        end
+        local target=1
+        if op~="unacked" then
+            label(ref)
+            assert(math.type(ms)=="integer" and ms>=1 and ms<=1000000000,"expected deposit in ms")
+            assert(math.type(seen)=="integer" and seen>0,"specify the original generation")
+            target=op=="track" and 5 or assert(targets[outcome or "committed"],"expected a final outcome")
+        end
+        local r
+        if b.ledger=="host" then r=bridge.reconcile(op,override or path(b),actor,payer,ms,ref,seen,target)
+        else r=bridge.grants.reconcile(actor,payer,ms,ref,seen,target) end
+        r.sponsor,r.ledger=payer,b.ledger
+        if not b.rights.balance then r.generation=nil end
+        return r
+    end
+    function api.ack(payer,ms,ref,seen,outcome)
+        if type(payer)=="table" then
+            local r=payer
+            local actor=caller()
+            assert(r.ledger==lookup(actor).ledger and targets[r.outcome],"expected a final receipt on this ledger")
+            local location=actor=="user" and locations[r] or nil
+            return reconcile(actor,"ack",r.sponsor,r.ms,r.ref,r.epoch,r.outcome,location)
+        end
+        return reconcile(caller(),"ack",payer,ms,ref,seen,outcome)
+    end
+    api["receipt-status"]=function(payer,seen)
+        owner()
+        local b=authorize("user","deposit",label(payer))
+        assert(math.type(seen)=="integer" and seen>0,"specify the original generation")
+        local r
+        if b.ledger=="host" then r=bridge.reconcile("receipt-status",path(b),"user",payer,nil,nil,seen)
+        else r=bridge.grants.reconcile("user",payer,nil,nil,seen,6) end
+        r.sponsor,r.ledger=payer,b.ledger
+        return r
+    end
+    function api.unacked(payer,override)
+        return reconcile(caller(),"unacked",payer,nil,nil,nil,nil,override)
+    end
+    api["track-deposit"]=function(payer,ms,ref,seen)
+        return reconcile(caller(),"track",payer,ms,ref,seen)
     end
     for _,op in ipairs({"deposit","receipt"}) do
         api[op]=function(payer,ms,ref,override,seen)
@@ -243,7 +298,11 @@ function M.install(api,open,write,label,exists,namespaceOf,limited,accountPath,c
     -- Do not lend these bypasses to a hosted work callback.
     for _,name in ipairs({"deposit","receipt","balance","refuel","fund"}) do
         local method=api.sql[name]
-        api.sql[name]=function(...) owner(); return method(...) end
+        if name=="deposit" then
+            api.sql[name]=function(payer,ms,ref,seen) owner(); return method(payer,ms,ref,seen,"user") end
+        else
+            api.sql[name]=function(...) owner(); return method(...) end
+        end
     end
     for _,name in ipairs({"stage","scheduler","scheduler-on",
                           "backup","backup-on","revoke"}) do
@@ -261,6 +320,8 @@ function M.install(api,open,write,label,exists,namespaceOf,limited,accountPath,c
             local credit=action=="deposit" or action=="receipt"
             local count=action=="spend" and 2 or credit and 3 or 1
             if credit and select("#",...)==4 then count=4 end
+            if action=="track" or action=="ack" then count=4 end
+            if action=="ack" and select("#",...)==5 then count=5 end
             assert(select("#",...)==count,"wrong number of ledger arguments")
             op,args=action,table.pack(...)
         end
@@ -268,12 +329,18 @@ function M.install(api,open,write,label,exists,namespaceOf,limited,accountPath,c
             spend=function(...) propose("spend",...) end,
             balance=function(...) propose("balance",b.sponsor,...) end,
             receipt=function(...) propose("receipt",b.sponsor,...) end,
+            ack=function(...) propose("ack",b.sponsor,...) end,
+            unacked=function(...) propose("unacked",b.sponsor,...) end,
+            ["track-deposit"]=function(...) propose("track",b.sponsor,...) end,
             deposit=function(...) propose("deposit",b.sponsor,...) end
         }
         local facade={
             spend=view.spend,
             balance=function(...) propose("balance",...) end,
             receipt=function(...) propose("receipt",...) end,
+            ack=function(...) propose("ack",...) end,
+            unacked=function(...) propose("unacked",...) end,
+            ["track-deposit"]=function(...) propose("track",...) end,
             deposit=function(...) propose("deposit",...) end
         }
         limited(job,{cadet=facade},view,...)
@@ -281,6 +348,7 @@ function M.install(api,open,write,label,exists,namespaceOf,limited,accountPath,c
         local _,current=lookup(actor)
         assert(current==version,"ledger binding changed")
         if op=="spend" then return spend(actor,args[1],args[2]) end
+        if op=="ack" or op=="unacked" or op=="track" then return reconcile(actor,op,table.unpack(args)) end
         return account(actor,op,args[1],args[2],args[3],nil,args[4])
     end
 end

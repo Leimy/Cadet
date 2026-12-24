@@ -1,6 +1,7 @@
 -- Console-side encoding only. All program records, permissions and revision
 -- comparisons live on the guest. The console is the collection owner.
 local api,label,new_id=...
+local receipts=dofile("spaces/receipt_wire.lua")
 local start,close,exchange=disk_open,disk_close,disk_exchange
 disk_open,disk_close,disk_exchange=nil,nil,nil
 local grants={"ok","funded","unfunded","active","duplicate","conflict","busy","ledger-error","reserve-empty","retired","reserved","settled","missing",
@@ -51,6 +52,13 @@ local function session(kind,filename,actors,decode)
                 local hub,book,funded,held,spent,available=string.unpack("<I8I8I8I8I8I8",header,81)
                 if blocked==0 then r.machine_us={hub=hub*1000000//hz,ledger=book*1000000//hz} end
                 if slot>=10 and slot<=12 then return r,header:sub(129) end
+                if (slot==20 and (status==0 or status==13 or status==17))
+                   or (slot==23 and (status==0 or status==6)) then
+                    local epoch,code,ref=string.unpack("<I8I8c41",header,129)
+                    if code~=0 or (status==0 and slot==23 and string.unpack("<I8",body,9)==1) then
+                        return receipts.decode(code,epoch,id,available,trim(ref))
+                    end
+                end
                 if slot==22 or slot==23 then
                     local result={sponsor=payer,status=r.status}
                     if r.status=="ok" or r.status=="busy" then
@@ -92,11 +100,12 @@ local function session(kind,filename,actors,decode)
         error("choose "..table.concat(actors,", "))
     end
     if kind=="sql" then
-        local function deposit(slot,sponsor,ms,ref,seen)
+        local function deposit(slot,sponsor,ms,ref,seen,actor)
             assert(number(ms)>=1 and ms<=1000000000,"deposit 1..1000000000 ms")
             if seen==nil then seen=1 end
             assert(number(seen)>0,"expected a positive ledger epoch")
-            local r=command(slot,ms,label(sponsor),label(ref),string.pack("<I8",seen)..string.rep("\0",56))
+            local r=command(slot,ms,label(sponsor),label(ref),
+                            string.pack("<I8I8c41xxxxxxx",seen,0,label(actor or "user")))
             r.ref,r.epoch,r.ms=ref,seen,ms
             return r
         end

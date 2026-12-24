@@ -90,7 +90,7 @@ The answers are `committed`, `not-committed` and `committed`. Both uses of `:fri
 
 | Outcome | What you know |
 |---|---|
-| `committed` | The exact name and amount were credited in that generation. No further action is needed. |
+| `committed` | The exact name and amount were credited in that generation. Record the outcome before acknowledging it. |
 | `not-committed` | The generation closed without this name. A delayed request can no longer credit it. If you still want to add credit, issue a new deposit in the current generation. |
 | `conflict` | This name was credited for a different amount. Check the original command. |
 | `open` | No match yet. A delayed request can still arrive. Retry only the identical request. |
@@ -99,9 +99,53 @@ The answers are `committed`, `not-committed` and `committed`. Both uses of `:fri
 
 Keep the original arguments and use the **same ledger** after reconnecting. Check `(c.resolve :user :ledger)` if you have switched bindings. A failed lookup or a closed SQL guest tells you nothing about whether the deposit succeeded.
 
-Compaction saves the accepted names and amounts alongside a marker for the closed generation. The marker lets the ledger establish absence even in an empty generation. The [receipt table](storage/receipts.inc) never contributes to the balance. It costs one row per deposit and one per closed generation until you retire it. On the guest this shares the private SQLite volume.
+### When can we reclaim a receipt?
 
-Only after **all depositors have reconciled generation 1**, the owner can run `(c.forget-receipts :demo 1)` to reclaim its receipt storage. This is irreversible. It affects only that sponsor and generation. Subsequent lookups return `unknown` and old retries still return `stale`. The balance and generation stay unchanged. Open and future generations return `busy`.
+An **acknowledgement** means “I have recorded the outcome and can live without this receipt.” Looking it up does not acknowledge it. The ledger registers the depositing actor before credit can move. Each actor that submits the same request gets its own acknowledgement, even though the account receives the credit just once. A retry from that same actor takes no extra slot.
+
+For the earlier example, ask the ledger which of **your** requests need attention. The count covers all generations of this sponsor. The other fields identify the first pending request.
+
+```fennel
+(c.unacked :demo)
+(global reply (c.receipt :demo 100 :friday 1))
+reply
+```
+
+After you have saved the outcome wherever your program needs it, run `(c.ack reply)`. The ledger checks the caller, sponsor, generation, name, amount and exact outcome. It accepts `committed`, `not-committed` or `conflict`. An open request can still arrive, so it cannot be acknowledged as absent. If an acknowledgement reply disappears, check `unacked` again. A repeat returns `duplicate` while the acknowledgement is retained and `missing` once the record is gone.
+
+#### What if Bob goes offline?
+
+Try this with a fresh sponsor. Ada and Bob have permission to deposit into `:shared`. They submit the **same** transaction. Bob loses the reply. Ada records her success and acknowledges it.
+
+```fennel
+(c.grant-ledger :ada :shared [:deposit])
+(c.grant-ledger :bob :shared [:deposit])
+(c.run :ada :ledger (fn [b] (b.deposit 100 :friday 1)))
+(c.run :bob :ledger (fn [b] (b.deposit 100 :friday 1)))
+(c.run :ada :ledger (fn [b] (b.ack 100 :friday 1)))
+(c.compact :ledger :shared 1)
+(c.receipt-status :shared 1)
+```
+
+The owner sees `:pending 1` and `:depositors 1`. These count registered requests and distinct actors still waiting. Zero counts alone tell you nothing about whether a specific deposit succeeded. Bob's absence keeps the evidence for generation 1 through compaction and reboot. The owner can reuse the name in generation 2 immediately. Other generations can be reclaimed independently. Even the owner gets `busy` from `forget-receipts` while Bob is outstanding.
+
+```fennel
+(c.run :bob :ledger (fn [b] (b.unacked)))
+(c.run :bob :ledger (fn [b] (b.receipt 100 :friday 1)))
+;; Once Bob has recorded the committed outcome
+(c.run :bob :ledger (fn [b] (b.ack 100 :friday 1 :committed)))
+(c.receipt-status :shared 1)
+(c.receipt :shared 100 :friday 1)
+(c.balance :shared)
+```
+
+Bob's final acknowledgement returns `reclaimed`. The counts are zero. The lookup returns `unknown` and the account still has 100 ms. A delayed deposit stays `stale`. If everyone acknowledges before the generation closes, compaction does the cleanup. The [SQLite adapter](storage/receipt_store.adb) removes the entire generation and its completeness marker together. Dropping individual names early could make a successful deposit look absent.
+
+**Who counts?** The trusted dispatcher supplies the actor's persistent namespace name within the ledger. Sessions using the same actor share one identity. Use separate actors for independent depositors. Only a depositor with the matching grant can acknowledge its own requests. Restore that binding to reconcile after revocation. An ordinary lookup never registers a waiter. If a message could disappear *before reaching the ledger*, call `(c.track-deposit :shared 10 :monday 2)` first and confirm registration before sending it. This adds no credit and preserves even a negative answer. The ledger cannot know about a request it never saw.
+
+**What if Bob never returns?** No timeout declares him reconciled. The [policy](storage/reconciliation.ads) allows 32 registered requests per actor across accounts and 256 per ledger, including acknowledgements awaiting cleanup. At capacity a new request returns `receipt-full` before credit moves. Existing registered requests, lookups and acknowledgements still work. Compaction remains subject to the usual open-grant check. Check each affected sponsor with `unacked`, reconcile the outcomes and close the generation. If all slots are pinned, new deposits must wait. SQLite reuses freed pages within the file. The limits cover receipt tracking, separate from accounts and the rest of the database.
+
+**Upgrading** preserves older named receipts with no recorded depositor. When `receipt-status` reports `:legacy true`, the owner must reconcile those separately before using `(c.forget-receipts :shared 1)` on a closed generation. The newest empty, unregistered cut per sponsor can also answer negative lookups until the next cut.
 
 ## Give a clerk spending rights
 

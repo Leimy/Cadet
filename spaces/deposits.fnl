@@ -83,7 +83,12 @@
       (denied c.forget-receipts :lost)
       (expect (c.forget-receipts :lost 3) :busy)
       (expect (c.forget-receipts :lost 4) :busy)
-      (expect (c.forget-receipts :lost 1) :ok)
+      (expect (c.forget-receipts :lost 1) :busy)
+      ;; The aborted hosted insert registered its request. The truncated
+      ;; guest message never reached the ledger.
+      (when (not guest)
+        (expect (c.ack :lost 100 :tuesday 1 :not-committed) :acknowledged))
+      (expect (c.ack original-receipt) :reclaimed)
       (expect (c.forget-receipts :lost 1) :ok)
       (outcome (c.receipt :lost 100 :friday 1) :unknown)
       (outcome (c.receipt :lost 100 :tuesday 1) :unknown)

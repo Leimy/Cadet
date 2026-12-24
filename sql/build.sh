@@ -51,13 +51,17 @@ for f in adddf3 divdf3 comparedf2 fixdfdi fixdfsi fixunsdfdi floatdidf floatundi
     clang "$@" -c "$d/$rt/lib/builtins/$f.c" -o "$d/rt-$f.o"
 done
 # The hosted ledger and this native EL0 actor use the same SPARK policy.
-aarch64-elf-gcc --RTS=build/rts -gnat2022 -mgeneral-regs-only -Os -fno-pie \
-    -ffunction-sections -fdata-sections -Istorage -c storage/grants.adb -o "$d/grants.o"
-for f in engine book vfs libc; do
+for unit in storage/grants storage/reconciliation storage/receipt_store sql/receipt_actor; do
+    aarch64-elf-gcc --RTS=build/rts -gnat2022 -mgeneral-regs-only -Os -fno-pie \
+        -ffunction-sections -fdata-sections -Istorage -Isql -c "$unit.adb" -o "$d/${unit##*/}.o"
+done
+clang "$@" -Wall -Wextra -Werror -Dbook=ledger_transaction -c sql/book.c -o "$d/book.o"
+for f in engine vfs libc; do
     clang "$@" -Wall -Wextra -Werror -c "sql/$f.c" -o "$d/$f.o"
 done
 aarch64-elf-ld -z max-page-size=4096 --gc-sections -T sql/engine.ld \
-    "$d/engine.o" "$d/book.o" "$d/grants.o" "$d/vfs.o" "$d/libc.o" "$d/sqlite3.o" $objects \
+    "$d/engine.o" "$d/book.o" "$d/grants.o" "$d/receipt_actor.o" "$d/receipt_store.o" "$d/reconciliation.o" \
+    "$d/vfs.o" "$d/libc.o" "$d/sqlite3.o" $objects \
     build/native/libcadet.a -o "$d/engine.elf"
 # The sponsor receipt pins this small entry ELF, including the build's
 # engine identity. The large ELF itself is part of the trusted boot profile.

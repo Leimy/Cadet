@@ -1,5 +1,5 @@
 #!/bin/sh
-# Pure SPARK policy in the Mac ledger. No binder, runtime or guest changes.
+# SPARK policy and SQLite adapter in the Mac ledger. No binder, runtime or guest changes.
 set -eu
 cd "$(dirname "$0")/.."
 . ./env.sh
@@ -10,6 +10,11 @@ if [ ! -x "$host" ]; then
 fi
 d=build/storage
 mkdir -p "$d"
-"$host" -gnat2022 -mmacosx-version-min=13.0 -O2 -c storage/grants.adb -o "$d/grants.o"
-cc -std=c17 -Wall -Wextra -Werror -O2 storage/server.c "$d/grants.o" -lsqlite3 -o "$d/store.$$"
+for unit in grants reconciliation receipt_store; do
+    "$host" -gnat2022 -mmacosx-version-min=13.0 -O2 -Istorage -c "storage/$unit.adb" -o "$d/$unit.o"
+done
+# Only the argv/stdio shim needs to suppress references to libgnat.
+"$host" -gnat2022 -mmacosx-version-min=13.0 -O2 -gnatp -Istorage -c storage/receipt_host.adb -o "$d/receipt_host.o"
+cc -std=c17 -Wall -Wextra -Werror -O2 -Dmain=store_main storage/server.c \
+    "$d/receipt_host.o" "$d/receipt_store.o" "$d/reconciliation.o" "$d/grants.o" -lsqlite3 -o "$d/store.$$"
 mv "$d/store.$$" "$d/store"
