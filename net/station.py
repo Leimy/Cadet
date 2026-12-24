@@ -6,7 +6,7 @@ import socket
 import subprocess
 import threading
 
-from pair import HELLO, READY, Relay, connection, read_line, require, stop, write_line
+from pair import signed, verified, HELLO, READY, Relay, connection, read_line, require, stop, write_line
 from stationctl import command
 
 
@@ -89,9 +89,9 @@ def attachment(host):
             # the client guest. Only the setup marker can be repeated.
             link.settimeout(1)
             for _ in range(3):
-                link.send(token + HELLO)
+                link.send(signed(token,b"request",HELLO))
                 try:
-                    if link.recv(128)==token + READY:
+                    if verified(token,b"reply",link.recv(128))==READY:
                         break
                 except socket.timeout:
                     pass
@@ -134,7 +134,7 @@ def station(host, accel, cpus=None, portable=False, *, resident=False):
     with session as (link, token, remote):
         stream, endpoint = socket.socketpair()
         with stream, endpoint:
-            relay = Relay(stream, link, token, True, False, station=True)
+            relay = Relay(stream, link, token, True, False, station=True, resident=resident)
             peer = Peer(host, cpus, remote, relay, endpoint, resident)
             print(f"UDP peer {peer.host}, {peer.cpus} CPUs, boot {peer.boot}", flush=True)
             thread = threading.Thread(target=relay.run, daemon=True)

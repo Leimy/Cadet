@@ -12,15 +12,15 @@ long actor(const Startup *start) {
         receive_msg(BELOW_IN,seq,&m);
         u8 *p=m.bytes;
         if (m.len<8 || m.len>1488) __builtin_trap();
-        if ((m.kind==ECHO || m.kind==UPPER) && m.len<=1480) {
+        if ((m.kind==ECHO || m.kind==UPPER || m.kind==SPACE) && m.len<=1480) {
             unsigned pseudo=17;
             for (unsigned i=0;i<8;i+=2) pseudo+=get(p+i);
             body.kind=m.kind;
             body.len=m.len-8;
             copy(body.bytes,p+8,body.len);
             ask(++calls,&body);
-            if ((body.kind!=ECHO && body.kind!=UPPER) || body.len>1472) __builtin_trap();
-            remote=body.kind==UPPER ? 7001 : 7000;
+            if ((body.kind!=ECHO && body.kind!=UPPER && body.kind!=SPACE) || body.len>1472) __builtin_trap();
+            remote=body.kind==SPACE ? 7002 : body.kind==UPPER ? 7001 : 7000;
             local=local==59999 ? 40000 : local+1;
             m.kind=DATA;
             m.len=body.len+8;

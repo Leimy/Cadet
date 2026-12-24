@@ -151,6 +151,8 @@ static void start_actors(void) {
         else if (sql_mode && (i==1 || i==2)) snprintf(path,sizeof path,"build/sql/start.elf");
         else if (disk_path) snprintf(path,sizeof path,"build/disk/%s.elf",group->names[i]);
         else if (display_mode) snprintf(path,sizeof path,"build/display/live/%s.elf",group->names[i]);
+        else if (network_only && paired && !initiator && i==APPLICATION_SLOT && getenv("CADET_RESIDENT"))
+            snprintf(path,sizeof path,"build/net/initial/station.elf");
         else snprintf(path,sizeof path,"build/net/%s/%s%s.elf",network_only?"initial":"stack",initiator ? "client-" : "",names[i]);
         // The owner may supply a different ELF for the second surface.
         FILE *f=fopen(display_program && slot==2 ? display_program : path,"rb");
@@ -166,6 +168,21 @@ static void start_actors(void) {
 }
 
 #include "network.inc"
+
+// Local Station adapter, reachable only from the headless owner's
+// private console. It carries no Ethernet frames or LAN destinations.
+static int mailbox(unsigned length) {
+    byte body[1472];
+    word count,msg[5]={selector(),0,0,0,STORE_MAILBOX+length};
+    if (!network_only || !paired || initiator || !getenv("CADET_RESIDENT") || length>sizeof body)
+        die("not a resident Station");
+    if ((length && !io(0,body,length,0)) || !transfer(guest_fd,msg,sizeof msg,1) ||
+        (length && !transfer(guest_fd,body,length,1)) || !transfer(guest_fd,&count,8,0))
+        return 0;
+    if (count==BLOCKED || count==0) return io(0,&count,8,1);
+    return count<=sizeof body && transfer(guest_fd,body,(count+7)&~7UL,0) &&
+           io(0,&count,8,1) && io(0,body,count,1);
+}
 
 // In paired mode the worker can only submit application bytes over
 // the UART. It neither reads nor writes QEMU's Ethernet stream.

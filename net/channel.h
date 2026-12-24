@@ -6,7 +6,9 @@
 // One producer and one consumer per direction. The receiver's mapping is
 // read-only. Request n+2 can reuse n's slot only after consuming reply n.
 // A response therefore acknowledges the matching input, even for a drop.
-enum { CAPACITY=2, MAX_FRAME=1514, DATA=1, CLOSE=2, ECHO=3, UPPER=4, DROP=5 };
+// CS1, a space, 32 hex digits and a space.
+#define SPACE_TAG 37
+enum { CAPACITY=2, MAX_FRAME=1514, DATA=1, CLOSE=2, ECHO=3, UPPER=4, DROP=5, SPACE=6 };
 typedef struct { unsigned kind,len; u8 bytes[MAX_FRAME]; } Message;
 typedef struct { u64 seq; Message m; } Cell;
 _Static_assert(CAPACITY*sizeof(Cell)<=STRIDE,"channel exceeds one page");

@@ -467,7 +467,7 @@ static void live(const char *mode) {
         char key[43]="@";
         if (!io(0,key+1,41,0)) break;
         if (network_only && key[1]!=CLOSE_PREFIX && key[1]!=NETWORK_PREFIX &&
-            key[1]!=REFUEL_PREFIX && key[1]!=UDP_PREFIX && key[1]!=RESUME_PREFIX)
+            key[1]!=STORE_PREFIX && key[1]!=REFUEL_PREFIX && key[1]!=UDP_PREFIX && key[1]!=RESUME_PREFIX)
             die("network guest accepts only network operations");
         if (key[1]==BATCH_PREFIX) {
             if (!batch) while (active) progress(hz,0);
@@ -493,6 +493,8 @@ static void live(const char *mode) {
             if (!system_command(key+1,hz)) break;
         } else if (wire>=0 && (key[1]==NETWORK_PREFIX || key[1]==REFUEL_PREFIX)) {
             if (!network_report(hz,key[1]==REFUEL_PREFIX)) break;
+        } else if (network_only && key[1]==STORE_PREFIX) {
+            if (!mailbox((unsigned char)key[2]+256u*(unsigned char)key[3])) break;
         } else if (wire>=0 && (key[1]==UDP_PREFIX || key[1]==RESUME_PREFIX)) {
             if (!datagram(hz,key[1]==RESUME_PREFIX,7000+(unsigned char)key[2],
                           (unsigned char)key[3]+256u*(unsigned char)key[4])) break;

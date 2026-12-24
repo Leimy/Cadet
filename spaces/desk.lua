@@ -472,7 +472,7 @@ local commands={
     {"get"," :main :rate","Read one value. A missing name returns nil."},
     {"put"," :main :rate 6","Create or replace a value immediately."},
     {"remove"," :trial :rate","Delete a record from this Space."},
-    {"fork"," :main :trial","Create a local fork. With --station HOST, (c.fork :shared :draft) saves an offline draft. Inspect (c.diff :draft) before (c.merge :draft [:rate])."},
+    {"fork"," :main :trial","Create a local fork. With --station HOST, fund :nic, :ipv4, :udp and :application. Then (c.fork :shared :draft) saves an offline draft over UDP. Inspect (c.diff :draft) before (c.merge :draft [:rate])."},
     {"namespace"," :worker","Return the name of the actor's Space, ns_worker. The first bind creates it."},
     {"bind"," :worker :work :trial","Save work -> trial in the worker's namespace for future calls."},
     {"bindings"," :worker","Show the actor's saved bindings and grants."},
@@ -529,7 +529,7 @@ local commands={
     {"surrender"," grant","Return a reserved grant to the payer before transfer."},
     {"ledger-epoch"," :physics","Get this sponsor's deposit and local grant generation on the selected ledger."},
     {"compact-ledger"," :physics","Fold deposit and closed local grant receipts and advance the sponsor's epoch. Append the old epoch for a retry. Open local grants return busy."},
-    {"udp",' 7001 "Hello, Keel!"',"Send up to 1472 bytes. Attach with --station HOST. Use --peer HOST --portable for a temporary guest. Omit both for the Mac test peer. Port 7000 echoes and 7001 uppercases ASCII. If a local actor is exhausted, refuel it. Call (cadet.udp) to collect a pending reply without resending."},
+    {"udp",' 7001 "Hello, Keel!"',"Send up to 1472 bytes. Attach with --station HOST. Use --peer HOST --portable for a temporary guest. Omit both for the Mac test peer. Port 7000 echoes and 7001 uppercases ASCII. Space commands use 7002 internally. If a local actor is exhausted, refuel it. Call (cadet.udp) to collect a pending reply without resending."},
     {"disconnect","","Leave admitted native work running through settlement. Direct Fennel submissions lose their uncollected reply."},
     {"define",' :main :total "(fn [s] (* (s.get :units) (s.get :rate)))"',"Save source. Each new definition starts unfunded."},
     {"fund"," :main :total :billing 5000","Give this formula a session allowance of Lua instructions and run pending work."},
@@ -557,7 +557,7 @@ local user=open(api.namespace("user")).state()
 if not user.rows.ledger and not user.removed.ledger then api["bind-ledger"]("user","host") end
 liveSpaces=assert(loadfile("spaces/live_spaces.lua"))(api,bridge.desktop)
 bridge.liveSpaces=liveSpaces
-shared=assert(loadfile("spaces/shared.lua"))(api,bridge.desktop,R,value,exists,branchID,caller)
+shared=assert(loadfile("spaces/shared.lua"))(api,bridge.spaceUDP,R,value,exists,branchID,caller)
 -- Never obscure a user's pre-existing journal with a service mount.
 ledgerMount="ledger"
 local suffix=0

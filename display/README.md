@@ -15,7 +15,17 @@ Imagine two people editing a price list on a plane. Each needs a local copy they
 ./display/terminal.sh --live --desk bob --station stud1.local
 ```
 
-**1. Find the parent.** In Alice's Drawterm, inspect the mount. `:station` is the guest's live service directory. `:shared` is the resident Station's persistent Space. If a local Space already uses that name, find the suffixed mount with `(c.spaces)`. Both clients should see the same Space ID in `c.info`.
+**1. Fund the connection in each online guest.** Space reads and merges use both guests' network actors on UDP port 7002. Run these forms in each fresh online boot, including after reconnecting. The deposit adds 400 ms to the local `:uplink` account. Each actor gets 100 ms of execution time. The references include the boot ID so repeating this setup in one boot cannot double the deposit. The Station funds its own actors.
+
+```fennel
+(c.deposit :uplink 400 (. (c.network) :boot))
+(each [_ a (ipairs [:nic :ipv4 :udp :application])]
+  (c.refuel a :uplink 100 (.. (. (c.network) :boot) "-" a)))
+```
+
+Use a trusted LAN and non-sensitive data. The resident hosts authenticate packets, but the contents travel in cleartext. If the Station predates this protocol, [upgrade it once](../net/PAIR.md#keep-a-station-running) before connecting.
+
+**Find the parent.** In Alice's Drawterm, inspect the mount. `:station` is the guest's live service directory. `:shared` is the resident Station's persistent Space. If a local Space already uses that name, find the suffixed mount with `(c.spaces)`. Both clients should see the same Space ID in `c.info`.
 
 ```fennel
 (c.info :shared)
@@ -60,7 +70,7 @@ In Bob, change both and add an independent key.
 (c.put :draft :units 42)
 ```
 
-**5. Reconcile.** Close both with Ctrl-D and repeat the two original commands with `--station stud1.local`. Keep the existing drafts. In Alice, preview and publish first.
+**5. Reconcile.** Close both with Ctrl-D and repeat the two original commands with `--station stud1.local`. Repeat step 1 in both new guests. Keep the existing drafts. In Alice, preview and publish first.
 
 ```fennel
 (c.diff :draft)
@@ -84,7 +94,7 @@ In Bob, compare the base, current parent and local edits before publishing.
 
 **The first valid change stands.** If Bob publishes first, Alice's old delete gets `changed`. If a key was absent when Bob forked, then created and deleted while he was away, his old creation gets `deleted`. To resolve a conflict, fork the current parent under a new name, inspect it and deliberately reapply only the changes you want. A new fork taken after deletion can intentionally recreate the key.
 
-This is a hosted Space for integers and single tokens. The Station owner stores the latest value or deletion revision for each key in SQLite. The Fennel client uses the owner's SSH connection. The guest UDP example below is a separate path. [How snapshot and retry checks work](../net/PAIR.md#persistent-station-space).
+This Space holds integers and single tokens. The Fennel prompt plans the merge locally. The Station guest checks the proposed change and answers over UDP after the Station Mac commits it to SQLite. SSH sets up the route and reports status. If a reply is lost, reopen the same desk, fund the new guest and repeat the merge. An unchanged, committed edit reports `already`. [How snapshot and retry checks work](../net/PAIR.md#persistent-station-space).
 
 ## Send UDP from Drawterm
 

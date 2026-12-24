@@ -50,13 +50,13 @@ static int desktop_network(word hz,Refuel r,word op,word epoch) {
         int collect=r.slot==15;
         if (r.slot==14) {
             unsigned len=r.ms&0xffff;
-            if (len>sizeof body || r.ms>>17) die("invalid desktop UDP length");
+            if (len>sizeof body || (r.ms>>16)>(paired ? 2u : 1u)) die("invalid desktop UDP length");
             if (len && !io(0,body,len,0)) return 0;
             if (!report->pending && blocked_actor()==MEMBERS) {
-                port=(r.ms&CLIENT_UPPER) ? 7001 : 7000;
+                port=7000+(r.ms>>16);
                 length=len;
                 report->pending=1;
-                network_command(hz,0,0,(len+1)|(r.ms&CLIENT_UPPER),body,len);
+                network_command(hz,0,0,(len+1)|(r.ms&CLIENT_PORT),body,len);
                 collect=1;
             } else size=BLOCKED;
         }
@@ -71,7 +71,7 @@ static int desktop_network(word hz,Refuel r,word op,word epoch) {
                 if (!paired && answered==group->packets) answer_frame(port,length);
                 network_command(hz,0,0,CLIENT_READ,NULL,0);
                 if (s->frames>group->packets) {
-                    if (!io(guest_fd,&size,8,0) || size!=length ||
+                    if (!io(guest_fd,&size,8,0) || size>sizeof body || (port!=7002 && size!=length) ||
                         !io(guest_fd,body,(size+7)&~7UL,0))
                         die("invalid desktop application reply");
                     group->packets++;

@@ -19,7 +19,12 @@ package body Network with SPARK_Mode is
    Actors : array (Channel) of Actor := (others => (0, 0, 0));
    Status_Page : constant Word := Base + 6 * 4096;
    Request : constant Word := Base + 7 * 4096;
-   Upper : constant Word := 65536;
+   Port_Mask : constant Word := 3 * 65536;
+   Mailbox : constant Word := 4 * 65536;
+   --  The headless profile leaves the drawing pages unallocated.
+   Outbox : constant Word := Shared;
+   Inbox : constant Word := Shared + 4096;
+   Returned : Word := 0;
    Seen : Word := 0;
    Empty : Boolean := True;
 
@@ -59,6 +64,12 @@ package body Network with SPARK_Mode is
          N := 8 + 2 * Word (I);
          Call (9, Id, N, 16#400B_2000#, 1);
          Call (9, Id, N + 1, 16#400B_3000#, 0);
+      end if;
+      if Offset = 0 and I = Channel'Last then
+         --  A single writer per page. No NIC or protocol actor has a map.
+         Store (Outbox, 0); Store (Inbox, 0); Returned := 0;
+         Call (9, Id, 0, 16#400B_2000#, 1);
+         Call (9, Id, 1, 16#400B_3000#, 0);
       end if;
       Admit (Second_Group (I), Id, CPUs);
    end Install;
@@ -185,9 +196,41 @@ package body Network with SPARK_Mode is
          Call (11, Actors (Which).Id, Msg (3));
          Actors (Which).Grant := Msg (3);
          Settle;
+      elsif Offset = 0 and Msg (4) in Mailbox .. Mailbox + 1472 then
+         --  Local storage adapter. A poll never waits for a packet or
+         --  grants CPU. Only an answer wakes the parked application.
+         Size := Msg (4) - Mailbox;
+         if Size > 0 then
+            V := Load (Outbox);
+            Require (V = Returned + 1);
+            for K in Word range 1 .. (Size + 7) / 8 loop
+               Read (V, True, Size - (K - 1) * 8);
+               Store (Inbox + 8 + 8 * K, V);
+            end loop;
+            Store (Inbox + 8, Size);
+            Returned := Returned + 1;
+            Store (Inbox, Returned);
+            Call (17, Actors (Channel'Last).Id);
+            Settle;
+         end if;
+         Events;
+         V := Load (Outbox);
+         if V = Returned + 1 then
+            Size := Load (Outbox + 8);
+            Require (Size in 1 .. 1472);
+            Put (Size);
+            for K in Word range 1 .. (Size + 7) / 8 loop
+               V := Load (Outbox + 8 + 8 * K);
+               Put (V);
+            end loop;
+         else
+            Put (if Empty then Word'Last else 0);
+         end if;
+         Serial := Port;
+         return;
       elsif Msg (4) not in 0 | Word'Last then
          --  The paired client submits application bytes, never a frame.
-         Size := (Msg (4) and not Upper) - 1;
+         Size := (Msg (4) and not Port_Mask) - 1;
          Require (Size <= 1472);
          for K in Word range 1 .. (Size + 7) / 8 loop
             Read (V, True, Size - (K - 1) * 8);

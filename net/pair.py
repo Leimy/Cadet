@@ -5,6 +5,7 @@ SSH carries test commands, startup parameters and observations.
 import argparse
 import contextlib
 import json
+import hmac
 import os
 from pathlib import Path
 import secrets
@@ -80,7 +81,7 @@ def observe(frame, request, index, station=False):
     udp = frame[34:14+size]
     src, dst, length, check = struct.unpack("!4H", udp[:8])
     service = dst if request else src
-    require(service in (7000, 7001), "unknown service")
+    require(service in (7000, 7001) or (station and service==7002), "unknown service")
     ports = 40000 + (index + 1) % 20000, service if station else (7000 if index else 7001)
     require((src, dst) == (ports if request else ports[::-1]) and length == len(udp)
             and check and checksum(addresses + b"\x00\x11" + udp[4:6] + udp),
@@ -88,8 +89,20 @@ def observe(frame, request, index, station=False):
     return [src, dst, length - 8, zlib.crc32(frame)]
 
 
+# The resident link can change durable data. Keep the attachment key on
+# the SSH control channel. Authenticate direction and frame metadata too.
+def signed(key, direction, packet):
+    return hmac.digest(key, direction + packet, "sha256") + packet
+
+
+def verified(key, direction, packet):
+    tag, body = packet[:32], packet[32:]
+    if hmac.compare_digest(tag, hmac.digest(key, direction + body, "sha256")):
+        return body
+
+
 # At most two carrier datagrams per Ethernet frame. Even the larger
-# part fits in a 1280-byte path MTU with the session token and IPv4/UDP.
+# part fits in a 1280-byte path MTU with the 32-byte tag and IPv4/UDP.
 PART = 1200
 HEADER = struct.Struct("!QHB")
 # These route setup markers are shorter than any carrier header.
@@ -132,7 +145,8 @@ class Assembly:
 class Relay:
     """Relay opaque QEMU frames on one connected, ephemeral UDP socket."""
 
-    def __init__(self, stream, link, token, client, drop, station=False):
+    def __init__(self, stream, link, token, client, drop, station=False, resident=False):
+        self.resident = resident
         self.stream, self.link = stream, link
         self.token, self.client = token, client
         self.station = station
@@ -140,7 +154,7 @@ class Relay:
         # per direction. The scripted pair retains its short transcript.
         self.tx, self.rx = ((0, 0), (0, 0)) if station else ([], [])
         self.failure = None
-        self.drop = drop
+        self.drop_at = 3 if drop else None
         self.discarded = threading.Event()
         self.delivered = threading.Condition()
         self.arrivals = 0
@@ -171,19 +185,25 @@ class Relay:
                     frame = read_exact(self.stream, n)
                     index = self.record(frame, True)
                     for packet in pieces(index, frame) if self.station else (frame,):
-                        self.link.send(self.token + packet)
+                        self.link.send(signed(self.token,b"request",packet)
+                                       if self.resident else self.token + packet)
                 if self.link in inputs:
                     packet = self.link.recv(65535)
-                    if not packet.startswith(self.token):
-                        continue
-                    frame = packet[len(self.token):]
+                    if self.resident:
+                        frame = verified(self.token,b"reply",packet)
+                        if frame is None:
+                            continue
+                    else:
+                        if not packet.startswith(self.token):
+                            continue
+                        frame = packet[len(self.token):]
                     if self.station:
                         frame = assembly.accept(frame)
                         if frame is None:
                             continue
                     self.record(frame, False)
                     # Optional fault on the last request, before device RX.
-                    if self.drop and (self.rx[0] if self.station else len(self.rx)) == 3:
+                    if (self.rx[0] if self.station else len(self.rx)) == self.drop_at:
                         self.discarded.set()
                         continue
                     self.stream.sendall(struct.pack("!I", len(frame)) + frame)

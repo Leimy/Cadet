@@ -1,6 +1,6 @@
 """Exercise the real receiver switch with deterministic delayed VirtIO replies."""
 from initial import check
-from pair import HELLO, READY, Assembly, pieces
+from pair import signed, verified, HELLO, READY, Assembly, pieces
 from resident import Route, Switch
 
 
@@ -15,10 +15,10 @@ class Capture:
 def request(switch, route, body):
     check.BODY = body
     frame = check.frame(False)
-    switch.admit(route,route.token+HELLO)
-    assert route.link.packets.pop()==route.token+READY
+    switch.admit(route,signed(route.token,b"request",HELLO))
+    assert verified(route.token,b"reply",route.link.packets.pop())==READY
     for chunk in reversed(list(pieces(0,frame))):
-        tagged = switch.admit(route,route.token+chunk)
+        tagged = switch.admit(route,signed(route.token,b"request",chunk))
     assert tagged[:6]==frame[:6] and tagged[12:]==frame[12:]
     # The service replies to the source MAC, as net/ethernet.h does.
     return tagged[6:12] + check.frame(True)[6:]
@@ -27,8 +27,7 @@ def request(switch, route, body):
 def received(route, body):
     a = Assembly()
     for packet in route.link.packets:
-        assert packet.startswith(route.token)
-        frame = a.accept(packet[16:])
+        frame = a.accept(verified(route.token,b"reply",packet))
     check.BODY = body
     assert frame == check.frame(True)
     route.link.packets.clear()

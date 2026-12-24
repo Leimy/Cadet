@@ -23,8 +23,17 @@ class Shared:
     def head(self):
         return self.db.execute("SELECT coalesce(max(rev),0) FROM tip").fetchone()[0]
 
-    def request(self, text):
-        # Eight rows fit the desktop console's 4096-byte reply. Reject
+    def exchange(self, message):
+        # Private serial protocol. A lookup cannot write. Only the local
+        # service can promote a checked proposal to a conditional append.
+        if message.startswith("?"):
+            return self.request(message[1:], lookup=True)
+        if message.startswith("+commit "):
+            return self.request(message[1:])
+        return "invalid"
+
+    def request(self, text, *, lookup=False):
+        # Three maximal rows plus CS1 tag fit one UDP datagram. Reject
         # a torn snapshot if a writer moved the head between pages.
         page = re.fullmatch(r"read ([0-9]{1,19}) ([0-9]{1,19})", text)
         if page:
@@ -33,7 +42,7 @@ class Shared:
             if after and (cut != head or after > head):
                 return "retry"
             rows = self.db.execute("""SELECT rev,key,operation,coalesce(value,'!')
-                                      FROM tip WHERE rev>? ORDER BY rev LIMIT 8""",(after,))
+                                      FROM tip WHERE rev>? ORDER BY rev LIMIT 3""",(after,))
             return ";".join([f"{self.identity} {head}"] +
                             [" ".join(map(str,row)) for row in rows])
         change = re.fullmatch(
@@ -56,6 +65,11 @@ class Shared:
             if int(base)>head or int(version)>int(base):
                 return "invalid"
             present = row and row[2] is not None
+            if lookup:
+                fields = (int(live), int(bool(present)), int(value is None),
+                          int(version), int(base), row[0] if row else 0)
+                return "#" + "".join(f"{v:016x}" for v in fields)
+            # Repeat the guest's guard inside the append transaction.
             if live == "1":
                 if not present:
                     return "deleted"

@@ -14,7 +14,7 @@ import sys
 import tempfile
 import zlib
 
-from pair import Assembly, HELLO, READY, observe, output, owner, pieces, read_exact, require
+from pair import signed, verified, Assembly, HELLO, READY, observe, output, owner, pieces, read_exact, require
 
 HOME = Path.home()/".cadet-station"
 CLIENT = bytes.fromhex("020000000001")
@@ -41,13 +41,14 @@ class Switch:
     def admit(self, route, packet):
         # A route is usable only after a small exchange in both directions.
         # Setup has no frame index and cannot consume a guest grant.
-        if packet == route.token + HELLO:
-            route.link.send(route.token + READY)
+        body = verified(route.token,b"request",packet)
+        if body == HELLO:
+            route.link.send(signed(route.token,b"reply",READY))
             route.verified = True
             return
-        if not route.verified or route.pending or not packet.startswith(route.token):
+        if not route.verified or route.pending or body is None:
             return
-        frame = route.assembly.accept(packet[len(route.token):])
+        frame = route.assembly.accept(body)
         if frame is None:
             return
         count, crc = route.rx
@@ -79,7 +80,7 @@ class Switch:
         self.detach(route)
         route.tx = count+1, zlib.crc32(frame, crc)
         for packet in pieces(count, frame):
-            route.link.send(route.token + packet)
+            route.link.send(signed(route.token,b"reply",packet))
 
 
 def send(conn, value):
@@ -99,6 +100,8 @@ class Station:
         self.consoles, self.links = {}, {}
         self.peak = 0
         self.running = True
+        self.storage_due = 0
+        self.parked = False
 
     def status(self, action="status"):
         fields = self.control(action).split("\t")
@@ -132,9 +135,6 @@ class Station:
             if action == "detach":
                 send(conn, dict(status="detached",boot=self.boot))
                 return False
-            if action.startswith("space "):
-                send(conn, dict(space=self.shared.request(action[6:])))
-                return True
             if action != "sample":
                 raise ValueError("unexpected client operation")
             send(conn, dict(result=self.control("sample"), tx=route.tx, rx=route.rx,
@@ -156,6 +156,8 @@ class Station:
             return True
         if action in ("status","refuel"):
             send(conn,self.status(action))
+            if action=="refuel":
+                self.parked = False
         elif action == "stop" and not self.links:
             receipt = self.control("finish")
             require(receipt.startswith("closed\t"), "receiver settlement failed")
@@ -165,10 +167,22 @@ class Station:
             send(conn,dict(status="busy",clients=len(self.links),limit=LIMIT))
         return False
 
+    def pump(self):
+        # Ask only the guest for storage work. Never read the payload
+        # from the carrier. A queued packet can outlive its attachment.
+        answer = ""
+        while True:
+            query = self.control("disk " + answer)
+            if query in ("", "blocked"):
+                self.parked = query=="blocked"
+                return
+            answer = self.shared.exchange(query)
+
     def run(self, listener):
         try:
             while self.running:
-                ready,_,_ = select.select([listener,self.stream,*self.links,*self.consoles],[],[])
+                timeout = 0.002 if self.storage_due and not self.parked else None
+                ready,_,_ = select.select([listener,self.stream,*self.links,*self.consoles],[],[],timeout)
                 for conn in ready:
                     if conn == listener:
                         client,_ = listener.accept()
@@ -178,6 +192,8 @@ class Station:
                         size, = struct.unpack("!I", read_exact(conn,4))
                         require(60<=size<=1514, "invalid VirtIO frame size")
                         frame = read_exact(conn,size)
+                        if frame[34:36] == struct.pack("!H",7002):
+                            self.storage_due -= 1
                         try:
                             self.switch.deliver(frame)
                         except OSError:
@@ -192,6 +208,8 @@ class Station:
                             continue
                         if frame:
                             self.stream.sendall(struct.pack("!I",len(frame))+frame)
+                            if frame[36:38] == struct.pack("!H",7002):
+                                self.storage_due += 1
                     elif conn in self.consoles:
                         try:
                             if self.command(conn):
@@ -201,6 +219,8 @@ class Station:
                         self.close(conn)
                     if not self.running:
                         break
+                if self.running and self.storage_due and not self.parked:
+                    self.pump()
         finally:
             for conn in list(self.consoles):
                 self.close(conn)
@@ -214,6 +234,7 @@ def serve(root, cpus, accel):
         runtime = Path(__file__).resolve().parents[1]
         os.chdir(runtime)
         os.environ["PATH"] = f"{runtime}/bin:/opt/homebrew/bin:/usr/local/bin:" + os.environ["PATH"]
+        os.environ["CADET_RESIDENT"] = "1"
         collection = tempfile.mkdtemp(prefix="boot-",dir=root)
         path = root/"control"
         with closing(Shared(root/"shared.sqlite")) as shared, \
@@ -259,10 +280,10 @@ def proxy(root, action):
             ready,_,_ = select.select([conn,commands],[],[],120)
             if not ready or conn in ready:
                 return
-            command = commands.readline(768).decode().strip()
+            command = commands.readline(32).decode().strip()
             if command=="alive":
                 continue
-            if command not in ("sample","detach") and not command.startswith("space "):
+            if command not in ("sample","detach"):
                 return
             send(conn,dict(action=command))
             output(json.loads(reply.readline()))

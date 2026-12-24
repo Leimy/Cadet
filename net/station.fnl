@@ -32,15 +32,17 @@
          n.remaining_ticks.nic n.remaining_ticks.ipv4 n.remaining_ticks.udp
          n.remaining_ticks.application))
 (each [command (io.lines)]
-  (local n (sample))
-  (match command
-    :status (report n)
-    :refuel (do (renew n) (report (sample)))
-    :sample (print :sample boot n.received n.frames n.nic_irqs n.actors.application.spent_ticks)
-    :finish (do
-              (c.disconnect)
-              (each [_ payer (ipairs [:interface :service])]
-                (local b (c.balance payer))
-                (assert (and (= 0 b.held b.forfeited) (= b.funded (+ b.available b.spent)))))
-              (print :closed boot n.received n.frames (. (c.balance :service) :spent)))
-    _ (error "expected sample or finish")))
+  (if (= "disk " (string.sub command 1 5))
+    (print (storage_mailbox (string.sub command 6)))
+    (let [n (sample)]
+      (match command
+        :status (report n)
+        :refuel (do (renew n) (report (sample)))
+        :sample (print :sample boot n.received n.frames n.nic_irqs n.actors.application.spent_ticks)
+        :finish (do
+                  (c.disconnect)
+                  (each [_ payer (ipairs [:interface :service])]
+                    (local b (c.balance payer))
+                    (assert (and (= 0 b.held b.forfeited) (= b.funded (+ b.available b.spent)))))
+                  (print :closed boot n.received n.frames (. (c.balance :service) :spent)))
+        _ (error "expected sample or finish")))))

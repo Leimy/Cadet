@@ -6,16 +6,23 @@ long actor(const Startup *start) {
     (void)start;
     Message m;
     u8 expected[1472];
-    unsigned length=0;
+    unsigned length=0,space=0;
     for (u64 seq=1;;seq++) {
         receive_msg(BELOW_IN,seq,&m);
         if ((m.kind==ECHO || m.kind==UPPER) && m.len<=sizeof expected) {
+            space=0;
             length=m.len;
             for (unsigned i=0;i<length;i++) {
                 u8 c=m.bytes[i];
                 expected[i]=m.kind==UPPER && c>='a' && c<='z' ? c-32 : c;
             }
-        } else if (m.kind==DATA && m.len==length) {
+        } else if (m.kind==SPACE && m.len>SPACE_TAG && m.len<=sizeof expected) {
+            // A Space response has a different body. Match the full
+            // version and request tag, in addition to the UDP port pair.
+            space=1;
+            length=SPACE_TAG;
+            for (unsigned i=0;i<length;i++) expected[i]=m.bytes[i];
+        } else if (m.kind==DATA && (space ? m.len>length && m.len<=1472 : m.len==length)) {
             for (unsigned i=0;i<length;i++)
                 if (m.bytes[i]!=expected[i]) { drop_msg(&m); break; }
         } else drop_msg(&m);

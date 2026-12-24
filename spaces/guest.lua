@@ -1074,4 +1074,4 @@ local function connection()
 end
 return withdraw,account_path,{endpoint=endpoint,issue=remote,id=new_id,reconcile=reconcile,
                               accounts=accounts,hostExists=hostExists,connection=connection,retiredViews=retiredViews,inspect=inspect,
-                              desktop=displayRequest,mountPrograms=mountPrograms}
+                              spaceUDP=liveUDP,desktop=displayRequest,mountPrograms=mountPrograms}

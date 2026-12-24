@@ -276,6 +276,22 @@ static void string_field(lua_State *L,const char *name,const char *value) {
     lua_pushstring(L,value);
     lua_setfield(L,-2,name);
 }
+// Only the resident Station owner can access the local storage link.
+static int storage_mailbox(lua_State *L) {
+    size_t len;
+    const char *data=luaL_checklstring(L,1,&len);
+    if (serial<0 || !network_only || len>1472) return luaL_error(L,"invalid local storage reply");
+    unsigned char cmd[41]={STORE_PREFIX,len&255,len>>8};
+    uint64_t n;
+    char body[1472];
+    if (!transfer(serial,cmd,sizeof cmd,1) || (len && !transfer(serial,(void *)data,len,1)) ||
+        !transfer(serial,&n,8,0)) return lost(L);
+    if (n==BLOCKED) lua_pushliteral(L,"blocked");
+    else if (n>sizeof body || (n && !transfer(serial,body,n,0))) return lost(L);
+    else lua_pushlstring(L,body,n);
+    return 1;
+}
+
 // The worker keeps the one outstanding datagram across a grant boundary.
 static int udp_guest(lua_State *L) {
     if (serial<0 || !native || routing) return luaL_error(L,"native guest unavailable");
@@ -441,6 +457,7 @@ void guest_api(lua_State *L) {
     atexit(shutdown_guest);
     lua_register(L,"network_guest",network_guest);
     lua_register(L,"system_guest",system_guest);
+    if (getenv("CADET_RESIDENT")) lua_register(L,"storage_mailbox",storage_mailbox);
     lua_register(L,"udp_guest",udp_guest);
     lua_register(L,"connect_guest",connect_guest);
     lua_register(L,"send_job",send_job);

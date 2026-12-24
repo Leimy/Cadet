@@ -109,7 +109,7 @@ A reusable grant needs a trusted way to stop or reset the device, drain pending 
 
 ## What we checked
 
-- GNATprove discharged 94 checks across [Lease](lease.ads), [Pages](../mmu/pages.ads) and the native UDP actors' [Datagrams](datagrams.ads) unit. The proof covers the grant and loan predicates and initial table contents. It assumes the intended descriptor encoding, linker placement and correct calls from C.
+- GNATprove discharged 97 checks across [Space_Guard](space_guard.ads), [Lease](lease.ads), [Pages](../mmu/pages.ads) and the native UDP actors' [Datagrams](datagrams.ads) unit. The proof covers the grant and loan predicates and initial table contents. It assumes the intended descriptor encoding, linker placement and correct calls from C.
 - [Dma.tla](model/Dma.tla) explores one outstanding request and a one-shot grant. TLC visited eight distinct states. Five mutations expose missing platform checks, unrestricted DMA, premature page reuse, retained BAR access and stale interrupt rearming. The premature reuse trace is `Bind → Issue → Revoke → Complete`.
 - [Dma.lean](model/Dma.lean) proves the page range of successful abstract translations and confinement of arbitrary finite lists of pending writes across retirement, assuming the modeled pinning rule. Both named results are axiom-free. See the [verification report](../VERIFICATION.md) to run the full suite.
 

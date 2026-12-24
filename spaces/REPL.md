@@ -1,6 +1,6 @@
 # Cadet on your Mac
 
-[Try two saved desktops and one shared parent](../display/README.md#work-offline-with-a-station-space). `--live --desk NAME --station HOST` mounts the resident owner's `:shared` Space. Use `c.info`, `c.show`, `c.get` and `c.fork` there. Edit the local fork with `c.put` and `c.remove`, then reconnect for `c.diff` and `c.merge`. The guest's `:station` directory still describes its local services.
+[Try two saved desktops and one shared parent](../display/README.md#work-offline-with-a-station-space). `--live --desk NAME --station HOST` mounts the resident owner's `:shared` Space. Fund the four network actors in each online boot before using `c.info`, `c.show`, `c.get` or `c.fork` there. These commands use guest UDP port 7002. Edit the local fork with `c.put` and `c.remove`, then reconnect for `c.diff` and `c.merge`. The guest's `:station` directory still describes its local services.
 
 [Create, fund and reopen a native actor](../REVIEW.md#create-an-actor-and-give-it-something-to-do) to see which commands run here and which run in Keel.
 

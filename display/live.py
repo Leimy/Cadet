@@ -418,23 +418,14 @@ class Display:
         if funding and line.startswith("funding "):
             funding.reply(line[8:].strip())
             return "ok"
-        shared = re.fullmatch(r"shared ([0-9]{1,3})\n",line)
-        if shared and self.peer and self.peer.resident:
-            query = stream.read(int(shared[1]))
-            if not re.fullmatch(rb"[A-Za-z0-9 !_-]{1,600}",query):
-                return "invalid"
-            try:
-                return self.peer.remote("space "+query.decode("ascii"))["space"]
-            except (OSError,RuntimeError,ValueError,KeyError):
-                return "offline"
         if line == "network\n":
             return self.network()
         if line == "collect-udp\n":
             return self.network(15)
-        send = re.fullmatch(r"udp (700[01]) ([0-9]{1,4})\n", line)
+        send = re.fullmatch(r"udp (700[012]) ([0-9]{1,4})\n", line)
         if send:
             length = int(send[2])
-            if length > 1472:
+            if length > 1472 or (send[1]=='7002' and not (self.peer and self.peer.resident)):
                 return "invalid"
             data = stream.read(length)
             if len(data) != length:

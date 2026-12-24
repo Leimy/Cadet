@@ -69,7 +69,7 @@ def package(portable, *, loan=False, initial=False, station=False, resident=Fals
     if station:
         files += ["net/station.fnl", actors + "service.elf"]
     if resident:
-        files += ["net/resident.py", "net/shared.py"]
+        files += ["net/resident.py", "net/shared.py", actors + "station.elf"]
     if loan:
         files += ["net/lend.py", "net/borrow.fnl", "build/net/stack/service.elf"]
     buf = io.BytesIO()

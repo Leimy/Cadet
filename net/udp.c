@@ -17,6 +17,7 @@ static int datagram(Message *segment,unsigned *calls) {
     Message payload;
     if (dst==7000) payload.kind=ECHO;
     else if (dst==7001) payload.kind=UPPER;
+    else if (dst==7002 && get(udp+6)) payload.kind=SPACE;
     else return 0;
     payload.len=n-8;
     copy(payload.bytes,udp+8,payload.len);

@@ -10,8 +10,17 @@ end
 local function query(text)
     assert(os.getenv("CADET_SHARED") and caller()=="user",
            "reopen this collection with --live --station HOST to reach the parent")
-    local line=request("shared "..#text.."\n",text):match("^([^\n]+)\n$")
-    assert(line and line~="offline" and line~="invalid","Station Space unavailable")
+    local tag="CS1 "..newID():sub(5).." "
+    local response=request(7002,tag..text)
+    if type(response)=="table" then
+        if response.actor then
+            error("Station UDP "..response.actor.." "..response.status..". Fund the network actors and retry.")
+        end
+        error("Station UDP pending. Collect with (c.udp) or reopen the desk, then retry.")
+    end
+    assert(response and response:sub(1,#tag)==tag,"wrong Station reply")
+    local line=response:sub(#tag+1)
+    assert(line~="invalid","invalid Station request")
     return line
 end
 

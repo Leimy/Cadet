@@ -32,8 +32,8 @@ long actor(const Startup *start) {
         if (completed==sent && out->used==(u16)sent &&
             __atomic_load_n(&request->seq,__ATOMIC_ACQUIRE)==sent+1) {
             u64 command=request->command;
-            m.kind=command&CLIENT_UPPER ? UPPER : ECHO;
-            m.len=(command&~CLIENT_UPPER)-1;
+            m.kind=command&CLIENT_SPACE ? SPACE : command&CLIENT_UPPER ? UPPER : ECHO;
+            m.len=(command&~CLIENT_PORT)-1;
             require(m.len<=sizeof request->bytes,20);
             for (unsigned i=0;i<m.len;i++) m.bytes[i]=request->bytes[i];
             ask(++calls,&m);

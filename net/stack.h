@@ -34,6 +34,10 @@ static inline unsigned long grant_ticks(unsigned slot,unsigned long hz) {
 #define DISPLAY_RETIRE (1UL<<21)
 #define CLIENT_READ (~0UL)
 #define CLIENT_UPPER (1UL<<16)
+#define CLIENT_SPACE (2UL<<16)
+#define CLIENT_PORT (3UL<<16)
+#define STORE_PREFIX '@'
+#define STORE_MAILBOX (4UL<<16)
 typedef struct {
     unsigned long seq,command;
     unsigned char bytes[1472];

@@ -217,7 +217,7 @@ Mac peer  ⇄  QEMU virtio-net-pci
 
 1. The [driver](nic.c) negotiates the device and posts four receive buffers. The card writes a frame into one of them. An interrupt wakes the driver, which copies the frame into a message for the IPv4 actor.
 2. The [IPv4 actor](ipv4.c) [validates the headers](ethernet.h), answers ARP and ICMP Echo itself, and passes UDP traffic up without Ethernet padding. It remembers where to send the reply.
-3. The [UDP actor](udp.c) calls the same [SPARK receive check](datagrams.adb) as the [client](client-udp.c) for lengths, source port and checksum. Its two fixed bindings select `ECHO` on port 7000 and `UPPER` on 7001. The [application](service.c) receives just that operation and the data. It returns the bytes unchanged or converts ASCII lowercase to uppercase.
+3. The [UDP actor](udp.c) calls the same [SPARK receive check](datagrams.adb) as the [client](client-udp.c) for lengths, source port and checksum. It selects `ECHO` on port 7000 and `UPPER` on 7001. The [resident Station](PAIR.md#persistent-station-space) also handles checked Space messages on port 7002. The [application](service.c) receives just that operation and the data. It returns the bytes unchanged or converts ASCII lowercase to uppercase.
 4. UDP builds a checksummed reply. IPv4 adds the return addresses and Ethernet envelope. The driver transmits it and waits for completion before recycling the buffer.
 
 To change the application, edit [service.c](service.c) and run `./native/link.sh build/net/initial/service.elf net/service.c` for `:network` or `./native/link.sh build/net/stack/service.elf net/service.c` for `:native`. The next boot loads that file. The peer checks the expected answer, so change its [expectation](stack-peer.inc) too if you change the protocol.
@@ -318,4 +318,4 @@ The full test sends 40 frames. The per-actor counts explain where they went.
 
 The [peer checks](stack-peer.inc) cover empty, odd and full-length payloads, padding, both UDP checksum conventions for zero, and pairs of back-to-back requests. The peer verifies the returned bytes independently, checks activity on every online CPU and reconciles each actor's slice intervals with its grant. See [verification scope](../VERIFICATION.md#network-sleep-and-accounting) for the TLA+, Lean and SPARK checks.
 
-This is one interface with a fixed address and two reply services. There is no DHCP, IP forwarding, fragment reassembly, IP options, guest TCP or general sockets API yet. The [hosted Space](../spaces/README.md) continues to use macOS TCP. Its traffic does not pass through this image.
+This is one interface with a fixed address and two reply services. There is no DHCP, IP forwarding, fragment reassembly, IP options, guest TCP or general sockets API yet. The older [hosted Space](../spaces/README.md) continues to use macOS TCP. The live desktop's `:shared` mount uses the [resident Station's guest UDP service](PAIR.md#persistent-station-space).

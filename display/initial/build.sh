@@ -53,4 +53,7 @@ sh kernel/check-layout.sh build/display/live
 python3 -B display/initial/pack.py
 ln -sf ../../display/live.img build/net/initial/network.img
 sh net/link-actors.sh build/net/initial "$d/datagrams.o"
+"$cc" --RTS=build/rts -gnat2022 -mgeneral-regs-only -Os -fno-pie \
+    -c net/space_guard.ads -o "$d/space_guard.o"
+./native/link.sh build/net/initial/station.elf net/service.c -DSTATION_SPACE "$d/space_guard.o"
 touch build/display/live/initial.stamp

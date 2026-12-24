@@ -10,6 +10,8 @@ The resident receiver runs one headless Keel guest under your account. Starting 
 python3 -Bu net/stationctl.py status stud1.local
 ```
 
+For an upgrade from the earlier SSH Space protocol, close connected desktops and run `python3 -Bu net/stationctl.py stop stud1.local` first. The new guest reopens the same database. Upgrade both ends together, since the resident carrier format changed.
+
 For first installation or a deliberate new boot after stopping the receiver, build locally and run
 
 ```sh
@@ -30,7 +32,7 @@ The [Fennel receiver](station.fnl) and its sponsor ledger live on the remote Mac
 
 * `python3 -Bu net/stationctl.py refuel stud1.local` deposits and grants 250 ms for each exhausted receiver actor. It leaves active grants alone. The guest can then resume retained work.
 * `python3 -Bu net/stationctl.py stop stud1.local` refuses while clients are attached. After they leave, it settles the remaining grants and stops the receiver. Receipts stay on disk.
-* This prototype requires SSH access to the owning account. Use it with trusted clients. It provides no separate remote user identities. The client’s UDP route can only use the two application ports. SSH access to the owner account carries administrative authority independently of that route.
+* This prototype requires SSH access to the owning account. Use it with trusted clients. It provides no separate remote user identities. The resident UDP route carries echo (7000), uppercase (7001) and Space reconciliation (7002). SSH access to the owner account carries administrative authority independently of that route.
 
 ### How a reply finds the right client
 
@@ -49,10 +51,14 @@ python3 -B net/check-switch.py
 
 [Try the two-window walkthrough](../display/README.md#work-offline-with-a-station-space). The resident [owner process](resident.py) opens [a SQLite Space](shared.py) at `~/.cadet-station/shared.sqlite` on the receiving Mac. It outlives the per-boot guest and its grants. Compare `space` and `cursor` in `status` before and after a restart. A new boot may reopen the same Space. A replacement database has a new ID and rejects old forks.
 
-The [Fennel adapter](../spaces/shared.lua) mounts this parent for the connected owner as `:shared`. Each desktop keeps its fork point, branch ID, deletion markers and journal locally. Only a resident attachment provides this mount. Space reads and commits travel over the existing SSH control channel and consume host CPU. The two desktops share owner authority. This is a trusted workspace with no per-user authorization or guest-side replication.
+The [Fennel adapter](../spaces/shared.lua) mounts this parent for the connected owner as `:shared`. Each desktop keeps its fork point, branch ID, deletion markers and journal locally. Only a resident attachment provides this mount. Both desktops share owner authority. Each side pays for its own guest network actors. The Mac pays for Fennel, the Ethernet relay and SQLite.
 
-1. A fork reads up to eight rows per page. If the cursor moves between pages, the client discards the partial snapshot and retries.
-2. `c.diff` compares each edited key against its base and the current parent. `c.merge` rechecks the plan. The owner serializes each selected key in a SQLite transaction and checks the Space ID, current cursor and inherited revision. If the cursor moves, the client rereads and replans. After four attempts it may return `retry`. Other keys can succeed independently.
+**Follow a merge.** The local REPL asks its [guest application](client-service.c) to send a tagged request. The two VirtIO NICs exchange UDP via the Mac relays. The receiver's [UDP actor](udp.c) delivers port 7002 to the [Station application](space-service.h). That actor asks its local disk adapter for the current row, checks the [SPARK merge rule](space_guard.ads) and requests a conditional append only if accepted. A success response goes back through the guest stack after the SQLite commit. The sending guest checks the UDP ports, checksum and 128-bit request tag before releasing the reply.
+
+The receiver uses two separate [EL0 mailbox pages](initial/network.adb) between the application and the local serial coordinator. The host services this mailbox while a Space request is outstanding. It pauses when a guest actor needs refueling. Idle guests need no polling. The privileged kernel knows nothing about the protocol. SQLite remains on the receiving Mac. This is a single-authority Space with offline forks, with no peer election or independent remote users.
+
+1. A fork reads up to three rows per UDP reply. If the cursor moves between pages, the client discards the partial snapshot and retries.
+2. `c.diff` compares each edited key against its base and the current parent. `c.merge` rechecks the plan. The storage adapter rechecks the guest decision and serializes each selected key in a SQLite transaction and checks the Space ID, current cursor and inherited revision. If the cursor moves, the client rereads and replans. After four attempts it may return `retry`. Other keys can succeed independently.
 3. The latest operation ID and value let a client recognize a lost reply while its change is still current. After another change the client sees the new state and must reconcile. This is no permanent receipt history.
 4. A delete leaves one revision marker for that name. A writer that saw the key must match its live revision. A writer that saw absence may create only while the key is still absent and its last deletion is no newer than the fork. Local compaction preserves this rule. The Station retains one row per distinct key, including deleted names. Arbitrarily old offline forks make it unsafe to forget these markers without a retirement protocol.
 
@@ -64,9 +70,9 @@ Run `python3 -Bu net/check-shared.py stud1.local` against a resident Station or 
 
 To type your own requests while the clocks and simulation run, follow [Send UDP from Drawterm](../display/README.md#send-udp-from-drawterm). For a separate **temporary** receiver use `--peer stud1.local --peer-cpus 36 --portable` on the live desktop command. Use `--station stud1.local` to share the running one. The local desktop keeps its existing kernel, serial actor and scheduler group. The [launcher](station.py) starts a headless `:network` Station on the peer using the same image and a separate temporary collection. The [receiving owner](station.fnl) funds four EL0 actors, including the normal [service ELF](service.c) without the deliberate delay in the experiment below.
 
-**What crosses the LAN?** The [relays](pair.py) run on the Macs. Each sees a private QEMU socket and one connected UDP socket. They forward Ethernet frames between the guest NICs. The inner guest addresses remain `192.0.2.1` and `192.0.2.2`. The outer UDP packets use the Macs' LAN addresses and ephemeral ports. SSH carries the temporary runtime, endpoint setup and observations. On a resident attachment SSH also carries hosted Space operations. Guest application requests and replies travel over unencrypted LAN UDP. Use a trusted network.
+**What crosses the LAN?** The [relays](pair.py) run on the Macs. Each sees a private QEMU socket and one connected UDP socket. They forward Ethernet frames between the guest NICs. The inner guest addresses remain `192.0.2.1` and `192.0.2.2`. The outer UDP packets use the Macs' LAN addresses and ephemeral ports. SSH carries deployment, endpoint setup, heartbeats and observations. All Space reads, proposals and receipts travel as guest UDP payloads. The host relays authenticate resident packets with HMAC-SHA256 using a per-attachment key delivered over SSH. This gives no confidentiality. Use a trusted network.
 
-A live session puts a 16-byte session identifier, a direction-local sequence number, the frame length and a part index on each outer packet. A 1,514-byte frame would otherwise exceed a 1,500-byte path MTU once wrapped. We saw the return path stop delivering at 1,407 application bytes. Each packet now carries at most 1,200 bytes of frame data. One or two packets reconstruct one whole frame. The receiver retains at most one partial frame, accepts either order and discards repeated parts and earlier sequences. This separates runs and delayed copies. It does not authenticate the sender.
+A resident session authenticates the direction, sequence number, frame length, part index and bytes with a 32-byte tag. A disposable peer uses a 16-byte session identifier instead. A 1,514-byte frame would otherwise exceed a 1,500-byte path MTU once wrapped. We saw the return path stop delivering at 1,407 application bytes. Each packet now carries at most 1,200 bytes of frame data. One or two packets reconstruct one whole frame. The receiver retains at most one partial frame, accepts either order and discards repeated parts and earlier sequences. The temporary peer offers no sender authentication.
 
 **Who waits?** A new request may wait up to 350 ms for a local relay notification while the desktop continues. Only a result validated by the client's guest actors can be collected. On a pending result, `(c.udp)` checks once. A second send cannot replace the pending request. Loss of either part may leave the request pending until disconnect. A clean shutdown settles each host's grants separately.
 

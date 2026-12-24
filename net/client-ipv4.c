@@ -12,7 +12,7 @@ long actor(const Startup *start) {
     for (u64 seq=1;;seq++) {
         receive_msg(BELOW_IN,seq,&m);
         u8 *p=m.bytes;
-        if ((m.kind==ECHO || m.kind==UPPER) && m.len<=1472) {
+        if ((m.kind==ECHO || m.kind==UPPER || m.kind==SPACE) && m.len<=1472) {
             segment.kind=m.kind;
             segment.len=8+m.len;
             copy(segment.bytes,addresses,8);
