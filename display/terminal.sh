@@ -5,14 +5,15 @@ case " $* " in
 *" --live "*|*" --check-live "*|*" --program "*|*" --program="*)
     d=build/display/live
     if ! test -f "$d/initial.stamp" || ! test -f "$d.img" || ! test -f "$d/simulation.elf" || ! test -f "$d/display.elf" ||
-       ! test -f "$d/clock.elf" || ! test -x build/storage/store; then
+       ! test -f build/net/initial/client-nic.elf || ! test -f "$d/clock.elf" || ! test -x build/storage/store; then
         ./display/live-build.sh
     else
         for file in kernel/initial/*.ad? kernel/initial/entry.S kernel/initial/map.ld.S \
             kernel/initial/check-link.py kernel/check-layout.sh kernel/frames.inc kernel/layout.h kernel/smp.h \
-            native/initial/build.sh native/actor.ld.S mmu/pages.ads native/memory.S native/ports.S \
+            native/initial/build.sh native/sdk.sh native/actor.ld.S mmu/pages.ads native/memory.S native/ports.S \
             nested/gic.inc vectors.inc pairs.inc \
-            display/initial/*; do
+            net/initial/*.ad? net/initial/mmio.S net/*.h net/client-*.c net/nic.c net/udp.c net/service.c net/ipv4.c net/datagrams.ad? net/lease.ad? \
+            net/link-actors.sh display/initial/*; do
             if [ "$file" -nt "$d/initial.stamp" ]; then
                 ./display/initial/build.sh
                 break

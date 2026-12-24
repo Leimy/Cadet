@@ -172,7 +172,27 @@ def live_load(folder, mode):
         assert ledger.execute("select held_ns from balances where sponsor='time'").fetchone()==(0,)
 
 
+def network(folder, mode):
+    db = folder/"sponsors.sqlite"
+    with guest(db,mode) as d:
+        console(folder,d,"display/network.fnl")
+        assert d.control("present simulation lab").startswith("ok ")
+        for _ in range(5):
+            d.tick(42)
+        assert d.sequences[2] > 1
+    with sqlite3.connect(db) as ledger:
+        rows = ledger.execute("SELECT DISTINCT boot, actor FROM network_grants").fetchall()
+        assert set(rows) == {(d.boot_id, name) for name in
+                             ("nic","ipv4","udp","application","display","clock","simulation")}
+        for funded, held, spent, free, lost in ledger.execute(
+                "SELECT funded_ns,held_ns,spent_ns,available_ns,forfeited_ns FROM balances"):
+            assert held == lost == 0 and 0 < spent <= funded and spent+free == funded
+        print("PASS display and network grants settled against one SQLite boot",d.boot_id)
+
+
 if __name__ == "__main__":
+    with tempfile.TemporaryDirectory(dir="/tmp") as root:
+        network(Path(root), sys.argv[1] if len(sys.argv)>1 else "hvf")
     os.chdir(Path(__file__).resolve().parents[1])
     with tempfile.TemporaryDirectory(dir="/tmp") as root:
         live_load(Path(root), sys.argv[1] if len(sys.argv)>1 else "hvf")

@@ -27,7 +27,7 @@ Read `:remaining_us` on an actor in **microseconds** and `:available` on the acc
 
 ## Who pays on the SPARK network guest?
 
-`(c.connect :hvf :network)` uses the same scheduler, serial and init windows as the desktop. All four network actors start with zero credit. In [the example](net/STACK.md#run-the-stack-on-the-desktop-kernel), `:uplink` pays `:nic`, `:ipv4` and `:udp` even before the guest knows which application wants a packet. `:web` pays `:application`. An interrupt announces work and adds no credit. The Mac keeps reservations in the collection's SQLite ledger. A clean disconnect returns unused time. `c.system-budget` and `c.refuel-system` apply only to `:native`.
+In [Drawterm](display/README.md#send-udp-from-drawterm), the existing scheduler group and serial actor serve both drawing and UDP. Network grants use the same ledger epochs and affine transfer rules as the drawing grants. Keep a unique grant reference per sponsor and epoch across both groups. A live grant in either group keeps compaction busy. The standalone `(c.connect :hvf :network)` session uses its own boot and the same service window sizes. All four network actors start with zero credit. In [the example](net/STACK.md#run-the-stack-on-the-desktop-kernel), `:uplink` pays `:nic`, `:ipv4` and `:udp` even before the guest knows which application wants a packet. `:web` pays `:application`. An interrupt announces work and adds no credit. The Mac keeps reservations in the collection's SQLite ledger. A clean disconnect returns unused time. `c.system-budget` and `c.refuel-system` apply only to `:native`.
 
 ## Follow one millisecond
 

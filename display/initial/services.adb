@@ -92,11 +92,11 @@ package body Services with SPARK_Mode is
             if Available (S) = 0 then
                Call (14, 0);
             else
-               for N in Word range 0 .. 7 loop
-                  Which := Channel ((Cursor + N) mod 4);
+               for N in Word range 0 .. 15 loop
+                  Which := Channel ((Cursor + N) mod 8);
                   if (Available (S) and Bit (Which)) /= 0 then
                      Previous := Load (Home (Which));
-                     exit when Previous = CPU or N >= 4;
+                     exit when Previous = CPU or N >= 8;
                   end if;
                end loop;
                if (Available (S) and Bit (Which)) = 0 then Fail; end if;
@@ -115,7 +115,7 @@ package body Services with SPARK_Mode is
          --  returns No_Time. Neither is a turn or a change of placement.
          Ran := R.Status in 0 | 4 | 5 | Paused;
          Require (Ran or R.Status in No_Time | 7);
-         Cursor := (Word (Which) + 1) mod 4;
+         Cursor := (Word (Which) + 1) mod 8;
          if Ran then
             if Previous /= 0 and Previous /= CPU then
                Stolen := Stolen + 1;

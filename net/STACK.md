@@ -6,7 +6,9 @@ To have a second guest originate the request, see [Send UDP between two Keel gue
 
 ## Run the stack on the desktop kernel
 
-Use `:network` to run UDP on the [single initial actor kernel](../kernel/initial/README.md#how-does-a-device-reach-an-actor). The live desktop and this guest have **identical privileged bytes**. Each boots its own VM with a different first program. This one handles packets in place of drawing frames. You can run both VMs independently.
+**Already in Drawterm?** [Fund the actors and send UDP](../display/README.md#send-udp-from-drawterm) at that prompt. Drawing and networking share one boot of the [single initial actor kernel](../kernel/initial/README.md#how-does-a-device-reach-an-actor).
+
+For a headless session, use `:network` in the plain REPL. Both paths boot `build/display/live.img`. The initial actor receives a different set of ELFs. In Drawterm the guest originates requests to a private Mac peer. In the following server example the Mac originates requests to the guest. Both return the peer's reply to Fennel.
 
 From `keel-spark`, after [toolchain setup](../README.md#reproduce-on-apple-silicon), run
 
@@ -44,7 +46,7 @@ python3 -Bu net/initial/check.py tcg --cpus 4
 python3 -Bu net/pair.py --initial --cpus 10 --peer-cpus 4 --drop
 ```
 
-The [headless check](initial/check.py) sends an Ethernet frame **without sending any serial commands** until the reply arrives. Under TCG it checks for a quiet exception trace before and after the packet. It also exhausts each grant, renews it and reopens the ledger to check settlement. For clerks, replaceable scheduling policies and the shared dispatch allowance, use the following mixed profile.
+The [headless server check](initial/check.py) sends an Ethernet frame **without sending any serial commands** until the reply arrives. Under TCG it checks for a quiet exception trace before and after the packet. It also exhausts each grant, renews it and reopens the ledger to check settlement. For clerks, replaceable scheduling policies and the shared dispatch allowance, use the following mixed profile.
 
 ## Use the REPL and the NIC together
 

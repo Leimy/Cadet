@@ -479,6 +479,20 @@ def desktop(t, check, program=None):
         verify_views(t, ("watch","lab","sky"))
         (BUILD/"three-surfaces.png").write_bytes((BUILD/"live.png").read_bytes())
         print("PASS local time, simulation and UTC advancing together in Drawterm, guest",pid)
+        frame = d.sequences[2]
+        t.enter("(c.deposit :uplink 400 :setup)")
+        t.enter("(each [_ a (ipairs [:nic :ipv4 :udp :application])] (c.refuel a :uplink 100 a))")
+        t.enter('(c.udp 7001 "Hello from Drawterm!")')
+        if not t.text.endswith('"HELLO FROM DRAWTERM!"\n>> '):
+            raise RuntimeError("guest UDP reply missing: "+t.text[-450:])
+        t.enter("(let [n (c.network) d (c.display)] (and (= n.boot d.boot) (= n.pid d.pid) (= n.sent n.frames 1)))")
+        if not t.text.endswith("true\n>> ") or d.pid != pid:
+            raise RuntimeError("network and display sessions differ: "+t.text[-450:])
+        wait_for(lambda: d.sequences[2] > frame)
+        t.paint(save=True)
+        verify_views(t, ("watch","lab","sky"))
+        (BUILD/"udp-desktop.png").write_bytes((BUILD/"live.png").read_bytes())
+        print("PASS Drawterm UDP on the same boot as three live surfaces",d.boot,pid)
         # Exercise the documented edit with no host filename. An active
         # actor keeps its installed image until the owner replaces it.
         mark = 4*(10*W+170)

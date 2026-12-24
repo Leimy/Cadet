@@ -88,11 +88,11 @@ static void hold_grant(word hz,Refuel *r,int bearer) {
             " SELECT space,revision,sponsor,ms*1000000,?2,'held' FROM programs WHERE space=?1");
     number(q,2,hz);
     finish_grant(q);
-    net.attempt=sqlite3_last_insert_rowid(db);
+    group->report.attempt=sqlite3_last_insert_rowid(db);
     if (bearer) {
         q=query("INSERT INTO display_caps SELECT id,'t'||lower(hex(randomblob(16)))"
                 " FROM attempts WHERE space=?1 AND id=?2");
-        number(q,2,net.attempt);
+        number(q,2,group->report.attempt);
         finish_grant(q);
     }
 }
@@ -101,19 +101,19 @@ static void assign_grant(word hz,Refuel *r) {
     unsigned i=r->slot;
     // Pin the exact image accepted by the guest for this execution.
     sqlite3_stmt *q=query("UPDATE programs SET source=?2,chunk=?3 WHERE space=?1 AND revision=1");
-    sql(sqlite3_bind_blob(q,2,actor_names[i],(int)strlen(actor_names[i]),SQLITE_STATIC));
-    sql(sqlite3_bind_blob(q,3,images[i].elf,(int)images[i].size,SQLITE_STATIC));
+    sql(sqlite3_bind_blob(q,2,group->names[i],(int)strlen(group->names[i]),SQLITE_STATIC));
+    sql(sqlite3_bind_blob(q,3,group->images[i].elf,(int)group->images[i].size,SQLITE_STATIC));
     finish_grant(q);
     q=query("UPDATE attempts SET hz=?3 WHERE space=?1 AND id=?2 AND state='held'");
-    number(q,2,net.attempt);
+    number(q,2,group->report.attempt);
     number(q,3,hz);
     finish_grant(q);
     if (sqlite3_changes(db)!=1) die("missing grant hold");
     q=query("INSERT INTO network_grants SELECT id,?2,?3,?4 FROM attempts WHERE space=?1 AND id=?5");
     number(q,2,boot_id);
-    sql(sqlite3_bind_text(q,3,actor_names[i],-1,SQLITE_STATIC));
+    sql(sqlite3_bind_text(q,3,group->names[i],-1,SQLITE_STATIC));
     sql(sqlite3_bind_text(q,4,r->ref,-1,SQLITE_STATIC));
-    number(q,5,net.attempt);
+    number(q,5,group->report.attempt);
     finish_grant(q);
 }
 
@@ -126,17 +126,17 @@ static void resident_ledger(Refuel *r,word hz,word op,word seen,GrantReply *out)
         die("invalid resident grant");
     const char *saved=space;
     space=r->sponsor;
-    net.status=net.attempt=0;
+    group->report.status=group->report.attempt=0;
     exec("BEGIN IMMEDIATE");
     word epoch=display_mode ? payer_epoch() : 1;
     if (op==INSPECT) goto done;
     if (op==COMPACT) {
-        net.status=compact_payer(seen,&epoch);
+        group->report.status=compact_payer(seen,&epoch);
         goto done;
     }
     word cost=r->ms*1000000,phase=VACANT,matches=0;
     word available=0;
-    word blocked=dispatch && net.sample.left[r->slot];
+    word blocked=dispatch && group->report.sample.left[r->slot];
     char key[92];
     snprintf(key,sizeof key,":%s:%s:%s",disk_path ? "disk" : display_mode ? "display" : "network",
              r->sponsor,r->ref);
@@ -151,12 +151,12 @@ static void resident_ledger(Refuel *r,word hz,word op,word seen,GrantReply *out)
         " WHERE a.space=?1 AND a.sponsor=?2");
     sql(sqlite3_bind_text(q,2,r->sponsor,-1,SQLITE_STATIC));
     if (row(q)) {
-        net.attempt=sqlite3_column_int64(q,0);
+        group->report.attempt=sqlite3_column_int64(q,0);
         const char *state=(const char *)sqlite3_column_text(q,3);
         const char *actor=(const char *)sqlite3_column_text(q,4);
         phase=grant_phase(sqlite3_column_int(q,5),actor!=NULL,!strcmp(state,"held"),!strcmp(state,"published"));
         matches=cost==(word)sqlite3_column_int64(q,2) &&
-                (!dispatch || !actor || !strcmp(actor,actor_names[r->slot]));
+                (!dispatch || !actor || !strcmp(actor,group->names[r->slot]));
         if (by_ticket && sqlite3_column_bytes(q,1)>=(int)sizeof key) die("invalid grant name");
         if (by_ticket) strcpy(key,(const char *)sqlite3_column_text(q,1));
     }
@@ -170,19 +170,19 @@ static void resident_ledger(Refuel *r,word hz,word op,word seen,GrantReply *out)
         available=grant_value("SELECT max(0,available_ns) FROM balances WHERE sponsor=?1");
     }
     space=key;
-    net.status=grant_decide(op,epoch,seen,phase,matches,blocked,available,cost);
-    if (net.status==GRANT_STALE) net.attempt=0;
-    if (net.status==RESERVED || (net.status==FUNDED && op==DIRECT))
+    group->report.status=grant_decide(op,epoch,seen,phase,matches,blocked,available,cost);
+    if (group->report.status==GRANT_STALE) group->report.attempt=0;
+    if (group->report.status==RESERVED || (group->report.status==FUNDED && op==DIRECT))
         hold_grant(hz,r,op==RESERVE);
-    if (net.status==FUNDED) {
+    if (group->report.status==FUNDED) {
         assign_grant(hz,r);
-    } else if (net.status==RETURNED) {
+    } else if (group->report.status==RETURNED) {
         q=query("UPDATE attempts SET state='published',charge_ns=0"
                 " WHERE space=?1 AND id=?2 AND state='held'");
-        number(q,2,net.attempt);
+        number(q,2,group->report.attempt);
         finish_grant(q);
         if (sqlite3_changes(db)!=1) die("missing surrendered grant");
-    } else if (op==RESERVE && (net.status==RESERVED || net.status==DUPLICATE)) {
+    } else if (op==RESERVE && (group->report.status==RESERVED || group->report.status==DUPLICATE)) {
         q=query("SELECT ticket FROM display_caps JOIN attempts ON id=attempt WHERE space=?1");
         if (!row(q)) die("missing grant ticket");
         snprintf(out->ticket,sizeof out->ticket,"%s",sqlite3_column_text(q,0));

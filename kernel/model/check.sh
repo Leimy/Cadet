@@ -48,3 +48,9 @@ check Reassign Pinned
 check SlotOnly Authorized
 check DropIRQ Latched
 check MintCredit Conserved
+model=Station
+check Station
+check AliasSlot Separate
+check CrossReply Tagged
+check BorrowCredit OwnCredit
+check CoupleWait Independent

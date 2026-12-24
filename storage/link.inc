@@ -7,11 +7,20 @@ typedef uint8_t byte;
 static BookReply account_reply;
 static int wire=-1;
 static int paired,initiator;
-static word packets;
-static const char *actor_names[]={"nic","ipv4","udp","application"};
 typedef struct { word size; char elf[FILE_LIMIT]; } ResidentImage;
-static ResidentImage images[MEMBERS];
-static NetworkReport net;
+// A single worker serializes both sets of commands. Each set has its
+// own frame sequence, pending request, exact executable images and grants.
+typedef struct {
+    word packets;
+    const char *names[MEMBERS];
+    ResidentImage images[MEMBERS];
+    NetworkReport report;
+} Residents;
+static Residents primary={.names={"nic","ipv4","udp","application"}};
+static Residents uplink={.names={"nic","ipv4","udp","application"}};
+static Residents *group=&primary;
+#define DESKTOP_NET 0x4341444554554450UL
+static word selector(void) { return group==&uplink ? DESKTOP_NET : NETWORK_TICKET; }
 static word cpus=MIN_CPUS;
 static int display_mode,sql_mode,sql_retired,network_only;
 static word retired_view[MEMBERS][CLERK_WORDS],view_generation[MEMBERS];
@@ -64,7 +73,7 @@ static int start_disk(int hvf) {
 static int start_network(int hvf) {
     int link[2],yes=1;
     const char *role=getenv("CADET_PAIR_ROLE"),*fd=getenv("CADET_PAIR_FD");
-    if (role || fd) {
+    if (!display_mode && (role || fd)) {
         if (!role || !fd || (strcmp(role,"client") && strcmp(role,"server")))
             die("invalid pair endpoint");
         paired=1;
@@ -80,17 +89,22 @@ static int start_network(int hvf) {
     } else if (socketpair(AF_UNIX,SOCK_STREAM,0,link)) return errno;
     if (fcntl(link[0],F_SETFD,FD_CLOEXEC) ||
         setsockopt(link[0],SOL_SOCKET,SO_NOSIGPIPE,&yes,sizeof yes)) die("private Ethernet socket");
+    if (display_mode) {
+        struct timeval limit={5,0};
+        if (setsockopt(link[0],SOL_SOCKET,SO_RCVTIMEO,&limit,sizeof limit))
+            die("desktop Ethernet timeout");
+    }
     char backend[64],device[160],count[16];
     snprintf(count,sizeof count,"%u",(unsigned)cpus);
     snprintf(backend,sizeof backend,"socket,id=link,fd=%d",link[1]);
     snprintf(device,sizeof device,"virtio-net-pci,addr=1.0,netdev=link,mac=%s,"
              "iommu_platform=on,disable-legacy=on,vectors=0",
-             initiator ? "02:00:00:00:00:01" : "52:54:00:ca:de:01");
+             (display_mode || initiator) ? "02:00:00:00:00:01" : "52:54:00:ca:de:01");
     char *args[]={"qemu-system-aarch64","-machine","virt,gic-version=3,highmem=off,iommu=smmuv3",
         "-smp",count,"-m","1G","-nodefaults","-display","none","-no-reboot",
         "-serial","stdio","-cpu",hvf?"host":"cortex-a53","-accel",hvf?"hvf":"tcg",
         "-netdev",backend,"-device",device,"-kernel",
-        network_only?"build/net/initial/network.img":"build/native/guest.img",NULL};
+        (display_mode || network_only)?"build/display/live.img":"build/native/guest.img",NULL};
     int err=start_child(args,0,&guest_pid,&guest_fd);
     close(link[1]);
     if (err) close(link[0]);
@@ -102,42 +116,47 @@ static void start_actors(void) {
     const char *names[]={"nic","ipv4","udp","service"};
     if (sql_mode) {
         residents=4;
-        actor_names[0]="hub";
-        actor_names[1]="sqlite";
-        actor_names[2]="book";
-        actor_names[3]="front";
+        group->names[0]="hub";
+        group->names[1]="sqlite";
+        group->names[2]="book";
+        group->names[3]="front";
     } else if (disk_path) {
         residents=3;
-        actor_names[0]="driver";
-        actor_names[1]="editor";
-        actor_names[2]="volume";
+        group->names[0]="driver";
+        group->names[1]="editor";
+        group->names[2]="volume";
     } else if (display_mode) {
         residents=4;
-        actor_names[3]=NULL; // empty until the first successful installation
-        actor_names[0]="display";
-        actor_names[1]="clock";
-        actor_names[2]="simulation";
+        group->names[3]=NULL; // empty until the first successful installation
+        group->names[0]="display";
+        group->names[1]="clock";
+        group->names[2]="simulation";
     }
     if (paired && !initiator) names[APPLICATION_SLOT]="busy";
-    word hello[3],option=REPL_STACK,ack;
+    word hello[3],option=display_mode ? REPL_STACK-1 : REPL_STACK,ack;
     if (!transfer(guest_fd,hello,sizeof hello,0) || hello[0]!=STACK_HELLO ||
         hello[1]!=cpus || !hello[2] || !transfer(guest_fd,&option,sizeof option,1))
         die("network bootstrap or online CPU count mismatch");
-    for (unsigned i=0;i<residents && actor_names[i];i++) {
+    for (unsigned slot=0;slot<(display_mode ? 8 : residents);slot++) {
+        group=slot>=MEMBERS ? &uplink : &primary;
+        unsigned i=slot%MEMBERS;
+        if (!group->names[i]) continue;
         char path[128];
-        if (sql_mode && (i==1 || i==2)) snprintf(path,sizeof path,"build/sql/start.elf");
-        else if (disk_path) snprintf(path,sizeof path,"build/disk/%s.elf",actor_names[i]);
-        else if (display_mode) snprintf(path,sizeof path,"build/display/live/%s.elf",actor_names[i]);
+        if (group==&uplink) snprintf(path,sizeof path,"build/net/initial/client-%s.elf",names[i]);
+        else if (sql_mode && (i==1 || i==2)) snprintf(path,sizeof path,"build/sql/start.elf");
+        else if (disk_path) snprintf(path,sizeof path,"build/disk/%s.elf",group->names[i]);
+        else if (display_mode) snprintf(path,sizeof path,"build/display/live/%s.elf",group->names[i]);
         else snprintf(path,sizeof path,"build/net/%s/%s%s.elf",network_only?"initial":"stack",initiator ? "client-" : "",names[i]);
         // The owner may supply a different ELF for the second surface.
-        FILE *f=fopen(display_program && i==2 ? display_program : path,"rb");
+        FILE *f=fopen(display_program && slot==2 ? display_program : path,"rb");
         if (!f) die("missing resident actor, rebuild the boot profile");
-        word size=images[i].size=fread(images[i].elf,1,FILE_LIMIT,f);
+        word size=group->images[i].size=fread(group->images[i].elf,1,FILE_LIMIT,f);
         if (!size || fgetc(f)!=EOF || ferror(f)) die("bad network actor");
         fclose(f);
-        if (!transfer(guest_fd,&size,8,1) || !send_image(images[i].elf,size) ||
-            !transfer(guest_fd,&ack,8,0) || ack!=i+1) die("network actor load failed");
+        if (!transfer(guest_fd,&size,8,1) || !send_image(group->images[i].elf,size) ||
+            !transfer(guest_fd,&ack,8,0) || ack!=slot+1) die("network actor load failed");
     }
+    group=&primary;
     if (!transfer(guest_fd,&ack,8,0) || ack!=STACK_READY) die("network startup failed");
 }
 
@@ -148,23 +167,23 @@ static void start_actors(void) {
 static int client_request(word hz,int collect,unsigned port,unsigned len) {
     byte payload[1472];
     if (!collect && !io(0,payload,len,0)) return 0;
-    if (!initiator || (collect && !net.pending)) {
+    if (!initiator || (collect && !group->report.pending)) {
         word empty=NO_PACKET;
         return io(0,&empty,sizeof empty,1);
     }
     if (!collect) {
-        if (net.pending || blocked_actor()<MEMBERS) return blocked_reply();
-        net.pending=1;
+        if (group->report.pending || blocked_actor()<MEMBERS) return blocked_reply();
+        group->report.pending=1;
         network_command(hz,0,0,(len+1)|(port==7001 ? CLIENT_UPPER : 0),payload,len);
         return blocked_reply();
     }
     network_command(hz,0,0,CLIENT_READ,NULL,0);
-    if (net.blocked || net.sample.frames==packets) return blocked_reply();
+    if (group->report.blocked || group->report.sample.frames==group->packets) return blocked_reply();
     word n;
     if (!transfer(guest_fd,&n,sizeof n,0) || n>sizeof payload ||
         !transfer(guest_fd,payload,(n+7)&~7UL,0)) die("missing guest application reply");
-    packets++;
-    net.pending=0;
+    group->packets++;
+    group->report.pending=0;
     return io(0,&n,sizeof n,1) && io(0,payload,n,1);
 }
 
@@ -176,29 +195,29 @@ static int datagram(word hz,int resume,unsigned port,unsigned len) {
     byte p[1514],r[1514];
     static unsigned previous_port,previous_len;
     if (resume) {
-        if (!net.pending) {
+        if (!group->report.pending) {
             word empty=NO_PACKET;
             return io(0,&empty,sizeof empty,1);
         }
         port=previous_port;
         len=previous_len;
-        if (net.blocked) sample_network(hz,0,0);
+        if (group->report.blocked) sample_network(hz,0,0);
     }
-    unsigned seq=100+2*(packets%10000)+(port-7000),size=len+42<60 ? 60 : len+42;
+    unsigned seq=100+2*(group->packets%10000)+(port-7000),size=len+42<60 ? 60 : len+42;
     uint32_t n=htonl(size);
     if (!resume) {
         begin_datagram(p,seq,len);
         if (!io(0,p+42,len,0)) return 0;
-        if (net.pending || blocked_actor()<MEMBERS) return blocked_reply();
+        if (group->report.pending || blocked_actor()<MEMBERS) return blocked_reply();
         previous_port=port;
         previous_len=len;
         unsigned sum=udp_checksum(p,len+8);
         set16(p+40,sum ? sum : 65535);
         if (!transfer(wire,&n,4,1) || !transfer(wire,p,size,1)) die("network send failed");
-        net.pending=1;
+        group->report.pending=1;
         sample_network(hz,0,0);
     }
-    if (net.blocked || net.sample.frames==packets) return blocked_reply();
+    if (group->report.blocked || group->report.sample.frames==group->packets) return blocked_reply();
     if (!transfer(wire,&n,4,0) ||
         ntohl(n)!=size || !transfer(wire,r,size,0)) die("network actor did not reply");
     if (memcmp(r,host,6) || memcmp(r+6,guest,6) || get16(r+12)!=0x800 || r[14]!=0x45 ||
@@ -206,8 +225,8 @@ static int datagram(word hz,int resume,unsigned port,unsigned len) {
         memcmp(r+26,dst,4) || memcmp(r+30,src,4) || get16(r+34)!=port ||
         get16(r+36)!=40000+seq || get16(r+38)!=len+8 || !get16(r+40) || udp_checksum(r,len+8))
         die("invalid guest datagram");
-    packets++;
-    net.pending=0;
+    group->packets++;
+    group->report.pending=0;
     word count=len;
     return io(0,&count,sizeof count,1) && io(0,r+42,len,1);
 }
@@ -216,7 +235,8 @@ static void finish_actors(word hz) {
     word stop[5]={0},seen=0;
     word returned[MEMBERS]={0};
     if (!transfer(guest_fd,stop,sizeof stop,1)) die("guest disconnected before retirement, outstanding grants held");
-    unsigned count=residents-(display_mode && !images[3].size);
+    unsigned count=residents-(display_mode && !group->images[3].size);
+    word ethernet[MEMBERS]={0};
     for (unsigned k=0;k<count;k++) {
         if (sql_mode && k==2) {
             BookReply ack;
@@ -240,19 +260,36 @@ static void finish_actors(word hz) {
             seen|=1UL<<i;
             continue; // returned when the view was killed
         }
-        word left=net.sample.left[i];
+        word left=group->report.sample.left[i];
         if (seen&(1UL<<i) || r[1] || r[5]>left ||
             (left && r[7]!=ACTOR_ID(STACK_SLOT(i))) ||
-            r[4]!=net.grants[i].ticks-r[5])
+            r[4]!=group->report.grants[i].ticks-r[5])
             die("invalid resident receipt");
         returned[i]=r[5];
         seen|=1UL<<i;
+    }
+    if (display_mode) {
+        // The guest retires the four network executions after the views.
+        for (unsigned i=0;i<MEMBERS;i++) {
+            word r[CLERK_WORDS];
+            if (!transfer(guest_fd,r,sizeof r,0) || r[0]!=i+5 || r[1] ||
+                r[7]!=28+2*i || r[5]>uplink.report.sample.left[i] ||
+                r[4]!=uplink.report.grants[i].ticks-r[5])
+                die("invalid desktop network receipt");
+            ethernet[i]=r[5];
+        }
     }
     // All frames have retired. Return every unused allowance atomically.
     if (!sql_mode) {
         exec("BEGIN IMMEDIATE");
         for (unsigned i=0;i<MEMBERS;i++)
-            if (net.sample.left[i]) settle_network(i,returned[i],hz);
+            if (group->report.sample.left[i]) settle_network(i,returned[i],hz);
+        if (display_mode) {
+            group=&uplink;
+            for (unsigned i=0;i<MEMBERS;i++)
+                if (group->report.sample.left[i]) settle_network(i,ethernet[i],hz);
+            group=&primary;
+        }
         exec("COMMIT");
     }
     int status;

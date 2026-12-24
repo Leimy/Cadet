@@ -58,7 +58,7 @@ def deploy(host, accel, portable, *, loan=False, initial=False):
     files = ["net/pair.py", "net/pair.fnl", "disk/api.lua", "sql/api.lua", "build/policy/fennel", "build/spaces/cadet",
              "build/storage/store"]
     if initial:
-        files.append("build/net/initial/network.img")
+        files.append("build/display/live.img")
     else:
         files += ["build/native/guest.img", "build/native/clerk.elf"]
     files += ["spaces/" + name + ".lua" for name in

@@ -5,7 +5,6 @@ cd "$(dirname "$0")/.."
 if [ "$#" -eq 0 ]; then
     ./policy/host.sh
     ./storage/host.sh
-    ./native/sdk.sh
     ./display/initial/build.sh
 fi
 d=build/display/live

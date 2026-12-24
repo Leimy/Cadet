@@ -48,17 +48,19 @@ package body Regions with SPARK_Mode is
    end Build;
 
    function Shared_Leaf (N : Page_Number; Writable : Boolean) return Word is
-     ((16#402D_0000# + N * 4096) or User_RW or
+     ((Shared_Base + N * 4096) or User_RW or
         (if Writable then 0 else Pages.Readonly));
 
    procedure Endow (T : in out Pages.Tables) is
    begin
-      for J in Page_Number loop
+      for J in Word range 0 .. 15 loop
          T (Leaf_At (16#4011_0000#) + Natural (J)) :=
            (16#4011_0000# + J * 4096) or User_RW;
          T (Leaf_At (16#4014_0000#) + Natural (J)) :=
            (16#402C_0000# + J * 4096) or User_RW;
-         T (Leaf_At (16#4016_0000#) + Natural (J)) := Shared_Leaf (J, True);
+      end loop;
+      for J in Page_Number loop
+         T (Leaf_At (16#4018_0000#) + Natural (J)) := Shared_Leaf (J, True);
       end loop;
       T (Leaf_At (16#4015_0000#)) := 16#402E_0000# or User_RW;
    end Endow;

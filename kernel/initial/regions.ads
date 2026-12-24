@@ -64,7 +64,13 @@ package Regions with Pure, SPARK_Mode is
          (for all J in Pages.Slot => T (J) = Descriptor (I, Mask, Program, J));
    --  The machine endowment is a fixed pool of transferable data pages
    --  and private staging windows. EL0 selects links and image contents.
-   subtype Page_Number is Word range 0 .. 15;
+   --  Keep the shared pool above the staging and startup areas and
+   --  below the first privileged trap stack.
+   subtype Page_Number is Word range 0 .. 17;
+   Shared_Base : constant Word := 16#402E_1000#;
+   pragma Compile_Time_Error
+     (Shared_Base + (Page_Number'Last + 1) * 4096 > 16#4030_0000#,
+      "shared pages overlap privileged stacks");
    procedure Endow (T : in out Pages.Tables);
 
    --  Optional board resource. The first actor sets up translation.
@@ -99,7 +105,7 @@ package Regions with Pure, SPARK_Mode is
    function Image_Base (I : Slot) return Word is (Images_Base + I * 32768);
    function Shared_Leaf (N : Page_Number; Writable : Boolean) return Word
      with Post =>
-       (Shared_Leaf'Result and 16#FFFF_F000#) = 16#402D_0000# + N * 4096
+       (Shared_Leaf'Result and 16#FFFF_F000#) = Shared_Base + N * 4096
        and (Shared_Leaf'Result and Pages.User) /= 0
        and ((Shared_Leaf'Result and Pages.Readonly) = 0) = Writable
        and (Shared_Leaf'Result and Pages.UXN) /= 0

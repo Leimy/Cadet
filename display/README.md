@@ -2,7 +2,30 @@
 
 **Want both clocks and the simulation?** Start with `./display/terminal.sh --live`, then [add the UTC clock](#load-a-utc-clock-without-rebooting) and [edit its source in Fennel](#edit-source-in-a-hosted-space). Next time, [reopen your saved clock](#reopen-a-saved-clock) with two Fennel commands.
 
-The live guest boots [one initial actor on 4–36 CPUs](../kernel/initial/README.md#one-actor-on-multiple-cpus). Try `./display/terminal.sh --live --fresh --cpus 10` for a disposable desktop. The [initial actor](initial/start.adb) starts a scheduler on every CPU and a separate serial actor, then waits. The [CPU 0 scheduler](initial/desktop.adb) loads drawing programs. The [worker schedulers](../kernel/initial/README.md#can-work-continue-without-cpu-0) choose turns and steal queued work from one another. Keel's privileged boot and trap code use SPARK and AArch64 assembly.
+The live guest boots [one initial actor on 4–36 CPUs](../kernel/initial/README.md#one-actor-on-multiple-cpus). Try `./display/terminal.sh --live --fresh --cpus 10` for a disposable desktop. The [initial actor](../net/initial/network_start.adb) configures the NIC's DMA translation, then [starts](initial/start.adb) a scheduler on every CPU and a separate serial actor, then waits. The [CPU 0 scheduler](initial/desktop.adb) loads drawing programs and the four network actors. The [worker schedulers](../kernel/initial/README.md#can-work-continue-without-cpu-0) choose turns and steal queued work from one another. Keel's privileged boot and trap code use SPARK and AArch64 assembly.
+
+## Send UDP from Drawterm
+
+Start a disposable desktop from `keel-spark` with `./display/terminal.sh --live --fresh --cpus 10`. Omit `--fresh` for your saved desktop and omit `--cpus 10` for the default. **The REPL is already attached.** In the same window as your clock and simulation, try
+
+```fennel
+(c.actors)
+(c.deposit :uplink 400 :setup)
+(each [_ a (ipairs [:nic :ipv4 :udp :application])]
+  (c.refuel a :uplink 100 a))
+(c.udp 7001 "Hello from Drawterm!")
+(c.network)
+(= (. (c.network) :boot) (. (c.display) :boot))
+```
+
+Expect `"HELLO FROM DRAWTERM!"` and `true`. The last form compares the boot identity recorded by the ledger for both services. You can compare `:pid` as well. [See the tested session](../build/display/udp-desktop.png).
+
+* `:uplink` is a sponsor name you choose. The deposit adds 400 ms. The loop reserves 100 ms per actor and uses each actor's name as a distinct grant reference. On a saved desktop the deposit and named grants are retryable. For a **new** grant after a reboot, omit the final `a` in the refuel call to generate a fresh reference. Check `(c.balance :uplink)` first.
+* The [guest application](../net/client-service.c), [UDP](../net/client-udp.c), [IPv4](../net/client-ipv4.c) and [NIC](../net/client-nic.c) actors build and check the exchange. The [Mac peer](../storage/desktop-net.inc) sees the actual Ethernet frame, echoes bytes on port 7000 and uppercases ASCII on 7001. This is a private test link. Payloads can contain 0–1,472 bytes. There is no route to the LAN.
+* If a grant expires, the reply names the actor. For example, after checking the account, use `(c.refuel :nic :uplink 25)`. If `:pending` was true, collect with `(c.udp)`. Otherwise send the request again. Only one UDP request can be outstanding. Its state is lost on shutdown. A clean exit settles both services' grants.
+* `(c.station)` lists the owner's network access. `(c.show :station)` reads the guest drawing providers' publications. A clock gets its own service view. Funding the NIC gives the clock no new rights.
+
+The guest can still draw with a drained NIC grant, and UDP can still work with an empty compositor grant. Both depend on the scheduler group and the serial actor for console commands. The [verification notes](../VERIFICATION.md#one-desktop-and-network-boot) cover what we tested.
 
 ## Run your own program
 

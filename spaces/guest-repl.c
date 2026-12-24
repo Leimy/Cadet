@@ -78,7 +78,7 @@ static int connect_guest(lua_State *L) {
     if (serial>=0) return luaL_error(L,"already connected");
     native=lua_toboolean(L,2);
     network_only=native && lua_toboolean(L,5);
-    char *image=network_only ? "build/net/initial/network.img" : native ? "build/native/guest.img" : "build/formula/live.img";
+    char *image=network_only ? "build/display/live.img" : native ? "build/native/guest.img" : "build/formula/live.img";
     if (access(image,R_OK))
         return luaL_error(L,"run %s first",network_only?"./net/initial/build.sh":native?"./native/build.sh":"./formula/build.sh");
     uint64_t hello[4];

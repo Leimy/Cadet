@@ -2,9 +2,9 @@ with Pages; use Pages;
 with Work_Queues; use Work_Queues;
 package Services with SPARK_Mode is
    --  One page for the serial endpoint and one for the scheduler group.
-   Shared : constant Word := 16#4016_0000#;
-   Serial_Page : constant Word := Shared + 14 * 4096;
-   Queues : constant Word := Shared + 15 * 4096;
+   Shared : constant Word := 16#4018_0000#;
+   Serial_Page : constant Word := Shared + 16 * 4096;
+   Queues : constant Word := Shared + 17 * 4096;
    function Box (CPU : Word) return Word is (Queues + CPU * 64);
    Coordinator : constant Word := 37;
    Driver : constant Word := 38;

@@ -14,7 +14,7 @@ The hosted edition lets you try Spaces, run Fennel functions and merge work with
 
 The demo starts in a new directory each time. It leaves your saved Spaces alone. When you see `>>`, type Fennel expressions there. Press Ctrl-D to exit. The `..` prompt means the REPL is waiting for the rest of an expression, often a closing parenthesis.
 
-**Which prompt is this?** `./spaces/repl.sh` opens saved Spaces in `.cadet/`. [The live desktop](../display/README.md#run-a-clock-and-a-simulation) starts with `./display/terminal.sh --live`, opens `.cadet-live/` and **already has a guest**. Try `(c.display)` there. The prompt itself runs on the Mac in both cases. `(c.connect :hvf :network)` boots the desktop kernel in a separate VM with the network stack. `(c.connect :hvf :native)` starts a separate [clerk and network guest](../LOADER.md). See [all launch options](#where-is-my-space).
+**Which prompt is this?** `./spaces/repl.sh` opens saved Spaces in `.cadet/`. [The live desktop](../display/README.md#run-a-clock-and-a-simulation) starts with `./display/terminal.sh --live`, opens `.cadet-live/` and **already has a guest**. Try `(c.display)` there. The prompt itself runs on the Mac in both cases. You can [send UDP from Drawterm](../display/README.md#send-udp-from-drawterm) directly. The plain REPL offers `(c.connect :hvf :network)` for a headless server and `(c.connect :hvf :native)` for the [clerk and network guest](../LOADER.md). See [all launch options](#where-is-my-space).
 
 ## What can I see?
 
@@ -447,6 +447,8 @@ On the [live desktop](../display/README.md#frame-rate-and-credit), `:frame` coun
 
 ### Guest connections
 
+The `connect` commands below apply to the standalone REPL. The live desktop already has a guest. Close the desktop with Ctrl-D to settle its grants and shut it down.
+
 | Expression | What it does |
 |---|---|
 | `(c.cpus)` | Read the native launch default from `CADET_CPUS` or use 4. An explicit count overrides it. See [guest sizes](../README.md#choose-a-cpu-count). |
@@ -483,11 +485,11 @@ These scheduler commands apply to the clerk guest. The [live desktop schedulers]
 
 | Expression | What it does |
 |---|---|
-| `(c.network)` | Read this VM’s boot ID, PID, CPU count, timestamp, interrupts, frames and grants. Inspect `actors` for sponsors, attempt IDs and ticks. `:network` reports `worker_turns` and serial cutoffs. `:native` reports `ipis` and `quiet_us` across all online CPUs. Arrays start at index 1 for CPU 0. [Try it](../net/STACK.md#run-the-stack-on-the-desktop-kernel). |
+| `(c.network)` | Read this VM’s boot ID, PID, CPU count, interrupts, frames and grants. On the desktop, `sent` counts guest frames received by the private peer. Inspect `actors` for sponsors, attempt IDs and ticks. The desktop and `:network` report `worker_turns` and serial cutoffs. On the desktop those counters include both services. `:native` reports `ipis` and `quiet_us` across all online CPUs. Arrays start at index 1 for CPU 0. [Try it](../net/STACK.md#run-the-stack-on-the-desktop-kernel). |
 | `(c.system-budget)` | Read the clerk and network guest's shared dispatch allowance and its separate recovery reserve. Each read costs reserve ticks. [Configure and exhaust it](../BUDGETS.md#try-recovery-at-the-repl). |
 | `(c.refuel-system (c.system-budget))` | Restore empty service credit once this period. A blocked UDP call returns `:system-blocked`. Collect the original response with `(c.udp)` after refueling. |
 | `(c.refuel :nic :uplink 80 :driver)` | After a [deposit](../net/STACK.md#use-the-repl-and-the-nic-together), reserve 80 ms from uplink for the NIC. Use one grant ID per sponsor and grant. Each of `:nic`, `:ipv4`, `:udp` and `:application` needs a grant before the first UDP request. Only an empty grant can be renewed. |
-| `(c.udp 7001 "Hello, Keel!")` | Send 0–1,472 bytes over the private Ethernet link and return the guest’s reply. Port 7000 echoes. Port 7001 uppercases ASCII. The [two-guest test](../net/PAIR.md) uses a separate asynchronous client mode. An exhausted actor returns a table naming the actor and whether the request is pending. |
+| `(c.udp 7001 "Hello, Keel!")` | Send 0–1,472 bytes over the private Ethernet link. The [live desktop](../display/README.md#send-udp-from-drawterm) sends from the guest. The standalone server examples send from the Mac. Port 7000 echoes. Port 7001 uppercases ASCII. The [two-guest test](../net/PAIR.md) uses a separate asynchronous client mode. An exhausted actor returns a table naming the actor and whether the request is pending. |
 | `(c.udp)` | [Collect a pending reply](../net/STACK.md#run-out-of-credit-and-resume-a-packet) after refueling. Returns `nil` if there is no outstanding packet. |
 
 ### Program disk

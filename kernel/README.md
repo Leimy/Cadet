@@ -41,13 +41,13 @@ The following source table and dispatcher walkthrough cover the original native 
 
 ## Where is the display driver?
 
-The [live display](../display/README.md#run-a-clock-and-a-simulation) boots [one SPARK actor](../display/initial/start.adb). It creates a [serial driver and local schedulers](../display/initial/services.adb) and waits. The [CPU 0 scheduler](../display/initial/desktop.adb) admits programs and posts input. The [worker schedulers](initial/README.md#can-work-continue-without-cpu-0) claim and steal turns in EL0. [Keel](initial/machine.adb) enforces those choices with generic memory, execution and notification operations. The [link guard](initial/check-link.py) covers boot and runtime together. See [the desktop boot sequence](initial/README.md#one-actor-on-multiple-cpus) for the independent board grant and the limits of the current implementation.
+The [live display](../display/README.md#run-a-clock-and-a-simulation) boots [one SPARK actor](../net/initial/network_start.adb). It creates a [serial driver and local schedulers](../display/initial/services.adb) and waits. The [CPU 0 scheduler](../display/initial/desktop.adb) admits programs and posts input. The [worker schedulers](initial/README.md#can-work-continue-without-cpu-0) claim and steal turns in EL0. [Keel](initial/machine.adb) enforces those choices with generic memory, execution and notification operations. The [link guard](initial/check-link.py) covers boot and runtime together. See [the desktop boot sequence](initial/README.md#one-actor-on-multiple-cpus) for the independent board grant and the limits of the current implementation.
 
 The [Apple Virtualization drawing board](../display/README.md) uses the single-CPU [trap entry](../ipc/entry.S), [SPARK rendezvous](../ipc/rendezvous.adb) and [split roots](../mmu/pages.adb). Its [boot extension](../display/board.adb) maps the painter and device service separately. [VirtIO](../display/virtio.adb) and [vsock and libdraw](../display/surface.adb) execute at EL0. The [link check](../display/build.sh) rejects either unit in privileged code. No runtime display policy lives in Keel.
 
 ## Where is the network stack?
 
-For `:network`, follow the [board handoff](initial/README.md#how-does-a-device-reach-an-actor) from init to the NIC. The [SPARK coordinator](../net/initial/network.adb) connects the same four actor programs described below. Keel checks device ownership and latches the interrupt. The coordinator, driver and other actors handle the rest.
+For both [Drawterm UDP](../display/README.md#send-udp-from-drawterm) and the headless `:network` session, follow the [board handoff](initial/README.md#how-does-a-device-reach-an-actor) from init to the NIC. The [SPARK coordinator](../net/initial/network.adb) connects the same four actor programs described below. Keel checks device ownership and latches the interrupt. The coordinator, driver and other actors handle the rest.
 
 ### How does the older mixed guest differ?
 

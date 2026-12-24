@@ -9,15 +9,16 @@ Follow one turn of the [live desktop](display/README.md). EL1 is privileged kern
 | Step | Where the decision happens |
 |---|---|
 | Boot | [Entry](kernel/initial/entry.S) brings up the CPUs. [Machine.Boot](kernel/initial/machine.adb) starts one actor with the board's authority, memory and time. |
-| Create services | In EL0, [Start](display/initial/start.adb) calls [Launch](display/initial/launch.adb) to create a scheduler per CPU and a serial actor. Init runs the CPU 0 scheduler and waits. |
+| Create services | In EL0, [Network_Start](net/initial/network_start.adb) configures the device. [Start](display/initial/start.adb) calls [Launch](display/initial/launch.adb) to create a scheduler per CPU and a serial actor. Init runs the CPU 0 scheduler and waits. |
 | Admit a drawing program | The Mac [resolves bindings](spaces/desk.lua), [compiles source](spaces/compiler.lua) and [reserves credit](spaces/ledgers.lua). The [CPU 0 scheduler](display/initial/desktop.adb) [checks the ELF](display/initial/images.adb), installs it through Keel, connects the channel and grants several schedulers permission to run it. |
 | Find work | CPU 0 posts input. [Peer schedulers](display/initial/services.adb) look in their own queues, then steal queued work. They share a [queue page](display/initial/work_queues.ads). The worker's private data stays in its own address space. |
 | Execute | [Machine.Trap](kernel/initial/machine.adb) checks the caller, identity, ready state and time under a lock. It switches address spaces and sets a deadline. The worker pays while it runs. Only the owner may collect the result and refund. |
+| Send a datagram | The [console](display/README.md#send-udp-from-drawterm) uses the existing guest. The [EL0 coordinator](net/initial/network.adb) hands the request to the network actors. Only the driver can touch the VirtIO registers. |
 | Present a frame | The [compositor](display/live/compositor.adb) exchanges messages with clients. CPU 0 waits for the queues to settle before taking a snapshot. The serial actor moves bytes and the Mac draws the result. |
 
 **Authority and scheduling are separate.** The owner can replace or clear the delegated run set with `svc #3` and add a runner with `#19`. A grant names a slot and a boot identity so a replacement in that slot inherits no permission. Winning the user-mode queue race still requires passing Keel's `Run` check (`#4`). See [the full list of kernel operations](kernel/initial/README.md#what-keel-knows).
 
-**What is still fixed?** This kernel has 48 contexts and a single lock for kernel state transitions. The desktop sets aside three drawing clients and a compositor even at 36 CPUs. When CPU 0's scheduler exhausts its allowance, peers can [continue published work](kernel/initial/README.md#can-work-continue-without-cpu-0). New input, pictures and retirement still wait for CPU 0. A queued continuation can move. A claim held by a failed CPU cannot.
+**What is still fixed?** This kernel has 48 contexts and a single lock for kernel state transitions. The desktop sets aside four network actors, three drawing clients and a compositor even at 36 CPUs. When CPU 0's scheduler exhausts its allowance, peers can [continue published work](kernel/initial/README.md#can-work-continue-without-cpu-0). New input, pictures and retirement still wait for CPU 0. A queued continuation can move. A claim held by a failed CPU cannot.
 
 ### Which guest does the clerk exercise use?
 

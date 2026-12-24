@@ -4,7 +4,7 @@
 // balance can be released only by the final retirement receipt.
 static void settle_network(unsigned i,word left,word hz) {
     const char *saved=space;
-    Funding *g=&net.grants[i];
+    Funding *g=&group->report.grants[i];
     space=g->sponsor;
     word spent=g->ticks-left;
     sqlite3_stmt *q=query("UPDATE attempts SET state=?3,charge_ns=?4,spent=?5,returned=?6"
@@ -17,7 +17,7 @@ static void settle_network(unsigned i,word left,word hz) {
     number(q,6,left);
     number(q,7,hz);
     number(q,8,boot_id);
-    sql(sqlite3_bind_text(q,9,actor_names[i],-1,SQLITE_STATIC));
+    sql(sqlite3_bind_text(q,9,group->names[i],-1,SQLITE_STATIC));
     row(q);
     sql(sqlite3_finalize(q));
     if (sqlite3_changes(db)!=1) die("network receipt did not settle");
@@ -25,7 +25,7 @@ static void settle_network(unsigned i,word left,word hz) {
 }
 
 static unsigned blocked_actor(void) {
-    for (unsigned i=0;i<MEMBERS;i++) if (!net.sample.left[i]) return i;
+    for (unsigned i=0;i<MEMBERS;i++) if (!group->report.sample.left[i]) return i;
     return MEMBERS;
 }
 
@@ -35,9 +35,9 @@ static void finish_view(unsigned i,word left,word hz) {
     word *r=retired_view[i];
     if (r[0] || !transfer(guest_fd,r,sizeof retired_view[i],0) || r[0]!=view_id(i) ||
         r[5]>left || (left && r[7]!=ACTOR_ID(STACK_SLOT(i))) ||
-        r[4]!=net.grants[i].ticks-r[5]) die("invalid display retirement");
+        r[4]!=group->report.grants[i].ticks-r[5]) die("invalid display retirement");
     if (left) settle_network(i,r[5],hz);
-    net.sample.left[i]=0;
+    group->report.sample.left[i]=0;
 }
 
 // The serial barrier returns even if the packet is stuck mid-stack.
@@ -45,7 +45,7 @@ static void finish_view(unsigned i,word left,word hz) {
 static void network_command(word hz,word target,word ticks,word command,byte *data,unsigned len) {
     // A remote peer can be offline or unfunded indefinitely. A paired
     // sample must never hold the serial endpoint waiting for a response.
-    word msg[5]={NETWORK_TICKET,(paired || peripheral()) ? packets : packets+net.pending,target,ticks,command};
+    word msg[5]={selector(),(paired || peripheral()) ? group->packets : group->packets+group->report.pending,target,ticks,command};
     int installing=display_mode && command==DISPLAY_RESTART;
     if (installing) {
         unsigned i=(unsigned)ticks-1;
@@ -60,50 +60,50 @@ static void network_command(word hz,word target,word ticks,word command,byte *da
         word next;
         unsigned i=(unsigned)ticks-1;
         if (!transfer(guest_fd,&next,8,0)) die("missing display load result");
-        if (!next) net.status=15; // rejected, keep the previous receipt and image
+        if (!next) group->report.status=15; // rejected, keep the previous receipt and image
         else {
             if (next!=view_id(i)+(1UL<<32)) die("display restart failed");
-            net.status=7;
+            group->report.status=7;
             view_generation[i]++;
             memset(retired_view[i],0,sizeof retired_view[i]);
-            memset(&net.grants[i],0,sizeof net.grants[i]);
+            memset(&group->report.grants[i],0,sizeof group->report.grants[i]);
         }
     }
     if (display_mode && command==DISPLAY_RETIRE) {
         unsigned i=(unsigned)ticks-1;
         if (i<1 || i>=residents) die("invalid display client");
-        finish_view(i,net.sample.left[i],hz);
+        finish_view(i,group->report.sample.left[i],hz);
     }
     if (sql_mode && command==BOOK_CONTROL) {
         if (!transfer(guest_fd,&account_reply,sizeof account_reply,0)) die("guest ledger offline");
-        net.status=account_reply.status;
-        net.attempt=account_reply.id;
+        group->report.status=account_reply.status;
+        group->report.attempt=account_reply.id;
     }
     int reply;
     do { reply=progress(hz,0); } while (reply!=3 && reply!=5);
-    net.blocked=reply==5;
-    if (net.blocked) {
+    group->report.blocked=reply==5;
+    if (group->report.blocked) {
         // A renewal was accepted but we have no parked sample yet. Keep
         // the upper bound for settlement. Never display it as a reading.
-        if (target) net.sample.left[target-1]=ticks;
+        if (target) group->report.sample.left[target-1]=ticks;
         return;
     }
     Sample s={0};
-    if (!transfer(guest_fd,&s,SAMPLE_BYTES(cpus),0) || s.frames<net.sample.frames ||
-        s.received<net.sample.received || s.frames>s.received ||
-        ((!paired || initiator) && s.frames>packets+net.pending+sql_retired))
+    if (!transfer(guest_fd,&s,SAMPLE_BYTES(cpus),0) || s.frames<group->report.sample.frames ||
+        s.received<group->report.sample.received || s.frames>s.received ||
+        ((!paired || initiator) && s.frames>group->packets+group->report.pending+sql_retired))
         die("invalid network sample");
     if (sql_mode) {
         // The guest issuer and ledger own all grants and receipts.
-        net.sample=s;
+        group->report.sample=s;
         return;
     }
     word exited=0;
-    if (display_mode) {
+    if (display_mode && group==&primary) {
         if (!transfer(guest_fd,&exited,8,0) || (exited&~14UL)) die("invalid exit mask");
     }
     for (unsigned i=0;i<MEMBERS;i++) {
-        word limit=i+1==target ? ticks : net.sample.left[i];
+        word limit=i+1==target ? ticks : group->report.sample.left[i];
         if (exited&(1UL<<i)) {
             if (s.left[i]) die("exit with live grant");
             finish_view(i,limit,hz);
@@ -112,8 +112,8 @@ static void network_command(word hz,word target,word ticks,word command,byte *da
         if (s.left[i]>limit) die("network grant mismatch");
         if (limit && !s.left[i]) settle_network(i,0,hz);
     }
-    net.sample=s;
-    if (paired && !initiator) net.pending=s.received>s.frames;
+    group->report.sample=s;
+    if (paired && !initiator) group->report.pending=s.received>s.frames;
     if (s.frames<msg[1] && blocked_actor()==MEMBERS) die("incomplete network sample");
 }
 
@@ -122,17 +122,17 @@ static void sample_network(word hz,word target,word ticks) {
 }
 
 static void resident_grant(word hz,Refuel *r,word op,word epoch,GrantReply *out) {
-    net.boot=boot_id;
-    net.pid=guest_pid;
-    net.frequency=hz;
-    net.status=net.attempt=0;
+    group->report.boot=boot_id;
+    group->report.pid=guest_pid;
+    group->report.frequency=hz;
+    group->report.status=group->report.attempt=0;
     word target=0,ticks=0;
     if (r) {
         resident_ledger(r,hz,op,epoch,out);
-        if (display_mode && net.status!=FUNDED) return;
-        if (net.status==FUNDED) {
-            Funding *g=&net.grants[r->slot];
-            g->id=net.attempt;
+        if (display_mode && group==&primary && group->report.status!=FUNDED) return;
+        if (group->report.status==FUNDED) {
+            Funding *g=&group->report.grants[r->slot];
+            g->id=group->report.attempt;
             g->ticks=ticks=r->ms*hz/1000;
             strcpy(g->sponsor,r->sponsor);
             strcpy(g->ref,r->ref);
@@ -146,12 +146,12 @@ static int network_report(word hz,int renew) {
     Refuel r;
     if (renew && !io(0,&r,sizeof r,0)) return 0;
     resident_grant(hz,renew ? &r : NULL,DIRECT,1,NULL);
-    return io(0,&net,sizeof net,1);
+    return io(0,&group->report,sizeof group->report,1);
 }
 
 static int blocked_reply(void) {
     unsigned i=blocked_actor();
-    word result[]={BLOCKED,net.pending,net.blocked ? MEMBERS+1 : i,
-                   !net.blocked && i<MEMBERS ? net.grants[i].id : 0};
+    word result[]={BLOCKED,group->report.pending,group->report.blocked ? MEMBERS+1 : i,
+                   !group->report.blocked && i<MEMBERS ? group->report.grants[i].id : 0};
     return io(0,result,sizeof result,1);
 }

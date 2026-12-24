@@ -31,6 +31,7 @@ function api.cpus(count)
 end
 local sequence=0
 function api.connect(mode,kind,path,count)
+    assert(not os.getenv("CADET_LIVE"),"the desktop already has a guest. Use (c.network) or (c.udp 7001 \"hello\") here")
     assert(not hz,"already connected")
     mode=mode or "hvf"
     assert(kind==nil or kind=="native" or kind=="network","omit guest type for Lua or choose :network or :native")
@@ -57,7 +58,52 @@ local function exchange(operation,...)
     if not r[1] then api.disconnect(); error(r[2]) end
     return table.unpack(r,2,r.n)
 end
+local displayRequest=desktop_request
+desktop_request=nil
+local live=os.getenv("CADET_LIVE")
+local netActors={nic=true,ipv4=true,udp=true,application=true}
+local function liveNetwork()
+    local lines=displayRequest("network\n"):gmatch("[^\n]+")
+    local boot,pid,count,frequency,pending,frames,received,irqs,sent,cutoffs,resumes=
+        lines():match("^(b%x+) (%d+) (%d+) (%d+) (%d) (%d+) (%d+) (%d+) (%d+) (%d+) (%d+)$")
+    assert(boot,"invalid desktop network report")
+    local r={kernel="initial",boot=boot,pid=tonumber(pid),cpus=tonumber(count),frequency=tonumber(frequency),
+             pending=pending=="1",frames=tonumber(frames),received=tonumber(received),
+             nic_irqs=tonumber(irqs),sent=tonumber(sent),serial_cutoffs=tonumber(cutoffs),
+             serial_resumes=tonumber(resumes),actors={},remaining_ticks={},worker_turns={}}
+    for turns in lines():gmatch("%d+") do table.insert(r.worker_turns,tonumber(turns)) end
+    assert(#r.worker_turns==r.cpus)
+    r.serial_turns,r.worker_turns[1]=r.worker_turns[1],0
+    for line in lines do
+        local name,status,payer,attempt,grant,left=line:match("^(%w+) (%a+) (%S+) (%d+) (%d+) (%d+)$")
+        assert(netActors[name] and not r.actors[name])
+        left=tonumber(left)
+        local a={actor=name,status=status,remaining_ticks=left,boot=boot,generation=1}
+        if payer~="-" then
+            a.attempt,a.sponsor,a.granted_ticks=tonumber(attempt),payer,tonumber(grant)
+            a.spent_ticks=a.granted_ticks-left
+        end
+        r.actors[name],r.remaining_ticks[name]=a,left
+    end
+    return r
+end
+local function liveUDP(port,text)
+    local answer
+    if port then
+        answer=displayRequest(("udp %d %d\n"):format(port,#text),text)
+    else
+        answer=displayRequest("collect-udp\n")
+    end
+    if answer=="none\n" then return nil end
+    local data=answer:match("^data (%x*)\n$")
+    if data then return (data:gsub("%x%x",function(hex) return string.char(tonumber(hex,16)) end)) end
+    local pending,status,actor,id=answer:match("^blocked (%d) (%a+) (%S+) (%d+)\n$")
+    assert(status,"invalid desktop UDP response")
+    return {pending=pending=="1",status=status,actor=actor~="-" and actor or nil,
+            attempt=id~="0" and tonumber(id) or nil}
+end
 function api.network()
+    if live then return liveNetwork() end
     assert(arch and not job,"connect a native guest and finish any supervisor first")
     return exchange(network)
 end
@@ -99,22 +145,18 @@ api["refuel-system"]=function(report)
            math.type(report.epoch)=="integer","pass the system-budget report to refuel")
     return systemReport(1,report.epoch,0,0,report.boot)
 end
--- The live desktop owns its guest independently of the native REPL
--- connection. The private control socket also carries one bounded ELF
--- on start. Guest actors cannot invoke these operations.
-local displayRequest=desktop_request
+-- The desktop and network use one private control socket and one guest.
 local retiredViews={clock=false,simulation=false}
 -- Retain old names for delayed addressed operations. Only current
 -- occupants appear in discovery.
 local clients={clock=true,simulation=true}
-desktop_request=nil
 local function displayReport(reply)
     local header,rows=reply:match("^([^\n]+)\n(.*)$")
     assert(header~="occupied","surface already in use")
     local status,id,pid,blocked,online,session,epoch,ticket=header:match(
         "^(%a+) (%d+) (%d+) (%d) (%d+) (b%x+) (%d+) (%S+)$")
     assert(status,"invalid display request")
-    local r={status=status,pid=tonumber(pid),cpus=tonumber(online),actors={}}
+    local r={status=status,boot=session,pid=tonumber(pid),cpus=tonumber(online),actors={}}
     if id~="0" then r.attempt=tonumber(id) end
     if epoch~="0" then r.epoch=tonumber(epoch) end
     if ticket~="-" then r.ticket=ticket end
@@ -279,7 +321,7 @@ end
 function api.give(actor,grant)
     local g=assert(grants[grant],"expected a reserved CPU grant")
     local name=type(actor)=="table" and actor.actor or actor
-    assert(name=="display" or clients[name],"choose a display actor")
+    assert(name=="display" or clients[name] or (live and netActors[name]),"choose a live actor")
     local r=addressed("give",actor,g.sponsor,tostring(g.ms),g.ticket,"e"..g.epoch)
     return drawingReply(r,{status=r.status,attempt=r.attempt,actor=name,waiting=r.waiting,epoch=g.epoch})
 end
@@ -290,11 +332,16 @@ function api.surrender(grant)
 end
 function api.refuel(actor,sponsor,ms,ref,seen)
     local name=type(actor)=="table" and actor.actor or actor
-    if name=="display" or clients[name] then
+    if name=="display" or clients[name] or (live and netActors[name]) then
         seen=ledgerEpoch(sponsor,seen)
         -- As with reserve, omitting the reference means a new request.
         if ref==nil then ref=new_id() end
         local r=addressed("grant",actor,label(sponsor),milliseconds(ms),label(ref),"e"..seen)
+        if netActors[name] then
+            local report=liveNetwork()
+            return {actor=name,status=r.status,attempt=r.attempt,ref=ref,epoch=seen,sponsor=sponsor,
+                    boot=report.boot,pending=report.pending,current=report.actors[name]}
+        end
         return drawingReply(r,{status=r.status,attempt=r.attempt,actor=name,waiting=r.waiting,epoch=seen,ref=ref})
     end
     assert(seen==nil,"epochs require a live display grant")
@@ -312,11 +359,15 @@ function api.refuel(actor,sponsor,ms,ref,seen)
             current=r.actors[actor],boot=r.boot,pending=r.pending}
 end
 function api.udp(port,text)
-    assert(arch and not job,"connect a native guest and finish any supervisor first")
+    assert(live or (arch and not job),"start the live desktop or connect a native guest")
     assert(os.getenv("CADET_PAIR_ROLE")~="server","paired server answers incoming datagrams")
-    if port==nil and text==nil then return exchange(udp) end
+    if port==nil and text==nil then
+        if live then return liveUDP() end
+        return exchange(udp)
+    end
     assert(math.type(port)=="integer" and (port==7000 or port==7001),"choose port 7000 or 7001")
     assert(type(text)=="string" and #text<=1472,"expected up to 1472 bytes")
+    if live then return liveUDP(port,text) end
     return exchange(udp,port,text)
 end
 local keys={"units","rate"}
@@ -482,7 +533,8 @@ local function mountPrograms(directory,seed,physics_ms)
 end
 function api.start(actor)
     assert(buildDirectory,"start ./display/terminal.sh --live")
-    assert(label(actor)~="user" and actor~="display" and actor~="sqlite","choose a drawing actor name")
+    assert(label(actor)~="user" and actor~="display" and actor~="sqlite" and not netActors[actor],
+           "choose a drawing actor name outside the reserved service names")
     local bindings=api.bindings(actor)
     local surface=destination(bindings)
     compiler.check(assert(bindings.program,"bind a program first"))

@@ -124,6 +124,7 @@ local function directory(actor)
         if connection=="native" and not os.getenv("CADET_NO_NIC_FIXTURE") then profile("network") end
         if os.getenv("CADET_LIVE") then
             profile("display")
+            profile("network")
             if caps.compiler and caps.compiler.target=="gnat" then service("compiler").space="gnat" end
             for who,retired in pairs(bridge.retiredViews) do
                 local entry=role(who,"display","refuel","Drawing actor. Read its offer with (c.get :station :"..who..").")

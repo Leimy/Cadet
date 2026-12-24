@@ -133,7 +133,7 @@ static Switch transition;
 static int policy_message(word hz) {
     word marker;
     if (!transfer(guest_fd,&marker,sizeof marker,0)) die("missing policy frame");
-    if (marker==NETWORK_TICKET && (wire>=0 || peripheral())) return 3;
+    if (marker==selector() && (wire>=0 || peripheral())) return 3;
     if (marker==SYSTEM_TICKET && (wire>=0 || peripheral())) return 4;
     if (marker==SYSTEM_BLOCKED && (wire>=0 || peripheral())) return 5;
     if (marker==POLICY_ACK) {
@@ -414,9 +414,8 @@ static void live(const char *mode) {
     if (setsockopt(0,SOL_SOCKET,SO_NOSIGPIPE,&yes,sizeof yes))
         die("missing REPL control socket");
     int hvf=!strcmp(mode,"hvf");
-    // The display and the deterministic fixtures need only a private UART.
-    int err=disk_path ? start_disk(hvf) : display_mode ?
-        start_qemu(hvf,"build/display/live.img",cpus,&guest_pid,&guest_fd) : !network_only && getenv("CADET_NO_NIC_FIXTURE") ?
+    int err=disk_path ? start_disk(hvf) :
+        !display_mode && !network_only && getenv("CADET_NO_NIC_FIXTURE") ?
         start_qemu(hvf,"build/native/guest.img",cpus,&guest_pid,&guest_fd) : start_network(hvf);
     if (err) die("cannot start native guest");
     atexit(stop_live);
@@ -442,11 +441,12 @@ static void live(const char *mode) {
     number(boot,2,cpus);
     row(boot);
     sql(sqlite3_finalize(boot));
-    if (display_mode) hello[0]=0x434144455413UL; // three display channels, two occupied at boot
+    if (display_mode) hello[0]=0x434144455414UL; // shared boot ID, drawing and UDP
     if (!io(0,hello,sizeof hello,1) || !io(0,&cpus,sizeof cpus,1)) return;
     if (display_mode) {
-        for (unsigned i=1;i<residents && images[i].size;i++)
-            if (!io(0,&images[i].size,8,1) || !io(0,images[i].elf,images[i].size,1)) return;
+        if (!io(0,&boot_id,8,1)) return;
+        for (unsigned i=1;i<residents && group->images[i].size;i++)
+            if (!io(0,&group->images[i].size,8,1) || !io(0,group->images[i].elf,group->images[i].size,1)) return;
     }
     if (peripheral()) {
         resident_session(hz);

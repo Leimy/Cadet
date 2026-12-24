@@ -11,6 +11,8 @@ import time
 from pathlib import Path
 
 ACTORS = ("display", "clock", "simulation")
+NETWORK = ("nic", "ipv4", "udp", "application")
+NET_GRANT = struct.Struct("<3Q41s")
 CHANNELS = (1, 2, 3)
 CONTROL = 8
 STATUS = ("ok", "funded", "unfunded", "active", "duplicate", "conflict", "retired", "restarted",
@@ -131,8 +133,9 @@ class Display:
     def __init__(self, link, requested, directory):
         self.link = link
         magic, self.hz, self.pid, self.cpus = struct.unpack("<4Q", read(link, 32))
-        if magic != 0x434144455413 or not self.hz or self.cpus != requested:
+        if magic != 0x434144455414 or not self.hz or self.cpus != requested:
             raise ValueError("unexpected display guest, rebuild with ./storage/host.sh")
+        self.boot_id, = struct.unpack("<Q", read(link, 8))
         # Seed ordinary program Spaces from the original guest images,
         # including the user's temporary --program build.
         self.images = directory
@@ -147,7 +150,7 @@ class Display:
         # old events with their original names, even after a replacement.
         self.owners = [[name] for name in self.actors]
         self.ports = {name:i for i,name in enumerate(ACTORS)}
-        self.boot = "b" + os.urandom(12).hex()
+        self.boot = f"b{self.boot_id:024x}"
         self.retired = {3}
         self.generation = [0]*4
         self.sponsors = ["-"]*4
@@ -354,11 +357,54 @@ class Display:
             self.inputs[slot] = source
         return status, attempt
 
+    def network(self, slot=9, value=0, sponsor="", ref="", op=DIRECT, epoch=1, payload=b""):
+        self.link.sendall(COMMAND.pack(slot, value, sponsor.encode(), ref.encode(),
+                                       *self.generation[1:], op, epoch) + payload)
+        (state, attempt, self.epoch, boot, pending, frames, received, interrupts,
+         answered, size, cutoffs, resumes) = struct.unpack("<12Q", read(self.link, 96))
+        if boot != self.boot_id or frames > answered or answered > frames + 1:
+            raise ValueError("inconsistent network session")
+        turns = struct.unpack(f"<{self.cpus}Q", read(self.link, 8*self.cpus))
+        rows = [f"{self.boot} {self.pid} {self.cpus} {self.hz} {pending} {frames} {received} "
+                f"{interrupts} {answered} {cutoffs} {resumes}", " ".join(map(str, turns))]
+        blocked = None
+        for actor in NETWORK:
+            left, grant, ticks, payer = NET_GRANT.unpack(read(self.link, NET_GRANT.size))
+            payer = payer.rstrip(b"\0").decode() or "-"
+            status = "active" if left else "exhausted" if grant else "unfunded"
+            if not left and not blocked:
+                blocked = f"{status} {actor} {grant}"
+            rows.append(f"{actor} {status} {payer} {grant} {ticks} {left}")
+        if slot == 9:
+            return "\n".join(rows)
+        if slot < 14:
+            return self.report(STATUS[state], attempt)
+        if size == (1 << 64)-2:
+            return "none"
+        if size == (1 << 64)-1:
+            return f"blocked {pending} {blocked or 'pending - 0'}"
+        if size > 1472:
+            raise ValueError("invalid UDP length")
+        return "data " + read(self.link, size).hex()
+
     def request(self, stream, funding=None):
         line = stream.readline(256).decode("ascii")
         if funding and line.startswith("funding "):
             funding.reply(line[8:].strip())
             return "ok"
+        if line == "network\n":
+            return self.network()
+        if line == "collect-udp\n":
+            return self.network(15)
+        send = re.fullmatch(r"udp (700[01]) ([0-9]{1,4})\n", line)
+        if send:
+            length = int(send[2])
+            if length > 1472:
+                return "invalid"
+            data = stream.read(length)
+            if len(data) != length:
+                return "invalid"
+            return self.network(14, length + ((int(send[1])-7000) << 16), payload=data)
         if not line.startswith("start "):
             return self.control(line)
         header, _, count = line.rstrip().rpartition(" ")
@@ -402,7 +448,7 @@ class Display:
             status, attempt = self.exchange(CONTROL)
         elif len(parts)==4 and parts[0]=="start" and parts[3] in INPUTS and elf:
             _, actor, surface, source = parts
-            if actor in ("display","user","sqlite") or actor.isdigit() or surface.isdigit():
+            if actor in NETWORK or actor in ("display","user","sqlite") or actor.isdigit() or surface.isdigit():
                 return "invalid"
             # A name keeps its channel for this boot, so generation numbers
             # for that name can never collide with a saved receipt.
@@ -413,6 +459,12 @@ class Display:
             if status == "occupied":
                 return status
             self.due = time.monotonic()
+        elif (len(parts) in (5,7) and parts[0] in ("grant","give") and parts[1] in NETWORK
+              and parts[3].isdigit() and 1 <= int(parts[3]) <= 250):
+            if len(parts)==7 and parts[5:] != [self.boot,"g1"]:
+                return self.report("stale", 0)
+            return self.network(10+NETWORK.index(parts[1]), int(parts[3]), parts[2], parts[4],
+                                DIRECT if parts[0]=="grant" else GIVE, epoch)
         elif len(parts) >= 2 and parts[1] in self.ports:
             slot = self.ports[parts[1]]
             if parts[1] != self.actors[slot]:

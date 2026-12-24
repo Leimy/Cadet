@@ -2,6 +2,8 @@
 
 **[Run your first SPARK program](display/README.md#run-your-own-program)** · `./display/terminal.sh --program display/sketch.adb` opens a clock, your drawing and a Fennel prompt. Read [the program's offer and its live result](display/README.md#watch-a-service-through-a-space) with `(c.get :station :simulation)` and `(c.get :outputs :simulation)`.
 
+**[Send UDP from Drawterm](display/README.md#send-udp-from-drawterm)** · Start `./display/terminal.sh --live`. The clock, simulation and network actors share one VM. Fund the four network actors and try `(c.udp 7001 "Hello from Drawterm!")` at the existing prompt.
+
 **[Review Keel and Cadet](REVIEW.md)** · Trace the kernel boundary, create and fund an actor, reopen its saved state and see what happens when the bookkeeper stops. [Run a remote clerk and recover a missing receipt](BUDGETS.md#one-job-on-another-machine).
 
 **[Kernel source and privilege boundary](kernel/README.md)** · Start with [AArch64 entry](kernel/initial/entry.S) and [SPARK trap handling](kernel/initial/machine.adb). The desktop, `:network` and standalone examples boot the same kernel image. The [build check](kernel/initial/check-link.py) rejects privileged C in that image.
@@ -15,10 +17,10 @@ Run shell commands from `keel-spark`. Type forms in parentheses at the Fennel pr
 | Session and command | What runs there |
 |---|---|
 | [Hosted REPL](spaces/REPL.md) · `./spaces/repl.sh --demo` | Fennel and [Spaces](spaces/SPACES.md) run on the Mac. The demo creates a temporary `:trial` fork and a `:worker`. No VM starts. |
-| [Live desktop](display/README.md) · `./display/terminal.sh --live` | The Mac hosts the shell, [compiler](spaces/compiler.lua), persistent Spaces and [ledger](storage/ledger.inc). The [initial SPARK actor](display/initial/start.adb) starts a scheduler per CPU and a serial actor, then waits. Drawing programs, the [compositor](display/live/compositor.adb) and the [work queues](display/initial/work_queues.ads) run in guest user mode. |
+| [Live desktop](display/README.md) · `./display/terminal.sh --live` | The Mac hosts the shell, [compiler](spaces/compiler.lua), persistent Spaces and [ledger](storage/ledger.inc). The [initial SPARK actor](net/initial/network_start.adb) sets up the device, starts a scheduler per CPU and a serial actor, then waits. Network actors, drawing programs, the [compositor](display/live/compositor.adb) and the [work queues](display/initial/work_queues.ads) run in guest user mode. |
 | [Standalone Keel](kernel/initial/README.md) · `python3 native/initial/run.py hvf --schedule` | A small first program creates a scheduler and a worker. It delegates permission to run the worker without granting access to its private memory. Build with `./native/build.sh --initial`. |
 | [Guest formulas](formula/LIVE.md) · `(c.connect :hvf)` | A fixed four-CPU guest runs a Fennel computation on a snapshot of a hosted fork. |
-| [UDP on the desktop kernel](net/STACK.md#run-the-stack-on-the-desktop-kernel) · `(c.connect :hvf :network)` | A separate VM runs the same SPARK kernel and per-CPU schedulers with a serial actor and four network actors. Build with `./net/initial/build.sh`. |
+| [Standalone UDP](net/STACK.md#run-the-stack-on-the-desktop-kernel) · `(c.connect :hvf :network)` | From the plain REPL, start the same guest image with just the network services. Build with `./net/initial/build.sh`. |
 | [Clerks and UDP](LOADER.md) · `(c.connect :hvf :native)` | One guest runs [clerks](native/clerk.c), [supervisors](native/router.c) and [network actors](net/STACK.md) with the older [privileged C dispatcher](kernel/dispatch.c) and [user-mode scheduler](native/scheduler.c). |
 | [Program disk](disk/README.md) or [guest SQLite](sql/README.md) · `(c.disk.open :hvf)` or `(c.sql.open :hvf)` | Separate guests use the older kernel and VirtIO block storage. The SQL profile runs its own [SQLite engines](sql/engine.c) and [bookkeeper](sql/book.c). Opening it does not move the desktop's saved Spaces into the guest. |
 
@@ -75,7 +77,7 @@ For the single-CPU Apple Virtualization painter, run `./display/terminal.sh --de
 
 ## Try native networking
 
-Start with the [network profile](net/STACK.md#run-the-stack-on-the-desktop-kernel). It uses the same privileged image as the live desktop. The guest replies `HELLO, KEEL!` on a private Ethernet link.
+For an open Drawterm session, use [the desktop instructions](display/README.md#send-udp-from-drawterm). For a headless test, the [network profile](net/STACK.md#run-the-stack-on-the-desktop-kernel) boots the same image from a plain REPL. The guest replies `HELLO, KEEL!` on a private Ethernet link.
 
 ```sh
 ./net/initial/build.sh

@@ -138,9 +138,9 @@ if __name__ == "__main__":
     parser.add_argument("--cpus", type=int, default=4, choices=range(4, 37), metavar="4..36")
     args = parser.parse_args()
     kernel = (BUILD / "native/initial/kernel.img").read_bytes().ljust(0x20000, b"\0")
-    assert (NET / "network.img").read_bytes()[:0x20000] == kernel
+    assert (NET / "network.img").samefile(BUILD / "display/live.img")
     assert (BUILD / "display/live.img").read_bytes()[:0x20000] == kernel
-    print("PASS identical privileged bytes for standalone, desktop and network")
+    print("PASS one desktop/network image and identical standalone privileged bytes")
     with tempfile.TemporaryDirectory() as folder:
         run(Path(folder), args.cpus, args.mode, False)
         run(Path(folder), args.cpus, args.mode, True)

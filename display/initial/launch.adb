@@ -17,15 +17,15 @@ procedure Launch (Hz, CPUs, Grant, Period, Limit, Window : Word) with SPARK_Mode
 begin
    if CPUs not in 2 .. 36 then Fail; end if;
    for K in Word range 0 .. 1023 loop Store (Serial_Page + 8 * K, 0); end loop;
-   Create (Coordinator, 1, 4, Owner);
+   Create (Coordinator, 1, 8, Owner);
    Call (18, Owner, Limit, Window, 1);
    Create (Driver, 2, 0, Child);
-   Call (9, Child, 14, Serial_Page, 1);
+   Call (9, Child, 16, Serial_Page, 1);
    Call (18, Child, Grant, Period, Owner);
    Store (Queues, Child);
    for CPU in Word range 1 .. CPUs - 1 loop
       Create (CPU, 0, 0, Child);
-      Call (9, Child, 15, Queues, 1);
+      Call (9, Child, 17, Queues, 1);
       Call (10, Child, 0, Owner);
       Call (18, Child, Scheduler_Time, Scheduler_Period, Owner);
       Store (Box (CPU), Child);

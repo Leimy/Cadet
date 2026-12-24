@@ -5,8 +5,9 @@ with Services; use Services;
 --  CPU zero schedules the serial actor, handles the desktop protocol,
 --  installs programs and publishes external events to the scheduler group.
 with Work_Queues;
+with Network;
 procedure Desktop (Hz, CPUs : Word) with SPARK_Mode is
-   subtype Channel is Work_Queues.Channel;
+   subtype Channel is Work_Queues.Local_Slot;
    subtype Client is Channel range 1 .. 3;
    type Receipt is array (0 .. 9) of Word;
    type Job is record
@@ -22,7 +23,7 @@ procedure Desktop (Hz, CPUs : Word) with SPARK_Mode is
    Exits : Word := 0;
    Restarts : constant Word := 2 ** 23;
    Retire : constant Word := 2 ** 21;
-   Network : constant Word := Word'Last - 8;
+   Drawing : Boolean;
    Upper : constant Word := 65536;
 
    procedure Put (V : Word) is
@@ -114,6 +115,7 @@ procedure Desktop (Hz, CPUs : Word) with SPARK_Mode is
          for I in Channel loop
             if Jobs (I).Id /= 0 then Live := Live or Work_Queues.Bit (I); end if;
          end loop;
+         pragma Assert ((Live and Work_Queues.Upper) = 0);
          Publish (Live, CPUs);
          Drain;
          Changed := False;
@@ -182,7 +184,7 @@ procedure Desktop (Hz, CPUs : Word) with SPARK_Mode is
    begin
       Frames := Load (Reply + 8);
       Received := Load (Reply + 16);
-      Put (0); Put (Network);
+      Put (0); Put (Network.Ticket);
       Value := Stamp;
       Put (Value);
       for K in Word range 1 .. CPUs - 1 loop
@@ -223,7 +225,7 @@ procedure Desktop (Hz, CPUs : Word) with SPARK_Mode is
       end if;
    end Sample;
 
-   Msg : Words (0 .. 4);
+   Msg : Network.Message;
    Size, Value, PC, Id : Word;
    Which : Channel;
 begin
@@ -239,63 +241,75 @@ begin
    end loop;
    Put (16#4341_4445_544E_08#); Put (CPUs); Put (Hz);
    Read (Value);
-   Require (Value = Word'Last);
-   for I in Channel range 0 .. 2 loop
-      Read (Size);
-      Receive_Image (Port, Size, PC);
-      Install (I, PC, Word (I + 1));
-      Put (Jobs (I).Ticket);
-   end loop;
-   Jobs (3).Ticket := 4;
-   Life (3, 1, 0);
+   Require (Value in Word'Last | Network.Combined);
+   Drawing := Value = Network.Combined;
+   if Drawing then
+      for I in Channel range 0 .. 2 loop
+         Read (Size);
+         Receive_Image (Port, Size, PC);
+         Install (I, PC, Word (I + 1));
+         Put (Jobs (I).Ticket);
+      end loop;
+      Jobs (3).Ticket := 4;
+      Life (3, 1, 0);
+   end if;
+   Network.Open (Port, Hz, CPUs, Drawing);
    Put (16#4341_4445_544E_02#);
    Put (16#4341_4445_540F#); Put (Hz); Put (183);
    loop
-      for V of Msg loop Read (V); end loop;
+      Network.Read_Command (Port, Msg);
       exit when Msg (0) = 0;
-      Require (Msg (0) = Network);
-      if Msg (4) in Restarts | Retire then
-         Id := Msg (3);
-         if Id mod Span not in 2 .. 4 then Fail; end if;
-         Which := Channel (Id mod Span - 1);
-         Require (Id = Jobs (Which).Ticket);
-         if Msg (4) = Retire then
-            Close (Which);
-            Final (Which);
-         else
-            Receive_Image (Port, Msg (2) / 4, PC);
-            if PC = 0 or Jobs (Which).Id /= 0 or Id / Span = Span - 1 then
-               Put (0);
+      if not Drawing or Msg (0) = Network.Ethernet then
+         Require (Msg (0) = (if Drawing then Network.Ethernet else Network.Ticket));
+         Network.Execute (Port, Msg);
+      else
+         Require (Msg (0) = Network.Ticket);
+         if Msg (4) in Restarts | Retire then
+            Id := Msg (3);
+            if Id mod Span not in 2 .. 4 then Fail; end if;
+            Which := Channel (Id mod Span - 1);
+            Require (Id = Jobs (Which).Ticket);
+            if Msg (4) = Retire then
+               Close (Which);
+               Final (Which);
             else
-               Install (Which, PC, Id + Span);
-               Life (Which, 0, Msg (2) mod 4);
-               Put (Id + Span);
+               Receive_Image (Port, Msg (2) / 4, PC);
+               if PC = 0 or Jobs (Which).Id /= 0 or Id / Span = Span - 1 then
+                  Put (0);
+               else
+                  Install (Which, PC, Id + Span);
+                  Life (Which, 0, Msg (2) mod 4);
+                  Put (Id + Span);
+               end if;
             end if;
+         elsif Msg (2) /= 0 then
+            if Msg (2) not in 1 .. 4 then Fail; end if;
+            Which := Channel (Msg (2) - 1);
+            Call (11, Jobs (Which).Id, Msg (3));
+            Jobs (Which).Grant := Msg (3);
+         elsif Msg (4) not in 0 | Word'Last then
+            Require (Msg (4) in 33 | 57);
+            for K in Word range 1 .. Msg (4) / 8 loop
+               Read (Value);
+               Store (Request + 8 + 8 * K, Value);
+            end loop;
+            Store (Request + 8, Msg (4));
+            Store (Request, Msg (1) + 1);
+            Call (17, Jobs (0).Id);
          end if;
-      elsif Msg (2) /= 0 then
-         if Msg (2) not in 1 .. 4 then Fail; end if;
-         Which := Channel (Msg (2) - 1);
-         Call (11, Jobs (Which).Id, Msg (3));
-         Jobs (Which).Grant := Msg (3);
-      elsif Msg (4) not in 0 | Word'Last then
-         Require (Msg (4) in 33 | 57);
-         for K in Word range 1 .. Msg (4) / 8 loop
-            Read (Value);
-            Store (Request + 8 + 8 * K, Value);
-         end loop;
-         Store (Request + 8, Msg (4));
-         Store (Request, Msg (1) + 1);
-         Call (17, Jobs (0).Id);
+         if Msg (2) /= 0 or Msg (4) not in 0 | Word'Last then Settle; end if;
+         Sample (Msg (1), Msg (4) = Word'Last);
       end if;
-      if Msg (2) /= 0 or Msg (4) not in 0 | Word'Last then Settle; end if;
-      Sample (Msg (1), Msg (4) = Word'Last);
    end loop;
-   for I in reverse Channel loop
-      if Jobs (I).Id /= 0 then Close (I); end if;
-   end loop;
-   for I in Channel loop
-      if Jobs (I).Final (0) /= 0 then Final (I); end if;
-   end loop;
+   if Drawing then
+      for I in reverse Channel loop
+         if Jobs (I).Id /= 0 then Close (I); end if;
+      end loop;
+      for I in Channel loop
+         if Jobs (I).Final (0) /= 0 then Final (I); end if;
+      end loop;
+   end if;
+   Network.Close (Port);
    Flush (Port);
    Require (Port.Unsent = 0);
 end Desktop;

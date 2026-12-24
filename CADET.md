@@ -12,6 +12,12 @@ The [hosted compiler](display/README.md#edit-source-in-a-hosted-space) applies t
 
 Copying a service description preserves information about a computation. Authority to call it comes from a binding. A record may be historical, an execution may be suspended, and a new execution may have the same local name. A saved reference must distinguish those cases.
 
+## One kernel per running host
+
+A running Space Station uses **one Keel kernel across its CPUs**. Adding a local service means admitting an actor and binding the capabilities it needs. A new Space, a fork or another view of the directory needs no new kernel. The Station is a service directory with a different view for each caller. The kernel enforces the underlying rights without interpreting a name like `:udp`.
+
+On the [live desktop](display/README.md#send-udp-from-drawterm), drawing and networking share one boot, one scheduler group and one ledger. Each execution has its own address space and grant. The station can describe a remote service whose work runs on another host under that host's kernel. A physical Mac can also host multiple independent test VMs. The older clerk and storage experiments remain separate until their services are migrated.
+
 ## Design choices to carry forward
 
 - **Keep working through disconnection.** An actor with a local copy should be able to do useful work without holding a distributed lock or asking a remote owner for each edit. A local commit belongs to that fork. On reconnection, validate proposed changes against the parent, preserve unresolved work and explain any refusal. [The cost of working offline](spaces/OFFLINE.md) describes the trade-off and its limits.

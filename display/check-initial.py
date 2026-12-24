@@ -2,6 +2,7 @@
 import argparse
 from pathlib import Path
 import re
+import runpy
 import socket
 import struct
 import subprocess
@@ -13,6 +14,9 @@ LIVE = BUILD / "display/live"
 KERNEL = BUILD / "native/initial"
 WIRE = 2**64 - 9
 PROGRAMS = ("display", "clock", "simulation")
+ETHERNET = 0x4341444554554450
+NET = BUILD/"net/initial"
+peer = runpy.run_path(str(BUILD.parent/"net/initial/check.py"))
 
 
 def run(folder, throttled, cpus=4):
@@ -25,12 +29,19 @@ def run(folder, throttled, cpus=4):
         struct.pack_into("<Q", data, 0x20000 + 40, 20)
         image = folder / "limited.img"
         image.write_bytes(data)
-    args = ["qemu-system-aarch64", "-machine", "virt,gic-version=3", "-cpu", "cortex-a53",
+    args = ["qemu-system-aarch64", "-machine", "virt,gic-version=3,highmem=off,iommu=smmuv3", "-cpu", "cortex-a53",
             "-accel", "tcg", "-smp", str(cpus), "-m", "1G", "-nodefaults", "-display", "none",
-            "-nic", "none", "-no-reboot", "-serial", "stdio", "-kernel", image,
+            "-no-reboot", "-serial", "stdio", "-kernel", image,
             "-d", "int", "-D", trace]
     link, guest = socket.socketpair()
-    with link, guest, subprocess.Popen(args, stdin=guest, stdout=guest) as proc:
+    wire, nic = socket.socketpair()
+    args += ["-netdev", f"socket,id=link,fd={nic.fileno()}", "-device",
+             "virtio-net-pci,addr=1.0,netdev=link,mac=52:54:00:ca:de:01,"
+             "disable-legacy=on,vectors=0,iommu_platform=on"]
+    with link, guest, wire, nic, subprocess.Popen(args, stdin=guest, stdout=guest,
+                                                pass_fds=(nic.fileno(),)) as proc:
+        nic.close()
+        wire.settimeout(5)
         guest.close()
         link.settimeout(15)
 
@@ -49,9 +60,12 @@ def run(folder, throttled, cpus=4):
         try:
             tag, online, hz = read(3)
             assert (tag, online) == (0x43414445544E08, cpus) and hz > 0
-            send(2**64 - 1)
-            for number, name in enumerate(PROGRAMS, 1):
-                elf = (LIVE / (name + ".elf")).read_bytes()
+            send(2**64 - 2)
+            # Use the server programs here so a frame alone can wake a
+            # sleeping desktop. Drawterm normally loads the client ELFs.
+            programs = list(enumerate(PROGRAMS,1))+list(enumerate(("nic","ipv4","udp","service"),5))
+            for number, name in programs:
+                elf = ((LIVE if number < 5 else NET) / (name + ".elf")).read_bytes()
                 send(len(elf))
                 link.sendall(re.sub(b"\0{1,255}", lambda m: bytes([0, len(m[0])]), elf))
                 assert read(1) == (number,)
@@ -61,6 +75,10 @@ def run(folder, throttled, cpus=4):
                 send(WIRE, 0, target, amount, 0)
                 reply = read(15 + cpus)
                 assert reply[:2] == (0, WIRE) and 0 < reply[3 + target] <= amount, reply
+            for target in range(1, 5):
+                send(ETHERNET, 0, target, amount, 0)
+                baseline = read(14 + cpus)
+                assert baseline[:2] == (0, ETHERNET) and baseline[3+target]
             send(WIRE, 0, 0, 0, 33, 3 * 86400 + 123, 0, 0, 0)
             reply = read(15 + cpus)
             assert reply[12] == 1 and reply[-1] == 0, reply
@@ -102,11 +120,27 @@ def run(folder, throttled, cpus=4):
                 size = trace.stat().st_size
                 time.sleep(1.1)
                 assert trace.stat().st_size == size, "exceptions while idle"
+                packet = peer["frame"](False)
+                wire.sendall(struct.pack("!I",len(packet))+packet)
+                length, = struct.unpack("!I",peer["exact"](wire,4))
+                assert length == len(packet)
+                answer = peer["exact"](wire,length)
+                assert answer[26:] == peer["frame"](True)[26:]
+                send(ETHERNET,1,0,0,0)
+                sample = read(14+cpus)
+                assert sample[12:14] == (1,1) and sample[3]>0
+                assert all(0<a<b for a,b in zip(sample[4:8],baseline[4:8]))
+                send(WIRE,frame,0,0,0)
+                assert read(15+cpus)[4:8] == reply[4:8]
+                print("PASS Ethernet alone woke the idle desktop, drawing balances unchanged")
             send(0, 0, 0, 0, 0)
             receipts = [read(10) for _ in PROGRAMS]
             for number, row in enumerate(receipts, 1):
                 assert row[0] == number and row[4] > 0 and row[4] + row[5] == amount, row
                 assert 1 <= row[6] < cpus and row[7] == 18 + 2 * number, row
+            for number in range(5,9):
+                row = read(10)
+                assert row[0] == number and row[4]+row[5] == amount and row[7] == 18+2*number
             assert proc.wait(timeout=5) == 0
             events = trace.read_text()
             if throttled:
@@ -127,6 +161,7 @@ def overlap(folder, cpus):
     # Swap only the user program. A test coordinator immediately retries
     # the empty serial grant, then delegates work before the refill.
     data = bytearray(LIVE.with_suffix(".img").read_bytes()[:0x21000])
+    struct.pack_into("<Q", data, 0x20000 + 32, 1)  # test program has no PCI grant
     data += (BUILD / "display/initial/exercise.bin").read_bytes()
     struct.pack_into("<Q", data, 0x20000 + 16, 1)
     struct.pack_into("<Q", data, 0x20000 + 40, 100)
@@ -149,6 +184,7 @@ def outage(folder, cpus, mode="tcg"):
     # Production launch, Run/Stop, queue and local policy. The EL0 test
     # stages a race for a suspended job, then burns the CPU 0 allowance.
     data = bytearray(LIVE.with_suffix(".img").read_bytes()[:0x21000])
+    struct.pack_into("<Q", data, 0x20000 + 32, 1)  # test program has no PCI grant
     data += (BUILD / "display/initial/outage.bin").read_bytes()
     image = folder / "outage.img"
     image.write_bytes(data)
