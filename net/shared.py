@@ -5,21 +5,22 @@ import struct
 import tempfile
 
 
-def volume(root):
+def volume(root, *, book=False):
     # Called under the Station's exclusive running lock. The first sector
     # in each half holds the Cadet VFS header (sql/vfs.c).
-    target = root / "shared.raw"
+    name = "sponsors" if book else "shared"
+    target = root / (name+".raw")
     legacy = root / "shared.sqlite"
-    marker = root / "shared.provisioned"
+    marker = root / (name+".provisioned")
     if not target.exists():
         if marker.exists():
-            raise RuntimeError("Station volume missing. Restore shared.raw before restarting.")
-        if any(Path(str(legacy)+suffix).exists() for suffix in ("-journal","-wal","-shm")):
+            raise RuntimeError(f"Station volume missing. Restore {name}.raw before restarting.")
+        if not book and any(Path(str(legacy)+suffix).exists() for suffix in ("-journal","-wal","-shm")):
             raise RuntimeError("Stop and recover the old SQLite owner before importing.")
         with tempfile.NamedTemporaryFile(dir=root, delete=False) as disk:
             try:
                 disk.truncate(1024*1024)
-                if legacy.exists():
+                if not book and legacy.exists():
                     size = legacy.stat().st_size
                     if not 512 <= size <= 1023*512 or size%512:
                         raise RuntimeError("legacy Space does not fit the Cadet VFS")

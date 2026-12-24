@@ -39,6 +39,7 @@ function api.connect(mode,kind,path,count)
     assert((not path and count==nil) or kind~=nil,"choose :network or :native for a ledger or CPU count")
     if count~=nil then assert(math.type(count)=="integer","expected an integer CPU count") end
     local db=kind and account_path(path) or nil
+    if kind=="network" and os.getenv("CADET_RESIDENT") then db="guest:station" end
     local frequency,pid,machine,online=boot(mode,kind~=nil,db,db and api.cpus(count) or 4,kind=="network")
     network_only=kind=="network"
     if db then ledger=db end

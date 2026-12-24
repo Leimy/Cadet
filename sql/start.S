@@ -3,7 +3,11 @@
 .text
 .global actor
 actor:
-#ifdef STATION_SPACE
+#ifdef STATION_BOOK
+    ldr x9,=0x41200000
+    mov sp,x9
+    ldr x9,=0x40e00000
+#elif defined(STATION_SPACE)
     ldr x9,=0x40e00000
     mov sp,x9
     ldr x9,=0x40a00000

@@ -28,10 +28,12 @@ The [owner command](stationctl.py) uses existing IPv4 SSH access and Python 3 on
 ./display/terminal.sh --live --fresh --station stud1.local
 ```
 
-The [Fennel receiver](station.fnl) and its sponsor ledger live on the remote Mac. The owner's private `~/.cadet-station/` holds the runtime, log, local control socket and one collection per boot, including its SQLite receipts. The owner funds four actors once at startup. Client attachments create no deposits. Run `status` to see the guest boot, QEMU PID, active clients, outstanding requests, peak overlap, completed frames and remaining milliseconds per actor.
+The [Fennel control script](station.fnl) runs on the remote Mac. The resident guest has five service actors. Four handle packets. A separate [bookkeeper](station-book.c) owns the sponsor ledger. The `interface` sponsor starts the NIC, IPv4 and UDP actors with 250 ms of CPU time each. The `service` sponsor provides 250 ms to the application. Attaching a client spends none of the bookkeeper's budget.
 
-* `python3 -Bu net/stationctl.py refuel stud1.local` deposits and grants 250 ms for each exhausted receiver actor. It leaves active grants alone. The guest can then resume retained work.
-* `python3 -Bu net/stationctl.py stop stud1.local` refuses while clients are attached. After they leave, it settles the remaining grants and stops the receiver. Receipts stay on disk.
+Run `status` to compare `remaining_ms` (live credit) with `ledger.accounts` (durable nanoseconds per actor). A grant stays `held` until renewal or retirement, even as the actor runs. `spent` counts settled usage. `attempt` increases on each grant and survives reboot. `bookkeeper.remaining_ticks / bookkeeper.frequency` gives the bookkeeper's remaining CPU seconds.
+
+* `python3 -Bu net/stationctl.py refuel stud1.local` renews each exhausted actor for 250 ms. Active grants stay untouched. Use `--sponsor interface` to bring up packet delivery alone or `--sponsor service` to resume the application. The guest can finish a request it already accepted. A frame sent before the NIC initializes may be lost.
+* `python3 -Bu net/stationctl.py stop stud1.local` refuses while clients are attached. After they leave, it settles the remaining grants and stops the receiver. The [account totals](../sql/README.md#the-resident-station) stay on disk.
 * This prototype requires SSH access to the owning account. Use it with trusted clients. It provides no separate remote user identities. The resident UDP route carries echo (7000), uppercase (7001) and Space reconciliation (7002). SSH access to the owner account carries administrative authority independently of that route.
 
 ### How a reply finds the right client
@@ -51,7 +53,7 @@ python3 -B net/check-switch.py
 
 [Try the two-window walkthrough](../display/README.md#work-offline-with-a-station-space). The [Station application](space-service.c) inside Keel opens SQLite through the [Cadet VFS](../sql/vfs.c). The receiving Mac supplies QEMU with `~/.cadet-station/shared.raw`. Compare `space` and `cursor` in `status` before and after a restart. The boot ID and grants change, while the Space identity and committed revisions survive. See [volume layout, migration and limits](../sql/README.md#the-resident-station).
 
-The [Fennel adapter](../spaces/shared.lua) mounts this parent for the connected owner as `:shared`. Each desktop keeps its fork point, branch ID, deletion markers and journal locally. Only a resident attachment provides this mount. Both desktops share owner authority. Each side pays for its own guest network actors. The receiver's application grant covers SQLite and the block driver. The Mac pays for Fennel, QEMU, the Ethernet relay and the separate sponsor ledger.
+The [Fennel adapter](../spaces/shared.lua) mounts this parent for the connected owner as `:shared`. Each desktop keeps its fork point, branch ID, deletion markers and journal locally. Only a resident attachment provides this mount. Both desktops share owner authority. Each side pays for its own guest network actors. The receiver's application grant covers SQLite and the block driver. The Mac runs Fennel, QEMU and the Ethernet relay. The guest bookkeeper pays for its own disk traffic.
 
 **Follow a merge.** The local REPL asks its [guest application](client-service.c) to send a tagged request. The two VirtIO NICs exchange UDP via the Mac relays. The receiver's [UDP actor](udp.c) delivers port 7002 to the [Station application](space-service.c). The actor starts a SQLite transaction, reads the current row, checks the [SPARK merge rule](space_guard.ads) and writes only if accepted. A success response goes back through the guest stack after the SQLite commit. The sending guest checks the UDP ports, checksum and 128-bit request tag before releasing the reply.
 

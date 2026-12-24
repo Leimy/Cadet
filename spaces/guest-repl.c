@@ -104,6 +104,12 @@ static int connect_guest(lua_State *L) {
             !hello[1] || hello[3]!=(uint64_t)requested)
             return lost(L);
         cpus=hello[3];
+        if (network_only && getenv("CADET_RESIDENT")) {
+            // The worker validated and passed this endpoint to QEMU.
+            // Leave no copies that could mask EOF when the guest dies.
+            close(atoi(getenv("CADET_PAIR_FD")));
+            funded=1;
+        }
     } else {
         err=start_qemu(hvf,image,4,&child,&serial);
         if (err) return luaL_error(L,"QEMU startup failed: %s",strerror(err));
@@ -279,7 +285,9 @@ static void string_field(lua_State *L,const char *name,const char *value) {
 // Read-only guest diagnostics. No SQL, blocks or mutations on this link.
 static int volume_status(lua_State *L) {
     if (serial<0 || !network_only) return luaL_error(L,"no Station volume");
-    unsigned char cmd[41]={STORE_PREFIX};
+    lua_Integer action=luaL_optinteger(L,1,0);
+    if (action<0 || action>4) return luaL_error(L,"unknown Station operation");
+    unsigned char cmd[41]={STORE_PREFIX,(unsigned char)action};
     uint64_t n;
     char body[256];
     if (!transfer(serial,cmd,sizeof cmd,1) || !transfer(serial,&n,8,0) ||

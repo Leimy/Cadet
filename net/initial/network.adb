@@ -93,6 +93,97 @@ package body Network with SPARK_Mode is
       end loop;
    end Settle;
 
+   --  Only the issuer and the fifth actor share these two pages.
+   --  A network wakeup never schedules the bookkeeper.
+   To_Book : constant Word := Shared + 2 * 4096;
+   From_Book : constant Word := Shared + 3 * 4096;
+   Keeper, Sequence, Credit, Recoveries, Issued : Word := 0;
+   Boot : constant Word := 1;
+   Renew : constant Word := 2;
+   Retire : constant Word := 3;
+   Quantum : constant Word := 250_000_000;
+   Second : constant Word := 1_000_000_000;
+
+   procedure Open_Book (PC : Word) is
+      R : Report;
+   begin
+      Require (PC /= 0 and Hz in 1_000_000 .. 8_000_000_000);
+      Startup := (1, 48, 5, 0, Hz, 5, others => 0);
+      Control (8, PC, 28, 0, 0, R);
+      Require (R.Status = 0);
+      Keeper := R.Value;
+      Store (To_Book, 0);
+      Store (From_Book, 0);
+      Call (9, Keeper, 2, 16#400B_3000#, 0);
+      Call (9, Keeper, 3, 16#400B_2000#, 1);
+      for Kind in Word range 3 .. 4 loop
+         Call (20, Keeper, Kind);
+         Control (20, Actors (3).Id, Kind, 0, 0, R);
+         Require (R.Status = 1);
+      end loop;
+      Admit (0, Keeper, CPUs);
+      Credit := Hz / 1000;
+      Issued := Credit;
+      Call (11, Keeper, Credit);
+   end Open_Book;
+
+   procedure Account (Op : Word; Amount : Word := Quantum; Eligible : Mask := Lower) is
+      R : Report;
+      Recovered : Boolean := False;
+      Selected, Charge : Word := 0;
+      Ticks : constant Word := Amount * Hz / Second;
+   begin
+      for I in Channel loop
+         if Op /= Renew or (Actors (I).Left = 0 and (Eligible and Bit (I)) /= 0) then
+            Selected := Selected or Bit (I);
+            if Op /= Boot and Actors (I).Left = 0 then
+               Charge := Load (From_Book + 40 + 40 * Word (I));
+            elsif Op /= Boot then
+               Charge := (Actors (I).Grant - Actors (I).Left) * Second;
+               Charge := (Charge + Hz - 1) / Hz;
+            end if;
+            Store (To_Book + 24 + 8 * Word (I), Charge);
+         end if;
+      end loop;
+      if Selected = 0 then return; end if;
+      Store (To_Book + 8, Op);
+      Store (To_Book + 16, Amount);
+      Store (To_Book + 56, Selected);
+      Sequence := Sequence + 1;
+      Store (To_Book, Sequence);
+      Call (17, Keeper);
+      --  At most one independent 250 ms recovery grant per authorized
+      --  operation. Resume the same saved PC, never submit a second debit.
+      for Pass in 1 .. 2 loop
+         if Credit = 0 then
+            Recovered := True;
+            Credit := Hz / 4;
+            Issued := Issued + Credit;
+            Recoveries := Recoveries + 1;
+            Call (11, Keeper, Credit);
+         end if;
+         Publish (Bit (0), CPUs);
+         Drain;
+         Control (12, Keeper, 0, 0, 0, R);
+         Require (R.Status = 0 and R.Value in 2 .. 3 and R.Left <= Credit);
+         Credit := R.Left;
+         exit when Credit /= 0 or Load (From_Book) = Sequence;
+         exit when Recovered;
+      end loop;
+      --  Fail closed on disk failure or a stuck bookkeeper.
+      Require (Load (From_Book) = Sequence and Load (From_Book + 8) = 1);
+      if Op /= Retire then
+         for I in Channel loop
+            if (Selected and Bit (I)) /= 0 then
+               Require (Load (From_Book + 40 + 40 * Word (I)) = Amount);
+               Call (11, Actors (I).Id, Ticks);
+               Actors (I).Grant := Ticks;
+            end if;
+         end loop;
+         Settle;
+      end if;
+   end Account;
+
    --  An IRQ can also wake Drain or the serial actor. Observe its sequence
    --  again after any such wait, before committing to another idle wait.
    procedure Events is
@@ -153,6 +244,12 @@ package body Network with SPARK_Mode is
          V := Load (Box (K) + 16);
          Put (V);
       end loop;
+      if Volume then
+         for I in Channel loop
+            V := Load (From_Book + 48 + 40 * Word (I));
+            Put (V); Put (Actors (I).Grant);
+         end loop;
+      end if;
       if Collect and Frames > Want then
          Length := Load (Status_Page + 24);
          Require (Length <= 1472);
@@ -186,6 +283,15 @@ package body Network with SPARK_Mode is
          Install (I, PC);
          Put (Offset + Word (I + 1));
       end loop;
+      if Volume then
+         Read (Size);
+         Receive_Image (Port, Size, PC);
+         Open_Book (PC);
+         Read (Size);
+         Require (Size in 0 | 1);
+         --  The starvation fixture starts each actor with a single tick.
+         Account (Boot, (if Size = 1 then (Second + Hz - 1) / Hz else Quantum));
+      end if;
       Serial := Port;
    end Open;
 
@@ -201,7 +307,24 @@ package body Network with SPARK_Mode is
       Which : Channel;
    begin
       Port := Serial;
-      if Msg (2) /= 0 then
+      if Volume and Msg (4) = Mailbox and Msg (3) in 1 .. 4 then
+         Events;
+         case Msg (3) is
+            when 2 => Account (Renew);
+            when 3 => Account (Renew, Eligible => 7); -- interface
+            when 4 => Account (Renew, Eligible => Bit (3)); -- service
+            when others => null;
+         end case;
+         Put (23 * 8);
+         Put (Issued); Put (Credit); Put (Recoveries);
+         for K in Word range 0 .. 19 loop
+            V := Load (From_Book + 16 + 8 * K);
+            Put (V);
+         end loop;
+         Serial := Port;
+         return;
+      elsif Msg (2) /= 0 then
+         Require (not Volume);
          if Msg (2) not in 1 .. 4 then Fail; end if;
          Which := Channel (Msg (2) - 1);
          Call (11, Actors (Which).Id, Msg (3));
@@ -247,11 +370,18 @@ package body Network with SPARK_Mode is
       for I in Channel loop
          Control (13, Actors (I).Id, 0, 0, 0, R);
          Require (R.Status = 0 and R.Value <= Actors (I).Left);
+         Actors (I).Left := R.Value;
          Put (Offset + Word (I + 1)); Put (0); Put (0); Put (0);
          Put (Actors (I).Grant - R.Value); Put (R.Value);
          V := Load (Home (Second_Group (I)));
          Put (V); Put (R.Tag); Put (0); Put (0);
       end loop;
+      if Volume then
+         Account (Retire);
+         Control (13, Keeper, 0, 0, 0, R);
+         Require (R.Status = 0 and R.Value = Credit);
+         Put (Sequence);
+      end if;
       Serial := Port;
    end Close;
 end Network;

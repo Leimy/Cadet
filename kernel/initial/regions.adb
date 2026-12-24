@@ -73,6 +73,11 @@ package body Regions with SPARK_Mode is
    procedure Board (T : in out Pages.Tables) is
       J : constant Pages.Slot := Board_Base;
    begin
+      T (J - 5) := 16#3F01_8000# or User_RW or 4;
+      T (J - 4) := 16#1000_8000# or User_RW or 4;
+      for N in 0 .. 2 loop
+         T (J - 3 + N) := (16#4041_5000# + Word (N) * 4096) or User_RW;
+      end loop;
       T (J) := 16#3F00_8000# or User_RW or 4;
       T (J + 1) := 16#0905_0000# or User_RW or 4;
       T (J + 2) := Resource_Entry (8);
@@ -111,10 +116,13 @@ package body Regions with SPARK_Mode is
       if Kind = Large_Image then
          if J = 517 then return 16#40A0_0000# or (User_RX - 2); end if;
          if J = 518 then return 16#40C0_0000# or (User_RW - 2); end if;
+      elsif Kind = Other_Image then
+         if J = 519 then return 16#40E0_0000# or (User_RX - 2); end if;
+         if J = 520 then return 16#4100_0000# or (User_RW - 2); end if;
       elsif J in Leaf (0) .. Leaf (1) then
-         return (16#4041_3000# + Word (J - Leaf (0)) * 4096) or User_RW;
+         return ((if Kind = Third_Device then 16#4041_8000# else 16#4041_3000#) + Word (J - Leaf (0)) * 4096) or User_RW;
       elsif J in Leaf (8) .. Leaf (11) then
-         return (16#1000_4000# + Word (J - Leaf (8)) * 4096) or User_RW or 4;
+         return ((if Kind = Third_Device then 16#1000_8000# else 16#1000_4000#) + Word (J - Leaf (8)) * 4096) or User_RW or 4;
       end if;
       return 0;
    end Extra;

@@ -27,7 +27,7 @@ done
 "$cc" -c native/ports.S -o "$d/words.o"
 aarch64-elf-ld -z max-page-size=4096 --gc-sections -T "$k/actor.ld" \
     --defsym=elf_file=0x40110000 --defsym=segments=0x40140000 --defsym=startup_page=0x40150000 \
-    --defsym=dma_tables=0x40178000 --defsym=disk_tables=0x40175000 "$d/board.o" "$d/network_start.o" "$d/network.o" "$d/mmio.o" "$d/lease.o" \
+    --defsym=third_tables=0x4016d000 --defsym=dma_tables=0x40178000 --defsym=disk_tables=0x40175000 "$d/board.o" "$d/network_start.o" "$d/network.o" "$d/mmio.o" "$d/lease.o" \
     -Map="$d/desktop.map" "$d/words.o" "$d/start.o" "$d/launch.o" "$d/services.o" "$d/work_queues.o" "$d/desktop.o" "$d/receive_image.o" "$d/images.o" "$k/memory.o" \
     -o "$d/desktop.elf"
 # A flat boot enters at Code_Base, before any Ada register marshalling.

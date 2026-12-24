@@ -6,11 +6,13 @@
 (local vm (c.connect (os.getenv :CADET_ACCEL) :network cpus))
 (assert (and (= :initial vm.kernel) (. (c.station) :services :network)))
 (local boot (. (c.network) :boot))
-(c.deposit :interface 750 :start)
-(c.deposit :service 250 :start)
-(each [_ actor (ipairs [:nic :ipv4 :udp :application])]
-  (local payer (if (= actor :application) :service :interface))
-  (assert (= :funded (. (c.refuel actor payer 250 actor) :status))))
+(local resident (os.getenv :CADET_RESIDENT))
+(when (not resident)
+  (c.deposit :interface 750 :start)
+  (c.deposit :service 250 :start)
+  (each [_ actor (ipairs [:nic :ipv4 :udp :application])]
+    (local payer (if (= actor :application) :service :interface))
+    (assert (= :funded (. (c.refuel actor payer 250 actor) :status)))))
 (fn sample []
   (local n (c.network))
   (assert (and (= n.boot boot) (= n.cpus cpus) (= n.pid vm.pid)))
@@ -32,17 +34,28 @@
          n.remaining_ticks.nic n.remaining_ticks.ipv4 n.remaining_ticks.udp
          n.remaining_ticks.application))
 (each [command (io.lines)]
-  (if (= :volume command)
+  (if (= :book command)
+    (let [rows (volume_status 1)]
+      (assert (= 184 (# rows)))
+      (local counters [(string.unpack (string.rep "<I8" 23) rows)])
+      (table.remove counters) ; string.unpack also returns the next byte index
+      (print (table.concat counters " ")))
+    (= :volume command)
     (print (volume_status))
     (let [n (sample)]
       (match command
         :status (report n)
-        :refuel (do (renew n) (report (sample)))
+        :refuel (do (if resident (volume_status 2) (renew n)) (report (sample)))
+        :refuel-interface (do (volume_status 3) (report (sample)))
+        :refuel-service (do (volume_status 4) (report (sample)))
         :sample (print :sample boot n.received n.frames n.nic_irqs n.actors.application.spent_ticks)
         :finish (do
                   (c.disconnect)
-                  (each [_ payer (ipairs [:interface :service])]
-                    (local b (c.balance payer))
-                    (assert (and (= 0 b.held b.forfeited) (= b.funded (+ b.available b.spent)))))
-                  (print :closed boot n.received n.frames (. (c.balance :service) :spent)))
+                  (if resident
+                    (print :closed boot n.received n.frames)
+                    (do
+                      (each [_ payer (ipairs [:interface :service])]
+                        (local b (c.balance payer))
+                        (assert (and (= 0 b.held b.forfeited) (= b.funded (+ b.available b.spent)))))
+                      (print :closed boot n.received n.frames (. (c.balance :service) :spent)))))
         _ (error "expected sample or finish")))))

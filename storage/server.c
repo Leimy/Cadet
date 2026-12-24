@@ -351,6 +351,11 @@ int main(int argc,char **argv) {
             (!disk_mode && !sql_mode && !display_mode && !network_only && getenv("CADET_NO_NIC_FIXTURE") && cpus!=4))
             die("unsupported guest CPU count");
     }
+    guest_book=network_only && getenv("CADET_RESIDENT");
+    if (guest_book) {
+        live(argv[3]);
+        return 0;
+    }
     if (sql_mode) {
         // Guest-funded board. Never open or initialize a hosted ledger.
         disk_path=argv[2];

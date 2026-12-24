@@ -133,7 +133,7 @@ static Switch transition;
 static int policy_message(word hz) {
     word marker;
     if (!transfer(guest_fd,&marker,sizeof marker,0)) die("missing policy frame");
-    if (marker==selector() && (wire>=0 || peripheral())) return 3;
+    if (marker==selector() && (network_session() || peripheral())) return 3;
     if (marker==SYSTEM_TICKET && (wire>=0 || peripheral())) return 4;
     if (marker==SYSTEM_BLOCKED && (wire>=0 || peripheral())) return 5;
     if (marker==POLICY_ACK) {
@@ -419,7 +419,7 @@ static void live(const char *mode) {
         start_qemu(hvf,"build/native/guest.img",cpus,&guest_pid,&guest_fd) : start_network(hvf);
     if (err) die("cannot start native guest");
     atexit(stop_live);
-    if (wire>=0 || peripheral()) start_actors();
+    if (network_session() || peripheral()) start_actors();
     word hello[3];
     if (!transfer(guest_fd,hello,sizeof hello,0) || hello[0]!=NATIVE_HELLO ||
         hello[1]<1000 || hello[1]>10000000000ULL || hello[2]!=183)
@@ -427,7 +427,7 @@ static void live(const char *mode) {
     word hz=hello[1];
     hello[2]=guest_pid;
     guest_idle=1;
-    if (wire<0 && !peripheral()) kill(guest_pid,SIGSTOP);
+    if (!network_session() && !peripheral()) kill(guest_pid,SIGSTOP);
     if (sql_mode) {
         if (!io(0,hello,sizeof hello,1) || !io(0,&cpus,sizeof cpus,1)) return;
         resident_session(hz);
@@ -436,11 +436,13 @@ static void live(const char *mode) {
     }
     arc4random_buf(&boot_id,sizeof boot_id);
     boot_id &= INT64_MAX;
-    sqlite3_stmt *boot=query("INSERT INTO native_boots(boot,cpus) VALUES(?1,?2)");
-    number(boot,1,boot_id);
-    number(boot,2,cpus);
-    row(boot);
-    sql(sqlite3_finalize(boot));
+    if (!guest_book) {
+        sqlite3_stmt *boot=query("INSERT INTO native_boots(boot,cpus) VALUES(?1,?2)");
+        number(boot,1,boot_id);
+        number(boot,2,cpus);
+        row(boot);
+        sql(sqlite3_finalize(boot));
+    }
     // The console must never mistake the test peer for a real LAN link.
     if (display_mode) hello[0]=paired ? 0x434144455416UL : 0x434144455415UL;
     if (!io(0,hello,sizeof hello,1) || !io(0,&cpus,sizeof cpus,1)) return;
@@ -462,10 +464,12 @@ static void live(const char *mode) {
             do { ready=poll(streams,2,5000); } while (ready<0 && errno==EINTR);
             if (ready<=0) die("native guest timed out, grants held");
             if (streams[1].revents) { progress(hz,0); continue; }
-        } else if (wire<0) kill(guest_pid,SIGSTOP);
+        } else if (!network_session()) kill(guest_pid,SIGSTOP);
 
         char key[43]="@";
         if (!io(0,key+1,41,0)) break;
+        if (guest_book && key[1]!=CLOSE_PREFIX && key[1]!=NETWORK_PREFIX && key[1]!=STORE_PREFIX)
+            die("Station funding belongs to the guest");
         if (network_only && key[1]!=CLOSE_PREFIX && key[1]!=NETWORK_PREFIX &&
             key[1]!=STORE_PREFIX && key[1]!=REFUEL_PREFIX && key[1]!=UDP_PREFIX && key[1]!=RESUME_PREFIX)
             die("network guest accepts only network operations");
@@ -481,7 +485,7 @@ static void live(const char *mode) {
             word done=DONE;
             if (!io(0,&done,sizeof done,1)) break;
         } else if (batch) die("missing group release");
-        else if (wire>=0 && key[1]==CLOSE_PREFIX) {
+        else if (network_session() && key[1]==CLOSE_PREFIX) {
             // A running clerk survives the REPL. Otherwise acknowledge
             // disconnect only after the ledger has released the holds.
             if (active) {
@@ -491,10 +495,10 @@ static void live(const char *mode) {
             break;
         } else if (key[1]==SYSTEM_PREFIX) {
             if (!system_command(key+1,hz)) break;
-        } else if (wire>=0 && (key[1]==NETWORK_PREFIX || key[1]==REFUEL_PREFIX)) {
+        } else if (network_session() && (key[1]==NETWORK_PREFIX || key[1]==REFUEL_PREFIX)) {
             if (!network_report(hz,key[1]==REFUEL_PREFIX)) break;
         } else if (network_only && key[1]==STORE_PREFIX) {
-            if (!volume_report()) break;
+            if (!volume_report((unsigned char)key[2])) break;
         } else if (wire>=0 && (key[1]==UDP_PREFIX || key[1]==RESUME_PREFIX)) {
             if (!datagram(hz,key[1]==RESUME_PREFIX,7000+(unsigned char)key[2],
                           (unsigned char)key[3]+256u*(unsigned char)key[4])) break;
@@ -525,7 +529,7 @@ static void live(const char *mode) {
     while (active) progress(hz,0);
     for (word scope=0;scope<POLICY_SCOPES;scope++)
         if (pairs[scope].installed || pairs[scope].standby) activate("%",hz,0,scope);
-    if (wire>=0) finish_actors(hz);
+    if (network_session()) finish_actors(hz);
     if (closing) {
         word done=DONE;
         io(0,&done,sizeof done,1);

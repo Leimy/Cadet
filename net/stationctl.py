@@ -80,6 +80,8 @@ if __name__ == "__main__":
     for action in ("start","status","refuel","stop"):
         p = commands.add_parser(action)
         p.add_argument("host")
+        if action=="refuel":
+            p.add_argument("--sponsor",choices=["interface","service"],help="only refill this sponsor's exhausted actors")
         if action=="start":
             p.add_argument("--portable",action="store_true",help="include Homebrew QEMU and libraries")
             p.add_argument("--cpus",type=int,default=os.getenv("CADET_PEER_CPUS","4"))
@@ -91,6 +93,8 @@ if __name__ == "__main__":
             parser.error("choose 4..36 CPUs")
         report = start(args.host,args.cpus,args.accel,args.portable)
     else:
+        if args.action=="refuel" and args.sponsor:
+            args.action+="-"+args.sponsor
         report = manage(args.host,args.action)
     print(json.dumps(report,indent=2))
     if report["status"] in ("offline","busy"):

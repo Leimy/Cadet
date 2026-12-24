@@ -105,9 +105,23 @@ class Station:
         received, frames, irqs, hz, *left = map(int, fields[2:])
         names = ("nic","ipv4","udp","application")
         report = self.control("volume").split()
+        if not report and not left[-1]:
+            report = ["opening","0","0","0","0","pending"]
         require(len(report)==6, f"guest volume failed to open: {report}")
         identity, cursor, reads, writes, flushes, version = report
-        return dict(status="running", boot=self.boot, pid=self.pid, cpus=self.cpus,
+        issued, credit, recoveries, *rows = map(int,self.control("book").split())
+        require(len(rows)==20 and credit<=issued,"invalid guest ledger report")
+        accounts = {}
+        for i,name in enumerate(names):
+            funded, spent, lost, held, attempt = rows[5*i:5*i+5]
+            require(funded>=spent+lost+held and attempt>0,"unbalanced guest account")
+            accounts[name] = dict(sponsor="service" if i==3 else "interface",
+                                  funded=funded, spent=spent, forfeited=lost, held=held,
+                                  available=funded-spent-lost-held, attempt=attempt)
+        return dict(status="running", boot=self.boot,
+                    ledger=dict(source="guest",unit="ns",accounts=accounts),
+                    bookkeeper=dict(issued_ticks=issued,remaining_ticks=credit,
+                                    recovery_grants=recoveries,frequency=hz), pid=self.pid, cpus=self.cpus,
                     space=identity, cursor=int(cursor), sqlite=version,
                     disk=dict(reads=int(reads),writes=int(writes),flushes=int(flushes)),
                     clients=len(self.links), peak_clients=self.peak,
@@ -154,7 +168,7 @@ class Station:
             self.peak = max(self.peak, len(self.links))
             send(conn,dict(result=self.ready, port=link.getsockname()[1], token=route.token.hex()))
             return True
-        if action in ("status","refuel"):
+        if action in ("status","refuel","refuel-interface","refuel-service"):
             send(conn,self.status(action))
         elif action == "stop" and not self.links:
             receipt = self.control("finish")
@@ -215,10 +229,11 @@ def serve(root, cpus, accel):
         os.chdir(runtime)
         os.environ["PATH"] = f"{runtime}/bin:/opt/homebrew/bin:/usr/local/bin:" + os.environ["PATH"]
         os.environ["CADET_RESIDENT"] = "1"
-        collection = tempfile.mkdtemp(prefix="boot-",dir=root)
         path = root/"control"
         os.environ["CADET_STATION_VOLUME"] = volume(root)
-        with owner(collection, "server", accel, cpus, initial=True, station=True) as (stream, control):
+        os.environ["CADET_STATION_BOOK"] = volume(root,book=True)
+        with tempfile.TemporaryDirectory(prefix="boot-",dir=root) as collection, \
+             owner(collection, "server", accel, cpus, initial=True, station=True) as (stream, control):
             station = Station(stream,control)
             with socket.socket(socket.AF_UNIX) as listener:
                 if path.is_socket():
@@ -228,6 +243,8 @@ def serve(root, cpus, accel):
                 try:
                     output(station.status())
                     station.run(listener)
+                except EOFError:
+                    sys.exit("Station guest stopped before settlement")
                 finally:
                     path.unlink()
 
@@ -273,7 +290,7 @@ def proxy(root, action):
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser()
-    parser.add_argument("action",choices=["serve","status","refuel","stop","attach"])
+    parser.add_argument("action",choices=["serve","status","refuel","refuel-interface","refuel-service","stop","attach"])
     parser.add_argument("--root",type=Path,default=HOME)
     parser.add_argument("--cpus",type=int,default=4)
     parser.add_argument("--accel",choices=["hvf","tcg"],default="hvf")

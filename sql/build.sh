@@ -59,7 +59,7 @@ if [ "$mode" = --station ]; then
             -fno-tree-loop-distribute-patterns -Idisk -c "disk/$unit.adb" -o "$out/$unit.o"
     done
     aarch64-elf-gcc -c disk/registers.S -o "$out/registers.o"
-    for src in net/service net/space-service sql/vfs sql/libc; do
+    for src in net/service net/space-service net/station-book sql/vfs sql/libc; do
         clang "$@" -Wall -Wextra -Werror -DSTATION_SPACE -c "$src.c" -o "$out/${src##*/}.o"
     done
     aarch64-elf-ld -z max-page-size=4096 --gc-sections --defsym=station_image=1 -T sql/engine.ld \
@@ -68,7 +68,15 @@ if [ "$mode" = --station ]; then
         "$d/sqlite3.o" $objects build/native/libcadet.a -o "$out/space.elf"
     id=$(shasum -a 256 "$out/space.elf" | cut -d ' ' -f1)
     ./native/link.sh "$out/station.elf" sql/start.S -DSTATION_SPACE "-DENGINE_ID=\"$id\""
-    aarch64-elf-size "$out/space.elf"
+    aarch64-elf-gcc --RTS=build/rts -gnat2022 -mgeneral-regs-only -Os -fno-pie \
+        -Inet -c net/station_grants.adb -o "$out/station_grants.o"
+    aarch64-elf-ld -z max-page-size=4096 --gc-sections --defsym=book_image=1 -T sql/engine.ld \
+        "$out/station-book.o" "$out/station_grants.o" "$out/vfs.o" "$out/libc.o" \
+        "$out/virtblk.o" "$out/local_block.o" "$out/registers.o" \
+        "$d/sqlite3.o" $objects build/native/libcadet.a -o "$out/book.elf"
+    id=$(shasum -a 256 "$out/book.elf" | cut -d ' ' -f1)
+    ./native/link.sh "$out/book-entry.elf" sql/start.S -DSTATION_BOOK "-DENGINE_ID=\"$id\""
+    aarch64-elf-size "$out/space.elf" "$out/book.elf"
     exit
 fi
 # The hosted ledger and this native EL0 actor use the same SPARK policy.

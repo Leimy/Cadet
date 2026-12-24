@@ -5,7 +5,7 @@ out=$PWD/build/net/model
 java=${JAVA:-$PWD/build/caps/tools/jre/Contents/Home/bin/java}
 jar=${TLA_JAR:-$PWD/build/caps/tools/tla2tools.jar}
 mkdir -p "$out"
-cp net/model/Shared.* net/model/Dma.* net/model/Channel.* net/model/Sleep.* net/model/Wake.* net/model/Idle.* net/model/Session.* net/model/Refuel.* net/model/Pair.* net/model/Carrier.* net/model/Routes.* net/model/Allowance.* "$out/"
+cp net/model/Book.* net/model/Shared.* net/model/Dma.* net/model/Channel.* net/model/Sleep.* net/model/Wake.* net/model/Idle.* net/model/Session.* net/model/Refuel.* net/model/Pair.* net/model/Carrier.* net/model/Routes.* net/model/Allowance.* "$out/"
 cd "$out"
 model=Dma
 run_model() {
@@ -105,6 +105,12 @@ run_model SpendReserve 'Invariant Independent is violated'
 run_model SecondRefill 'Invariant SingleRenewal is violated'
 run_model BankPeriods 'Invariant Capped is violated'
 run_model NoAlarm 'Temporal property Drained was violated'
+
+model=Book
+run_model Book
+run_model RunEarly 'Invariant Backed is violated'
+run_model RecycleHold 'Invariant Conserved is violated'
+run_model BillBook 'Invariant Independent is violated'
 
 model=Shared
 run_model Shared

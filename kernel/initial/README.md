@@ -34,14 +34,14 @@ Omit `--fresh` to reopen your usual collection. Choose 4–36 CPUs at launch. Th
 
 ### How does a device reach an actor?
 
-Both the live desktop and the headless `:network` profile use this sequence. The live desktop loads drawing clients alongside the network stack. The headless profile leaves the drawing slots empty.
+Both the live desktop and the headless `:network` profile use this sequence. The live desktop loads drawing clients alongside the network stack. The headless profile has no drawing actors. A persistent receiver uses one free scheduler slot for its bookkeeper.
 
 1. The [board record](../../display/initial/pack.py) selects endowment 3. It requires construction and console rights, a periodic budget and no extra boot images. The fixed DMA area occupies the physical window otherwise used for those images.
 2. [Network_Start](../../net/initial/network_start.adb) is trusted user code. It verifies the VirtIO PCI layout, requires `ACCESS_PLATFORM` and sets up SMMUv3 translation for requester 8 to eight DMA pages before enabling bus mastering. It then calls Start. When init endows the service constructor, Keel removes init's setup mappings, including PCI, SMMU and translation tables.
 3. The [CPU 0 scheduler](../../net/initial/network.adb) admits four network ELFs through the [shared loader](../../display/initial/receive_image.adb). It links adjacent actors with data pages and notifications. Only the NIC receives the eight DMA pages and four device register pages. The grant is pinned to that execution until reset. Reusing a context gives the new actor no device rights.
 4. The driver arms the line. When CPU 0 takes the level interrupt, [entry.S](entry.S) masks it, advances an event counter and acknowledges it. The scheduler checks the counter across serial and queue waits, wakes the NIC and publishes work. The NIC clears the device status, rearms the line and drains both rings. A wake grants no CPU time. Further packet processing can wait for sponsorship.
 
-The [resident Station](../../sql/README.md#the-resident-station) also uses a second device. Init assigns requester 16 a distinct translation root, VMID and two DMA pages at physical `0x40413000`. Only the Station application receives its register window and pool. The block queue requests no interrupt. It checks completions during an active transfer on the application's budget.
+The [resident Station](../../sql/README.md#the-resident-station) also uses two polled block devices. Init assigns PCI requesters 16 and 24 distinct translation roots and VMIDs. Their two-page DMA pools start at physical `0x40413000` and `0x40418000`. The application and bookkeeper receive separate register windows, pools and private RX/RW images. The existing pinned-resource operation binds each window once. Neither device requests interrupts. Each driver polls only during a transfer on its own actor's budget.
 
 Keel knows the fixed resource windows and one interrupt line. User code knows the PCI protocol, VirtIO queues, actor order, packets and prices. There is no hot reassignment or device reset protocol. See [checks and assumptions](../../VERIFICATION.md#device-ownership-and-interrupts).
 

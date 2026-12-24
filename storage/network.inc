@@ -93,7 +93,19 @@ static void network_command(word hz,word target,word ticks,word command,byte *da
         s.received<group->report.sample.received || s.frames>s.received ||
         ((!paired || initiator) && s.frames>group->packets+group->report.pending+sql_retired))
         die("invalid network sample");
-    if (sql_mode) {
+    if (guest_book) {
+        for (unsigned i=0;i<MEMBERS;i++) {
+            Funding *g=&group->report.grants[i];
+            word receipt[2];
+            if (!transfer(guest_fd,receipt,sizeof receipt,0) || !receipt[0] || receipt[1]<s.left[i])
+                die("invalid guest grant");
+            g->id=receipt[0];
+            g->ticks=receipt[1];
+            strcpy(g->sponsor,i==APPLICATION_SLOT ? "service" : "interface");
+        }
+        group->report.pending=s.received>s.frames;
+    }
+    if (sql_mode || guest_book) {
         // The guest issuer and ledger own all grants and receipts.
         group->report.sample=s;
         return;

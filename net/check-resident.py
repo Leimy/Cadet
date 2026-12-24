@@ -61,6 +61,7 @@ def check(host, mode):
         later = manage(host,"status")
         if initial["clients"] == 0 and idle["frames"]==later["frames"]:
             assert later["clients"]==0 and idle["remaining_ms"]==later["remaining_ms"]
+            assert idle["bookkeeper"]==later["bookkeeper"] and idle["ledger"]==later["ledger"]
             print("PASS no clients and unchanged actor grants",boot)
         round_trip(("return",))
     final = manage(host,"status")

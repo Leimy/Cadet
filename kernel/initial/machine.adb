@@ -528,7 +528,7 @@ package body Machine with SPARK_Mode is
          Reply (Denied);
       elsif Op = 20 and A = 0 and Issuer /= 0 and Current = Issuer then
          Bind_Device (I);
-      elsif Op = 20 and Issuer /= 0 and Current = Issuer and A in 1 .. 2 then
+      elsif Op = 20 and Issuer /= 0 and Current = Issuer and A in 1 .. Regions.Extension'Pos (Regions.Extension'Last) + 1 then
          declare
             Kind : constant Regions.Extension := Regions.Extension'Val (A - 1);
             Mapped : Boolean := False;

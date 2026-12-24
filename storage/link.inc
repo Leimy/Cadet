@@ -22,7 +22,10 @@ static Residents *group=&primary;
 #define DESKTOP_NET 0x4341444554554450UL
 static word selector(void) { return group==&uplink ? DESKTOP_NET : NETWORK_TICKET; }
 static word cpus=MIN_CPUS;
-static int display_mode,sql_mode,sql_retired,network_only;
+static int display_mode,sql_mode,sql_retired,network_only,guest_book;
+// A resident passes the endpoint exclusively to QEMU so the owner
+// observes EOF if the guest dies. Other sessions retain the test peer.
+static int network_session(void) { return guest_book || wire>=0; }
 static word retired_view[MEMBERS][CLERK_WORDS],view_generation[MEMBERS];
 static unsigned view_input[MEMBERS]={0,1,2};
 static char view_name[MEMBERS][41];
@@ -110,22 +113,30 @@ static int start_network(int hvf) {
         "-serial","stdio","-cpu",hvf?"host":"cortex-a53","-accel",hvf?"hvf":"tcg",
         "-netdev",backend,"-device",device,"-kernel",
         (display_mode || network_only)?"build/display/live.img":"build/native/guest.img",
-        NULL,NULL,NULL,NULL,NULL,NULL,NULL};
-    char drive[PATH_MAX+80];
-    if (network_only && paired && !initiator && getenv("CADET_RESIDENT")) {
+        NULL,NULL,NULL,NULL,NULL,NULL,NULL,NULL,NULL,NULL,NULL,NULL,NULL};
+    char drive[PATH_MAX+80],book[PATH_MAX+80];
+    if (guest_book) {
+        const char *path=getenv("CADET_STATION_BOOK");
+        if (!paired || initiator || !path || *path!='/' || strchr(path,',') || strlen(path)>=PATH_MAX)
+            die("invalid Station ledger");
+        snprintf(book,sizeof book,"if=none,id=book,format=raw,cache=writeback,file=%s",path);
         const char *volume=getenv("CADET_STATION_VOLUME");
         if (!volume || *volume!='/' || strchr(volume,',') || strlen(volume)>=PATH_MAX)
             die("invalid Station volume");
         snprintf(drive,sizeof drive,"if=none,id=state,format=raw,cache=writeback,file=%s",volume);
-        unsigned n=sizeof args/sizeof *args-7;
+        unsigned n=sizeof args/sizeof *args-13;
         args[n++]="-drive"; args[n++]=drive;
         args[n++]="-device";
         args[n++]="virtio-blk-pci,addr=2.0,drive=state,iommu_platform=on,disable-legacy=on,vectors=0";
-        args[n++]="-device"; args[n]="loader,file=build/net/initial/space.elf";
+        args[n++]="-device"; args[n++]="loader,file=build/net/initial/space.elf";
+        args[n++]="-drive"; args[n++]=book;
+        args[n++]="-device";
+        args[n++]="virtio-blk-pci,addr=3.0,drive=book,iommu_platform=on,disable-legacy=on,vectors=0";
+        args[n++]="-device"; args[n]="loader,file=build/net/initial/book.elf";
     }
     int err=start_child(args,0,&guest_pid,&guest_fd);
     close(link[1]);
-    if (err) close(link[0]);
+    if (err || guest_book) close(link[0]);
     else wire=link[0];
     return err;
 }
@@ -152,7 +163,7 @@ static void start_actors(void) {
     }
     if (paired && !initiator && !getenv("CADET_PAIR_STATION")) names[APPLICATION_SLOT]="busy";
     word hello[3],option=display_mode ? REPL_STACK-1 : REPL_STACK,ack;
-    if (network_only && paired && !initiator && getenv("CADET_RESIDENT")) option=REPL_STACK-2;
+    if (guest_book) option=REPL_STACK-2;
     if (!transfer(guest_fd,hello,sizeof hello,0) || hello[0]!=STACK_HELLO ||
         hello[1]!=cpus || !hello[2] || !transfer(guest_fd,&option,sizeof option,1))
         die("network bootstrap or online CPU count mismatch");
@@ -170,7 +181,7 @@ static void start_actors(void) {
         else if (sql_mode && (i==1 || i==2)) snprintf(path,sizeof path,"build/sql/start.elf");
         else if (disk_path) snprintf(path,sizeof path,"build/disk/%s.elf",group->names[i]);
         else if (display_mode) snprintf(path,sizeof path,"build/display/live/%s.elf",group->names[i]);
-        else if (network_only && paired && !initiator && i==APPLICATION_SLOT && getenv("CADET_RESIDENT"))
+        else if (guest_book && i==APPLICATION_SLOT)
             snprintf(path,sizeof path,"build/net/initial/station.elf");
         else snprintf(path,sizeof path,"build/net/%s/%s%s.elf",network_only?"initial":"stack",initiator ? "client-" : "",names[i]);
         // The owner may supply a different ELF for the second surface.
@@ -182,6 +193,17 @@ static void start_actors(void) {
         if (!transfer(guest_fd,&size,8,1) || !send_image(group->images[i].elf,size) ||
             !transfer(guest_fd,&ack,8,0) || ack!=slot+1) die("network actor load failed");
     }
+    if (guest_book) {
+        FILE *f=fopen("build/net/initial/book-entry.elf","rb");
+        if (!f) die("missing bookkeeper entry");
+        static char entry[FILE_LIMIT];
+        word size=fread(entry,1,sizeof entry,f);
+        if (!size || fgetc(f)!=EOF || ferror(f)) die("invalid bookkeeper entry");
+        fclose(f);
+        word starve=getenv("CADET_TEST_STARVE")!=NULL;
+        if (!transfer(guest_fd,&size,8,1) || !send_image(entry,size) ||
+            !transfer(guest_fd,&starve,8,1)) die("bookkeeper load failed");
+    }
     group=&primary;
     if (!transfer(guest_fd,&ack,8,0) || ack!=STACK_READY) die("network startup failed");
 }
@@ -189,10 +211,10 @@ static void start_actors(void) {
 #include "network.inc"
 
 // Pull a bounded guest report, never a storage request.
-static int volume_report(void) {
+static int volume_report(unsigned action) {
     byte body[256];
-    word count,msg[5]={selector(),0,0,0,STORE_MAILBOX};
-    if (!network_only || !paired || initiator || !getenv("CADET_RESIDENT"))
+    word count,msg[5]={selector(),0,0,action,STORE_MAILBOX};
+    if (!guest_book || action>4)
         die("not a resident Station");
     return transfer(guest_fd,msg,sizeof msg,1) && transfer(guest_fd,&count,8,0) &&
            count<=sizeof body && (!count || transfer(guest_fd,body,(count+7)&~7UL,0)) &&
@@ -317,7 +339,11 @@ static void finish_actors(word hz) {
         }
     }
     // All frames have retired. Return every unused allowance atomically.
-    if (!sql_mode) {
+    if (guest_book) {
+        word receipt;
+        if (!transfer(guest_fd,&receipt,8,0) || receipt<2)
+            die("guest sponsor settlement unconfirmed");
+    } else if (!sql_mode) {
         exec("BEGIN IMMEDIATE");
         for (unsigned i=0;i<MEMBERS;i++)
             if (group->report.sample.left[i]) settle_network(i,returned[i],hz);

@@ -24,6 +24,8 @@ procedure Network_Start (Role, Hz, CPUs, Grant, Period : Word) with SPARK_Mode i
      Global => (In_Out => Environment), Always_Terminates;
 
    Other : constant Word := PCI + 16#3000#;
+   Third_Config : constant Word := PCI - 5 * 4096;
+   Third_Tables : Pages.Tables with Import, External_Name => "third_tables";
    Disk_Tables : Pages.Tables with Import, External_Name => "disk_tables";
    procedure Endpoint (Config, Window, Base : Word) is
       P, Kind, Flags, Page, V : Word;
@@ -67,7 +69,8 @@ procedure Network_Start (Role, Hz, CPUs, Grant, Period : Word) with SPARK_Mode i
       Device : constant Word := Stream + 8 * 64;
       Second : constant Word := Stream + 16 * 64;
       V : Word;
-      Block : Boolean;
+      Third : constant Word := Stream + 24 * 64;
+      Block, Extra : Boolean;
    begin
       V := Read_Word (PCI);
       Require (V = 16#1041_1AF4#);
@@ -75,6 +78,9 @@ procedure Network_Start (Role, Hz, CPUs, Grant, Period : Word) with SPARK_Mode i
       V := Read_Word (Other);
       Block := V = 16#1042_1AF4#;
       if Block then Endpoint (Other, PCI + 16#4000#, 16#1000_4000#); end if;
+      V := Read_Word (Third_Config);
+      Extra := V = 16#1042_1AF4#;
+      if Extra then Endpoint (Third_Config, Third_Config + 4096, 16#1000_8000#); end if;
       V := Read_Word (MMU);
       Require ((V and 1) /= 0);
       V := Read_Word (MMU + 16#24#);
@@ -97,6 +103,13 @@ procedure Network_Start (Role, Hz, CPUs, Grant, Period : Word) with SPARK_Mode i
          Store (Second + 24, 16#4041_0000#);
          Store (Second, 13);
       end if;
+      if Extra then
+         Lease.Build (Third_Tables, 3);
+         Require (Third_Tables (1026) = 0);
+         Store (Third + 16, 3 + 16#23559# * 2 ** 32 + 2 ** 51 + 2 ** 58);
+         Store (Third + 24, 16#4041_5000#);
+         Store (Third, 13);
+      end if;
       Barrier;
       Write (MMU + 16#44#, 2 ** 31 + 2 ** 20);
       Double (MMU + 16#80#, 16#4040_B000#);
@@ -108,6 +121,7 @@ procedure Network_Start (Role, Hz, CPUs, Grant, Period : Word) with SPARK_Mode i
       V := Read_Word (MMU + 16#24#);
       Require (V = 13);
       if Block then Half (Other + 4, 16#406#); end if; -- polled completion, INTx disabled
+      if Extra then Half (Third_Config + 4, 16#406#); end if;
       Half (PCI + 4, 6); -- enable bus mastering only after translation
       Barrier;
    end Configure;

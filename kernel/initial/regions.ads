@@ -92,16 +92,16 @@ package Regions with Pure, SPARK_Mode is
        and (Resource_Entry'Result and Pages.PXN) /= 0
        and ((Resource_Entry'Result and 4) /= 0) = (N >= 8);
    Board_Base : constant Pages.Slot := 1024 + 16#170#; -- VA 0x40170000
-   subtype Setup is Pages.Slot range Board_Base .. Board_Base + 13;
-   --  Two independent, boot-pinned resources. A large RX/RW image
-   --  occupies two L2 blocks above the context pool. The second device
-   --  has its own two DMA pages and four register pages, without an IRQ.
-   type Extension is (Large_Image, Second_Device);
+   subtype Setup is Pages.Slot range Board_Base - 5 .. Board_Base + 13;
+   --  Independent, boot-pinned image and polled device windows.
+   type Extension is (Large_Image, Second_Device, Other_Image, Third_Device);
+   function Executable (Kind : Extension; J : Pages.Slot) return Boolean is
+     ((Kind = Large_Image and J = 517) or (Kind = Other_Image and J = 519));
    function Extra (Kind : Extension; J : Pages.Slot) return Word
      with Post => (if Extra'Result /= 0 then
         (Extra'Result and (Pages.User or Pages.PXN)) = (Pages.User or Pages.PXN)
-        and ((Extra'Result and Pages.UXN) = 0) = (Kind = Large_Image and J = 517)
-        and ((Extra'Result and Pages.Readonly) /= 0) = (Kind = Large_Image and J = 517));
+        and ((Extra'Result and Pages.UXN) = 0) = Executable (Kind, J)
+        and ((Extra'Result and Pages.Readonly) /= 0) = Executable (Kind, J));
    procedure Attach_Extra (T : in out Pages.Tables; Kind : Extension; Success : out Boolean)
      with Post => (for all J in Pages.Slot =>
        (if Success and then Extra (Kind, J) /= 0 then
