@@ -88,7 +88,7 @@ def raster(commands):
 
 
 @contextmanager
-def guest(ledger, mode="hvf", cpus=None, program=None):
+def guest(ledger, mode="hvf", cpus=None, program=None, peer=None):
     if cpus is None:
         cpus = int(os.getenv("CADET_CPUS", "4"))
     if not 4 <= cpus <= 36:
@@ -118,11 +118,20 @@ def guest(ledger, mode="hvf", cpus=None, program=None):
                 args.append(directory/"2.ads")
             subprocess.run(args, check=True)
             command.append(directory/"actor.elf")
-        worker = subprocess.Popen(command, stdin=child)
+        env = os.environ.copy()
+        env.pop("CADET_DESKTOP_FD", None)
+        descriptors = ()
+        if peer:
+            fd = peer.endpoint.fileno()
+            env["CADET_DESKTOP_FD"] = str(fd)
+            descriptors = (fd,)
+        worker = subprocess.Popen(command, stdin=child, env=env, pass_fds=descriptors)
+        if peer:
+            peer.endpoint.close()
         child.close()
         host.settimeout(10)
         try:
-            yield Display(host, cpus, directory)
+            yield Display(host, cpus, directory, peer)
         finally:
             host.close()  # EOF retires all actors and settles the SQLite holds.
             if worker.wait(timeout=12):
@@ -130,10 +139,11 @@ def guest(ledger, mode="hvf", cpus=None, program=None):
 
 
 class Display:
-    def __init__(self, link, requested, directory):
-        self.link = link
+    def __init__(self, link, requested, directory, peer=None):
+        self.link, self.peer = link, peer
         magic, self.hz, self.pid, self.cpus = struct.unpack("<4Q", read(link, 32))
-        if magic != 0x434144455414 or not self.hz or self.cpus != requested:
+        expected = 0x434144455416 if peer else 0x434144455415
+        if magic != expected or not self.hz or self.cpus != requested:
             raise ValueError("unexpected display guest, rebuild with ./storage/host.sh")
         self.boot_id, = struct.unpack("<Q", read(link, 8))
         # Seed ordinary program Spaces from the original guest images,
@@ -362,6 +372,10 @@ class Display:
                                        *self.generation[1:], op, epoch) + payload)
         (state, attempt, self.epoch, boot, pending, frames, received, interrupts,
          answered, size, cutoffs, resumes) = struct.unpack("<12Q", read(self.link, 96))
+        if self.peer:
+            # The host test peer isn't installed. Count observed outbound
+            # frames, never infer a send from accepting a console command.
+            answered = self.peer.relay.tx[0]
         if boot != self.boot_id or frames > answered or answered > frames + 1:
             raise ValueError("inconsistent network session")
         turns = struct.unpack(f"<{self.cpus}Q", read(self.link, 8*self.cpus))
@@ -376,9 +390,14 @@ class Display:
                 blocked = f"{status} {actor} {grant}"
             rows.append(f"{actor} {status} {payer} {grant} {ticks} {left}")
         if slot == 9:
+            if self.peer:
+                p = self.peer
+                rows.append(f"peer {p.host} {p.boot} {p.cpus} {int(p.relay.failure is not None)}")
             return "\n".join(rows)
         if slot < 14:
             return self.report(STATUS[state], attempt)
+        if self.peer and size == (1 << 64)-3 and slot == 14 and pending:
+            return f"submitted {frames+1}"
         if size == (1 << 64)-2:
             return "none"
         if size == (1 << 64)-1:
@@ -386,6 +405,13 @@ class Display:
         if size > 1472:
             raise ValueError("invalid UDP length")
         return "data " + read(self.link, size).hex()
+
+    def respond(self, link, stream, funding=None):
+        reply = self.request(stream, funding)
+        if self.peer and reply.startswith("submitted "):
+            self.peer.notify(link.dup(), int(reply.split()[1]))
+        else:
+            link.sendall((reply+"\n").encode())
 
     def request(self, stream, funding=None):
         line = stream.readline(256).decode("ascii")

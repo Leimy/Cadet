@@ -2,7 +2,7 @@
 
 **[Run your first SPARK program](display/README.md#run-your-own-program)** · `./display/terminal.sh --program display/sketch.adb` opens a clock, your drawing and a Fennel prompt. Read [the program's offer and its live result](display/README.md#watch-a-service-through-a-space) with `(c.get :station :simulation)` and `(c.get :outputs :simulation)`.
 
-**[Send UDP from Drawterm](display/README.md#send-udp-from-drawterm)** · Start `./display/terminal.sh --live`. The clock, simulation and network actors share one VM. Fund the four network actors and try `(c.udp 7001 "Hello from Drawterm!")` at the existing prompt.
+**[Send UDP from Drawterm](display/README.md#send-udp-from-drawterm)** · Start `./display/terminal.sh --live` for the test peer or [connect to a second Station over the LAN](display/README.md#run-against-another-space-station) with `--peer stud1.local --peer-cpus 36 --portable`. The clock, simulation and network actors share one VM. Fund the four network actors and try `(c.udp 7001 "Hello from Drawterm!")` at the existing prompt.
 
 **[Review Keel and Cadet](REVIEW.md)** · Trace the kernel boundary, create and fund an actor, reopen its saved state and see what happens when the bookkeeper stops. [Run a remote clerk and recover a missing receipt](BUDGETS.md#one-job-on-another-machine).
 

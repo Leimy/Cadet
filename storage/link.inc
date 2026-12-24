@@ -73,7 +73,12 @@ static int start_disk(int hvf) {
 static int start_network(int hvf) {
     int link[2],yes=1;
     const char *role=getenv("CADET_PAIR_ROLE"),*fd=getenv("CADET_PAIR_FD");
-    if (!display_mode && (role || fd)) {
+    // Only the launcher can supply the desktop's connected NIC endpoint.
+    if (display_mode) {
+        fd=getenv("CADET_DESKTOP_FD");
+        role=fd ? "client" : NULL;
+    }
+    if (role || fd) {
         if (!role || !fd || (strcmp(role,"client") && strcmp(role,"server")))
             die("invalid pair endpoint");
         paired=1;
@@ -89,7 +94,7 @@ static int start_network(int hvf) {
     } else if (socketpair(AF_UNIX,SOCK_STREAM,0,link)) return errno;
     if (fcntl(link[0],F_SETFD,FD_CLOEXEC) ||
         setsockopt(link[0],SOL_SOCKET,SO_NOSIGPIPE,&yes,sizeof yes)) die("private Ethernet socket");
-    if (display_mode) {
+    if (display_mode && !paired) {
         struct timeval limit={5,0};
         if (setsockopt(link[0],SOL_SOCKET,SO_RCVTIMEO,&limit,sizeof limit))
             die("desktop Ethernet timeout");
@@ -132,7 +137,7 @@ static void start_actors(void) {
         group->names[1]="clock";
         group->names[2]="simulation";
     }
-    if (paired && !initiator) names[APPLICATION_SLOT]="busy";
+    if (paired && !initiator && !getenv("CADET_PAIR_STATION")) names[APPLICATION_SLOT]="busy";
     word hello[3],option=display_mode ? REPL_STACK-1 : REPL_STACK,ack;
     if (!transfer(guest_fd,hello,sizeof hello,0) || hello[0]!=STACK_HELLO ||
         hello[1]!=cpus || !hello[2] || !transfer(guest_fd,&option,sizeof option,1))

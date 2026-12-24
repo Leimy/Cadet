@@ -1,0 +1,30 @@
+;; The local two-guest harness drops the third reply before device RX.
+(local c cadet)
+(local peer (. (c.network) :peer))
+(assert (and (= peer.transport :udp) (= peer.host :loopback) (not peer.failed)
+             (not= peer.boot (. (c.display) :boot))))
+(c.deposit :link 400 :setup)
+(each [_ a (ipairs [:nic :ipv4 :udp :application])]
+  (assert (= :funded (. (c.refuel a :link 100 a) :status))))
+(fn request [port data]
+  (var r (c.udp port data))
+  (for [i 1 30 &until (not= :table (type r))]
+    (assert (and r.pending (= r.status :pending)))
+    (os.execute "sleep 0.01")
+    (set r (c.udp)))
+  r)
+(local body (string.rep (string.char 0 255 10 42) 368))
+(assert (= body (request 7000 body)))
+(assert (= "CLOCK" (request 7001 "clock")))
+(local lost (c.udp 7001 "lost reply"))
+(assert (and lost.pending (= lost.status :pending)))
+(assert (= :pending (. (c.udp 7000 "cannot replace") :status)))
+(each [_ a (ipairs [:display :clock :simulation])]
+  (c.deposit a 50 :start)
+  (assert (= :funded (. (c.refuel a a 50 :paint) :status))))
+(assert (= :time (. (c.get :station :clock) :service)))
+(assert (= :pending (. (c.udp) :status)))
+(local n (c.network))
+(assert (and n.pending (= n.sent 3) (= n.received n.frames 2)
+             (= n.boot (. (c.display) :boot)) (= peer.boot n.peer.boot)))
+(print "PASS reply loss leaves the caller pending, no replay, Station available")

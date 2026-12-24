@@ -441,7 +441,8 @@ static void live(const char *mode) {
     number(boot,2,cpus);
     row(boot);
     sql(sqlite3_finalize(boot));
-    if (display_mode) hello[0]=0x434144455414UL; // shared boot ID, drawing and UDP
+    // The console must never mistake the test peer for a real LAN link.
+    if (display_mode) hello[0]=paired ? 0x434144455416UL : 0x434144455415UL;
     if (!io(0,hello,sizeof hello,1) || !io(0,&cpus,sizeof cpus,1)) return;
     if (display_mode) {
         if (!io(0,&boot_id,8,1)) return;

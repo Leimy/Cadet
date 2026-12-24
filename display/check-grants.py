@@ -10,6 +10,8 @@ import tempfile
 import threading
 
 from live import guest
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]/"net"))
+from station import station
 
 
 def console(folder, d, script):
@@ -28,8 +30,7 @@ def console(folder, d, script):
                 except socket.timeout:
                     continue
                 with link, link.makefile("rb") as stream:
-                    reply = d.request(stream)
-                    link.sendall((reply+"\n").encode())
+                    d.respond(link, stream)
             assert shell.returncode == 0
 
 
@@ -190,10 +191,26 @@ def network(folder, mode):
         print("PASS display and network grants settled against one SQLite boot",d.boot_id)
 
 
+def lan(folder, mode):
+    with station(None, mode, 4) as peer:
+        peer.relay.drop = True
+        with guest(folder/"sponsors.sqlite",mode,peer=peer) as d:
+            console(folder,d,"display/lan.fnl")
+            assert peer.relay.discarded.wait(1)
+            assert d.control("present simulation lab").startswith("ok ")
+            for _ in range(5):
+                d.tick(42)
+            assert d.sequences[2] > 1
+            peer.verify(3)  # three on the wire, two delivered to the client
+            print("PASS drawing advances with the third reply lost")
+
+
 if __name__ == "__main__":
+    os.chdir(Path(__file__).resolve().parents[1])
+    with tempfile.TemporaryDirectory(dir="/tmp") as root:
+        lan(Path(root), sys.argv[1] if len(sys.argv)>1 else "hvf")
     with tempfile.TemporaryDirectory(dir="/tmp") as root:
         network(Path(root), sys.argv[1] if len(sys.argv)>1 else "hvf")
-    os.chdir(Path(__file__).resolve().parents[1])
     with tempfile.TemporaryDirectory(dir="/tmp") as root:
         live_load(Path(root), sys.argv[1] if len(sys.argv)>1 else "hvf")
     with tempfile.TemporaryDirectory(dir="/tmp") as root:

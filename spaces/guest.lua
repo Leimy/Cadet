@@ -74,7 +74,14 @@ local function liveNetwork()
     for turns in lines():gmatch("%d+") do table.insert(r.worker_turns,tonumber(turns)) end
     assert(#r.worker_turns==r.cpus)
     r.serial_turns,r.worker_turns[1]=r.worker_turns[1],0
+    r.peer={transport="test"}
     for line in lines do
+        if line:match("^peer ") then
+            local host,id,n,failed=line:match("^peer (%S+) (b%x+) (%d+) ([01])$")
+            assert(host and id~=boot,"invalid peer report")
+            r.peer={transport="udp",host=host,boot=id,cpus=tonumber(n),failed=failed=="1"}
+            break
+        end
         local name,status,payer,attempt,grant,left=line:match("^(%w+) (%a+) (%S+) (%d+) (%d+) (%d+)$")
         assert(netActors[name] and not r.actors[name])
         left=tonumber(left)
@@ -91,6 +98,14 @@ local function liveUDP(port,text)
     local answer
     if port then
         answer=displayRequest(("udp %d %d\n"):format(port,#text),text)
+        -- Only a *new* submission may try to collect here. A second
+        -- send must never pick up the previous caller's late reply.
+        if answer=="submitted\n" then
+            for _=1,2 do
+                answer=displayRequest("collect-udp\n")
+                if answer~="blocked 1 pending - 0\n" then break end
+            end
+        end
     else
         answer=displayRequest("collect-udp\n")
     end

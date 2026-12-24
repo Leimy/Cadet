@@ -118,9 +118,9 @@ package body Network with SPARK_Mode is
       loop
          Events;
          Frames := Load (Status_Page + 8);
-         --  The desktop peer has already submitted the reply on collect.
-         --  Standalone paired guests may wait indefinitely for a peer,
-         --  so their collection requests remain nonblocking.
+         --  The desktop issues Collect only after injecting a test reply
+         --  or observing a completed LAN reply in an ordinary sample.
+         --  A sample itself must never wait for the other machine.
          exit when Empty or (if Collect and Offset /= 0 then Frames > Want else Frames >= Want);
          Call (14, 0);
       end loop;

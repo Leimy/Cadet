@@ -54,7 +54,7 @@ exec "$dir/qemu" -L "$dir/share" "$@"
     bundle.addfile(entry, io.BytesIO(wrapper))
 
 
-def deploy(host, accel, portable, *, loan=False, initial=False):
+def deploy(host, accel, portable, *, loan=False, initial=False, station=False):
     files = ["net/pair.py", "net/pair.fnl", "disk/api.lua", "sql/api.lua", "build/policy/fennel", "build/spaces/cadet",
              "build/storage/store"]
     if initial:
@@ -66,6 +66,8 @@ def deploy(host, accel, portable, *, loan=False, initial=False):
                "compiler", "discovery", "ledger_space", "live_spaces", "receipt_wire")]
     actors = "build/net/initial/" if initial else "build/net/stack/"
     files += [actors + name + ".elf" for name in ("nic", "ipv4", "udp", "busy")]
+    if station:
+        files += ["net/station.fnl", actors + "service.elf"]
     if loan:
         files += ["net/lend.py", "net/borrow.fnl", "build/net/stack/service.elf"]
     buf = io.BytesIO()

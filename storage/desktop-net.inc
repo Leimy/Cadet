@@ -35,6 +35,7 @@ static void answer_frame(unsigned port,unsigned length) {
 // returns control to the desktop, including midway through a packet.
 static int desktop_network(word hz,Refuel r,word op,word epoch) {
     static unsigned port,length;
+    const word submitted=NO_PACKET-1;
     byte body[1472];
     word size=NO_PACKET;
     GrantReply receipt={0};
@@ -61,8 +62,13 @@ static int desktop_network(word hz,Refuel r,word op,word epoch) {
         }
         if (collect && report->pending) {
             size=BLOCKED;
-            if (blocked_actor()==MEMBERS || s->frames>group->packets) {
-                if (answered==group->packets) answer_frame(port,length);
+            // The desktop guest's CLIENT_READ waits for a completed frame.
+            // A remote peer may never answer. Use the nonblocking sample
+            // above and only collect a reply the guest has already validated.
+            if (paired && s->frames==group->packets) {
+                if (r.slot==14 && blocked_actor()==MEMBERS) size=submitted;
+            } else if (blocked_actor()==MEMBERS || s->frames>group->packets) {
+                if (!paired && answered==group->packets) answer_frame(port,length);
                 network_command(hz,0,0,CLIENT_READ,NULL,0);
                 if (s->frames>group->packets) {
                     if (!io(guest_fd,&size,8,0) || size!=length ||
@@ -75,7 +81,7 @@ static int desktop_network(word hz,Refuel r,word op,word epoch) {
         }
     }
     word header[]={report->status,report->attempt,receipt.epoch,boot_id,report->pending,
-                   s->frames,s->received,s->interrupts,answered,size,s->serial,s->timed};
+                   s->frames,s->received,s->interrupts,paired ? 0 : answered,size,s->serial,s->timed};
     if (!io(0,header,sizeof header,1) || !io(0,s->ipi,cpus*8,1)) return 0;
     for (unsigned i=0;i<MEMBERS;i++) {
         Funding *g=&report->grants[i];

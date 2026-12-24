@@ -16,7 +16,7 @@ Copying a service description preserves information about a computation. Authori
 
 A running Space Station uses **one Keel kernel across its CPUs**. Adding a local service means admitting an actor and binding the capabilities it needs. A new Space, a fork or another view of the directory needs no new kernel. The Station is a service directory with a different view for each caller. The kernel enforces the underlying rights without interpreting a name like `:udp`.
 
-On the [live desktop](display/README.md#send-udp-from-drawterm), drawing and networking share one boot, one scheduler group and one ledger. Each execution has its own address space and grant. The station can describe a remote service whose work runs on another host under that host's kernel. A physical Mac can also host multiple independent test VMs. The older clerk and storage experiments remain separate until their services are migrated.
+On the [live desktop](display/README.md#send-udp-from-drawterm), drawing and networking share one boot, one scheduler group and one ledger. Each execution has its own address space and grant. When you [choose another Station as a peer](display/README.md#run-against-another-space-station), the local guest sends UDP to a service on the other host. The other kernel meters the work against that host's sponsors. Knowing the peer's name gives no access to its ledger, Spaces or other services. A physical Mac can also host multiple independent test VMs. The older clerk and storage experiments remain separate until their services are migrated.
 
 ## Design choices to carry forward
 

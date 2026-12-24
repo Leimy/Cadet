@@ -6,10 +6,26 @@ The live guest boots [one initial actor on 4–36 CPUs](../kernel/initial/README
 
 ## Send UDP from Drawterm
 
-Start a disposable desktop from `keel-spark` with `./display/terminal.sh --live --fresh --cpus 10`. Omit `--fresh` for your saved desktop and omit `--cpus 10` for the default. **The REPL is already attached.** In the same window as your clock and simulation, try
+### Run against another Space Station
+
+From `keel-spark`, start a disposable desktop here and a network service on a second Apple Silicon Mac. This is the command tested with `stud1.local`.
+
+```sh
+./display/terminal.sh --live --fresh --cpus 10 --peer stud1.local --peer-cpus 36 --portable
+```
+
+Each machine boots one Keel guest. Our local guest runs the desktop and the network client together. The other guest runs a headless Station with its own NIC, IPv4, UDP and application actors. [See the Drawterm capture](../build/display/udp-lan.png).
+
+* The launcher needs working IPv4 SSH access and Python 3 on the other Mac. `--portable` includes a temporary copy of Homebrew QEMU. Omit it if that Mac has QEMU. This launches a new receiver for this session. Closing the window shuts it down and removes its temporary ledger.
+* SSH handles startup and observations. **The application traffic runs over unencrypted UDP on your LAN.** Use a trusted link and non-sensitive data. The [two relays](../net/PAIR.md#connect-a-live-desktop) pass Ethernet frames between the two guest NICs. Neither Mac computes the reply.
+* For the **local test peer** instead, run `./display/terminal.sh --live --fresh --cpus 10`. Omitting `--fresh` opens your saved local desktop. The default guest size is four CPUs. Both counts accept 4–36.
+
+### Fund the network actors
+
+**The REPL is already attached.** The first form shows the selected destination. Expect `:host "stud1.local"`, `:transport "udp"` and a distinct remote boot ID on the LAN. The local fixture reports `:transport "test"`. A failed LAN setup never falls back to the fixture. In the same window as your clock and simulation, try
 
 ```fennel
-(c.actors)
+(. (c.network) :peer)
 (c.deposit :uplink 400 :setup)
 (each [_ a (ipairs [:nic :ipv4 :udp :application])]
   (c.refuel a :uplink 100 a))
@@ -18,11 +34,12 @@ Start a disposable desktop from `keel-spark` with `./display/terminal.sh --live 
 (= (. (c.network) :boot) (. (c.display) :boot))
 ```
 
-Expect `"HELLO FROM DRAWTERM!"` and `true`. The last form compares the boot identity recorded by the ledger for both services. You can compare `:pid` as well. [See the tested session](../build/display/udp-desktop.png).
+Expect `"HELLO FROM DRAWTERM!"` and `true`. The last form compares the boot identity recorded by the ledger for both services. You can compare `:pid` as well. [See the local fixture session](../build/display/udp-desktop.png).
 
 * `:uplink` is a sponsor name you choose. The deposit adds 400 ms. The loop reserves 100 ms per actor and uses each actor's name as a distinct grant reference. On a saved desktop the deposit and named grants are retryable. For a **new** grant after a reboot, omit the final `a` in the refuel call to generate a fresh reference. Check `(c.balance :uplink)` first.
-* The [guest application](../net/client-service.c), [UDP](../net/client-udp.c), [IPv4](../net/client-ipv4.c) and [NIC](../net/client-nic.c) actors build and check the exchange. The [Mac peer](../storage/desktop-net.inc) sees the actual Ethernet frame, echoes bytes on port 7000 and uppercases ASCII on 7001. This is a private test link. Payloads can contain 0–1,472 bytes. There is no route to the LAN.
-* If a grant expires, the reply names the actor. For example, after checking the account, use `(c.refuel :nic :uplink 25)`. If `:pending` was true, collect with `(c.udp)`. Otherwise send the request again. Only one UDP request can be outstanding. Its state is lost on shutdown. A clean exit settles both services' grants.
+* The [guest application](../net/client-service.c), [UDP](../net/client-udp.c), [IPv4](../net/client-ipv4.c) and [NIC](../net/client-nic.c) actors build and check the exchange. On the LAN the [other guest's application](../net/service.c) echoes bytes on port 7000 and uppercases ASCII on 7001. The [Mac test peer](../storage/desktop-net.inc) offers the same operations locally. Payloads can contain 0–1,472 bytes. The session gives you one peer. You cannot address arbitrary LAN hosts from the prompt.
+* **If the result is `{:pending true :status "pending"}`**, use `(c.udp)` to collect the reply later. A short wait in the shell leaves the desktop running. Silence alone tells you nothing about the other actor's budget. A lost reply can leave this one request pending until shutdown. Collection never sends another packet.
+* If a local grant expires, the reply names the actor. For example, after checking the account, use `(c.refuel :nic :uplink 25)`. If `:pending` was true, collect with `(c.udp)`. Otherwise send the request again. Only one UDP request can be outstanding. Its state is lost on shutdown. A clean exit settles both services' grants.
 * `(c.station)` lists the owner's network access. `(c.show :station)` reads the guest drawing providers' publications. A clock gets its own service view. Funding the NIC gives the clock no new rights.
 
 The guest can still draw with a drained NIC grant, and UDP can still work with an empty compositor grant. Both depend on the scheduler group and the serial actor for console commands. The [verification notes](../VERIFICATION.md#one-desktop-and-network-boot) cover what we tested.

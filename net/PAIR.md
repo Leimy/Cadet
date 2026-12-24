@@ -2,6 +2,23 @@
 
 What can the sender learn when the receiver runs out of CPU time? **It knows only that it is still waiting.** In this experiment one guest receives a request, spends its last tick and keeps the partial computation. Renewing its grant lets the reply reach the original caller. We can then deliberately lose another packet and compare the two observations.
 
+## Connect a live desktop
+
+To type your own requests while the clocks and simulation run, follow [Send UDP from Drawterm](../display/README.md#send-udp-from-drawterm). Use `--peer stud1.local --peer-cpus 36 --portable` on the live desktop command. The local desktop keeps its existing kernel, serial actor and scheduler group. The [launcher](station.py) starts a headless `:network` Station on the peer using the same image and a separate temporary collection. The [receiving owner](station.fnl) funds four EL0 actors, including the normal [service ELF](service.c) without the deliberate delay in the experiment below.
+
+**What crosses the LAN?** The [relays](pair.py) run on the Macs. Each sees a private QEMU socket and one connected UDP socket. They forward Ethernet frames between the guest NICs. The inner guest addresses remain `192.0.2.1` and `192.0.2.2`. The outer UDP packets use the Macs' LAN addresses and ephemeral ports. SSH carries the temporary runtime, endpoint setup and observations. It carries no request or reply payload. The LAN data is unencrypted. Use a trusted network.
+
+A live session puts a 16-byte session identifier, a direction-local sequence number, the frame length and a part index on each outer packet. A 1,514-byte frame would otherwise exceed a 1,500-byte path MTU once wrapped. We saw the return path stop delivering at 1,407 application bytes. Each packet now carries at most 1,200 bytes of frame data. One or two packets reconstruct one whole frame. The receiver retains at most one partial frame, accepts either order and discards repeated parts and earlier sequences. This separates runs and delayed copies. It does not authenticate the sender.
+
+**Who waits?** A new request may wait up to 350 ms for a local relay notification while the desktop continues. Only a result validated by the client's guest actors can be collected. On a pending result, `(c.udp)` checks once. A second send cannot replace the pending request. Loss of either part may leave the request pending until disconnect. A clean shutdown settles each host's grants separately.
+
+To repeat the [two-Mac checks](../VERIFICATION.md#udp-between-guests), use a disposable Drawterm session. The second command checks the frame transport locally without booting a VM.
+
+```sh
+./display/terminal.sh --check-live --cpus 10 --peer stud1.local --peer-cpus 36 --portable
+python3 -B net/check-carrier.py
+```
+
 ## Try it
 
 Build from the Keel directory with the [native toolchain](../README.md#reproduce-on-apple-silicon). Both guests default to four virtual CPUs. `CADET_CPUS` sets the default for both. `CADET_PEER_CPUS` overrides it for the receiver. Explicit flags take precedence. Start on one Mac with loopback if you like.

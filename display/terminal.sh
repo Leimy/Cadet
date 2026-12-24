@@ -4,8 +4,13 @@ cd "$(dirname "$0")/.."
 case " $* " in
 *" --live "*|*" --check-live "*|*" --program "*|*" --program="*)
     d=build/display/live
+    network_ready() {
+        for actor in nic ipv4 udp service client-nic client-ipv4 client-udp client-service busy; do
+            test -s "build/net/initial/$actor.elf" || return 1
+        done
+    }
     if ! test -f "$d/initial.stamp" || ! test -f "$d.img" || ! test -f "$d/simulation.elf" || ! test -f "$d/display.elf" ||
-       ! test -f build/net/initial/client-nic.elf || ! test -f "$d/clock.elf" || ! test -x build/storage/store; then
+       ! network_ready || ! test -f "$d/clock.elf" || ! test -x build/storage/store; then
         ./display/live-build.sh
     else
         for file in kernel/initial/*.ad? kernel/initial/entry.S kernel/initial/map.ld.S \

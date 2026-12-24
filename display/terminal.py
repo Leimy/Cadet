@@ -242,9 +242,8 @@ class Terminal:
             link.settimeout(5)
             if self.display:
                 with link.makefile("rb") as stream:
-                    reply = self.display.request(stream,self.funding)
+                    self.display.respond(link,stream,self.funding)
                     self.surfaces = self.display.views()
-                    link.sendall((reply+"\n").encode())
                 return
             with link.makefile("rb") as stream:
                 header = stream.readline(64)
@@ -482,16 +481,40 @@ def desktop(t, check, program=None):
         frame = d.sequences[2]
         t.enter("(c.deposit :uplink 400 :setup)")
         t.enter("(each [_ a (ipairs [:nic :ipv4 :udp :application])] (c.refuel a :uplink 100 a))")
-        t.enter('(c.udp 7001 "Hello from Drawterm!")')
-        if not t.text.endswith('"HELLO FROM DRAWTERM!"\n>> '):
-            raise RuntimeError("guest UDP reply missing: "+t.text[-450:])
+        def exchange(command, expected, binary=False):
+            deadline = time.monotonic()+3
+            while True:
+                form = command
+                if binary:
+                    form = f"(let [r {command}] (if (= :table (type r)) r (= r body1472)))"
+                t.enter(form)
+                if t.text.endswith(expected+"\n>> "):
+                    return
+                if ':status "pending"' not in t.text.rsplit(">> ", 2)[-2] or time.monotonic()>=deadline:
+                    raise RuntimeError("guest UDP reply missing: "+t.text[-450:])
+                command = "(c.udp)"
+                t.step(0.03)
+
+        if d.peer:
+            t.enter("(. (c.network) :peer)")
+            if d.peer.boot not in t.text[-280:] or d.peer.boot==d.boot:
+                raise RuntimeError("missing independent Station boot")
+        exchange('(c.udp 7001 "Hello from Drawterm!")', '"HELLO FROM DRAWTERM!"')
         t.enter("(let [n (c.network) d (c.display)] (and (= n.boot d.boot) (= n.pid d.pid) (= n.sent n.frames 1)))")
         if not t.text.endswith("true\n>> ") or d.pid != pid:
             raise RuntimeError("network and display sessions differ: "+t.text[-450:])
         wait_for(lambda: d.sequences[2] > frame)
         t.paint(save=True)
         verify_views(t, ("watch","lab","sky"))
-        (BUILD/"udp-desktop.png").write_bytes((BUILD/"live.png").read_bytes())
+        capture = "udp-lan.png" if d.peer else "udp-desktop.png"
+        (BUILD/capture).write_bytes((BUILD/"live.png").read_bytes())
+        if d.peer:
+            d.peer.verify(1)
+            exchange('(c.udp 7001 "another request")', '"ANOTHER REQUEST"')
+            exchange('(c.udp 7000 "")', '""')
+            t.enter('(global body1472 (string.rep (string.char 0 255 10 42) 368))')
+            exchange('(c.udp 7000 body1472)', "true", binary=True)
+            d.peer.verify(4)
         print("PASS Drawterm UDP on the same boot as three live surfaces",d.boot,pid)
         # Exercise the documented edit with no host filename. An active
         # actor keeps its installed image until the owner replaces it.
@@ -595,7 +618,21 @@ def main():
     parser.add_argument("--program", type=Path, metavar="FILE.adb",
                          help="preview a SPARK drawing program in a disposable desktop")
     parser.add_argument("--cpus", type=int, metavar="N", help="4..36 vCPUs for native guests (default CADET_CPUS or 4)")
+    parser.add_argument("--peer", metavar="HOST", help="start a second Keel Station over SSH and use its UDP link")
+    parser.add_argument("--peer-cpus", type=int, metavar="N", help="4..36 vCPUs on the other Station")
+    parser.add_argument("--portable", action="store_true", help="include temporary Homebrew QEMU on the receiving Mac")
     args = parser.parse_args()
+    if args.peer is not None:
+        if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_.@-]{0,252}", args.peer):
+            parser.error("expected an SSH hostname or user@host")
+        if not (args.live or args.check_live or args.program):
+            parser.error("--peer requires --live, --check-live or --program")
+        if args.peer_cpus is None:
+            args.peer_cpus = int(os.getenv("CADET_PEER_CPUS", os.getenv("CADET_CPUS", "4")))
+        if not 4 <= args.peer_cpus <= 36:
+            parser.error("choose 4..36 peer CPUs")
+    elif args.peer_cpus is not None or args.portable:
+        parser.error("--peer-cpus and --portable require --peer")
     if args.program and (args.demo or args.check):
         parser.error("--program runs on the live desktop")
     if args.cpus is not None:
@@ -606,8 +643,10 @@ def main():
     live = args.live or args.check_live or args.program is not None
     saved = not (args.demo or args.check or args.fresh or args.check_live or args.program)
     root = Path(".cadet-live" if live else ".cadet") if saved else None
+    opened = False
     try:
-        with session(root, live, args.program, args.check_live) as t:
+        with session(root, live, args.program, args.check_live, args.peer, args.peer_cpus, args.portable) as t:
+            opened = True
             if args.demo or args.check:
                 demo(t,args.check)
             if live:
@@ -615,12 +654,12 @@ def main():
             while t.running and not (args.check or args.check_live):
                 t.step()
     except (EOFError, BrokenPipeError, ConnectionResetError):
-        if args.check or args.check_live:
+        if args.check or args.check_live or not opened:
             raise
 
 
 @contextlib.contextmanager
-def session(root, live, program=None, check=False):
+def session(root, live, program=None, check=False, host=None, peer_cpus=None, portable=False):
     with contextlib.ExitStack() as stack:
         tmp = Path(stack.enter_context(tempfile.TemporaryDirectory(prefix="cadet-",dir="/tmp")))
         listener = stack.enter_context(socket.socket(socket.AF_UNIX))
@@ -640,8 +679,12 @@ def session(root, live, program=None, check=False):
         env = dict(os.environ, TERM="dumb")
         display = None
         if live:
-            display = stack.enter_context(guest(collection/"sponsors.sqlite",os.getenv("CADET_ACCEL","hvf"),
-                                                program=program))
+            mode = os.getenv("CADET_ACCEL", "hvf")
+            peer = None
+            if host:
+                from station import station
+                peer = stack.enter_context(station(host, mode, peer_cpus, portable))
+            display = stack.enter_context(guest(collection/"sponsors.sqlite",mode, program=program, peer=peer))
             env["CADET_LIVE"] = endpoint
             env["CADET_IMAGES"] = str(display.images)
             env["CADET_DESKTOP_PHYSICS_MS"] = str(150 if program else 20 if check else 50)

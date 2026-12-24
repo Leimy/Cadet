@@ -65,7 +65,7 @@ def checksum(data):
     return total == 65535
 
 
-def observe(frame, request, index):
+def observe(frame, request, index, station=False):
     # Verify the guest's bytes without rewriting anything on either path.
     require(60 <= len(frame) <= 1514, "bad Ethernet frame length")
     client, server = bytes.fromhex("020000000001"), bytes.fromhex("525400cade01")
@@ -79,25 +79,87 @@ def observe(frame, request, index):
             and 28 <= size <= len(frame)-14, "invalid IPv4 envelope")
     udp = frame[34:14+size]
     src, dst, length, check = struct.unpack("!4H", udp[:8])
-    ports = 40001 + index, 7000 if index else 7001
+    service = dst if request else src
+    require(service in (7000, 7001), "unknown service")
+    ports = 40000 + (index + 1) % 20000, service if station else (7000 if index else 7001)
     require((src, dst) == (ports if request else ports[::-1]) and length == len(udp)
             and check and checksum(addresses + b"\x00\x11" + udp[4:6] + udp),
             "unexpected UDP ports, length or checksum")
     return [src, dst, length - 8, zlib.crc32(frame)]
 
 
+# At most two carrier datagrams per Ethernet frame. Even the larger
+# part fits in a 1280-byte path MTU with the session token and IPv4/UDP.
+PART = 1200
+HEADER = struct.Struct("!QHB")
+
+
+def pieces(index, frame):
+    require(60 <= len(frame) <= 1514, "invalid station frame size")
+    for start in range(0, len(frame), PART):
+        yield HEADER.pack(index, len(frame), start//PART) + frame[start:start+PART]
+
+
+class Assembly:
+    """One incomplete frame. A missing piece is loss, never a short frame."""
+    def __init__(self):
+        self.index, self.length = 0, 0
+        self.parts = {}
+
+    def accept(self, packet):
+        if len(packet) < HEADER.size:
+            return None
+        index, length, part = HEADER.unpack_from(packet)
+        if (index != self.index or not 60 <= length <= 1514 or
+                self.length not in (0, length) or part*PART >= length):
+            return None
+        body = packet[HEADER.size:]
+        if len(body) != min(PART, length-part*PART):
+            return None
+        self.length = length
+        self.parts.setdefault(part, body)
+        if len(self.parts) * PART < length:
+            return None
+        frame = self.parts[0] + self.parts.get(1, b"")
+        self.length = 0
+        self.parts.clear()
+        self.index += 1
+        return frame
+
+
 class Relay:
     """Relay opaque QEMU frames on one connected, ephemeral UDP socket."""
 
-    def __init__(self, stream, link, token, client, drop):
+    def __init__(self, stream, link, token, client, drop, station=False):
         self.stream, self.link = stream, link
         self.token, self.client = token, client
-        self.tx, self.rx = [], []
+        self.station = station
+        # A live session keeps just a count and a rolling frame checksum
+        # per direction. The scripted pair retains its short transcript.
+        self.tx, self.rx = ((0, 0), (0, 0)) if station else ([], [])
         self.failure = None
         self.drop = drop
         self.discarded = threading.Event()
+        self.delivered = threading.Condition()
+        self.arrivals = 0
+
+    def record(self, frame, outgoing):
+        trace = self.tx if outgoing else self.rx
+        request = self.client == outgoing
+        if not self.station:
+            trace.append(observe(frame, request, len(trace)))
+            return
+        count, crc = trace
+        observe(frame, request, count, True)
+        updated = (count+1, zlib.crc32(frame, crc))
+        if outgoing:
+            self.tx = updated
+        else:
+            self.rx = updated
+        return count
 
     def run(self):
+        assembly = Assembly()
         try:
             while True:
                 inputs, _, _ = select.select([self.stream, self.link], [], [])
@@ -105,19 +167,28 @@ class Relay:
                     n, = struct.unpack("!I", read_exact(self.stream, 4))
                     require(60 <= n <= 1514, "invalid QEMU frame")
                     frame = read_exact(self.stream, n)
-                    self.tx.append(observe(frame, self.client, len(self.tx)))
-                    self.link.send(self.token + frame)
+                    index = self.record(frame, True)
+                    for packet in pieces(index, frame) if self.station else (frame,):
+                        self.link.send(self.token + packet)
                 if self.link in inputs:
                     packet = self.link.recv(65535)
                     if not packet.startswith(self.token):
                         continue
                     frame = packet[len(self.token):]
-                    self.rx.append(observe(frame, not self.client, len(self.rx)))
+                    if self.station:
+                        frame = assembly.accept(frame)
+                        if frame is None:
+                            continue
+                    self.record(frame, False)
                     # Optional fault on the last request, before device RX.
-                    if self.drop and len(self.rx) == 3:
+                    if self.drop and (self.rx[0] if self.station else len(self.rx)) == 3:
                         self.discarded.set()
                         continue
                     self.stream.sendall(struct.pack("!I", len(frame)) + frame)
+                    if self.station and self.client:
+                        with self.delivered:
+                            self.arrivals = self.rx[0]
+                            self.delivered.notify_all()
         except EOFError:
             pass
         except Exception as exc:
@@ -126,7 +197,7 @@ class Relay:
 
 
 @contextlib.contextmanager
-def guest(link, token, role, accel, cpus, message=None, drop=False, initial=False):
+def guest(link, token, role, accel, cpus, message=None, drop=False, initial=False, station=False):
     with tempfile.TemporaryDirectory(prefix="keel-space-") as root, \
             contextlib.ExitStack() as stack:
         stream, inherited = socket.socketpair()
@@ -137,11 +208,15 @@ def guest(link, token, role, accel, cpus, message=None, drop=False, initial=Fals
                    CADET_PAIR_PROFILE="network" if initial else "native")
         if message is not None:
             env["CADET_PAIR_TEXT"] = message
-        process = subprocess.Popen(["build/spaces/cadet", root, "net/pair.fnl"],
+        env.pop("CADET_PAIR_STATION", None)
+        if station:
+            env["CADET_PAIR_STATION"] = "1"
+        script = "net/station.fnl" if station else "net/pair.fnl"
+        process = subprocess.Popen(["build/spaces/cadet", root, script],
                                    pass_fds=(inherited.fileno(),), env=env,
                                    stdin=subprocess.PIPE, stdout=subprocess.PIPE)
         inherited.close()
-        relay = Relay(stream, link, token, role == "client", drop)
+        relay = Relay(stream, link, token, role == "client", drop, station)
         thread = threading.Thread(target=relay.run, daemon=True)
         thread.start()
 
@@ -174,9 +249,12 @@ def server(accel):
     with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as link:
         link.bind((server_ip, 0))
         output([client_ip, server_ip, link.getsockname()[1]])
-        port, token, drop, cpus, initial = json.loads(input())
+        port, token, drop, cpus, initial, *options = json.loads(input())
+        station = options == ["station"]
+        require(not options or (station and initial and not drop), "invalid station profile")
         link.connect((client_ip, port))
-        with guest(link, bytes.fromhex(token), "server", accel, cpus, drop=drop, initial=initial) as step:
+        with guest(link, bytes.fromhex(token), "server", accel, cpus, drop=drop,
+                   initial=initial, station=station) as step:
             output(step("ready"))
             for command in sys.stdin:
                 command = command.strip()
@@ -243,15 +321,16 @@ def exercise(local, remote, drop, pause, system, display, initial):
         print("PASS two guests, two replies, no retransmission or periodic idle alarm")
 
 
-def run(args, display=None):
-    if args.host:
+@contextlib.contextmanager
+def connection(host, accel, portable, cpus, initial, drop=False, station=False):
+    if host:
         from pair_bundle import deploy
-        process = deploy(args.host, args.accel, args.portable, initial=args.initial)
+        process = deploy(host, accel, portable, initial=initial, station=station)
     else:
         env = dict(os.environ)
         env.pop("SSH_CONNECTION", None)
         process = subprocess.Popen([sys.executable, "-u", __file__, "--server",
-                                   "--accel", args.accel], env=env,
+                                   "--accel", accel], env=env,
                                    stdin=subprocess.PIPE, stdout=subprocess.PIPE)
     try:
         src, dst, port = json.loads(read_line(process))
@@ -259,19 +338,27 @@ def run(args, display=None):
             link.bind((src, 0))
             link.connect((dst, port))
             token = secrets.token_bytes(16)
-            write_line(process, json.dumps([link.getsockname()[1], token.hex(),
-                                           args.drop, args.peer_cpus, args.initial]))
+            options = [link.getsockname()[1], token.hex(), drop, cpus, initial]
+            if station:
+                options.append("station")
+            write_line(process, json.dumps(options))
 
             def remote(command):
                 if command != "ready":
                     write_line(process, command)
                 return json.loads(read_line(process))
 
-            with guest(link, token, "client", args.accel, args.cpus, args.message, initial=args.initial) as local:
-                exercise(local, remote, args.drop, args.pause, args.system, display, args.initial)
+            yield link, token, remote
     finally:
         stop(process)
     require(process.returncode == 0, "receiver did not exit cleanly")
+
+
+def run(args, display=None):
+    with connection(args.host, args.accel, args.portable, args.peer_cpus,
+                    args.initial, args.drop) as (link, token, remote):
+        with guest(link, token, "client", args.accel, args.cpus, args.message, initial=args.initial) as local:
+            exercise(local, remote, args.drop, args.pause, args.system, display, args.initial)
 
 
 if __name__ == "__main__":

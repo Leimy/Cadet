@@ -2,7 +2,7 @@
 (local c cadet)
 (local desk (c.display))
 (local n (c.network))
-(assert (and (= n.kernel :initial) (= n.pid desk.pid) (= n.boot desk.boot)
+(assert (and (= n.peer.transport :test) (= n.kernel :initial) (= n.pid desk.pid) (= n.boot desk.boot)
              (= n.cpus desk.cpus) (= 0 n.frames n.sent)))
 (assert (not (pcall c.connect :tcg :network)))
 (assert (. (c.station) :services :network))
