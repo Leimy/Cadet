@@ -9,7 +9,7 @@ static int wire=-1;
 static int paired,initiator;
 typedef struct { word size; char elf[FILE_LIMIT]; } ResidentImage;
 // A single worker serializes both sets of commands. Each set has its
-// own frame sequence, pending request, exact executable images and grants.
+// own frame sequence, pending request, boot images and grants.
 typedef struct {
     word packets;
     const char *names[MEMBERS];
@@ -27,7 +27,12 @@ static int display_mode,sql_mode,sql_retired,network_only,guest_book;
 // observes EOF if the guest dies. Other sessions retain the test peer.
 static int network_session(void) { return guest_book || wire>=0; }
 static word retired_view[MEMBERS][CLERK_WORDS],view_generation[MEMBERS];
-static unsigned view_input[MEMBERS]={0,1,2};
+#define DISPLAY_SPACE (1UL<<24)
+static struct { word reason,input; char program[48],surface[48],image[16]; } selection;
+_Static_assert(sizeof selection==128,"display launch result");
+static int from_space[MEMBERS];
+static int view_loaded(unsigned i) { return from_space[i] || primary.images[i].size; }
+static const unsigned view_input[MEMBERS]={0,1,2};
 static char view_name[MEMBERS][41];
 static word view_id(unsigned i) { return view_generation[i]<<32 | (i+1); }
 static const char *disk_path,*display_program,*desktop_volume;
@@ -326,7 +331,7 @@ static void finish_actors(word hz) {
     word stop[5]={0},seen=0;
     word returned[MEMBERS]={0};
     if (!transfer(guest_fd,stop,sizeof stop,1)) die("guest disconnected before retirement, outstanding grants held");
-    unsigned count=residents-(display_mode && !group->images[3].size);
+    unsigned count=residents-(display_mode && !view_loaded(3));
     for (unsigned k=0;k<count;k++) {
         if (sql_mode && k==2) {
             BookReply ack;

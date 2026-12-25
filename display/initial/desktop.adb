@@ -1,5 +1,6 @@
 with Pages; use Pages;
 with Receive_Image;
+with Space_Loader;
 with Desktop_Ports; use Desktop_Ports;
 with Services; use Services;
 --  CPU zero schedules the serial actor, handles the desktop protocol,
@@ -48,6 +49,8 @@ procedure Desktop (Hz, CPUs : Word) with SPARK_Mode is
    Reply : constant Word := Shared + 6 * 4096;
    Request : constant Word := Shared + 7 * 4096;
    Exits : Word := 0;
+   Accepted : array (Client) of Space_Loader.Choice := (others => Space_Loader.Blank);
+   From_Space : constant Word := 2 ** 24;
    Restarts : constant Word := 2 ** 23;
    Retire : constant Word := 2 ** 21;
    Drawing : Boolean;
@@ -312,7 +315,7 @@ begin
          Network.Execute (Port, Msg);
       else
          Require (Msg (0) = Network.Ticket);
-         if Msg (4) in Restarts | Retire then
+         if Msg (4) in Restarts | Retire | From_Space then
             Id := Msg (3);
             if Id mod Span not in 2 .. 4 then Fail; end if;
             Which := Channel (Id mod Span - 1);
@@ -321,12 +324,23 @@ begin
                Close (Which);
                Final (Which);
             else
-               Receive_Image (Port, Msg (2) / 4, PC);
+               if Msg (4) = From_Space then
+                  if Msg (2) > 1 then Fail; end if;
+                  Space_Loader.Fetch (Port, Word (Which), Msg (2) = 1,
+                                      Jobs (Which).Id = 0 and Id / Span < Span - 1,
+                                      Accepted (Which), PC);
+                  Value := Accepted (Which) (0);
+               else
+                  --  Only the original boot clients use the boot image path.
+                  if Which = 3 or Accepted (Which) (13) /= 0 then Fail; end if;
+                  Receive_Image (Port, Msg (2) / 4, PC);
+                  Value := Msg (2) mod 4;
+               end if;
                if PC = 0 or Jobs (Which).Id /= 0 or Id / Span = Span - 1 then
                   Put (0);
                else
                   Install (Which, PC, Id + Span);
-                  Life (Which, 0, Msg (2) mod 4);
+                  Life (Which, 0, Value);
                   Put (Id + Span);
                end if;
             end if;

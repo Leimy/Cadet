@@ -8,7 +8,6 @@ static void resident_session(word hz) {
     // follows the frame, retire, install and inspect commands.
     const word control=display_mode ? 8 : 3;
     Refuel r;
-    ResidentImage candidate;
     while (io(0,&r,sizeof r,0)) {
         word size=0;
         byte payload[DISPLAY_PAYLOAD];
@@ -52,12 +51,12 @@ static void resident_session(word hz) {
         word view=display_mode ? (r.slot==5 || r.slot==6 ? r.ms : r.slot<residents ? r.slot : 0) : 0;
         if (display_mode && (view>=residents || ((r.slot==5 || r.slot==6) && !view)))
             die("invalid display client");
-        // Consume the entire installation before deciding on its generation.
-        // A late request must leave the next command aligned.
+        // Drain the routing snapshot even for a stale channel generation.
+        char routes[4][48]={{0}};
+        int fresh=0;
         if (display_mode && r.slot==6) {
-            if (!io(0,&candidate.size,sizeof candidate.size,0)) break;
-            if (candidate.size>FILE_LIMIT) die("oversized display ELF");
-            if (candidate.size && !io(0,candidate.elf,candidate.size,0)) break;
+            if (!io(0,&routes[1],3*sizeof routes[0],0)) break;
+            memset(&selection,0,sizeof selection);
         }
         if (display_mode && grant[0]!=DIRECT && grant[0]!=GIVE) {
             if (r.slot!=control) die("invalid grant control");
@@ -66,32 +65,31 @@ static void resident_session(word hz) {
             group->report.status=8; // delayed control for an earlier execution
             group->report.attempt=0;
         } else if (display_mode && r.slot==6) {
+            if (!r.sponsor[0] || r.sponsor[40] || r.ref[1] || (r.ref[0]!='0' && r.ref[0]!='1'))
+                die("invalid display installation");
+            fresh=r.ref[0]=='1';
+            strcpy(routes[0],r.sponsor);
             group->report.attempt=0;
-            if (group->images[view].size && !retired_view[view][0]) group->report.status=STILL_FUNDED;
-            else if (!group->images[view].size && !candidate.size) group->report.status=6;
+            if (view_loaded(view) && !retired_view[view][0]) group->report.status=STILL_FUNDED;
+            else if (!view_loaded(view) && !fresh) group->report.status=6;
             else if (!group->report.sample.left[0] || group->report.pending || group->report.blocked ||
                      view_generation[view]==UINT32_MAX) group->report.status=9;
             else {
-                // A zero-length request replays the last accepted image.
-                unsigned input=view_input[view];
-                ResidentImage *program=&group->images[view];
-                if (candidate.size) {
-                    if (!r.sponsor[0] || r.sponsor[40] || r.ref[1] || r.ref[0]<'0' || r.ref[0]>'3')
-                        die("invalid display installation");
-                    input=r.ref[0]-'0';
-                    program=&candidate;
-                }
-                network_command(hz,input,view_id(view),DISPLAY_RESTART,(byte *)program->elf,program->size);
-                if (group->report.status==7 && candidate.size) {
-                    group->images[view].size=candidate.size;
-                    memcpy(group->images[view].elf,candidate.elf,candidate.size);
-                    strcpy(view_name[view],r.sponsor);
-                    group->names[view]=view_name[view];
-                    view_input[view]=input;
+                if (fresh || from_space[view]) {
+                    network_command(hz,fresh,view_id(view),DISPLAY_SPACE,(byte *)routes,sizeof routes);
+                    if (group->report.status==7 && fresh) {
+                        from_space[view]=1;
+                        strcpy(view_name[view],r.sponsor);
+                        group->names[view]=view_name[view];
+                    }
+                } else {
+                    ResidentImage *program=&group->images[view];
+                    network_command(hz,view_input[view],view_id(view),DISPLAY_RESTART,
+                                    (byte *)program->elf,program->size);
                 }
             }
-        } else if (view && (r.slot==5 || retired_view[view][0] || !group->images[view].size)) {
-            if (group->images[view].size && !retired_view[view][0]) network_command(hz,0,view_id(view),DISPLAY_RETIRE,NULL,0);
+        } else if (view && (r.slot==5 || retired_view[view][0] || !view_loaded(view))) {
+            if (view_loaded(view) && !retired_view[view][0]) network_command(hz,0,view_id(view),DISPLAY_RETIRE,NULL,0);
             group->report.status=6;
             group->report.attempt=group->report.grants[view].id;
         } else if (view && view_generation[view] && (!group->report.sample.left[0] || group->report.blocked)) {
@@ -159,7 +157,7 @@ static void resident_session(word hz) {
         word flags=group->report.blocked;
         if (display_mode) {
             for (unsigned i=1;i<residents;i++)
-                if (!group->images[i].size || retired_view[i][0]) flags|=1UL<<i;
+                if (!view_loaded(i) || retired_view[i][0]) flags|=1UL<<i;
         }
         word reply[]={group->report.status,group->report.attempt,flags,group->report.sample.left[0],
                       group->report.sample.left[1],group->report.sample.left[2],group->packets,size,
@@ -172,7 +170,8 @@ static void resident_session(word hz) {
         if (!io(0,reply,disk_path ? sizeof reply : 8*sizeof(word),1) ||
             (display_mode && (!io(0,group->report.sample.left+3,sizeof(word),1) ||
                               !io(0,view_generation+1,3*sizeof(word),1) ||
-                              !io(0,&receipt,sizeof receipt,1))) ||
+                              !io(0,&receipt,sizeof receipt,1) ||
+                              (r.slot==6 && !io(0,&selection,sizeof selection,1)))) ||
             (sql_mode && !io(0,extra,sizeof extra,1)) ||
             (sql_mode && r.slot==BOOK_ACCOUNTS && !io(0,&account_reply.accounts,sizeof(AccountPage),1)) ||
             (sql_mode && loan_command(r.slot) && !io(0,&account_reply.loan,sizeof(Loan),1)) ||

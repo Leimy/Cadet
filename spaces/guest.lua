@@ -168,6 +168,8 @@ local retiredViews={clock=false,simulation=false}
 local clients={clock=true,simulation=true}
 local function displayReport(reply)
     local header,rows=reply:match("^([^\n]+)\n(.*)$")
+    local problem=header:match("^launch%-error (.+)")
+    if problem then error(problem,2) end
     assert(header~="occupied","surface already in use")
     local status,id,pid,blocked,online,session,epoch,ticket=header:match(
         "^(%a+) (%d+) (%d+) (%d) (%d+) (b%x+) (%d+) (%S+)$")
@@ -262,8 +264,12 @@ function api.present(actor)
     return reply.actors[client(actor)].surface
 end
 function api.restart(actor)
-    local name=destination(api.bindings(client(actor)))
-    local r=addressed("restart",actor,name)
+    client(actor)
+    local r=addressed("restart",actor)
+    if r.status=="bootstrap" then
+        -- The original two boot images predate the collection mount.
+        r=addressed("restart",actor,destination(api.bindings(client(actor))))
+    end
     if r.status=="stale" then return {status=r.status} end
     local a=r.actors[client(actor)]
     return drawingReply(r,{status=r.status,actor=a.actor,boot=a.boot,generation=a.generation,
@@ -488,7 +494,7 @@ function api.executable(name,machine,path)
     return api.put(name,key,save(image(path)))
 end
 
--- Resolve both bindings once. The guest still checks the ELF itself.
+-- Hosted paths and boot-image comparison only. Live start resolves in the guest.
 local function resolve(name,env,machine)
     local deps={}
     local function field(space,key)
@@ -573,18 +579,15 @@ function api.start(actor)
     assert(buildDirectory,"start ./display/terminal.sh --live")
     assert(label(actor)~="user" and actor~="display" and actor~="sqlite" and not netActors[actor],
            "choose a drawing actor name outside the reserved service names")
-    local bindings=api.bindings(actor)
-    local surface=destination(bindings)
-    compiler.check(assert(bindings.program,"bind a program first"))
-    local bytes,_,id=resolve(bindings.program,bindings.env,"aarch64")
-    local input=bindings.input
-    assert(not input or sources[input],"bind :input to :local-time, :unix-time or :gravity")
-    local request=table.concat({"start",actor,surface,input or "none",#bytes}," ").."\n"
-    local r=displayReport(displayRequest(request,bytes))
+    local reply=displayRequest("start "..actor.."\n")
+    local r=displayReport(reply)
     if r.status~="restarted" then return drawingReply(r,{actor=actor,status=r.status}) end
+    local program,id,input=reply:match("\nloaded (%S+) (%S+) (%S+)")
+    assert(program,"missing guest launch result")
+    if input=="none" then input=nil end
     local a=r.actors[actor]
     return {status="started",actor=actor,boot=a.boot,generation=a.generation,
-            surface=a.surface,program=bindings.program,image=id,input=input,pid=r.pid,cpus=r.cpus}
+            surface=a.surface,program=program,image=id,input=input,pid=r.pid,cpus=r.cpus}
 end
 
 -- Apple Virtualization uses a separate, single-call Keel board. The

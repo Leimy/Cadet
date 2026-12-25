@@ -38,7 +38,17 @@ def wait_panel(t):
 
 
 def show(t, previous=None):
-    enter(t, "(. (c.start :utc) :status)", '"started"')
+    # The Mac must neither look up bindings nor download the ELF during start.
+    from unittest.mock import patch
+    with patch.object(t.display, "collection", side_effect=AssertionError("host collection read")):
+        enter(t, "(global launched (c.start :utc))")
+        enter(t, "launched.status", '"started"')
+        enter(t, "launched.program", '"zulu"')
+        enter(t, "launched.surface", '"sky"')
+        enter(t, "launched.input", '"unix-time"')
+        if previous:
+            enter(t, "(c.kill :utc)", '"retired"')
+            enter(t, "(. (c.restart :utc) :status)", '"restarted"')
     enter(t, "(. (c.display :utc) :status)", '"unfunded"')
     enter(t, "(c.get :station :utc)", "nil")
     if previous:

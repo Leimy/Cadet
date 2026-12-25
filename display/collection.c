@@ -28,6 +28,7 @@ static unsigned char staged[LIMIT];
 static word used;
 
 static int exec(const char *s) { return sqlite3_exec(db,s,NULL,NULL,NULL)==SQLITE_OK; }
+#include "resolve.inc"
 static int initialize(void) {
     return sqlite3_config(SQLITE_CONFIG_HEAP,heap,(int)sizeof heap,64)==SQLITE_OK &&
         sqlite3_initialize()==SQLITE_OK &&
@@ -135,7 +136,10 @@ void sql_main(void) {
         if (seq==1) r.status=initialize() ? OK : UINT64_MAX;
         else {
             memcpy(&q,(const void *)(ABOVE_IN+8),sizeof q);
-            process(acquire_word(ABOVE_IN+4088));
+            word length=acquire_word(ABOVE_IN+4088);
+            // Only the issuer can set zero. The console must supply 80..4048.
+            if (!length) private_load();
+            else process(length);
         }
         memcpy((void *)(ABOVE_OUT+8),&r,sizeof r);
         release_word(ABOVE_OUT,seq);

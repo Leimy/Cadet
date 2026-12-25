@@ -474,7 +474,7 @@ local commands={
     {"present"," :clock","Move or resume the running actor on its current :surface binding. Its program, inputs and grant stay the same. Only one writer per surface."},
     {"build",' :zulu "display/utc.adb"',"In --live, first (c.fork :timepiece :zulu). Import the Ada body and optionally a matching .ads path. The Mac builds an ELF. Use (c.build :zulu) to rebuild saved text, or (c.text :gnat :diagnostics) for messages."},
     {"text"," :timepiece :source","Read the text behind a record. To replace it in your fork, use (c.text :zulu :source edited). An optional Ada specification goes under :interface. The --live desktop saves edits across launches."},
-    {"start"," :utc","Load the saved :program and :input on the bound :surface, including after a guest reboot. A new execution needs a grant, e.g. (c.refuel :utc :time 50)."},
+    {"start"," :utc","The guest follows :utc's saved :program, :input and :surface and loads the ELF directly, even after a reboot. A new execution needs a grant, e.g. (c.refuel :utc :time 50)."},
     {"restart"," :simulation","Replay a retired actor's last accepted ELF and input from this boot. Use start after rebooting or rebuilding. Both need fresh CPU credit."},
     {"kill"," :simulation","Retire a drawing actor or the :sqlite query actor. Keep the namespace. A saved display record targets one execution."},
     {"hide"," :simulation","Withdraw the current display route. The actor keeps its state and grant."},

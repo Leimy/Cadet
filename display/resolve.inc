@@ -1,0 +1,236 @@
+// Inside the collection actor. Replay the launch fields from the same
+// framed journals as spaces/space.lua. Unrelated rows still move the cursor.
+// A private request holds one SQLite snapshot through the final object read.
+enum { PROGRAM, ENV, INPUT, SURFACE, ARCH, UNIT, SOURCE, INTERFACE, ELF, KIND, FIELDS };
+static const char *const keys[FIELDS]={"program","env","input","surface","arch","unit",
+                                      "source","interface","elf-aarch64","kind"};
+typedef struct { word g,n; char value[48]; int managed; } Field;
+typedef struct { Field row[FIELDS]; char reads[513]; } Projection;
+typedef struct { word input; char program[48],surface[48],image[16]; } Choice;
+_Static_assert(sizeof(Choice)==120,"guest launch metadata");
+enum { NO_ACTOR=5, BAD_SURFACE, OCCUPIED, BAD_INPUT, BAD_ARCH, CHANGED, NO_IMAGE, BAD_SPACE };
+static unsigned char executable[LIMIT];
+static word extent;
+
+static int label(const char *s) {
+    if (*s<'a' || *s>'z' || strlen(s)>40) return 0;
+    for (;*s;s++)
+        if (!(*s>='a' && *s<='z') && !(*s>='0' && *s<='9') && *s!='-') return 0;
+    return 1;
+}
+
+static int field(const char *name) {
+    for (int i=0;i<FIELDS;i++) if (!strcmp(name,keys[i])) return i;
+    return -1;
+}
+
+static char *token(char **p, char sep) {
+    char *s=*p, *end=strchr(s,sep);
+    if (end) { *end=0; *p=end+1; }
+    else *p=s+strlen(s);
+    return s;
+}
+
+static int decimal(const char *s,word *value) {
+    word v=0;
+    if (!*s) return 0;
+    for (;*s;s++) {
+        if (*s<'0' || *s>'9' || v>(INT64_MAX-(word)(*s-'0'))/10) return 0;
+        v=10*v+(*s-'0');
+    }
+    *value=v;
+    return 1;
+}
+
+static int parse_row(Projection *p,char *line,word g,word n,int frozen) {
+    char *body=token(&line,'|'), *reads=line;
+    if (strcmp(token(&body,' '),"v2")) return 0;
+    if (!*token(&body,' ')) return 0;
+    char *op=token(&body,' '), *key=token(&body,' '), *base=token(&body,' ');
+    int del=!strcmp(op,"Delete"), create=!strcmp(op,"Create");
+    if ((!del && !create && strcmp(op,"Change")) || !*base || del==!!*body) return 0;
+    if (frozen && del) return 0;
+    int i=field(key);
+    if (i<0) {
+        if (!strncmp(key,"_fn-",4) && (i=field(key+4))>=0) p->row[i].managed=!del;
+        return 1;
+    }
+    Field *f=&p->row[i];
+    if (!frozen && !create) {
+        word bg,bn;
+        if (!decimal(token(&base,'-'),&bg) || !decimal(base,&bn) || !f->g ||
+            bg!=f->g || bn!=f->n) return 0;
+    } else if (f->g) return 0;
+    if (create) {
+        word birth;
+        if (!decimal(base,&birth) || birth!=g) return 0;
+    }
+    // Values outside the launch vocabulary still have a version.
+    if (strlen(body)>=sizeof f->value) body="?";
+    memset(f->value,0,sizeof f->value);
+    memcpy(f->value,body,strlen(body));
+    f->g=del?0:g;
+    f->n=n;
+    if (i==ELF) memcpy(p->reads,reads,strlen(reads)+1);
+    return 1;
+}
+
+static int project(Projection *p,const unsigned char *data,int size,const char *name) {
+    char head[80],line[513];
+    sqlite3_snprintf(sizeof head,head,"CadetSpace1 %s\n",name);
+    int at=(int)strlen(head);
+    if (at>size || memcmp(data,head,at)) return 0;
+    word g=1,n=0,count=0,prev=0;
+    int loading=0;
+    *p=(Projection){0};
+    for (unsigned seq=1;at<size;seq++) {
+        if (size-at<15) return 0;
+        sqlite3_snprintf(sizeof head,head,"%08u ",seq);
+        if (memcmp(data+at,head,9) || data[at+12]!=' ') return 0;
+        char length[4]={0};
+        memcpy(length,data+at+9,3);
+        word len;
+        at+=13;
+        if (!decimal(length,&len) || !len || len>512 || len>=(word)(size-at) ||
+            data[at+len]!='\n') return 0;
+        memcpy(line,data+at,len);
+        line[len]=0;
+        if (strlen(line)!=len || strchr(line,'\n')) return 0;
+        at+=(int)len+1;
+        char *tail=line,*op=token(&tail,' ');
+        word generation,index;
+        if (seq==1 && !strcmp(op,"base")) {
+            if (!decimal(token(&tail,' '),&g) || g<2 || !decimal(token(&tail,' '),&n) ||
+                !decimal(tail,&count) || count>n) return 0;
+            loading=1;
+        } else if (count) {
+            if (!decimal(op,&generation) || !generation || generation>=g ||
+                !decimal(token(&tail,' '),&index) || index<=prev || index>n ||
+                !parse_row(p,tail,generation,index,1)) return 0;
+            prev=index;
+            count--;
+        } else if (loading && !strcmp(op,"removed")) {
+            int i=field(token(&tail,' '));
+            if (!decimal(token(&tail,'|'),&index) || !index || index>n) return 0;
+            if (i>=0) {
+                if (p->row[i].n) return 0;
+                p->row[i].n=index;
+            }
+        } else if (loading) {
+            if (strcmp(op,"seal") || !decimal(tail,&index) || index!=n) return 0;
+            loading=0;
+        } else {
+            if (!decimal(token(&tail,' '),&generation) || generation!=g) return 0;
+            if (!strcmp(op,"compact") && !strcmp(tail,"begin")) g++;
+            else if (strcmp(op,"publish") || !parse_row(p,tail,g,++n,0)) return 0;
+        }
+    }
+    return !loading;
+}
+
+static int fetch(const char *name,Projection *p) {
+    sqlite3_stmt *s=NULL;
+    int ok=0;
+    if (sqlite3_prepare_v2(db,"SELECT data FROM items WHERE name=?1",-1,&s,NULL)==SQLITE_OK &&
+        sqlite3_bind_text(s,1,name,-1,SQLITE_STATIC)==SQLITE_OK && sqlite3_step(s)==SQLITE_ROW) {
+        int size=sqlite3_column_bytes(s,0);
+        const unsigned char *data=sqlite3_column_blob(s,0);
+        if (data && size>0 && size<=LIMIT) {
+            if (p) ok=project(p,data,size,name);
+            else { memcpy(executable,data,size); extent=size; ok=1; }
+        }
+    }
+    sqlite3_finalize(s);
+    return ok;
+}
+
+// A prebuilt image can be explicitly selected without compiler provenance.
+// A compiled one pins all four inputs, including a missing specification.
+static int current(Projection *program) {
+    char *reads=program->reads;
+    unsigned observed=0;
+    while (*reads) {
+        char *pair=token(&reads,',');
+        int i=field(token(&pair,'='));
+        if (i<ARCH || i>INTERFACE) continue;
+        word g,n;
+        Field *f=&program->row[i];
+        if (!decimal(token(&pair,'-'),&g) || !decimal(pair,&n) ||
+            f->managed || f->g!=g || f->n!=n) return 0;
+        observed|=1U<<(i-ARCH);
+    }
+    return !(observed & (1U<<(SOURCE-ARCH))) || observed==15;
+}
+
+static int load_object(const char *id) {
+    char key[16];
+    if (strncmp(id,"elf-",4) || strlen(id)!=10) return 0;
+    for (int i=4;i<10;i++)
+        if (!(id[i]>='0' && id[i]<='9') && !(id[i]>='a' && id[i]<='z') &&
+            !(id[i]>='A' && id[i]<='Z')) return 0;
+    sqlite3_snprintf(sizeof key,key,".%s",id);
+    return fetch(key,NULL);
+}
+
+static int resolve(Choice *out) {
+    Projection ns,program,other;
+    char name[48];
+    if (q.name[47] || !label(q.name)) return NO_ACTOR;
+    sqlite3_snprintf(sizeof name,name,"ns_%s",q.name);
+    if (!fetch(name,&ns)) return NO_ACTOR;
+    Field *b=ns.row;
+    if (b[SURFACE].managed) return BAD_SURFACE;
+    if (!label(b[SURFACE].value) || !fetch(b[SURFACE].value,&other) ||
+        other.row[KIND].managed || strcmp(other.row[KIND].value,"draw-v1")) return BAD_SURFACE;
+    memcpy(out->surface,b[SURFACE].value,48);
+    for (int i=0;i<3;i++) {
+        char *occupied=(char *)q.bytes+i*48;
+        if (occupied[47] || !strcmp(out->surface,occupied)) return OCCUPIED;
+    }
+    if (q.op==10) {
+        // Only the surface follows a rebind on restart. The issuer appends
+        // the pinned object ID after the three renderer labels.
+        char *id=(char *)q.bytes+144;
+        return !id[15] && load_object(id) ? OK : NO_IMAGE;
+    }
+    for (int i=PROGRAM;i<=INPUT;i++) if (b[i].managed) return BAD_SPACE;
+    if (*b[INPUT].value) {
+        const char *input=b[INPUT].value;
+        out->input=!strcmp(input,"local-time")?1:!strcmp(input,"gravity")?2:
+                   !strcmp(input,"unix-time")?3:0;
+        if (!out->input) return BAD_INPUT;
+    }
+    if (!label(b[PROGRAM].value) || !fetch(b[PROGRAM].value,&program)) return BAD_SPACE;
+    memcpy(out->program,b[PROGRAM].value,48);
+    if (!current(&program)) return CHANGED;
+    Field *arch=&program.row[ARCH];
+    if (*b[ENV].value) {
+        if (!label(b[ENV].value) || !fetch(b[ENV].value,&other)) return BAD_SPACE;
+        if (other.row[ARCH].g) arch=&other.row[ARCH];
+    }
+    if (arch->managed || (*arch->value && strcmp(arch->value,"aarch64"))) return BAD_ARCH;
+    Field *image=&program.row[ELF];
+    if (image->managed || !load_object(image->value)) return NO_IMAGE;
+    memcpy(out->image,image->value,11);
+    return OK;
+}
+
+static void private_load(void) {
+    if (q.op==9) {
+        if (q.offset>=extent) { r.status=INVALID; return; }
+        r.count=extent-q.offset;
+        if (r.count>CHUNK) r.count=CHUNK;
+        memcpy(r.bytes,executable+q.offset,r.count);
+        return;
+    }
+    extent=0;
+    Choice choice={0};
+    if (!exec("BEGIN")) { r.status=STORAGE; return; }
+    r.status=q.op==8 || q.op==10 ? resolve(&choice) : INVALID;
+    if (!exec("COMMIT")) { exec("ROLLBACK"); r.status=STORAGE; }
+    if (r.status==OK) {
+        r.revision=extent;
+        r.count=sizeof choice;
+        memcpy(r.bytes,&choice,sizeof choice);
+    } else extent=0;
+}

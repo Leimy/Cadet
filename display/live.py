@@ -19,7 +19,14 @@ CONTROL = 8
 STATUS = ("ok", "funded", "unfunded", "active", "duplicate", "conflict", "retired", "restarted",
           "stale", "busy", "reserved", "returned", "consumed", "compacted", "full", "rejected")
 FRAME_ONLY, LOCAL, GRAVITY, UNIX = range(4)
-INPUTS = {"none":FRAME_ONLY, "local-time":LOCAL, "gravity":GRAVITY, "unix-time":UNIX}
+INPUTS = ("none", "local-time", "gravity", "unix-time")
+CHOICE = struct.Struct("<QQ48s48s16s")
+LAUNCH_ERRORS = {3:"invalid launch", 4:"storage unavailable", 5:"unknown actor",
+                 6:"bind a drawing surface first", 7:"surface already in use",
+                 8:"bind input to local-time, unix-time or gravity",
+                 9:"requested architecture does not match guest aarch64",
+                 10:"source changed. Rebuild the program before starting",
+                 11:"missing elf-aarch64", 12:"check program and environment bindings"}
 DIRECT, RESERVE, GIVE, SURRENDER, COMPACT, INSPECT = range(6)
 COMMAND = struct.Struct("<QQ41s41s6x5Q")
 REPORT = struct.Struct("<13Q40s")
@@ -162,6 +169,7 @@ class Display:
         # old events with their original names, even after a replacement.
         self.owners = [[name] for name in self.actors]
         self.ports = {name:i for i,name in enumerate(ACTORS)}
+        self.from_space = set()
         self.boot = f"b{self.boot_id:024x}"
         self.retired = {3}
         self.generation = [0]*4
@@ -176,17 +184,19 @@ class Display:
         self.query_number = 0
         self.answer = None
 
-    def exchange(self, slot, value=0, sponsor="", ref="", generations=None, op=DIRECT, epoch=1, query=b"", elf=b""):
+    def exchange(self, slot, value=0, sponsor="", ref="", generations=None, op=DIRECT, epoch=1, query=b""):
         target = self.generation[1:] if generations is None else generations
         if len(query) != (INSPECT_REQUEST.size if slot == 7 else 0):
             raise ValueError("invalid inspection request")
-        if len(elf)>65536 or (elf and slot!=6):
-            raise ValueError("invalid program delivery")
-        payload = struct.pack("<Q",len(elf)) + elf if slot == 6 else query
+        payload = (struct.pack("<48s48s48s", *((name or "").encode() for name in self.names[1:]))
+                   if slot == 6 else query)
         self.link.sendall(COMMAND.pack(slot, value, sponsor.encode(), ref.encode(), *target, op, epoch) + payload)
         self.answer = None
         status, attempt, blocked, *left, serial, size, third_left, first, second, third, self.epoch, ticket = REPORT.unpack(
             read(self.link, REPORT.size))
+        if slot == 6:
+            reason, profile, *fields = CHOICE.unpack(read(self.link, CHOICE.size))
+            self.selection = (reason, profile, *(s.rstrip(b"\0").decode() for s in fields))
         self.ticket = ticket.rstrip(b"\0").decode() or "-"
         left.append(third_left)
         actual = [0, first, second, third]
@@ -350,13 +360,20 @@ class Display:
             return "\n".join(rows)
         return "busy"
 
-    def install(self, slot, actor, surface, source, elf=b""):
+    def install(self, slot, actor, fresh, surface=None):
         if slot not in self.retired:
             return "active" if self.actors[slot] == actor else "full", 0
-        if surface in self.names:
+        source = self.inputs[slot]
+        if surface and surface in self.names:
             return "occupied", 0
-        status, attempt = self.exchange(6, slot, actor, str(source), elf=elf)
+        status, attempt = self.exchange(6, slot, actor, "1" if fresh else "0")
+        if fresh or slot in self.from_space:
+            reason, source, _, surface, _ = self.selection
+            if reason:
+                return "launch-error " + LAUNCH_ERRORS[reason], 0
         if status == "restarted":
+            if fresh:
+                self.from_space.add(slot)
             self.retired.remove(slot)
             self.sequences[slot] = 0
             self.last_cpu[slot] = 0
@@ -456,15 +473,7 @@ class Display:
             if len(data) != length:
                 return "invalid"
             return self.network(14, length + ((int(send[1])-7000) << 16), payload=data)
-        if not line.startswith("start "):
-            return self.control(line)
-        header, _, count = line.rstrip().rpartition(" ")
-        if not count.isdigit() or not 1 <= int(count) <= 65536:
-            return "invalid"
-        elf = stream.read(int(count))
-        if len(elf) != int(count):
-            return "invalid"
-        return self.control(header, elf)
+        return self.control(line)
 
     def collection(self, packet):
         self.link.sendall(COMMAND.pack(17,len(packet),b"",b"",0,0,0,0,0)+packet)
@@ -479,7 +488,7 @@ class Display:
                           + struct.pack("41s",actor.encode()))
         return read(self.link,320).split(b"\0",1)[0].decode().strip()
 
-    def control(self, text, elf=b""):
+    def control(self, text):
         parts = text.split()
         if not all(re.fullmatch("[a-z][a-z0-9-]{0,39}", p) or
                    re.fullmatch("[0-9]{1,3}", p) for p in parts):
@@ -510,19 +519,22 @@ class Display:
             status, attempt = self.exchange(CONTROL, int(parts[2]), parts[1], parts[3], op=op, epoch=epoch)
         elif parts == ["status"]:
             status, attempt = self.exchange(CONTROL)
-        elif len(parts)==4 and parts[0]=="start" and parts[3] in INPUTS and elf:
-            _, actor, surface, source = parts
-            if actor in NETWORK or actor in ("display","user","sqlite") or actor.isdigit() or surface.isdigit():
+        elif len(parts)==2 and parts[0]=="start":
+            actor = parts[1]
+            if actor in NETWORK or actor in ("display","user","sqlite") or actor.isdigit():
                 return "invalid"
             # A name keeps its channel for this boot, so generation numbers
             # for that name can never collide with a saved receipt.
             slot = self.ports.get(actor, min(self.retired, default=None))
             if slot is None:
                 return self.report("full", 0)
-            status, attempt = self.install(slot, actor, surface, INPUTS[source], elf)
-            if status == "occupied":
+            status, attempt = self.install(slot, actor, True)
+            if status.startswith("launch-error "):
                 return status
             self.due = time.monotonic()
+            if status == "restarted":
+                _, profile, program, _, image = self.selection
+                return self.report(status, attempt) + f"\nloaded {program} {image} {INPUTS[profile]}"
         elif (len(parts) in (5,7) and parts[0] in ("grant","give") and parts[1] in NETWORK
               and parts[3].isdigit() and 1 <= int(parts[3]) <= 250):
             if len(parts)==7 and parts[5:] != [self.boot,"g1"]:
@@ -535,14 +547,20 @@ class Display:
                 return self.report("stale", 0)
             # A saved display record addresses one execution, even across
             # socket reconnects. A bare name deliberately follows the slot.
-            arity = {"grant": 5, "give": 5, "kill": 2, "hide": 2, "restart": 3, "present": 3}.get(parts[0])
+            # Only boot clients can take an explicit destination on restart.
+            arity = {"grant": 5, "give": 5, "kill": 2, "hide": 2, "present": 3,
+                     "restart": 3 if len(parts)==5 else 2}.get(parts[0])
             if arity and len(parts) == arity + 2:
                 address, parts = parts[-2:], parts[:-2]
                 if address != [self.boot, f"g{self.generation[slot]+1}"]:
                     return self.report("stale", 0)
-            if parts[0] == "restart" and len(parts)==3 and slot:
-                status, attempt = self.install(slot, parts[1], parts[2], self.inputs[slot])
-                if status == "occupied":
+            if parts[0] == "restart" and len(parts) in (2,3) and slot:
+                if slot not in self.from_space and len(parts)==2:
+                    return self.report("bootstrap", 0)
+                if slot in self.from_space and len(parts)!=2:
+                    return "invalid"
+                status, attempt = self.install(slot, parts[1], False, *parts[2:])
+                if status == "occupied" or status.startswith("launch-error "):
                     return status
             elif slot in self.retired:
                 status = "retired"

@@ -162,9 +162,14 @@ def live_load(folder, mode):
             assert d.pid == pid and len(set(d.frames[1:])) == 3 and all(d.frames[1:])
         print("PASS three moving surfaces, UTC midnight, independent local time and both ELF fingerprints", pid, d.cpus, "CPUs")
         # A missing binding must never turn into an invented midnight.
-        for elf, source in [(utc,"local-time"), ((d.images/"1.elf").read_bytes(),"none")]:
+        for source in ("local-time","none"):
             send(d,"kill utc","retired")
-            assert d.control("start utc sky "+source,elf).startswith("restarted ")
+            if source=="none":
+                script = folder/"without-input.fnl"
+                script.write_text("(cadet.bind :utc :program :timepiece) (cadet.remove :ns_utc :input)")
+                console(folder,d,script)
+            # The shell has exited. Only the actor name goes to the controller.
+            assert d.control("start utc").startswith("restarted ")
             send(d,"grant utc time 10 missing-"+source,"funded")
             for _ in range(3):
                 d.tick(0,20000*86400)
@@ -175,6 +180,37 @@ def live_load(folder, mode):
         assert ledger.execute("select chunk from network_grants join attempts on attempt=id "
             "join programs using(space) where actor='utc' order by id limit 2").fetchall()==[(sha256(utc).digest(),)]*2
         assert ledger.execute("select held_ns from balances where sponsor='time'").fetchone()==(0,)
+
+
+def image_sizes(folder, mode):
+    # Cross both the SHA-256 padding boundary and a private-page boundary.
+    # The extra bytes lie beyond the ELF segments but are part of its identity.
+    db = folder/"sponsors.sqlite"
+    expected = []
+    with guest(db, mode) as d:
+        clock = (d.images/"1.elf").read_bytes()
+        boundary = ((len(clock)+8+3967)//3968)*3968
+        forms = ["(local c cadet)", "(c.new :sizes)", "(c.surface :sky)",
+                 "(c.bind :probe :program :sizes)", "(c.bind :probe :surface :sky)",
+                 "(c.bind :probe :input :local-time)", "(c.deposit :test 150 :initial)",
+                 "(assert (= :funded (. (c.refuel :display :test 100 :display) :status)))"]
+        for i, size in enumerate((boundary-9, boundary-8, boundary, 65536)):
+            data = clock.ljust(size, b"x")
+            path = folder/f"size{i}.elf"
+            path.write_bytes(data)
+            expected.append((sha256(data).digest(),))
+            forms.extend([f'(c.executable :sizes :aarch64 "{path}")',
+                          '(assert (= :started (. (c.start :probe) :status)))',
+                          f'(assert (= :funded (. (c.refuel :probe :test 10 :run{i}) :status)))',
+                          '(assert (= :retired (c.kill :probe)))'])
+        script = folder/"sizes.fnl"
+        script.write_text("\n".join(forms))
+        console(folder, d, script)
+    with snapshot(db) as ledger:
+        rows = ledger.execute("select chunk from network_grants join attempts on attempt=id "
+                              "join programs using(space) where actor='probe' order by id").fetchall()
+        assert rows == expected
+    print("PASS guest ELF fingerprints across padding, exact fragments and 64 KiB")
 
 
 def network(folder, mode):
@@ -217,6 +253,8 @@ if __name__ == "__main__":
         network(Path(root), sys.argv[1] if len(sys.argv)>1 else "hvf")
     with tempfile.TemporaryDirectory(dir="/tmp") as root:
         live_load(Path(root), sys.argv[1] if len(sys.argv)>1 else "hvf")
+    with tempfile.TemporaryDirectory(dir="/tmp") as root:
+        image_sizes(Path(root), sys.argv[1] if len(sys.argv)>1 else "hvf")
     with tempfile.TemporaryDirectory(dir="/tmp") as root:
         folder = Path(root)
         with guest(folder/"sponsors.sqlite", sys.argv[1] if len(sys.argv)>1 else "hvf",

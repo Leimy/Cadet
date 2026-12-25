@@ -15,4 +15,13 @@ theorem noRetry (current seen next : Nat) (h : write current seen = some next) :
   · contradiction
 
 #print axioms noRetry
+-- A successful fresh decode is the only operation that changes the pin.
+def install (old candidate : Nat) (fresh valid : Bool) : Nat :=
+  if fresh && valid then candidate else old
+
+theorem replayAfterFailure (old rejected rebound : Nat) :
+    install (install old rejected true false) rebound false true = old := by
+  rfl
+
+#print axioms replayAfterFailure
 end Collection

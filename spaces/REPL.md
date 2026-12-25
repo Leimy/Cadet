@@ -109,7 +109,7 @@ Try these read-only expressions in any session, one at a time.
 |---|---|
 | `./spaces/repl.sh` | Opens saved Spaces under `.cadet/`. Creates `main` on first use. |
 | `./display/terminal.sh` | Opens the same saved collection in Drawterm. The prompt runs on the Mac. |
-| `./display/terminal.sh --live` | Boots a guest with [two private disks](../display/README.md#where-does-my-program-live) in `.cadet-live/`. [Load a saved clock](../display/README.md#reopen-a-saved-clock) from its program Space. Station and outputs start fresh. |
+| `./display/terminal.sh --live` | Boots a guest with [two private disks](../display/README.md#where-does-my-program-live) in `.cadet-live/`. With `(c.start :utc)` the guest resolves the [saved clock](../display/README.md#reopen-a-saved-clock) and loads its ELF from the program Space. Station and outputs start fresh. |
 | `./display/terminal.sh --live --fresh` | Opens a disposable live desktop. Closing the window discards this collection. |
 | `./display/terminal.sh --program display/sketch.adb` | Disposable preview with the sketch in the simulation's place. Importing the file leaves the original on disk unchanged. |
 | `./spaces/repl.sh --fresh` | Starts with an empty `main` in a new directory under `build/spaces/`. Add a Fennel file name to run a script there and exit. |

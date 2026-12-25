@@ -14,6 +14,15 @@ package body Desk_Book with SPARK_Mode is
    Active : array (Channel) of Word := (others => 0);
    Pending, Recipient, Allowance : Word := 0;
 
+   Pinned : array (Channel) of Boolean := (others => False);
+   Identities : array (Channel) of Digest := (others => (others => 0));
+
+   procedure Pin (Slot : Word; Identity : Digest) is
+   begin
+      Identities (Slot) := Identity;
+      Pinned (Slot) := True;
+   end Pin;
+
    procedure Run is
    begin
       Store (Op + 48, Hz);
@@ -51,6 +60,12 @@ package body Desk_Book with SPARK_Mode is
          Send (Link_Port, Disk_Service.Remaining (Disk_Service.Ledger));
          Send (Link_Port, Disk_Service.Renewals (Disk_Service.Ledger));
          return;
+      end if;
+      --  Dynamic program identity belongs to the accepted guest image.
+      if Action in 0 | 2 and Pinned (Slot) then
+         for I in Digest'Range loop
+            Store (Op + 64 + 8 * Word (I), Identities (Slot) (I));
+         end loop;
       end if;
       Store (Op + 40, Active (Slot));
       Run;

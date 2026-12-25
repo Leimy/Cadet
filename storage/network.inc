@@ -2,8 +2,7 @@
 #include "../display/desktop-book.h"
 #include <CommonCrypto/CommonDigest.h>
 
-// The private console supplies names, a ticket candidate and the identity
-// of the ELF it installed. Only the guest can approve, spend or settle.
+// The guest supplies the digest for programs loaded from a Space.
 static void desktop_book(DeskRequest *q,DeskReply *r) {
     word msg[5]={DESK_SELECTOR};
     q->boot=boot_id;
@@ -22,7 +21,8 @@ static void desktop_grant(Refuel *r,word op,word epoch,GrantReply *out) {
         q.slot=r->slot+(group==&uplink ? MEMBERS : 0);
         strcpy(q.actor,group->names[r->slot]);
         ResidentImage *image=&group->images[r->slot];
-        CC_SHA256(image->elf,(CC_LONG)image->size,q.digest);
+        if (group!=&primary || !from_space[r->slot])
+            CC_SHA256(image->elf,(CC_LONG)image->size,q.digest);
     } else if (op==RESERVE) arc4random_buf(q.entropy,sizeof q.entropy);
     desktop_book(&q,&answer);
     group->report.status=answer.status;
@@ -77,6 +77,8 @@ static void network_command(word hz,word target,word ticks,word command,byte *da
     // A remote peer can be offline or unfunded indefinitely. A paired
     // sample must never hold the serial endpoint waiting for a response.
     word msg[5]={selector(),(paired || peripheral()) ? group->packets : group->packets+group->report.pending,target,ticks,command};
+    int resolving=display_mode && command==DISPLAY_SPACE;
+    if (resolving) target=0; // fresh vs pinned, never credit
     int installing=display_mode && command==DISPLAY_RESTART;
     if (installing) {
         unsigned i=(unsigned)ticks-1;
@@ -87,7 +89,9 @@ static void network_command(word hz,word target,word ticks,word command,byte *da
     if (!transfer(guest_fd,msg,sizeof msg,1) ||
         !(installing ? send_image((const char *)data,len) : transfer(guest_fd,data,len,1)))
         die("missing network session");
-    if (installing) {
+    if (resolving && !transfer(guest_fd,&selection,sizeof selection,0))
+        die("missing guest program selection");
+    if (installing || resolving) {
         word next;
         unsigned i=(unsigned)ticks-1;
         if (!transfer(guest_fd,&next,8,0)) die("missing display load result");
