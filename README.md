@@ -1,5 +1,7 @@
 # Keel · Cadet’s AArch64 microkernel prototype
 
+**[Build on Apple silicon](#reproduce-on-apple-silicon)** · Try the hosted shell with just Apple’s command line tools, or build the live desktop with the prebuilt GNAT compilers downloaded by `./tools.sh`.
+
 **[Getting started with Spaces](Getting%20Started.md)** · Catch a stale quote, fork the desktop for one boot, then edit and compile a clock that runs backwards. The first two experiments run in the Mac shell.
 
 **[Run your first SPARK program](display/README.md#run-your-own-program)** · `./display/terminal.sh --program display/sketch.adb` opens a clock, your drawing and a Fennel prompt. Read [the program's offer and its live result](display/README.md#watch-a-service-through-a-space) with `(c.get :station :simulation)` and `(c.get :outputs :simulation)`.
@@ -135,11 +137,55 @@ For a live view, add `--drawterm "build/drawterm-cadet/drawterm"` with the [Coco
 
 ## Reproduce on Apple silicon
 
-The [Alire GNAT FSF releases](https://github.com/alire-project/GNAT-FSF-builds/releases) supply GNAT and GNATprove 16.1.0 and GPRbuild 26. The bare-metal compiler needs a System declaration. This subset needs only the [Light profile's system.ads](https://github.com/AdaCore/bb-runtimes/blob/854b50ec30e7abb1874e56e0a1c5b32b76d40137/aarch64/__init__.py#L71-L76). Using additional Ada facilities may require more runtime units. [GCC's general-registers-only flag](https://gcc.gnu.org/onlinedocs/gcc/AArch64-Options.html) applies to compiler output. Inspect hand assembly separately.
+Start in Terminal on an Apple silicon Mac. Install [Apple’s Command Line Tools](https://developer.apple.com/documentation/xcode/installing-the-command-line-tools/) with `xcode-select --install` if needed. Wait for installation to finish. The first build downloads dependencies.
 
-Run in this directory with Python 3, QEMU and optionally the signed 9vz launcher. The tool script checks SHA-256 digests and extracts to `.tools/` by default. Set `KEEL_TOOLS` to an absolute directory to use an external cache. The tests on this Mac used a temporary cache. No system toolchain installation is needed. If you already have the cross compiler, rerun `./tools.sh` once to add the macOS GNAT compiler for the hosted SPARK grant policy.
+```sh
+git clone --branch codex/keel https://github.com/Leimy/Cadet.git keel-spark
+cd keel-spark
+```
 
-Choose the build for the example you want. For the SPARK desktop, run `./tools.sh` followed by `./display/live-build.sh`. The [headless test](#watch-two-cpus-race-for-one-worker) needs no window. See [Drawterm setup](display/README.md#build-and-check) for the interactive desktop. For the hosted REPL alone, `./policy/host.sh` is enough to build Lua and Fennel.
+Already cloned? Run the following commands from the directory containing `tools.sh`.
+
+### Try Spaces without GNAT
+
+The first two [Getting Started](Getting%20Started.md) experiments run entirely on the Mac. This builds Lua and prepares Fennel.
+
+```sh
+./policy/host.sh
+./spaces/repl.sh --demo
+```
+
+At the prompt, `(c.get :trial :total)` should return `42`. Press Ctrl-D to exit. You can skip this step if you want the desktop.
+
+### Build the live desktop
+
+Check that `python3 --version` works. Install [QEMU](https://formulae.brew.sh/formula/qemu) if needed, for example with `brew install qemu`. The launcher looks for `qemu-system-aarch64` on your path. These commands build Keel, its guest programs and the [Cocoa Drawterm fork](display/README.md#build-the-cocoa-drawterm-fork) with graphical `-D` support.
+
+```sh
+./tools.sh
+./display/live-build.sh
+git clone --branch leimy https://github.com/Leimy/drawterm.git build/drawterm-cadet
+git -C build/drawterm-cadet checkout --detach d874889eb3b438c2f31e91915cf5e4d0a1763c1f
+CONF=osx-cocoa make -C build/drawterm-cadet -j4
+./display/terminal.sh --live --desk practice
+```
+
+Look for a clock, bouncing balls and the Fennel prompt. This is the saved practice desk in [Getting Started](Getting%20Started.md#3-fork-the-desktop-itself). No remote peer or 9vz launcher is required. Close with Ctrl-D at an empty prompt. Next time run just the last line.
+
+### Where GNAT comes from
+
+[`tools.sh`](tools.sh) downloads **prebuilt binaries** from [Alire’s GNAT FSF release](https://github.com/alire-project/GNAT-FSF-builds/releases/tag/gnat-16.1.0-1). It checks SHA-256 digests and unpacks them under `.tools/`. The build scripts find them there. You can leave your system compiler and shell profile alone.
+
+| Binary | Job |
+|---|---|
+| [GNAT 16.1.0 for macOS arm64](https://github.com/alire-project/GNAT-FSF-builds/releases/download/gnat-16.1.0-1/gnat-aarch64-darwin-16.1.0-1.tar.gz) | Compiles the Ada parts of the Mac storage helper. |
+| [GNAT 16.1.0 for AArch64 ELF](https://github.com/alire-project/GNAT-FSF-builds/releases/download/gnat-16.1.0-1/gnat-aarch64-elf-darwin-aarch64-16.1.0-1.tar.gz) | Runs on the Mac and builds Keel and guest programs, including edits sent to the compiler Space. |
+
+The script also fetches GNATprove 16.1.0, GPRbuild 26 and the pinned [bare-metal System declaration](https://github.com/AdaCore/bb-runtimes/blob/854b50ec30e7abb1874e56e0a1c5b32b76d40137/src/system/system-xi-arm.ads). Allow about 600 MB of downloads for the four archives and 2.3 GB on disk for the tool cache. To share a cache across checkouts, export `KEEL_TOOLS` as an absolute directory before running the setup, build and launch commands.
+
+See the [original probe notes](PROBE.md) for the minimal Ada runtime and register restrictions.
+
+### Other guest profiles
 
 For the [clerk and network guest](LOADER.md), install the system SQLite development headers and run
 

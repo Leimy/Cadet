@@ -748,7 +748,7 @@ The landscape program, surface service, PCI setup, queues and protocol logic are
 
 ## Build and check
 
-For a clean build, use the [AArch64 toolchain](../README.md#reproduce-on-apple-silicon), macOS command line tools, Python 3 and a Cocoa Drawterm with `-D`. The live profile needs QEMU. Only the landscape profile needs 9vz. Use `NINE_VZ` to override `~/srcs/9vz/9vz`.
+Follow the [clean build instructions](../README.md#reproduce-on-apple-silicon) for the Mac tools, prebuilt GNAT downloads, QEMU and Drawterm. Only the landscape profile needs 9vz. Use `NINE_VZ` to override `~/srcs/9vz/9vz`.
 
 ### Build the Cocoa Drawterm fork
 
@@ -757,7 +757,7 @@ Cadet uses [Leimy's Drawterm fork](https://github.com/Leimy/drawterm/tree/leimy)
 The `leimy` branch includes graphical `-D` support starting with [`d874889`](https://github.com/Leimy/drawterm/commit/d874889eb3b438c2f31e91915cf5e4d0a1763c1f). To reproduce the tested Cocoa build, run these commands from the Keel repository root with a fresh build directory.
 
 ```sh
-git clone --branch leimy git@github.com:Leimy/drawterm.git build/drawterm-cadet
+git clone --branch leimy https://github.com/Leimy/drawterm.git build/drawterm-cadet
 git -C build/drawterm-cadet checkout --detach d874889eb3b438c2f31e91915cf5e4d0a1763c1f
 CONF=osx-cocoa make -C build/drawterm-cadet -j4
 CADET_DRAWTERM="$PWD/build/drawterm-cadet/drawterm" ./display/terminal.sh --check-live

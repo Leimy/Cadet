@@ -4,7 +4,7 @@ A worker just quoted you **42**. Change the price before you accept the quote. C
 
 ## 1. Change the deal
 
-From `keel-spark` on your Mac, run `./policy/host.sh` once to build the shell. Then start a disposable demo. No VM or network needed.
+New checkout? [Get the source and Apple’s build tools](README.md#reproduce-on-apple-silicon). From `keel-spark` on your Mac, run `./policy/host.sh` once to build the shell. The first build downloads Lua and Fennel. The disposable demo runs offline without a VM.
 
 ```sh
 ./spaces/repl.sh --demo
@@ -54,7 +54,7 @@ Both now show **56**. Only the fork has the memo. Try `(c.history :main :total)`
 
 ## 3. Fork the desktop itself
 
-Press **Ctrl-D** to leave the demo. With [Drawterm set up](display/README.md#build-and-check), open a separate saved desktop. No remote peer is needed.
+Press **Ctrl-D** to leave the demo. [Build the live desktop](README.md#build-the-live-desktop) once. The build instructions end by opening this separate saved desktop. Use the same command to return. No remote peer is needed.
 
 ```sh
 ./display/terminal.sh --live --desk practice
