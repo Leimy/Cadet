@@ -72,6 +72,7 @@ local profiles={
         application={"Handles application datagrams.","refuel"}}
 }
 local services={
+    painter={"Render one SPARK frame on Keel with Apple Virtualization.","cadet.draw"},
     spaces={"Open the Spaces visible to this actor.","cadet.spaces"},
     ledger={"Use the bound CPU ledger within the listed rights.","cadet.accounts"},
     sql={"Send application SQL to the guest.","cadet.sql.status"},
@@ -122,6 +123,10 @@ local function directory(actor)
         local connection=bridge.connection()
         profile(connection)
         if connection=="native" and not os.getenv("CADET_NO_NIC_FIXTURE") then profile("network") end
+        if os.getenv("CADET_STUDIO") then
+            if caps.compiler and caps.compiler.target=="gnat" then service("compiler").space="gnat" end
+            service("painter")
+        end
         if os.getenv("CADET_LIVE") then
             profile("display")
             profile("network")
@@ -333,6 +338,11 @@ for key,value in pairs(api) do
         for name,method in pairs(value) do public[key][name]=expose(method) end
     else
         public[key]=expose(value,scoped[key])
+    end
+end
+if bridge.available then
+    for key in pairs(public) do
+        if not bridge.available[key] then public[key]=nil end
     end
 end
 return public

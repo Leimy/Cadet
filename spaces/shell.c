@@ -87,7 +87,11 @@ int main(int argc,char **argv) {
     }
     lua_State *L=luaL_newstate();
     luaL_openlibs(L);
+#ifdef CADET_STUDIO
+    setvbuf(stdout,NULL,_IONBF,0);
+#else
     guest_api(L);
+#endif
     lua_register(L,"save_image",save_image);
     lua_register(L,"attach_log",journal_attach);
     lua_register(L,"create_log",journal_branch);

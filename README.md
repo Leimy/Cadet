@@ -1,5 +1,7 @@
 # Keel · Cadet’s AArch64 microkernel prototype
 
+**[Double-click Cadet Studio](mac/README.md)** · Build a local Mac app with `./mac/build.sh` after `./tools.sh --compiler`. Fork and edit a SPARK painter from Fennel, then run it on Keel through Apple Virtualization. This single-frame app runs without QEMU or Python.
+
 **[Download the Apple silicon preview](https://github.com/Leimy/Cadet/releases/tag/v0.1.0-alpha.1)** · [Verify and run](release/README.md) the prebuilt Fennel shell and Drawterm desktop on macOS 15 or newer. The desktop uses Python 3 and QEMU. The first native build fetches GNAT. This developer preview is not notarized.
 
 **[Build on Apple silicon](#reproduce-on-apple-silicon)** · Try the hosted shell with just Apple’s command line tools, or build the live desktop with the prebuilt GNAT compilers downloaded by `./tools.sh`.
@@ -16,7 +18,7 @@
 
 **[Review Keel and Cadet](REVIEW.md)** · Trace the kernel boundary, create and fund an actor, reopen its saved state and see what happens when the bookkeeper stops. [Run a remote clerk and recover a missing receipt](BUDGETS.md#one-job-on-another-machine).
 
-**[Kernel source and privilege boundary](kernel/README.md)** · Start with [AArch64 entry](kernel/initial/entry.S) and [SPARK trap handling](kernel/initial/machine.adb). The desktop, `:network` and standalone examples boot the same kernel image. The [build check](kernel/initial/check-link.py) rejects privileged C in that image.
+**[Kernel source and privilege boundary](kernel/README.md)** · Start with [AArch64 entry](kernel/initial/entry.S) and [SPARK trap handling](kernel/initial/machine.adb). The Drawterm desktop, `:network` and standalone initial-actor examples boot the same kernel image. The [build check](kernel/initial/check-link.py) rejects privileged C in that image.
 
 Keel checks rights, isolates address spaces and enforces time limits. Cadet actors decide which work to run, what to share and how to publish results.
 
@@ -27,6 +29,7 @@ Run shell commands from `keel-spark`. Type forms in parentheses at the Fennel pr
 | Session and command | What runs there |
 |---|---|
 | [Hosted REPL](spaces/REPL.md) · `./spaces/repl.sh --demo` | Fennel and [Spaces](spaces/SPACES.md) run on the Mac. The demo creates a temporary `:trial` fork and a `:worker`. No VM starts. |
+| [Cadet Studio](mac/README.md) · `open build/mac/Cadet.app` | AppKit, Fennel and a separate local Space collection on the Mac. Each drawing boots the single-CPU split-root guest and returns one frame over vsock. |
 | [Live desktop](display/README.md) · `./display/terminal.sh --live` | The Mac hosts the shell and [compiler](spaces/compiler.lua). Separate guest actors own the [programs and namespaces](display/README.md#where-does-my-program-live) and [ledger](display/README.md#who-pays-the-bookkeeper). The guest reads `:desktop-boot` and [loads the installed programs](display/initial/space_loader.adb) before the prompt opens. The [initial SPARK actor](net/initial/network_start.adb) sets up the device, starts a scheduler per CPU and a serial actor, then waits. Network actors, drawing programs, the [compositor](display/live/compositor.adb) and the [work queues](display/initial/work_queues.ads) run in guest user mode. |
 | [Standalone Keel](kernel/initial/README.md) · `python3 native/initial/run.py hvf --schedule` | A small first program creates a scheduler and a worker. It delegates permission to run the worker without granting access to its private memory. Build with `./native/build.sh --initial`. |
 | [Guest formulas](formula/LIVE.md) · `(c.connect :hvf)` | A fixed four-CPU guest runs a Fennel computation on a snapshot of a hosted fork. |

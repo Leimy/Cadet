@@ -1,0 +1,24 @@
+
+Explore a program Space
+────────────────────────
+Run one line at a time. Up arrow recalls a command.
+
+(c.bindings :artist)
+(c.show :painter)
+(c.draw :artist :night)
+
+Try editing the sky in a fork. Only the first build downloads the AArch64 compiler (about 128 MB). Build trusted code only.
+
+(c.fork :painter :coral)
+(global body (c.text :coral :source))
+(c.text :coral :source (string.gsub body "FF805C" "FC4779"))
+(c.build :coral)
+(c.reads :coral :elf-aarch64)
+(c.bind :artist :program :coral)
+(c.draw :artist :dusk)
+
+Your bindings and edits survive quitting. To switch back, run
+
+(c.bind :artist :program :painter)
+
+(c.help) lists Studio commands. (c.where) shows the collection. Fennel and storage run locally on the Mac. Each drawing boots a single-CPU Keel guest for one frame.

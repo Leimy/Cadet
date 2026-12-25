@@ -1,0 +1,71 @@
+#!/bin/sh
+# Run after mac/build.sh. Exercise only disposable Spaces and signed binaries.
+set -eu
+cd "$(dirname "$0")/.."
+root=$PWD
+tmp=$(mktemp -d "${TMPDIR:-/tmp}/Cadet Studio.XXXXXX")
+trap 'rm -rf "$tmp"' EXIT
+(cd build/mac && shasum -a 256 -c Cadet-arm64.zip.sha256)
+ditto -x -k build/mac/Cadet-arm64.zip "$tmp"
+app="$tmp/Cadet.app"
+codesign --verify --deep --strict "$app"
+if find "$app" \( -name '*.py' -o -name 'qemu*' -o -name '*-gcc' \) | grep .; then exit 1; fi
+cd "$app/Contents/Resources"
+mkdir "$tmp/session"
+run() {
+    env -i HOME="$tmp" TMPDIR="$tmp/" PATH=/usr/bin:/bin:/usr/sbin:/sbin \
+        CADET_STUDIO="$tmp/session" KEEL_TOOLS="$tmp/tools" \
+        ../MacOS/cadet-repl "$tmp/Spaces" "$tmp/$1.fnl"
+}
+cat >"$tmp/first.fnl" <<'END'
+(local c cadet)
+(assert (= nil c.connect))
+(assert (= "painter" (. (c.bindings :artist) :program)))
+(assert (= 92160 (. (c.draw :artist :dusk) :pixels)))
+(c.fork :painter :coral)
+(c.text :coral :source (string.gsub (c.text :coral :source) "FF805C" "FC4779"))
+END
+run first
+test ! -e "$tmp/tools"
+mv "$tmp/session/sky.bgra" "$tmp/original"
+test "$(stat -f %z "$tmp/original")" = 368640
+# Exercise the verified first-install path using the local download cache.
+mkdir "$tmp/tools"
+cache=${KEEL_TOOLS:-"$root/.tools"}
+cp "$cache"/gnat-aarch64-elf-*.tar.gz "$cache/system.ads" "$tmp/tools/"
+cat >"$tmp/edit.fnl" <<'END'
+(local c cadet)
+(local elf (c.build :coral))
+(assert (. (c.reads :coral :elf-aarch64) :source))
+(c.bind :artist :program :coral)
+(c.draw :artist :dusk)
+(local good (c.text :coral :source))
+(c.text :coral :source "bad Ada")
+(assert (not (pcall c.build :coral)))
+(assert (= elf (c.get :coral :elf-aarch64)))
+(c.text :coral :source good)
+END
+run edit
+mv "$tmp/session/sky.bgra" "$tmp/edited"
+if cmp -s "$tmp/edited" "$tmp/original"; then echo 'No color change' >&2; exit 1; fi
+mv "$tmp/tools" "$tmp/unmounted"
+cat >"$tmp/resume.fnl" <<'END'
+(local c cadet)
+(assert (= "coral" (. (c.bindings :artist) :program)))
+(c.draw :artist :dusk)
+(c.remove :ns_artist :surface)
+END
+run resume
+cmp "$tmp/session/sky.bgra" "$tmp/edited"
+test ! -e "$tmp/tools"
+cat >"$tmp/revoked.fnl" <<'END'
+(local c cadet)
+(assert (not (pcall c.draw :artist :night)))
+END
+run revoked
+cmp "$tmp/session/sky.bgra" "$tmp/edited"
+if ../MacOS/paint dusk "$tmp/session/bad.bgra" "$tmp/session" < /dev/null 2>/dev/null; then exit 1; fi
+test ! -e "$tmp/session/bad.bgra"
+echo "PASS edit, guest draw, failed build, reopen without compiler, revocation and ELF rejection"
+../MacOS/Cadet --smoke >"$tmp/gui.log"
+grep 'PASS AppKit' "$tmp/gui.log"

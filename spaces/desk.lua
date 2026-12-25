@@ -592,7 +592,7 @@ if not exists("main") then create(root,"main") end
 if not exists(api.namespace("user")) then api.bind("user","work","main") end
 -- Upgrade a pre-ledger collection once. A tombstone is a revocation.
 local user=open(api.namespace("user")).state()
-if not user.rows.ledger and not user.removed.ledger then api["bind-ledger"]("user","host") end
+if not os.getenv("CADET_STUDIO") and not user.rows.ledger and not user.removed.ledger then api["bind-ledger"]("user","host") end
 liveSpaces=assert(loadfile("spaces/live_spaces.lua"))(api,bridge.desktop)
 bridge.liveSpaces=liveSpaces
 shared=assert(loadfile("spaces/shared.lua"))(api,bridge.spaceUDP,R,value,exists,branchID,caller)
@@ -605,7 +605,7 @@ while exists(ledgerMount) do
 end
 bridge.ledgerMount=ledgerMount
 assert(loadfile("spaces/ledger_space.lua"))(api,caller,ledgerMount,bridge.hostExists)
-if os.getenv("CADET_LIVE") and os.getenv("CADET_IMAGES") then
+if os.getenv("CADET_STUDIO") or (os.getenv("CADET_LIVE") and os.getenv("CADET_IMAGES")) then
     -- Apply defaults only to names that have never been set. A missing
     -- binding with a deletion record is an intentional revocation.
     local function seed(name,fields)
@@ -619,10 +619,14 @@ if os.getenv("CADET_LIVE") and os.getenv("CADET_IMAGES") then
             end
         end
     end
-    local boot=api.boot()
-    if boot.rejected then print("Rejected :"..boot.rejected.." ("..(boot.detail or "invalid plan").."). Using :desktop-boot.")
-    elseif boot.active~="desktop-boot" then print("Trying :"..boot.active.." for this boot only.") end
-    bridge.mountPrograms(os.getenv("CADET_IMAGES"),seed,tonumber(os.getenv("CADET_DESKTOP_PHYSICS_MS")))
+    if os.getenv("CADET_STUDIO") then
+        assert(loadfile("mac/studio.lua"))(api,bridge,seed,exists,commands)
+    else
+        local boot=api.boot()
+        if boot.rejected then print("Rejected :"..boot.rejected.." ("..(boot.detail or "invalid plan").."). Using :desktop-boot.")
+        elseif boot.active~="desktop-boot" then print("Trying :"..boot.active.." for this boot only.") end
+        bridge.mountPrograms(os.getenv("CADET_IMAGES"),seed,tonumber(os.getenv("CADET_DESKTOP_PHYSICS_MS")))
+    end
 end
 cadet=assert(loadfile("spaces/discovery.lua"))(api,caller,bridge,actorOf,exists,commands)
 if arg[#arg]=="--repl" then
@@ -632,5 +636,6 @@ if arg[#arg]=="--repl" then
     end
     local work=api.bindings("user").work or "(unbound)"
     if type(work)=="table" then work="(delegated)" end
-    print("Cadet  |  "..root.."  |  user/work -> "..work.."  |  c = cadet  |  (c.station)  (c.help)")
+    local location=os.getenv("CADET_STUDIO") and "Studio" or root
+    print("Cadet  |  "..location.."  |  user/work -> "..work.."  |  c = cadet  |  (c.station)  (c.help)")
 end

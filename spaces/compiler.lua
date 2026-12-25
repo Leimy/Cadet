@@ -69,7 +69,9 @@ end
 -- these pinned bytes and the fixed display runtime on the Mac.
 local function stage(id)
     local name=directory.."/"..textID(id)
-    local bytes=collection.object(id)
+    local bytes
+    if collection then bytes=collection.object(id)
+    else bytes=read(api.where().."/."..id) end
     local file=assert(io.open(name,"wb"))
     assert(file:write(bytes))
     assert(file:close())
@@ -79,11 +81,13 @@ local function compile()
     if service.state().room<3 then api.compact(service.name) end
     local reads=versions(service)
     local job=api.show(service.name)
-    local command="./display/live-build.sh --space "..quote(job.unit).." "..quote(directory)
+    local studio=os.getenv("CADET_STUDIO")
+    local builder=studio and "./mac/compile.sh " or "./display/live-build.sh --space "
+    local command=builder..quote(job.unit).." "..quote(directory)
                   .." "..quote(stage(job.source))
     if job.interface then command=command.." "..quote(stage(job.interface)) end
     publish(service,"result","building",reads)
-    if os.getenv("CADET_BUNDLE")=="1" then
+    if studio or os.getenv("CADET_BUNDLE")=="1" then
         local ready=io.open(os.getenv("KEEL_TOOLS").."/ready","r")
         if ready then ready:close()
         else print("First build downloads and verifies GNAT for AArch64 (128 MB). Please wait.") end

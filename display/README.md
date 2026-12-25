@@ -1,5 +1,7 @@
 # Draw on Keel from a Fennel terminal
 
+For a double-clickable Apple silicon app with a Fennel prompt and a single SPARK painter, see [Cadet Studio](../mac/README.md). It uses Virtualization.framework and a separate hosted collection. The live desktop below uses QEMU.
+
 **Want both clocks and the simulation?** Start with `./display/terminal.sh --live`, then [add the UTC clock](#load-a-utc-clock-without-rebooting) and [edit its source in Fennel](#edit-source-with-the-hosted-compiler). [Set your saved clock to start automatically](#reopen-a-saved-clock) when the guest boots.
 
 The live guest boots [one initial actor on 4–36 CPUs](../kernel/initial/README.md#one-actor-on-multiple-cpus). Try `./display/terminal.sh --live --fresh --cpus 10` for a disposable desktop. The [initial actor](../net/initial/network_start.adb) configures the NIC's DMA translation, then [starts](initial/start.adb) a scheduler on every CPU and a separate serial actor, then waits. The [CPU 0 scheduler](initial/desktop.adb) loads drawing programs and the four network actors. The [worker schedulers](../kernel/initial/README.md#can-work-continue-without-cpu-0) choose turns and steal queued work from one another. Keel's privileged boot and trap code use SPARK and AArch64 assembly.

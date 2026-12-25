@@ -1,0 +1,297 @@
+// Cadet Studio. AppKit stays on the main thread. The REPL is a separate,
+// trusted process, and each call to draw gets its own short-lived Keel VM.
+#import <Cocoa/Cocoa.h>
+#include <signal.h>
+
+@interface StudioContent : NSView
+@end
+@implementation StudioContent
+- (void)drawRect:(NSRect)rect {
+    [NSColor.windowBackgroundColor setFill];
+    NSRectFill(rect);
+}
+@end
+
+@interface Studio : NSObject <NSApplicationDelegate,NSTextFieldDelegate> {
+    NSWindow *window;
+    NSTextField *entry, *status, *placeholder;
+    NSTextView *logView;
+    NSImageView *preview;
+    NSTask *repl;
+    NSFileHandle *input;
+    NSURL *session, *home;
+    NSMutableArray<NSString *> *history;
+    NSInteger position;
+    BOOL smoke, started;
+    NSString *initialCommand;
+    dispatch_queue_t writer;
+}
+@end
+
+static NSTextField *label(NSView *parent, NSRect rect, NSString *text, NSFont *font) {
+    NSTextField *v=[NSTextField wrappingLabelWithString:text];
+    v.frame=rect;
+    v.font=font;
+    [parent addSubview:v];
+    return v;
+}
+static NSButton *button(NSView *parent, NSRect rect, NSString *text, id target, SEL action) {
+    NSButton *b=[NSButton buttonWithTitle:text target:target action:action];
+    b.frame=NSInsetRect(rect,5,2);
+    b.bordered=NO;
+    b.wantsLayer=YES;
+    b.layer.cornerRadius=8;
+    b.layer.backgroundColor=[NSColor.systemTealColor colorWithAlphaComponent:0.17].CGColor;
+    b.attributedTitle=[[NSAttributedString alloc] initWithString:text attributes:@{
+        NSFontAttributeName:[NSFont systemFontOfSize:13 weight:NSFontWeightMedium],
+        NSForegroundColorAttributeName:NSColor.labelColor}];
+    [parent addSubview:b];
+    return b;
+}
+static void stopWithError(NSString *message) {
+    fprintf(stderr,"%s\n",message.UTF8String);
+    NSAlert *alert=[NSAlert new];
+    alert.messageText=@"Cadet could not start";
+    alert.informativeText=message;
+    [alert runModal];
+    [NSApp terminate:nil];
+}
+
+@implementation Studio
+- (void)setupWindow {
+    NSMenu *bar=[NSMenu new];
+    NSMenu *app=[NSMenu new];
+    [app addItemWithTitle:@"Quit Cadet" action:@selector(terminate:) keyEquivalent:@"q"];
+    [bar addItemWithTitle:@"Cadet" action:nil keyEquivalent:@""].submenu=app;
+    NSMenu *edit=[[NSMenu alloc] initWithTitle:@"Edit"];
+    [edit addItemWithTitle:@"Cut" action:@selector(cut:) keyEquivalent:@"x"];
+    [edit addItemWithTitle:@"Copy" action:@selector(copy:) keyEquivalent:@"c"];
+    [edit addItemWithTitle:@"Paste" action:@selector(paste:) keyEquivalent:@"v"];
+    [edit addItemWithTitle:@"Select All" action:@selector(selectAll:) keyEquivalent:@"a"];
+    [bar addItemWithTitle:@"Edit" action:nil keyEquivalent:@""].submenu=edit;
+    NSApp.mainMenu=bar;
+    window=[[NSWindow alloc] initWithContentRect:NSMakeRect(0,0,996,544)
+        styleMask:NSWindowStyleMaskTitled|NSWindowStyleMaskClosable|NSWindowStyleMaskMiniaturizable|NSWindowStyleMaskResizable
+        backing:NSBackingStoreBuffered defer:NO];
+    window.title=@"Cadet    /    Keel Studio";
+    window.contentMinSize=NSMakeSize(900,500);
+    window.releasedWhenClosed=NO;
+    window.contentView=[[StudioContent alloc] initWithFrame:window.contentView.bounds];
+    NSView *v=window.contentView;
+    NSFont *heading=[NSFont systemFontOfSize:18 weight:NSFontWeightSemibold];
+    NSFont *mono=[NSFont monospacedSystemFontOfSize:13 weight:NSFontWeightRegular];
+    label(v,NSMakeRect(22,490,395,30),@"Keel   /   SPARK painter",heading).autoresizingMask=NSViewMinYMargin;
+    preview=[[NSImageView alloc] initWithFrame:NSMakeRect(22,217,416,260)];
+    preview.autoresizingMask=NSViewMinYMargin;
+    preview.imageScaling=NSImageScaleProportionallyUpOrDown;
+    preview.wantsLayer=YES;
+    preview.layer.backgroundColor=NSColor.underPageBackgroundColor.CGColor;
+    preview.layer.cornerRadius=9;
+    preview.layer.masksToBounds=YES;
+    [v addSubview:preview];
+    placeholder=label(v,NSMakeRect(22,330,416,32),@"Choose a palette below to draw",
+                      [NSFont systemFontOfSize:16 weight:NSFontWeightMedium]);
+    placeholder.alignment=NSTextAlignmentCenter;
+    placeholder.textColor=NSColor.secondaryLabelColor;
+    placeholder.autoresizingMask=NSViewMinYMargin;
+    status=label(v,NSMakeRect(22,184,416,23),@"Starting Fennel…",[NSFont systemFontOfSize:13]);
+    status.textColor=NSColor.secondaryLabelColor;
+    status.autoresizingMask=NSViewMinYMargin;
+    NSArray *themes=@[@"Dawn",@"Dusk",@"Night"];
+    for (int i=0;i<3;i++) {
+        NSButton *b=button(v,NSMakeRect(17+142*i,143,142,36),themes[i],self,@selector(draw:));
+        b.autoresizingMask=NSViewMinYMargin;
+    }
+    label(v,NSMakeRect(22,80,412,54),@"Choose a palette to run :artist on Keel.\nInspect its program and surface in the REPL.",
+          [NSFont systemFontOfSize:14]).autoresizingMask=NSViewMinYMargin;
+    button(v,NSMakeRect(16,20,139,34),@"Bindings",self,@selector(inspect:));
+    button(v,NSMakeRect(158,20,139,34),@"Spaces",self,@selector(inspect:));
+    button(v,NSMakeRect(300,20,144,34),@"Guide",self,@selector(guide:));
+    label(v,NSMakeRect(462,490,390,30),@"Fennel   /   Local Spaces",heading).autoresizingMask=NSViewMinYMargin;
+    NSScrollView *scroll=[[NSScrollView alloc] initWithFrame:NSMakeRect(462,70,512,407)];
+    scroll.hasVerticalScroller=YES;
+    scroll.autoresizingMask=NSViewWidthSizable|NSViewHeightSizable;
+    logView=[[NSTextView alloc] initWithFrame:scroll.contentView.bounds];
+    logView.editable=NO;
+    logView.autoresizingMask=NSViewWidthSizable;
+    logView.textContainerInset=NSMakeSize(10,10);
+    logView.textContainer.widthTracksTextView=YES;
+    logView.font=mono;
+    scroll.documentView=logView;
+    [v addSubview:scroll];
+    entry=[[NSTextField alloc] initWithFrame:NSMakeRect(462,23,431,28)];
+    entry.font=mono;
+    entry.placeholderString=@"(c.station)";
+    entry.autoresizingMask=NSViewWidthSizable;
+    entry.usesSingleLineMode=YES;
+    entry.target=self;
+    entry.action=@selector(submit:);
+    entry.delegate=self;
+    [v addSubview:entry];
+    button(v,NSMakeRect(897,18,82,37),@"Run",self,@selector(submit:)).autoresizingMask=NSViewMinXMargin;
+    [window center];
+    [window makeKeyAndOrderFront:nil];
+    [window makeFirstResponder:entry];
+    [NSApp activateIgnoringOtherApps:YES];
+}
+- (void)append:(NSString *)s {
+    NSTextStorage *store=logView.textStorage;
+    [store appendAttributedString:[[NSAttributedString alloc] initWithString:s
+        attributes:@{NSFontAttributeName:logView.font,NSForegroundColorAttributeName:NSColor.textColor}]];
+    if (store.length>250000) [store deleteCharactersInRange:NSMakeRange(0,store.length-180000)];
+    [logView scrollRangeToVisible:NSMakeRange(store.length,0)];
+}
+- (void)run:(NSString *)command {
+    if (!repl.running || !input) return;
+    [self append:[command stringByAppendingString:@"\n"]];
+    if (command.length) [history addObject:command];
+    position=history.count;
+    dispatch_async(writer, ^{
+        NSError *error=nil;
+        NSData *line=[[command stringByAppendingString:@"\n"] dataUsingEncoding:NSUTF8StringEncoding];
+        if (![self->input writeData:line error:&error]) dispatch_async(dispatch_get_main_queue(), ^{
+            [self append:error.localizedDescription];
+        });
+    });
+    [window makeFirstResponder:entry];
+}
+- (void)draw:(NSButton *)sender {
+    status.stringValue=@"Booting a fresh Keel guest…";
+    [self run:[NSString stringWithFormat:@"(c.draw :artist :%@)",sender.title.lowercaseString]];
+}
+- (void)inspect:(NSButton *)sender {
+    [self run:[sender.title isEqual:@"Bindings"] ? @"(c.bindings :artist)" : @"(c.spaces)"];
+}
+- (void)guide:(id)sender {
+    [self append:[NSString stringWithContentsOfURL:[NSBundle.mainBundle URLForResource:@"Guide" withExtension:@"txt"]
+                                         encoding:NSUTF8StringEncoding error:nil]];
+    [window makeFirstResponder:entry];
+}
+- (void)submit:(id)sender {
+    NSString *s=entry.stringValue;
+    entry.stringValue=@"";
+    [self run:s];
+}
+- (BOOL)control:(NSControl *)control textView:(NSTextView *)view doCommandBySelector:(SEL)sel {
+    if (sel!=@selector(moveUp:) && sel!=@selector(moveDown:)) return NO;
+    position=MAX(0,MIN((NSInteger)history.count,position+(sel==@selector(moveUp:)?-1:1)));
+    entry.stringValue=position<history.count ? history[position] : @"";
+    return YES;
+}
+- (void)refresh {
+    NSFileManager *fm=NSFileManager.defaultManager;
+    for (NSURL *item in [fm contentsOfDirectoryAtURL:session includingPropertiesForKeys:nil options:0 error:nil]) {
+        if (![item.pathExtension isEqual:@"bgra"]) continue;
+        NSURL *snapshot=[session URLByAppendingPathComponent:NSUUID.UUID.UUIDString];
+        if (![fm moveItemAtURL:item toURL:snapshot error:nil]) continue;
+        NSData *data=[NSData dataWithContentsOfURL:snapshot];
+        [fm removeItemAtURL:snapshot error:nil];
+        if (data.length!=384*240*4) continue;
+        CGDataProviderRef provider=CGDataProviderCreateWithCFData((__bridge CFDataRef)data);
+        CGColorSpaceRef color=CGColorSpaceCreateDeviceRGB();
+        CGImageRef image=CGImageCreate(384,240,8,32,384*4,color,kCGBitmapByteOrder32Little|kCGImageAlphaPremultipliedFirst,
+                                      provider,NULL,false,kCGRenderingIntentDefault);
+        preview.image=[[NSImage alloc] initWithCGImage:image size:NSMakeSize(384,240)];
+        CGImageRelease(image);
+        CGColorSpaceRelease(color);
+        CGDataProviderRelease(provider);
+        status.stringValue=[NSString stringWithFormat:@":%@    ·    384 × 240    ·    Keel guest completed",
+                            item.lastPathComponent.stringByDeletingPathExtension];
+        placeholder.hidden=YES;
+    }
+}
+- (void)applicationDidFinishLaunching:(NSNotification *)note {
+    signal(SIGPIPE,SIG_IGN);
+    history=[NSMutableArray new];
+    writer=dispatch_queue_create("cadet.input",DISPATCH_QUEUE_SERIAL);
+    [self setupWindow];
+    NSFileManager *fm=NSFileManager.defaultManager;
+    NSError *error=nil;
+    smoke=[NSProcessInfo.processInfo.arguments containsObject:@"--smoke"];
+    session=[[NSURL fileURLWithPath:NSTemporaryDirectory()] URLByAppendingPathComponent:NSUUID.UUID.UUIDString];
+    NSDictionary *private=@{NSFilePosixPermissions:@0700};
+    if (![fm createDirectoryAtURL:session withIntermediateDirectories:NO attributes:private error:&error]) {
+        stopWithError(error.localizedDescription); return;
+    }
+    home=smoke?session:[[fm URLsForDirectory:NSApplicationSupportDirectory inDomains:NSUserDomainMask].firstObject
+                       URLByAppendingPathComponent:@"Cadet/Studio"];
+    NSURL *spaces=[home URLByAppendingPathComponent:@"Spaces"];
+    if (![fm createDirectoryAtURL:home withIntermediateDirectories:YES attributes:private error:&error]) {
+        stopWithError(error.localizedDescription); return;
+    }
+    BOOL fresh=![fm fileExistsAtPath:spaces.path];
+    NSBundle *app=NSBundle.mainBundle;
+    repl=[NSTask new];
+    repl.executableURL=[app URLForAuxiliaryExecutable:@"cadet-repl"];
+    repl.currentDirectoryURL=app.resourceURL;
+    repl.arguments=@[spaces.path];
+    repl.environment=@{@"HOME":NSHomeDirectory(),@"TERM":@"dumb",@"PATH":@"/usr/bin:/bin:/usr/sbin:/sbin",
+        @"TMPDIR":NSTemporaryDirectory(),@"CADET_STUDIO":session.path,
+        @"KEEL_TOOLS":[home URLByAppendingPathComponent:@"Compiler"].path};
+    NSPipe *commands=[NSPipe pipe], *output=[NSPipe pipe];
+    repl.standardInput=commands;
+    repl.standardOutput=output;
+    repl.standardError=output;
+    input=commands.fileHandleForWriting;
+    if (![repl launchAndReturnError:&error]) { stopWithError(error.localizedDescription); return; }
+    initialCommand=fresh?@"(c.draw :artist :dawn)":@"(c.bindings :artist)";
+    dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED,0), ^{
+        NSFileHandle *pipe=output.fileHandleForReading;
+        NSMutableData *pending=[NSMutableData data];
+        for (;;) @autoreleasepool {
+            NSData *part=pipe.availableData;
+            if (!part.length) break;
+            [pending appendData:part];
+            NSString *text=[[NSString alloc] initWithData:pending encoding:NSUTF8StringEncoding];
+            if (!text && pending.length<65536 && ((const uint8_t *)pending.bytes)[pending.length-1]>=128) continue;
+            if (!text) text=[[NSString alloc] initWithData:pending encoding:NSISOLatin1StringEncoding];
+            pending.length=0;
+            dispatch_async(dispatch_get_main_queue(), ^{
+                [self append:text];
+                if (!self->started && [self->logView.string hasSuffix:@">> "]) {
+                    self->started=YES;
+                    self->status.stringValue=fresh?@"Starting Keel…":@"Ready    ·    Local Spaces reopened";
+                    [self run:self->initialCommand];
+                }
+                if ([text containsString:@"error:"]) self->status.stringValue=@"See the REPL for details";
+                [self refresh];
+                if (self->smoke && self->preview.image && [self->logView.string containsString:@"92160"]) {
+                    NSString *path=NSProcessInfo.processInfo.environment[@"CADET_PREVIEW"];
+                    if (path) {
+                        NSView *v=self->window.contentView;
+                        NSBitmapImageRep *rep=[v bitmapImageRepForCachingDisplayInRect:v.bounds];
+                        [v cacheDisplayInRect:v.bounds toBitmapImageRep:rep];
+                        [[rep representationUsingType:NSBitmapImageFileTypePNG properties:@{}] writeToFile:path atomically:YES];
+                    }
+                    puts("PASS AppKit → Fennel → Keel → vsock → NSImage");
+                    [NSApp terminate:nil];
+                }
+            });
+        }
+        dispatch_async(dispatch_get_main_queue(), ^{
+            self->entry.enabled=NO;
+            self->status.stringValue=@"Session ended. Reopen Cadet to start again.";
+        });
+    });
+    if (smoke) dispatch_after(dispatch_time(DISPATCH_TIME_NOW,20*NSEC_PER_SEC),dispatch_get_main_queue(), ^{
+        fprintf(stderr,"No drawing\n%s\n",self->logView.string.UTF8String);
+        [NSApp terminate:nil];
+    });
+}
+- (BOOL)applicationShouldTerminateAfterLastWindowClosed:(NSApplication *)app { return YES; }
+- (void)applicationWillTerminate:(NSNotification *)note {
+    [input closeFile];
+    if (repl.running) [repl terminate];
+    if (session) [NSFileManager.defaultManager removeItemAtURL:session error:nil];
+}
+@end
+int main(void) {
+    @autoreleasepool {
+        NSApplication *app=NSApplication.sharedApplication;
+        Studio *delegate=[Studio new];
+        app.delegate=delegate;
+        [app run];
+        (void)delegate;
+    }
+    return 0;
+}

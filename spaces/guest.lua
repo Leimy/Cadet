@@ -560,11 +560,18 @@ function api.draw(actor,theme)
     theme=theme or "dusk"
     assert(theme=="dusk" or theme=="night" or theme=="dawn","choose :dusk, :night or :dawn")
     local bytes=resolve(slots.program,slots.env,"aarch64")
-    local pipe=assert(io.popen("python3 -B display/host.py "..name.." "..theme,"w"))
+    local studio=os.getenv("CADET_STUDIO")
+    local command
+    if studio then
+        command="../MacOS/paint "..theme.." "..database(studio.."/"..name..".bgra").." "..database(studio)
+    else
+        command="python3 -B display/host.py "..name.." "..theme
+    end
+    local pipe=assert(io.popen(command,"w"))
     local sent,err=pipe:write(bytes)
     local done=pipe:close()
     assert(sent,err)
-    assert(done,"drawing failed. Check the display build, 9vz and Drawterm")
+    assert(done,studio and "Keel did not deliver a frame" or "drawing failed. Check the display build, 9vz and Drawterm")
     return {surface=name,theme=theme,pixels=384*240}
 end
 
@@ -1071,4 +1078,4 @@ local function connection()
 end
 return withdraw,account_path,{endpoint=endpoint,issue=remote,id=new_id,reconcile=reconcile,
                               accounts=accounts,deskBook=deskBook,hostExists=hostExists,connection=connection,retiredViews=retiredViews,inspect=inspect,
-                              spaceUDP=liveUDP,desktop=displayRequest,mountPrograms=mountPrograms}
+                              spaceUDP=liveUDP,desktop=displayRequest,mountPrograms=mountPrograms,mountCompiler=compiler.mount}
