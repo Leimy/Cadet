@@ -16,6 +16,8 @@ function M.decode(code,epoch,count,ms,ref)
     return r
 end
 function M.host(line)
+    -- The desktop control link trims the trailing space of an empty reference.
+    if line:match('^%d+ %d+ %d+ %d+$') then line=line..' ' end
     local code,epoch,count,ms,ref=line:match("^(%d+) (%d+) (%d+) (%d+) ([a-z0-9-]*)%s*$")
     return M.decode(tonumber(code),tonumber(epoch),tonumber(count),tonumber(ms),ref)
 end

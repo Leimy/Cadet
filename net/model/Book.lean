@@ -19,4 +19,19 @@ theorem refundReused (funded spent lost grant : Nat)
 
 #print axioms recoveryBacked
 #print axioms refundReused
+-- Project the single pending authorization onto its slot and tick count.
+def issue (pending : Option (Nat × Nat)) (request : Nat × Nat) :=
+  if pending = some request then (true, none) else (false, pending)
+
+theorem exactOnce (pending : Option (Nat × Nat)) (request next : Nat × Nat)
+    (ok : (issue pending request).1 = true) :
+    pending = some request ∧ (issue (issue pending request).2 next).1 = false := by
+  unfold issue at *
+  split at ok
+  · rename_i h
+    rw [if_pos h]
+    exact ⟨h, rfl⟩
+  · contradiction
+
+#print axioms exactOnce
 end StationBook

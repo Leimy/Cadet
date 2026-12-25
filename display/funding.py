@@ -46,7 +46,7 @@ class Funding:
         fields = line.split()
         result = fields[0]
         if len(fields)!=7:
-            self.message = {"unbound":"Select the desktop's host ledger in the REPL.",
+            self.message = {"unbound":"Select the desktop ledger in the REPL.",
                             "stale":"Selection changed. Choose the actor again."}.get(
                                 result, "Check the ledger in the REPL before retrying.")
             return

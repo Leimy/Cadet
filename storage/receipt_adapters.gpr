@@ -5,7 +5,7 @@ project Receipt_Adapters is
    for Source_Files use
      ("grants.ads", "grants.adb", "reconciliation.ads", "reconciliation.adb",
       "receipt_store.ads", "receipt_store.adb", "receipt_host.ads", "receipt_host.adb",
-      "receipt_actor.ads", "receipt_actor.adb");
+      "desk_receipts.ads", "desk_receipts.adb", "receipt_actor.ads", "receipt_actor.adb");
    for Object_Dir use "../build/storage/adapters";
    package Compiler is
       for Default_Switches ("Ada") use ("-gnat2022");

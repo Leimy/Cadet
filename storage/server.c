@@ -352,7 +352,8 @@ int main(int argc,char **argv) {
             die("unsupported guest CPU count");
     }
     guest_book=network_only && getenv("CADET_RESIDENT");
-    if (guest_book) {
+    if (guest_book || display_mode) {
+        if (display_mode) desktop_volume=argv[2];
         live(argv[3]);
         return 0;
     }
@@ -381,7 +382,7 @@ int main(int argc,char **argv) {
     if (!(worker || address || policies || listing || installing || staging || fetching || funding || showing ||
           inspecting || compacting || forgetting || lookup || closing ||
           ((argc==5 || argc==6) && !strcmp(argv[1],"serve"))))
-        die("store live DB MODE [CPUS] | display DB MODE [CPUS] | disk DB MODE IMAGE [CPUS] | sql IMAGE MODE [CPUS] | jobs DB COLLECTION | schedulers DB COLLECTION\n"
+        die("store live DB MODE [CPUS] | display IMAGE MODE [CPUS] | disk DB MODE IMAGE [CPUS] | sql IMAGE MODE [CPUS] | jobs DB COLLECTION | schedulers DB COLLECTION\n"
             "store stage DB SPACE UNITS RATE SPONSOR MS ID < packet | fetch DB SPACE ID\n"
             "store accounts DB | fund DB SPONSOR MS ID [--receipt [EPOCH]] | epoch DB SPONSOR | compact DB SPONSOR EPOCH | balance DB SPONSOR | forfeit DB SPONSOR ATTEMPT\n"
             "store receipt DB SPONSOR MS ID EPOCH | forget-receipts DB SPONSOR EPOCH\n"

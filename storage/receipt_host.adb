@@ -104,7 +104,7 @@ package body Receipt_Host with SPARK_Mode is
          Q.Op := Summary; Q.Epoch := Number (Args (4));
       elsif Is_Arg (Args (1), "forget-receipts") and Count = 5 then
          Q.Op := Forget; Q.Epoch := Number (Args (4)); Flags := 2;
-      elsif Is_Arg (Args (1), "compact") or else Is_Arg (Args (1), "display") then
+      elsif Is_Arg (Args (1), "compact") then
          Setup_Only := True;
       else
          return Legacy (Count, Args);

@@ -387,7 +387,8 @@ Inside a job, `s.name` gives the bound Space name. `(s.get :rate)`, `(s.show)`, 
 
 | Expression | What it does |
 |---|---|
-| `(c.bind-ledger :user :sql)` | Select the SQL guest's ledger for the prompt. Use `:host` to return to the Mac. This choice persists across restarts. |
+| `(c.bind-ledger :user :sql)` | Select the SQL guest's ledger for the prompt. Use `:host` to return to the standalone Mac ledger or `:desktop` for Drawterm. This choice persists across restarts. |
+| `(c.bookkeeper)` | Read the live [desktop guest reserve](../display/README.md#who-pays-the-bookkeeper), frequency and recovery count without running the bookkeeper. |
 | `(c.snapshot :ledger :compute)` | Read one sponsor's balance and generation together. `(c.show :ledger)` lists the accounts you can read. |
 | `(c.deposit :compute 100 :first 1)` | Credit 100 CPU ms once. The final number is the generation and defaults to 1. Within it, a retry returns `:duplicate` for the same amount or `:conflict` for a different amount. |
 | `(c.balance :compute)` | Read the selected ledger in nanoseconds. |
@@ -406,7 +407,7 @@ Inside a job, `s.name` gives the bound Space name. `(s.get :rate)`, `(s.show)`, 
 
 ### Local grants
 
-Use `refuel` to pay a particular actor directly. Use `reserve` when the holder should choose the recipient later. Reserve 1–250 whole ms on the selected ledger. The [host ledger](../display/README.md#hand-someone-one-cpu-grant) supports these commands for live drawing actors. The [guest ledger](../sql/README.md#one-grant-one-recipient) serves `:sqlite` and `:driver`.
+Use `refuel` to pay a particular actor directly. Use `reserve` when the holder should choose the recipient later. Reserve 1–250 whole ms on the selected ledger. The [desktop guest ledger](../display/README.md#hand-someone-one-cpu-grant) supports these commands for live actors. To delegate spending there, pass a reservation to a callback. The desktop also supports delegated balance and deposit rights. The [guest ledger](../sql/README.md#one-grant-one-recipient) serves `:sqlite` and `:driver`.
 
 | Expression | What it does |
 |---|---|

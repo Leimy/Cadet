@@ -90,7 +90,7 @@ An ordinary `cadet.run` callback executes hosted Fennel. A restricted `:ledger` 
 | Native jobs, local sponsor accounts and remote execution receipts | `spend`, `collect`, `balance` | [Hosted SQLite](storage/README.md) in `sponsors.sqlite` |
 | Guest sponsor accounts and outstanding remote reservations | `deposit`, `lend`, `loan`, `settle` | Private SQLite database in the second MiB of `sqlite.raw` on the guest's VirtIO disk |
 | Application SQL experiments | `cadet.sql.exec` | Separate SQLite engine and first MiB of `sqlite.raw` |
-| Live desktop source, ELFs, bindings and grants | `text`, `build`, `resolve`, `start`, `refuel` | The Mac saves program Spaces, namespaces and the sponsor ledger in `.cadet-live/`. Clean shutdown settles active grants. [Reopen a clock](display/README.md#reopen-a-saved-clock) with a new execution and fresh credit. |
+| Live desktop source, ELFs, bindings and grants | `text`, `build`, `resolve`, `start`, `refuel` | The Mac saves program Spaces and namespaces. The [guest bookkeeper](display/README.md#who-pays-the-bookkeeper) owns `.cadet-live/sponsors.raw`. Clean shutdown settles active grants. [Reopen a clock](display/README.md#reopen-a-saved-clock) with a new execution and fresh credit. |
 | Service descriptions and latest measurements | `show :station`, `show :outputs` | [Guest Spaces](display/live/registry.adb) in compositor memory. A provider's retirement withdraws its entries. A guest reboot clears the history. |
 | Native program editing | `cadet.disk.*` | [Program disk](disk/README.md) in `programs.raw` with a specialized parent and fork |
 

@@ -7,6 +7,8 @@
 (assert (and (= :initial vm.kernel) (. (c.station) :services :network)))
 (local boot (. (c.network) :boot))
 (local resident (os.getenv :CADET_RESIDENT))
+;; Only resident consoles have this control endpoint.
+(local volume-status (. _G :volume_status))
 (when (not resident)
   (c.deposit :interface 750 :start)
   (c.deposit :service 250 :start)
@@ -35,19 +37,19 @@
          n.remaining_ticks.application))
 (each [command (io.lines)]
   (if (= :book command)
-    (let [rows (volume_status 1)]
+    (let [rows (volume-status 1)]
       (assert (= 184 (# rows)))
       (local counters [(string.unpack (string.rep "<I8" 23) rows)])
       (table.remove counters) ; string.unpack also returns the next byte index
       (print (table.concat counters " ")))
     (= :volume command)
-    (print (volume_status))
+    (print (volume-status))
     (let [n (sample)]
       (match command
         :status (report n)
-        :refuel (do (if resident (volume_status 2) (renew n)) (report (sample)))
-        :refuel-interface (do (volume_status 3) (report (sample)))
-        :refuel-service (do (volume_status 4) (report (sample)))
+        :refuel (do (if resident (volume-status 2) (renew n)) (report (sample)))
+        :refuel-interface (do (volume-status 3) (report (sample)))
+        :refuel-service (do (volume-status 4) (report (sample)))
         :sample (print :sample boot n.received n.frames n.nic_irqs n.actors.application.spent_ticks)
         :finish (do
                   (c.disconnect)

@@ -36,7 +36,7 @@ sqlite3_open_v2("main.db",&db,SQLITE_OPEN_READWRITE|SQLITE_OPEN_CREATE,"cadet")
 2. [The Cadet VFS](vfs.c) implements the SQLite file API for the database and rollback journal. It translates reads, writes and flushes into messages. The [application front end](front.adb) and private bookkeeper use separate channels to the [SPARK hub](hub.adb).
 3. The hub selects the disk region by channel. The [VirtIO block driver](../disk/virtblk.adb) talks to the virtual device. QEMU backs the device with `sqlite.raw` on the Mac.
 
-The SQL guest uses [the clerk and network kernel](../kernel/README.md#clerk-network-and-storage-kernel). The Mac has an independent [SQLite connection](../storage/server.c) for hosted work including the live desktop. Opening the guest leaves the prompt's ledger selection unchanged. `(c.bind-ledger :user :sql)` routes ordinary account commands to the guest. The desktop database stays on the Mac.
+The SQL guest uses [the clerk and network kernel](../kernel/README.md#clerk-network-and-storage-kernel). The Mac has an independent [SQLite connection](../storage/server.c) for hosted work. Opening the guest leaves the prompt's ledger selection unchanged. `(c.bind-ledger :user :sql)` routes ordinary account commands to the guest. Drawterm uses a [separate SQLite actor](../display/README.md#who-pays-the-bookkeeper) inside the desktop guest.
 
 ## Who pays for the first lookup?
 
@@ -71,7 +71,7 @@ Use `(cadet.sql.open :hvf 10)` to boot ten CPUs. Omitting the count uses [the na
 
 Here `:compute` is the payer's name, `100` means 100 milliseconds of CPU time, and `:first` identifies a deposit for that payer. A retry with the same amount in the same generation returns `:duplicate`. The two accounts can each use `:first`. `refuel` reserves credit for an actor, using a separate grant reference. Read balances in nanoseconds.
 
-The prompt remembers its ledger binding after a restart. While `:sql` is selected, closing the SQL guest makes that ledger unavailable. Run `(cadet.bind-ledger :user :host)` to select the Mac. The original `cadet.sql.deposit`, `cadet.sql.balance` and `cadet.sql.refuel` remain explicit owner commands.
+The prompt remembers its ledger binding after a restart. While `:sql` is selected, closing the SQL guest makes that ledger unavailable. Run `(cadet.bind-ledger :user :host)` to select the Mac in the standalone REPL. In Drawterm use `(c.bind-ledger :user :desktop)` to return to the desktop guest. The original `cadet.sql.deposit`, `cadet.sql.balance` and `cadet.sql.refuel` remain explicit owner commands.
 
 An explicit transaction stays open between calls. Force SQLite to write dirty pages while keeping the option to undo them. Inspect `:transaction`, `:journal_bytes` and the cumulative block operation counts. The connection sees 99 until you roll back.
 

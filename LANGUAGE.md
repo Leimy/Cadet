@@ -6,7 +6,7 @@
 
 ## What runs today
 
-The live desktop, [network profile](net/STACK.md#run-the-stack-on-the-desktop-kernel) and [single-actor examples](kernel/initial/README.md) use SPARK and AArch64 assembly throughout privileged boot and execution. The [link check](kernel/initial/check-link.py) rejects any other object or language. The [desktop bootstrap](display/initial/start.adb), [queue transitions](display/initial/work_queues.ads), [schedulers and serial driver](display/initial/services.adb) and [ELF decoder](display/initial/images.adb) run in user mode. The loadable clients still use a small C runtime and the Mac hosts the REPL and storage. The older mixed clerk/UDP, disk and SQL guests still have C in [dispatch](kernel/dispatch.c) and [initial page setup](kernel/native-pages.c). ELF imposes no such requirement.
+The live desktop, [network profile](net/STACK.md#run-the-stack-on-the-desktop-kernel) and [single-actor examples](kernel/initial/README.md) use SPARK and AArch64 assembly throughout privileged boot and execution. The [link check](kernel/initial/check-link.py) rejects any other object or language. The [desktop bootstrap](display/initial/start.adb), [queue transitions](display/initial/work_queues.ads), [schedulers and serial driver](display/initial/services.adb) and [ELF decoder](display/initial/images.adb) run in user mode. The loadable clients still use a small C runtime and the Mac hosts the REPL and program Spaces. The older mixed clerk/UDP, disk and SQL guests still have C in [dispatch](kernel/dispatch.c) and [initial page setup](kernel/native-pages.c). ELF imposes no such requirement.
 
 [Keel's run permissions](kernel/initial/grants.ads) answer whether this caller may run that target. The [EL0 scheduler](display/initial/services.adb) chooses the target. The [compare-and-swap primitive](display/initial/ports.S) runs at EL0 on a shared page. GNATprove checks the SPARK state transitions under that interface. The [queue model and guest race](VERIFICATION.md#desktop-work-stealing) cover other parts of the argument.
 
@@ -71,7 +71,7 @@ Try the same example in Nervous before deciding whether to port it or design a l
 
 For Nervous, first try the interpreter as an ordinary actor with a read-only program input and one writable fork. Check suspension, renewal and revocation before introducing a JIT. Generated code would need a deliberate transition from writable to executable memory.
 
-The [SQL guest](sql/README.md#where-does-sqlite-run) already runs two isolated SQLite actors with a [Cadet VFS](sql/vfs.c). One serves application queries and the other keeps the guest's CPU accounts. The [live desktop](display/README.md#reopen-a-saved-clock) keeps its own persistent Mac ledger in `.cadet-live/sponsors.sqlite`.
+The [SQL guest](sql/README.md#where-does-sqlite-run) already runs two isolated SQLite actors with a [Cadet VFS](sql/vfs.c). One serves application queries and the other keeps the guest's CPU accounts. The [live desktop](display/README.md#reopen-a-saved-clock) runs a [SQLite actor](display/desktop-book.c) with [SPARK issue policy](display/initial/desk_book.adb) and its own disk.
 
 ## Someday · Pre-Scheme and Cmm
 

@@ -1,4 +1,35 @@
 #include "affine.inc"
+#include "../display/desktop-book.h"
+#include <CommonCrypto/CommonDigest.h>
+
+// The private console supplies names, a ticket candidate and the identity
+// of the ELF it installed. Only the guest can approve, spend or settle.
+static void desktop_book(DeskRequest *q,DeskReply *r) {
+    word msg[5]={DESK_SELECTOR};
+    q->boot=boot_id;
+    if (!transfer(guest_fd,msg,sizeof msg,1) || !transfer(guest_fd,q,sizeof *q,1) ||
+        !transfer(guest_fd,r,q->op==D_STATS ? 24 : sizeof *r,0))
+        die("desktop bookkeeper unavailable");
+}
+static void desktop_grant(Refuel *r,word op,word epoch,GrantReply *out) {
+    DeskRequest q={.op=op,.ms=r->ms,.epoch=epoch};
+    DeskReply answer;
+    if (op>INSPECT || r->sponsor[40] || r->ref[40]) die("invalid grant");
+    memcpy(q.sponsor,r->sponsor,41);
+    memcpy(q.ref,r->ref,41);
+    if (op==DIRECT || op==GIVE) {
+        if (r->slot>=MEMBERS || !group->names[r->slot]) die("invalid target");
+        q.slot=r->slot+(group==&uplink ? MEMBERS : 0);
+        strcpy(q.actor,group->names[r->slot]);
+        ResidentImage *image=&group->images[r->slot];
+        CC_SHA256(image->elf,(CC_LONG)image->size,q.digest);
+    } else if (op==RESERVE) arc4random_buf(q.entropy,sizeof q.entropy);
+    desktop_book(&q,&answer);
+    group->report.status=answer.status;
+    group->report.attempt=answer.id;
+    out->epoch=answer.epoch;
+    memcpy(out->ticket,answer.ticket,40);
+}
 
 // The kernel closes a spent grant before exposing zero. An unspent
 // balance can be released only by the final retirement receipt.
@@ -36,7 +67,7 @@ static void finish_view(unsigned i,word left,word hz) {
     if (r[0] || !transfer(guest_fd,r,sizeof retired_view[i],0) || r[0]!=view_id(i) ||
         r[5]>left || (left && r[7]!=ACTOR_ID(STACK_SLOT(i))) ||
         r[4]!=group->report.grants[i].ticks-r[5]) die("invalid display retirement");
-    if (left) settle_network(i,r[5],hz);
+    (void)hz; // The issuer already settled the retirement before replying.
     group->report.sample.left[i]=0;
 }
 
@@ -122,7 +153,7 @@ static void network_command(word hz,word target,word ticks,word command,byte *da
             continue;
         }
         if (s.left[i]>limit) die("network grant mismatch");
-        if (limit && !s.left[i]) settle_network(i,0,hz);
+        if (!display_mode && limit && !s.left[i]) settle_network(i,0,hz);
     }
     group->report.sample=s;
     if (paired && !initiator) group->report.pending=s.received>s.frames;
@@ -140,7 +171,8 @@ static void resident_grant(word hz,Refuel *r,word op,word epoch,GrantReply *out)
     group->report.status=group->report.attempt=0;
     word target=0,ticks=0;
     if (r) {
-        resident_ledger(r,hz,op,epoch,out);
+        if (display_mode) desktop_grant(r,op,epoch,out);
+        else resident_ledger(r,hz,op,epoch,out);
         if (display_mode && group==&primary && group->report.status!=FUNDED) return;
         if (group->report.status==FUNDED) {
             Funding *g=&group->report.grants[r->slot];

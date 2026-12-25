@@ -1,7 +1,7 @@
 """Exercise the real VM and sponsor ledger, with no Drawterm dependency."""
 import os
 from pathlib import Path
-import sqlite3
+from inspect_ledger import snapshot, totals
 import subprocess
 import sys
 import tempfile
@@ -125,10 +125,8 @@ def test(db, mode):
         assert d.exchange(2,20,"simulation","again")[0]=="retired"
         ticks(5)
         assert d.sequences[2]==gone and d.sequences[1]>before
-        with sqlite3.connect(db) as check:
-            held,returned = check.execute("select held_ns,returned from balances join attempts using(sponsor) "
-                                          "where sponsor='simulation' order by id desc limit 1").fetchone()
-            assert held==0 and returned>0
+        closed=totals(d,"simulation")
+        assert not closed["held"] and closed["available"]>0
         print("PASS retired simulation, immediate refund, no resurrection, clock still running")
         old, pid = d.generation[1:], d.pid
         assert d.control("restart simulation watch") == "occupied"
@@ -165,7 +163,7 @@ def test(db, mode):
         ticks(3)
         assert d.generation[1] == 1 and d.sequences[1] > 0
         print("PASS restart, stale controls and frames rejected, fresh state, same guest", pid, d.cpus, "CPUs")
-    with sqlite3.connect(db) as conn:
+    with snapshot(db) as conn:
         rows = conn.execute("select sponsor,funded_ns,held_ns,available_ns,spent_ns from balances").fetchall()
         assert len(rows)==3 and all(held==0 and paid>0 and total==free+paid
                                     for _,total,held,free,paid in rows), rows
@@ -191,8 +189,7 @@ def check_exit(db, mode):
         assert d.state(2) == "retired" and d.state(1) == "active"
         assert d.space("station").splitlines()[-1].startswith("simulation Delete ")
         assert "simulation Delete" in d.space("outputs")
-        with sqlite3.connect(db) as c:
-            assert c.execute("select held_ns from balances where sponsor='simulation'").fetchone()==(0,)
+        assert totals(d,"simulation")["held"]==0
         assert d.control("restart simulation lab").startswith("restarted ")
         assert "second px" not in d.space("station")
         assert d.control("grant simulation simulation 100 new").startswith("funded ")

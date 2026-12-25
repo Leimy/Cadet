@@ -1,6 +1,12 @@
 -- Hosted namespace policy. Each journal row records one authority.
 -- Only the trusted owner may install a grant, including a remote reservation.
 local M={}
+local live=os.getenv("CADET_LIVE")
+local function backendName(name)
+    -- Old desktop collections stored the default endpoint as "host".
+    if live and name=="host" then return "desktop" end
+    return name
+end
 local bits={balance=1,deposit=2,spend=4}
 function M.decode(token)
     local peer,ticket,sponsor,ref,ms=token:match("^loan_([a-z0-9-]+)_([a-z0-9-]+)_([a-z0-9-]+)_([a-z0-9-]+)_(%d+)$")
@@ -10,7 +16,7 @@ function M.decode(token)
     end
     local backend=token:match("^ledger_(%a+)_owner$")
     if backend then
-        return {kind="ledger",ledger=backend,rights={balance=true,deposit=true,spend=true}}
+        return {kind="ledger",ledger=backendName(backend),rights={balance=true,deposit=true,spend=true}}
     end
     local name,payer,mask,max,target=token:match("^ledger_(%a+)_([a-z0-9-]+)_(%d)_(%d+)_([a-z0-9-]+)$")
     if not name then return end
@@ -18,7 +24,7 @@ function M.decode(token)
     for right,bit in pairs(bits) do
         if tonumber(mask)&bit~=0 then rights[right]=true end
     end
-    return {kind="ledger",ledger=name,sponsor=payer,rights=rights,
+    return {kind="ledger",ledger=backendName(name),sponsor=payer,rights=rights,
             max_ms=max~="0" and tonumber(max) or nil,recipient=target~="none" and target or nil}
 end
 
@@ -33,11 +39,12 @@ function M.install(api,open,write,label,exists,namespaceOf,limited,accountPath,c
         local s=open(namespaceOf(actor))
         local row=s.state().rows.ledger
         local b=row and M.decode(row.value)
-        assert(b and (b.ledger=="host" or b.ledger=="sql" or b.ledger=="remote"),"no ledger capability for "..actor)
+        assert(b and (b.ledger=="host" or b.ledger=="desktop" or b.ledger=="sql" or b.ledger=="remote"),"no ledger capability for "..actor)
         assert((actor=="user")==(b.sponsor==nil),"wrong ledger principal")
         return b,row.version
     end
     local function path(b)
+        if b.ledger=="desktop" then return api.where().."/sponsors.raw" end
         if b.ledger=="sql" then return api.where().."/sqlite.raw" end
         return b.sponsor and default or accountPath()
     end
@@ -78,7 +85,9 @@ function M.install(api,open,write,label,exists,namespaceOf,limited,accountPath,c
     api["bind-ledger"]=function(actor,backend)
         owner()
         assert(actor=="user","only the owner can select a ledger. Use cadet.grant-ledger for a clerk")
-        assert(backend=="host" or backend=="sql","choose :host or :sql")
+        backend=backendName(backend)
+        assert(backend=="host" or backend=="sql" or (live and backend=="desktop"),
+               live and "choose :desktop or :sql" or "choose :host or :sql")
         return save(actor,"ledger_"..backend.."_owner")
     end
     api["grant-ledger"]=function(actor,payer,rights,max,target)
@@ -86,7 +95,7 @@ function M.install(api,open,write,label,exists,namespaceOf,limited,accountPath,c
         assert(label(actor)~="user","choose a separate actor")
         label(payer)
         local b=lookup("user")
-        assert(b.ledger=="sql" or path(b)==default,"delegate from the collection's own ledger")
+        assert(b.ledger~="host" or path(b)==default,"delegate from the collection's own ledger")
         assert(type(rights)=="table" and #rights>0,"supply a vector of ledger rights")
         local mask=0
         for _,right in ipairs(rights) do
@@ -97,7 +106,9 @@ function M.install(api,open,write,label,exists,namespaceOf,limited,accountPath,c
         if mask&bits.spend~=0 then
             if max==nil then max=250 end
             assert(math.type(max)=="integer" and max>=1 and max<=250,"choose 1..250 ms per grant")
-            if b.ledger=="host" then
+            if b.ledger=="desktop" then
+                error("pass an affine reservation to give on the live desktop")
+            elseif b.ledger=="host" then
                 assert(target==nil,"a native clerk can only sponsor itself")
                 target="self"
             else
@@ -162,14 +173,15 @@ function M.install(api,open,write,label,exists,namespaceOf,limited,accountPath,c
         local b=authorize(actor,op=="receipt" and "deposit" or op,payer)
         if override~=nil then
             assert(actor=="user","ledger path is owner-only")
+            assert(not live,"use the bound ledger on the live desktop")
             -- Explicit paths are the original hosted administration API.
             b.ledger="host"
         end
         local result
         if op=="deposit" or op=="receipt" then
-            if b.ledger=="host" then result=host[op](payer,ms,ref,override or path(b),seen,actor)
+            if b.ledger~="sql" then result=host[op](payer,ms,ref,override or path(b),seen,actor)
             else result=sql[op](payer,ms,ref,seen,actor) end
-        elseif b.ledger=="host" then result=host.balance(payer,override or path(b))
+        elseif b.ledger~="sql" then result=host.balance(payer,override or path(b))
         else result=sql.balance(payer) end
         if not b.rights.balance then
             result={status=result.status,epoch=result.epoch,ref=result.ref,ms=ms,outcome=result.outcome}
@@ -187,6 +199,7 @@ function M.install(api,open,write,label,exists,namespaceOf,limited,accountPath,c
         local b=authorize(actor,"deposit",label(payer))
         if override~=nil then
             assert(actor=="user","ledger path is owner-only")
+            assert(not live,"use the bound ledger on the live desktop")
             b.ledger="host"
         end
         local target=1
@@ -197,7 +210,7 @@ function M.install(api,open,write,label,exists,namespaceOf,limited,accountPath,c
             target=op=="track" and 5 or assert(targets[outcome or "committed"],"expected a final outcome")
         end
         local r
-        if b.ledger=="host" then r=bridge.reconcile(op,override or path(b),actor,payer,ms,ref,seen,target)
+        if b.ledger~="sql" then r=bridge.reconcile(op,override or path(b),actor,payer,ms,ref,seen,target)
         else r=bridge.grants.reconcile(actor,payer,ms,ref,seen,target) end
         r.sponsor,r.ledger=payer,b.ledger
         if not b.rights.balance then r.generation=nil end
@@ -218,7 +231,7 @@ function M.install(api,open,write,label,exists,namespaceOf,limited,accountPath,c
         local b=authorize("user","deposit",label(payer))
         assert(math.type(seen)=="integer" and seen>0,"specify the original generation")
         local r
-        if b.ledger=="host" then r=bridge.reconcile("receipt-status",path(b),"user",payer,nil,nil,seen)
+        if b.ledger~="sql" then r=bridge.reconcile("receipt-status",path(b),"user",payer,nil,nil,seen)
         else r=bridge.grants.reconcile("user",payer,nil,nil,seen,6) end
         r.sponsor,r.ledger=payer,b.ledger
         return r
@@ -234,6 +247,13 @@ function M.install(api,open,write,label,exists,namespaceOf,limited,accountPath,c
             if type(override)=="number" and seen==nil then seen,override=override,nil end
             return account(caller(),op,payer,ms,ref,override,seen)
         end
+    end
+    function api.bookkeeper()
+        owner()
+        assert(lookup("user").ledger=="desktop","select the live desktop ledger")
+        local hz,left,recoveries=bridge.deskBook(14):match("^(%d+) (%d+) (%d+)$")
+        return {source="guest",frequency=tonumber(hz),remaining_ticks=tonumber(left),
+                recovery_grants=tonumber(recoveries),reserve_ms=250}
     end
     function api.balance(payer,override)
         return account(caller(),"balance",payer,nil,nil,override)
@@ -276,6 +296,7 @@ function M.install(api,open,write,label,exists,namespaceOf,limited,accountPath,c
             return bridge.issue(actor,b)
         end
         if b.ledger=="sql" then return sql.refuel(b.recipient,b.sponsor,ms,ref) end
+        assert(b.ledger~="desktop","use an affine reservation on the live desktop")
         assert(accountPath()==path(b),"native guest is using a different ledger")
         return host.spawn(actor,b.sponsor,ms,ref)
     end

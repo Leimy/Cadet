@@ -5,7 +5,7 @@ case " $* " in
 *" --live "*|*" --check-live "*|*" --program "*|*" --program="*)
     d=build/display/live
     network_ready() {
-        for actor in nic ipv4 udp service station space book book-entry client-nic client-ipv4 client-udp client-service busy; do
+        for actor in nic ipv4 udp service station space book book-entry desktop-entry desktop-book client-nic client-ipv4 client-udp client-service busy; do
             test -s "build/net/initial/$actor.elf" || return 1
         done
     }
@@ -17,8 +17,8 @@ case " $* " in
             kernel/initial/check-link.py kernel/check-layout.sh kernel/frames.inc kernel/layout.h kernel/smp.h \
             native/initial/build.sh native/sdk.sh native/actor.ld.S mmu/pages.ads native/memory.S native/ports.S \
             nested/gic.inc vectors.inc pairs.inc \
-            net/initial/*.ad? net/initial/mmio.S net/*.h net/client-*.c net/nic.c net/udp.c net/service.c net/space-service.c net/station-book.c net/station_grants.ad? disk/virtblk.ad? disk/local_block.ad? sql/build.sh sql/engine.ld sql/start.S sql/vfs.c sql/libc.c net/ipv4.c net/datagrams.ad? net/space_guard.ads net/lease.ad? \
-            net/link-actors.sh display/initial/*; do
+            net/initial/*.ad? net/initial/mmio.S net/*.h net/client-*.c net/nic.c net/udp.c net/service.c net/space-service.c net/station-book.c net/station_grants.ad? disk/virtblk.ad? disk/local_block.ad? sql/build.sh sql/engine.ld sql/start.S sql/vfs.c sql/libc.c net/ipv4.c net/datagrams.ad? net/space_guard.ads net/keeper_policy.ads net/lease.ad? \
+            net/link-actors.sh display/desktop-book.* storage/account.inc storage/affine.inc storage/receipts.inc storage/*.ad? display/initial/*; do
             if [ "$file" -nt "$d/initial.stamp" ]; then
                 ./display/initial/build.sh
                 break
@@ -30,7 +30,7 @@ case " $* " in
                 break
             fi
         done
-        for file in net/stack.h sql/book.h storage/*.inc storage/grants.ad? storage/receipt*.ad? storage/reconciliation.ad? storage/server.c storage/host.sh; do
+        for file in net/stack.h sql/book.h display/desktop-book.h storage/*.inc storage/grants.ad? storage/receipt*.ad? storage/reconciliation.ad? storage/server.c storage/host.sh; do
             if [ "$file" -nt build/storage/store ]; then
                 ./storage/host.sh
                 break

@@ -18,7 +18,7 @@ function api.spaces()
 end
 local function description()
     local b=assert(reader(),"ledger balance right required")
-    return {name=mount,source=b.ledger=="sql" and "guest" or "host",ledger=b.ledger,
+    return {name=mount,source=b.ledger~="host" and "guest" or "host",ledger=b.ledger,
             lifetime="persistent",scope="sponsor",rights=b.rights,sponsor=b.sponsor}
 end
 function api.where(name)

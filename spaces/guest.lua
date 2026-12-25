@@ -290,7 +290,17 @@ local function database(path)
     return "'"..path:gsub("'","'\\''").."'"
 end
 local receipts=dofile("spaces/receipt_wire.lua")
+local function deskBook(op,sponsor,ms,ref,epoch,actor,target)
+    local reply=displayRequest(("book %d %s %d %s %d %s %d\n"):format(op,label(sponsor or "user"),
+        ms or 0,ref and label(ref) or "-",epoch or 1,label(actor or "user"),target or 0))
+    assert(reply~="invalid\n","invalid desktop account request")
+    return (reply:gsub("%s+$",""))
+end
+local function desktopPath(path)
+    return live and path==api.where().."/sponsors.raw"
+end
 local function ledgerCommand(op,sponsor,seen)
+    if live and op=="forget-receipts" then return deskBook(11,sponsor,nil,nil,seen) end
     local command=("build/storage/store %s %s %s %s"):format(op,database(account_path()),label(sponsor),seen or "")
     local pipe=assert(io.popen(command,"r"))
     local result=pipe:read("l")
@@ -299,7 +309,6 @@ local function ledgerCommand(op,sponsor,seen)
 end
 local function ledgerEpoch(sponsor,seen)
     local live=os.getenv("CADET_LIVE")
-    if live then assert(account_path()==api.where().."/sponsors.sqlite","select the desktop's hosted ledger") end
     if seen==nil then
         if live then return assert(desktop("epoch",label(sponsor)).epoch) end
         return assert(tonumber(ledgerCommand("epoch",sponsor)))
@@ -394,10 +403,7 @@ local function compile(text)
     return bytes
 end
 
-local function account(command,sponsor,lookup)
-    local pipe=assert(io.popen(command,"r"))
-    local report=pipe:read("a")
-    assert(pipe:close(),"SQLite account operation failed")
+local function parseAccount(report,sponsor,lookup)
     if report:match("^%d") then return receipts.host(report) end
     local result={sponsor=sponsor,unit="ns",status=report:match("^status=(%a+)") or "ok"}
     for key,amount in report:gmatch("(%a+)=(%d+)") do result[key]=tonumber(amount) end
@@ -408,10 +414,21 @@ local function account(command,sponsor,lookup)
     else assert(result.available,"missing balance") end
     return result
 end
+local function account(command,sponsor,lookup)
+    local pipe=assert(io.popen(command,"r"))
+    local report=pipe:read("a")
+    assert(pipe:close(),"SQLite account operation failed")
+    return parseAccount(report,sponsor,lookup)
+end
 local function deposit(sponsor,ms,id,path,seen,lookup,actor)
     assert(math.type(ms)=="integer" and ms>=1 and ms<=1000000000,"deposit 1..1000000000 milliseconds")
     if seen==nil then seen=1 end
     assert(math.type(seen)=="integer" and seen>0,"expected a positive ledger epoch")
+    if desktopPath(path) then
+        local r=parseAccount(deskBook(lookup and 8 or 6,sponsor,ms,id,seen,actor),sponsor,lookup)
+        r.ref,r.epoch,r.ms=id,seen,ms
+        return r
+    end
     local op=lookup and "receipt" or "fund"
     local flag=lookup and "" or "--receipt "
     local r=account(("build/storage/store %s %s %s %d %s %s%d%s"):format(
@@ -422,6 +439,9 @@ local function deposit(sponsor,ms,id,path,seen,lookup,actor)
 end
 function api.deposit(sponsor,ms,id,path,seen,actor) return deposit(sponsor,ms,id,path,seen,false,actor) end
 local function reconcile(op,path,actor,sponsor,ms,ref,seen,target)
+    if desktopPath(path) then
+        return receipts.host(deskBook(9,sponsor,ms,ref,seen,actor,op=="receipt-status" and 6 or target))
+    end
     local base=("build/storage/store %s %s %s "):format(op,database(account_path(path)),label(sponsor))
     if op=="receipt-status" then return account(base..seen,sponsor) end
     if op=="unacked" then return account(base..label(actor),sponsor) end
@@ -431,6 +451,7 @@ local function reconcile(op,path,actor,sponsor,ms,ref,seen,target)
 end
 function api.receipt(sponsor,ms,id,path,seen) return deposit(sponsor,ms,id,path,seen,true) end
 function api.balance(sponsor,path)
+    if desktopPath(path) then return parseAccount(deskBook(7,sponsor),sponsor) end
     return account(("build/storage/store balance %s %s"):format(database(account_path(path)),label(sponsor)),sponsor)
 end
 
@@ -523,10 +544,10 @@ local function mountPrograms(directory,seed,physics_ms)
     -- Scripted consoles can drive their own grants and routes.
     if not physics_ms then return end
     local ledger=api.bindings("user").ledger
-    local host=ledger and ledger.ledger=="host"
+    local automatic=ledger and ledger.ledger=="desktop"
     local ref="boot-"..api.display("display").boot
     local function fund(actor,payer,ms)
-        if not host then return end
+        if not automatic then return end
         -- The initial deposit is idempotent across boots. Never top up
         -- an exhausted account or reuse a previous execution's grant.
         local account=api.deposit(payer,500,"initial",1)
@@ -535,7 +556,7 @@ local function mountPrograms(directory,seed,physics_ms)
         if amount>0 and api.refuel(actor,payer,amount,ref).status=="funded" then return end
         print(":"..actor.." needs credit. Check (c.balance :"..payer..") and (c.help :refuel).")
     end
-    if not host then print("Automatic grants paused. Check (c.resolve :user :ledger).") end
+    if not automatic then print("Automatic grants paused. Check (c.resolve :user :ledger).") end
     fund("display","desktop",250)
     for i,client in ipairs(clientsAtBoot) do
         local ok,shown=pcall(presentBootImage,i,client)
@@ -1062,6 +1083,19 @@ local function hostExists(path)
     return true
 end
 local function accounts()
+    if live then
+        local names={}
+        while true do
+            local page=deskBook(10,nil,nil,names[#names])
+            local count=0
+            for name in page:gmatch("%S+") do
+                assert(not names[#names] or names[#names]<name,"invalid account cursor")
+                names[#names+1]=label(name)
+                count=count+1
+            end
+            if count<4 then return names end
+        end
+    end
     local path=account_path()
     if not hostExists(path) then return {} end
     local pipe=assert(io.popen("build/storage/store accounts "..database(path),"r"))
@@ -1074,5 +1108,5 @@ local function connection()
     if hz then return network_only and "network" or arch and "native" or "lua" end
 end
 return withdraw,account_path,{endpoint=endpoint,issue=remote,id=new_id,reconcile=reconcile,
-                              accounts=accounts,hostExists=hostExists,connection=connection,retiredViews=retiredViews,inspect=inspect,
+                              accounts=accounts,deskBook=deskBook,hostExists=hostExists,connection=connection,retiredViews=retiredViews,inspect=inspect,
                               spaceUDP=liveUDP,desktop=displayRequest,mountPrograms=mountPrograms}

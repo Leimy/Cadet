@@ -1,4 +1,5 @@
-"""One private control socket to a diskless native display guest."""
+"""One private control socket to a desktop with a native guest ledger."""
+from volume import volume
 from contextlib import contextmanager
 from math import isqrt
 import os
@@ -94,8 +95,8 @@ def guest(ledger, mode="hvf", cpus=None, program=None, peer=None):
     if not 4 <= cpus <= 36:
         raise ValueError("choose 4..36 CPUs")
     host, child = socket.socketpair()
-    with host, child, tempfile.TemporaryDirectory() as build:
-        command = ["build/storage/store", "display", ledger, mode, str(cpus)]
+    with host, child, volume(ledger) as disk, tempfile.TemporaryDirectory() as build:
+        command = ["build/storage/store", "display", disk, mode, str(cpus)]
         directory = Path(build)
         # Keep the exact boot sources alongside the two images for the REPL.
         for i, actor, unit in ((1, "clock", "timepiece"), (2, "simulation", "particles")):
@@ -418,6 +419,18 @@ class Display:
         if funding and line.startswith("funding "):
             funding.reply(line[8:].strip())
             return "ok"
+        if line.startswith("book "):
+            parts=line.split()
+            if len(parts)!=8:
+                return "invalid"
+            _,op,payer,ms,ref,epoch,actor,target=parts
+            if not (op in ("6","7","8","9","10","11","14") and
+                    all(re.fullmatch("[a-z][a-z0-9-]{0,39}",s) for s in (payer,actor)) and
+                    (ref=="-" or re.fullmatch("[a-z][a-z0-9-]{0,39}",ref)) and
+                    ms.isdigit() and int(ms)<=1000000000 and epoch.isdigit() and
+                    0<int(epoch)<2**63 and target in ("0","1","2","3","4","5","6")):
+                return "invalid"
+            return self.book(int(op),payer,int(ms),"" if ref=="-" else ref,int(epoch),actor,int(target))
         if line == "network\n":
             return self.network()
         if line == "collect-udp\n":
@@ -440,6 +453,11 @@ class Display:
         if len(elf) != int(count):
             return "invalid"
         return self.control(header, elf)
+
+    def book(self, op, sponsor="user", ms=0, ref="", epoch=1, actor="user", target=0):
+        self.link.sendall(COMMAND.pack(16,ms,sponsor.encode(),ref.encode(),target,0,0,op,epoch)
+                          + struct.pack("41s",actor.encode()))
+        return read(self.link,320).split(b"\0",1)[0].decode().strip()
 
     def control(self, text, elf=b""):
         parts = text.split()

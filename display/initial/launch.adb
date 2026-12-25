@@ -17,7 +17,7 @@ procedure Launch (Hz, CPUs, Grant, Period, Limit, Window : Word) with SPARK_Mode
 begin
    if CPUs not in 2 .. 36 then Fail; end if;
    for K in Word range 0 .. 1023 loop Store (Serial_Page + 8 * K, 0); end loop;
-   Create (Coordinator, 1, 8, Owner);
+   Create (Coordinator, 1, 9, Owner);
    Call (18, Owner, Limit, Window, 1);
    Create (Driver, 2, 0, Child);
    Call (9, Child, 16, Serial_Page, 1);

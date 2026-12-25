@@ -111,6 +111,7 @@ run_model Book
 run_model RunEarly 'Invariant Backed is violated'
 run_model RecycleHold 'Invariant Conserved is violated'
 run_model BillBook 'Invariant Independent is violated'
+run_model Redirect 'Invariant Matched is violated'
 
 model=Shared
 run_model Shared

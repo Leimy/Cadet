@@ -436,7 +436,7 @@ static void live(const char *mode) {
     }
     arc4random_buf(&boot_id,sizeof boot_id);
     boot_id &= INT64_MAX;
-    if (!guest_book) {
+    if (!guest_book && !display_mode) {
         sqlite3_stmt *boot=query("INSERT INTO native_boots(boot,cpus) VALUES(?1,?2)");
         number(boot,1,boot_id);
         number(boot,2,cpus);

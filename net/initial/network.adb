@@ -2,6 +2,8 @@ with Pages; use Pages;
 with Desktop_Ports; use Desktop_Ports;
 with Services; use Services;
 with Receive_Image;
+with Desk_Book;
+with Keeper_Policy;
 with Work_Queues; use Work_Queues;
 
 --  User-mode owner. A turn, a notification and a credit grant are
@@ -85,10 +87,11 @@ package body Network with SPARK_Mode is
       Publish (Work_Queues.Upper, CPUs);
       Drain;
       Empty := False;
-      for A of Actors loop
-         Control (12, A.Id, 0, 0, 0, R);
-         Require (R.Status = 0 and R.Value in 2 .. 3 and R.Left <= A.Grant);
-         A.Left := R.Left;
+      for I in Channel loop
+         Control (12, Actors (I).Id, 0, 0, 0, R);
+         Require (R.Status = 0 and R.Value in 2 .. 3 and R.Left <= Actors (I).Grant);
+         Actors (I).Left := R.Left;
+         if Offset /= 0 and R.Left = 0 then Desk_Book.Settle (Offset + Word (I), 0); end if;
          Empty := Empty or R.Left = 0;
       end loop;
    end Settle;
@@ -131,8 +134,10 @@ package body Network with SPARK_Mode is
       R : Report;
       Recovered : Boolean := False;
       Selected, Charge : Word := 0;
+      Ack, Result : Word;
       Ticks : constant Word := Amount * Hz / Second;
    begin
+      if Hz = 0 then Fail; end if;
       for I in Channel loop
          if Op /= Renew or (Actors (I).Left = 0 and (Eligible and Bit (I)) /= 0) then
             Selected := Selected or Bit (I);
@@ -156,8 +161,9 @@ package body Network with SPARK_Mode is
       --  operation. Resume the same saved PC, never submit a second debit.
       for Pass in 1 .. 2 loop
          if Credit = 0 then
+            Credit := Keeper_Policy.Reserve (Hz, Credit, Recovered);
+            Require (Credit /= 0);
             Recovered := True;
-            Credit := Hz / 4;
             Issued := Issued + Credit;
             Recoveries := Recoveries + 1;
             Call (11, Keeper, Credit);
@@ -167,15 +173,18 @@ package body Network with SPARK_Mode is
          Control (12, Keeper, 0, 0, 0, R);
          Require (R.Status = 0 and R.Value in 2 .. 3 and R.Left <= Credit);
          Credit := R.Left;
-         exit when Credit /= 0 or Load (From_Book) = Sequence;
+         Ack := Load (From_Book);
+         exit when Credit /= 0 or Ack = Sequence;
          exit when Recovered;
       end loop;
       --  Fail closed on disk failure or a stuck bookkeeper.
-      Require (Load (From_Book) = Sequence and Load (From_Book + 8) = 1);
+      Result := Load (From_Book + 8);
+      Require (Ack = Sequence and Result = 1);
       if Op /= Retire then
          for I in Channel loop
             if (Selected and Bit (I)) /= 0 then
-               Require (Load (From_Book + 40 + 40 * Word (I)) = Amount);
+               Result := Load (From_Book + 40 + 40 * Word (I));
+               Require (Result = Amount);
                Call (11, Actors (I).Id, Ticks);
                Actors (I).Grant := Ticks;
             end if;
@@ -288,7 +297,7 @@ package body Network with SPARK_Mode is
          Receive_Image (Port, Size, PC);
          Open_Book (PC);
          Read (Size);
-         Require (Size in 0 | 1);
+         if Size > 1 or Hz = 0 then Fail; end if;
          --  The starvation fixture starts each actor with a single tick.
          Account (Boot, (if Size = 1 then (Second + Hz - 1) / Hz else Quantum));
       end if;
@@ -327,7 +336,11 @@ package body Network with SPARK_Mode is
          Require (not Volume);
          if Msg (2) not in 1 .. 4 then Fail; end if;
          Which := Channel (Msg (2) - 1);
-         Call (11, Actors (Which).Id, Msg (3));
+         if Offset /= 0 then
+            Desk_Book.Issue (Offset + Word (Which), Actors (Which).Id, Msg (3));
+         else
+            Call (11, Actors (Which).Id, Msg (3));
+         end if;
          Actors (Which).Grant := Msg (3);
          Settle;
       elsif Volume and Msg (4) = Mailbox then
@@ -370,6 +383,7 @@ package body Network with SPARK_Mode is
       for I in Channel loop
          Control (13, Actors (I).Id, 0, 0, 0, R);
          Require (R.Status = 0 and R.Value <= Actors (I).Left);
+         if Offset /= 0 then Desk_Book.Settle (Offset + Word (I), R.Value); end if;
          Actors (I).Left := R.Value;
          Put (Offset + Word (I + 1)); Put (0); Put (0); Put (0);
          Put (Actors (I).Grant - R.Value); Put (R.Value);

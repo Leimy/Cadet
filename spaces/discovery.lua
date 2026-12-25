@@ -222,7 +222,7 @@ function api.describe(name,actor)
     if d.spaces[name] then
         local r={kind="space"}
         if name==bridge.ledgerMount then
-            r.source=d.caps.ledger.ledger=="sql" and "guest" or "host"
+            r.source=d.caps.ledger.ledger~="host" and "guest" or "host"
             r.access,r.example="balance","(c.show :"..name..")"
             r.purpose="Sponsor balances and generations. Deposit and spend require separate rights."
         elseif bridge.liveSpaces[name] then

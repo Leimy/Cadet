@@ -10,7 +10,7 @@ local function handle(line)
     if op~="view" and (not old or old.ref~=arg) then return "stale" end
     offer=nil
     local ledger=c.resolve("user","ledger")
-    if not ledger or ledger.ledger~="host" or ledger.path~=c.where().."/sponsors.sqlite" then
+    if not ledger or ledger.ledger~="desktop" or ledger.path~=c.where().."/sponsors.raw" then
         return "unbound"
     end
     local target,payer,preferred

@@ -17,6 +17,19 @@ static void resident_session(word hz) {
         GrantReply receipt={0};
         if (display_mode && (!io(0,expected+1,3*sizeof(word),0) ||
                              !io(0,grant,sizeof grant,0))) break;
+        if (display_mode && r.slot==16) {
+            DeskRequest q={.op=grant[0],.epoch=grant[1],.ms=r.ms,.target=expected[1]};
+            DeskReply answer={0};
+            if (q.op<D_FUND || (q.op>D_FORGET && q.op!=D_STATS)) die("invalid desktop account command");
+            memcpy(q.sponsor,r.sponsor,41);
+            memcpy(q.ref,r.ref,41);
+            if (!io(0,q.actor,41,0)) break;
+            desktop_book(&q,&answer);
+            if (q.op==D_STATS)
+                snprintf(answer.text,sizeof answer.text,"%llu %llu %llu",answer.status,answer.id,answer.epoch);
+            if (!io(0,answer.text,sizeof answer.text,1)) break;
+            continue;
+        }
         if (display_mode && r.slot>=9) {
             group=&uplink;
             int ok=desktop_network(hz,r,grant[0],grant[1]);
@@ -36,7 +49,7 @@ static void resident_session(word hz) {
         }
         if (display_mode && grant[0]!=DIRECT && grant[0]!=GIVE) {
             if (r.slot!=control) die("invalid grant control");
-            resident_ledger(&r,hz,grant[0],grant[1],&receipt);
+            desktop_grant(&r,grant[0],grant[1],&receipt);
         } else if (view && expected[view]!=view_generation[view]) {
             group->report.status=8; // delayed control for an earlier execution
             group->report.attempt=0;

@@ -165,7 +165,7 @@ To start your own file, copy it to `display/orbit.adb`, change both occurrences 
 
 - **A place to run.** The guest loads your ELF as `:simulation`, in a different address space from the clock. Its `:program` binding names the `:drawing` Space. This launcher takes one trusted SPARK procedure with the [Canvas](live/canvas.ads) and [Space Station](live/space_station.ads) libraries. The guest has three drawing channels. [Add a UTC clock](#load-a-utc-clock-without-rebooting) while both programs run.
 - **A place to draw.** The [desktop setup](../spaces/guest.lua) creates a drawing destination, binds the actor's local name `:surface` to it and connects the output. You can do the same with `(c.surface :lab)`, `(c.bind :simulation :surface :lab)` and `(c.present :simulation)`. The program draws into a 384 × 240 rectangle. Only the owner chooses its destination.
-- **CPU time.** The launcher deposits 500 milliseconds into the temporary Mac account `:physics` and grants your program 150 ms of guest CPU. Sleeping costs no CPU grant. The clock and display have their own grants. `(c.display :simulation)` shows the remaining microseconds. If it runs out, `(c.refuel :simulation :physics 50 :next)` requests 50 ms. Pick a new reference for each new grant.
+- **CPU time.** The launcher deposits 500 milliseconds into the temporary guest account `:physics` and grants your program 150 ms of guest CPU. Sleeping costs no CPU grant. The clock and display have their own grants. `(c.display :simulation)` shows the remaining microseconds. If it runs out, `(c.refuel :simulation :physics 50 :next)` requests 50 ms. Pick a new reference for each new grant.
 - **An input directory.** `Next_Frame` waits for work and gives you the inputs for one frame and a ticket. `Read (Inputs, "frame")` is this surface's frame number. Draw with `Clear`, `Box` and `Disc`, then `Publish` your picture with that ticket. The compositor checks it and the Mac draws it in the window. Edit between `Next_Frame` and `Publish`.
 
 The [physics program](live/particles.adb) uses this same loop. Each ball keeps a position and a velocity. On each frame `Advance` moves the ball, applies the `gravity` input, bounces it off a wall or relaunches it from the floor. Those records live in the actor's private memory. Pausing preserves them. Killing and restarting the actor initializes them again.
@@ -251,7 +251,7 @@ Each client sees `:frame` and at most one extra input selected by the owner. Ser
 ./display/terminal.sh --live
 ```
 
-This opens the **saved live desktop** in `.cadet-live/` on the Mac and boots a native guest with [the default CPU count](../README.md#choose-a-cpu-count). Use `./display/terminal.sh --live --cpus 10` for ten CPUs. The Mac hosts the Fennel prompt and compiler. The guest runs the drawing actors. You can start typing without a separate `c.connect` call.
+This opens the **saved live desktop** in `.cadet-live/` on the Mac and boots a native guest with [the default CPU count](../README.md#choose-a-cpu-count). Use `./display/terminal.sh --live --cpus 10` for ten CPUs. The Mac hosts the Fennel prompt and compiler. The guest runs the drawing actors, network stack and [sponsor ledger](#who-pays-the-bookkeeper). You can start typing without a separate `c.connect` call.
 
 Use `--live --fresh` for a disposable desktop, for example to repeat a tutorial with names you already used. `--program FILE.adb` always opens a disposable preview. With no arguments the terminal opens your separate `.cadet/` collection without a drawing guest.
 
@@ -264,7 +264,7 @@ Click **Funding** above the prompt, or click the orange banner when drawing stop
 3. If the account needs credit, choose **Deposit to payer**, pick an amount and click **Deposit**. This funds the account once.
 4. Choose **Grant to actor**, pick an amount and click **Grant**. A client with credit keeps its grant while the display is paused. After the display resumes, only unfunded or exhausted clients need a grant.
 
-For example, **Grant 250 ms to :display** with `:desktop` selected has the same effect as `(c.refuel :display :desktop 250)`. For an exact amount outside the presets you can use the REPL. The [panel](funding.py) uses the [owner's Cadet session](funding.lua) and its hosted ledger binding. Switching to the SQL guest or removing the binding disables the controls. A click for an old execution cannot fund its replacement.
+For example, **Grant 250 ms to :display** with `:desktop` selected has the same effect as `(c.refuel :display :desktop 250)`. For an exact amount outside the presets you can use the REPL. The [panel](funding.py) uses the [owner's Cadet session](funding.lua) and its `:desktop` ledger binding. Switching to the SQL guest or removing the binding disables the controls. A click for an old execution cannot fund its replacement.
 
 ### Reopen a saved clock
 
@@ -282,7 +282,7 @@ Use `(c.bindings :utc)` to inspect the three names, `(c.where :zulu)` to locate 
 
 The desktop remembers forks, drafts, executable bytes, bindings, surface names and the sponsor ledger. The launcher checks the two built-in clients against their saved programs and inputs before granting them credit. A changed program or missing binding can leave a client paused for you to inspect. Other actors wait for an explicit `start`. Use `restart` only to replay a retired actor from the **current boot**.
 
-Each boot gets new actor identities, memory, pixels, Station offers and output samples. Closing the window settles active grants and returns unused credit. Cadet handles this in the Mac launcher and hosted Spaces. Keel only sees the existing guest loading, scheduling and retirement operations.
+Each boot gets new actor identities, memory, pixels, Station offers and output samples. Closing the window settles active grants and returns unused credit. The guest bookkeeper commits the final charges before shutdown. Keel only sees the existing guest loading, scheduling and retirement operations.
 
 ### Stop the physics demo
 
@@ -474,13 +474,35 @@ The arguments name the actor, the payer, a limit in milliseconds and a receipt r
 | `:simulation` | Bouncing particles on `:lab` | 50 ms | `:physics` |
 | `:display` | Validates and publishes the frame lists | 250 ms | `:desktop` |
 
-**How much can `:time` give out?** Each sponsor gets an initial **500 ms once** in `.cadet-live/sponsors.sqlite`. A grant can be **1–250 whole ms**, up to the available balance. At first the local clock holds 50 ms, leaving 450 ms. A 50 ms UTC grant leaves 400 ms. Both clocks spend CPU only when running. Their grants stay held until exhaustion, retirement or shutdown. The next boot carries forward the actual charges and issues fresh grants up to the amounts above, limited by each account's remaining whole milliseconds.
+**How much can `:time` give out?** Each sponsor gets an initial **500 ms once** in `.cadet-live/sponsors.raw`. A grant can be **1–250 whole ms**, up to the available balance. At first the local clock holds 50 ms, leaving 450 ms. A 50 ms UTC grant leaves 400 ms. Both clocks spend CPU only when running. Their grants stay held until exhaustion, retirement or shutdown. The next boot carries forward the actual charges and issues fresh grants up to the amounts above, limited by each account's remaining whole milliseconds.
 
 - `(c.balance :time)` reports **nanoseconds**. Divide `:available` by 1,000,000 to get milliseconds.
 - `(c.display :utc)` reports **microseconds** left on the current grant.
 - `(c.get :ledger :time)` shows the account and its generation. In generation 1, `(c.deposit :time 500 :topup)` adds 500 ms once. In later generations append the generation number for a new deposit. Keep the original number when retrying. Use `refuel` to give credit to an unfunded or exhausted actor.
 - If you lost the reply to that REPL deposit, `(c.receipt :time 500 :topup 1)` checks the [original outcome](../BUDGETS.md#did-my-deposit-go-through) after compaction or restart.
 - The Funding panel records the generation when you open it. If someone compacts the account before you click Apply, the offer returns `stale`. Review the updated balance before deciding to deposit again. The desktop always submits its automatic `:initial` deposit in generation 1, even after reboot.
+
+### Who pays the bookkeeper?
+
+**The machine supplies a small independent reserve.** Even with every picture frozen and every sponsor at zero, the same guest can look up a balance and accept a deposit. Try this in Drawterm.
+
+```fennel
+(c.resolve :user :ledger)
+(c.where :ledger)
+(c.bookkeeper)
+(c.balance :desktop)
+(c.bookkeeper)
+```
+
+The first two calls show your binding and the guest Space. In `(c.bind-ledger :user :desktop)`, `:desktop` selects the service. In `(c.balance :desktop)`, it names the account that usually pays the compositor. A saved `:host` binding in Drawterm resolves to the desktop service for compatibility. The standalone REPL keeps its own hosted ledger.
+
+`remaining_ticks / frequency` gives the bookkeeper's seconds left. Reading those counters costs the bookkeeper nothing. The balance query runs SQLite and consumes some of its CPU time. It starts with **1 ms**. If that runs out, the [issuer](initial/desk_book.adb) can grant **250 ms once per accounting operation**, just like the [resident Station](../sql/README.md#the-resident-station). Unused time carries forward. A second exhaustion in the same operation stops processing. The counter `recovery_grants` includes any recovery during boot. There is no timer that refills the reserve. Only trusted management and settlement can request it. Ordinary frames and UDP traffic cannot draw on it.
+
+The [bookkeeper](desktop-book.c) runs SQLite in a separate guest address space. It owns the VirtIO block device. The Mac supplies the console, disk file, execution names, ELF fingerprints and random ticket bytes. It still saves your program Spaces and bindings. The ledger stores a fingerprint of each approved image. Reopening a program uses the executable in its program Space.
+
+**On first launch with an older desktop**, Cadet copies the old `sponsors.sqlite` and its journal, checks it and creates `sponsors.raw`. Close the old window first. The old file stays untouched as a historical backup. No live desktop writes go there. Only one guest can own a volume. Keep the whole collection together, including `sponsors.provisioned`. If the disk disappears, restore it from a closed desktop backup. Cadet refuses to recreate it from stale balances. The one-MiB disk splits space between the database and rollback journal. Oversized imports and mixed clerk databases are rejected. Compact settled accounts before the database fills. A storage error stops accounting.
+
+On a clean close, each final kernel receipt returns unused time. After a crash the next boot **forfeits each still-assigned hold in full once**. There is no reliable receipt for how much ran. A duplicate request cannot restart an actor. A reservation that never acquired a recipient survives. Recover it with the same `reserve` arguments, then use `give` or `surrender`. [Crash test](check-book.py).
 
 ### When every picture freezes
 
@@ -535,9 +557,9 @@ A grant is **affine**. Its holder may give it once or give it up unused. `(cadet
 
 You can pass `g` as an argument to a hosted `cadet.run` callback without giving that actor access to the sponsor account. The callback can choose any live display recipient. A copy of the printed fields carries no authority. Two aliases to the original object share one right. Dropping the object leaves the durable hold in place. Repeat `reserve` with the same payer, amount, reference and epoch to recover an open grant in the same ledger.
 
-These **hosted** epochs cover the compositor and all its drawing clients. The [guest SQL ledger](../sql/README.md#one-grant-one-recipient) keeps its own epochs for the driver and query actor. Compaction returns `:busy` while that sponsor has open display grants. Once they close, one transaction replaces old receipts, tickets and ELF images with accounting totals and advances the epoch. It keeps the total deposited and frees deposit names for reuse. It preserves other sponsors, other devices and clerk jobs. It refuses to wrap the counter. `(c.compact :ledger :physics old-epoch)` performs the same operation. Compacting an ordinary Space leaves the ledger alone. [Try a late deposit](../BUDGETS.md#reuse-a-deposit-name).
+These desktop epochs cover the compositor, drawing clients and network actors. The [guest SQL ledger](../sql/README.md#one-grant-one-recipient) keeps its own epochs for the driver and query actor. Compaction returns `:busy` while that sponsor has open display grants. Once they close, one transaction replaces old grant records, tickets and ELF fingerprints with accounting totals and advances the epoch. It keeps the total deposited and frees deposit names for reuse. It preserves other sponsors, other devices and clerk jobs. It refuses to wrap the counter. `(c.compact :ledger :physics old-epoch)` performs the same operation. Compacting an ordinary Space leaves the ledger alone. [Try a late deposit](../BUDGETS.md#reuse-a-deposit-name).
 
-The [SPARK policy](../storage/grants.ads) checks the grant state and epoch. The [hosted SQLite adapter](../storage/affine.inc) serializes claims and commits before dispatch. If the worker dies between commit and delivery, credit remains held for reconciliation. Replaying the request cannot issue a second allowance. The proof covers the decision functions. The database, transport and guest are tested together.
+The [SPARK policy](../storage/grants.ads) checks the grant state and epoch. The [guest SQLite adapter](../storage/affine.inc) serializes claims and commits before dispatch. A crash between commit and delivery follows the same forfeiture rule. Replaying the request cannot issue a second allowance. The proof covers the decision functions. The database, transport and guest are tested together.
 
 ### Who may draw where?
 
@@ -663,7 +685,8 @@ python3 -B display/check-initial.py  # headless TCG suite on 4 and 36 CPUs
 python3 -Bu display/check-initial.py --outage tcg --cpus 10  # just the scheduler race
 ./kernel/initial/prove.sh   # single-actor kernel and EL0 desktop services
 ./spaces/repl.sh --build
-./storage/prove.sh          # hosted SPARK grant policy
+./storage/prove.sh          # shared SPARK grant policy
+python3 -Bu display/check-book.py hvf   # import, reserve, crash and reboot
 python3 -B display/check-grants.py hvf  # or tcg
 python3 -B display/check-live.py hvf    # or tcg
 ./display/terminal.sh --check-live

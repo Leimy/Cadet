@@ -6,12 +6,13 @@ For the Drawterm window, start with [desktop budgets](#who-pays-on-the-live-desk
 
 ## Who pays on the live desktop?
 
-Run `./display/terminal.sh --live --fresh` for a disposable session. Without `--fresh`, the Mac keeps your accounts in `.cadet-live/sponsors.sqlite`. A new collection gets 500 ms once for each of three sponsors. The names are desktop conventions. Keel sees only time in counter ticks.
+Run `./display/terminal.sh --live --fresh` for a disposable session. Without `--fresh`, the guest keeps your accounts on its [private disk](display/README.md#who-pays-the-bookkeeper) in `.cadet-live/sponsors.raw`. A new collection gets 500 ms once for each of three sponsors. The names are desktop conventions. Keel sees only time in counter ticks.
 
 | What runs | Default allowance | What happens at zero |
 |---|---|---|
 | Clock and simulation | 50 ms each from `:time` and `:physics` respectively | Only that client stops. Refuel it from an account with available credit. |
 | Compositor (`:display`) | 250 ms from `:desktop` | Pictures and guest Station reads stop. Clients retain their grants. [Refuel the display](display/README.md#when-every-picture-freezes). |
+| Guest bookkeeper | 1 ms at boot, then a separate machine reserve | At most one 250 ms recovery grant per trusted operation. Inspect with `(c.bookkeeper)`. |
 | Each scheduler | Its own 4 ms per 10 ms under board authority | The next window replenishes it. While CPU 0 waits, peers can [steal published work](kernel/initial/README.md#can-work-continue-without-cpu-0). |
 | Serial driver and init | Separate 4 ms per 16 ms windows | Serial resumes automatically. New input and pictures can wait. Init spends no time while waiting for its child. |
 
@@ -27,7 +28,7 @@ Read `:remaining_us` on an actor in **microseconds** and `:available` on the acc
 
 ## Who pays on the SPARK network guest?
 
-In [Drawterm](display/README.md#send-udp-from-drawterm), the existing scheduler group and serial actor serve both drawing and UDP. Network grants use the same ledger epochs and affine transfer rules as the drawing grants. Keep a unique grant reference per sponsor and epoch across both groups. A live grant in either group keeps compaction busy. The standalone `(c.connect :hvf :network)` session uses its own boot and the same service window sizes. All four network actors start with zero credit. In [the example](net/STACK.md#run-the-stack-on-the-desktop-kernel), `:uplink` pays `:nic`, `:ipv4` and `:udp` even before the guest knows which application wants a packet. `:web` pays `:application`. An interrupt announces work and adds no credit. The Mac keeps reservations in the collection's SQLite ledger. A clean disconnect returns unused time. `c.system-budget` and `c.refuel-system` apply only to `:native`.
+In [Drawterm](display/README.md#send-udp-from-drawterm), the existing scheduler group and serial actor serve both drawing and UDP. Network grants use the same ledger epochs and affine transfer rules as the drawing grants. Keep a unique grant reference per sponsor and epoch across both groups. A live grant in either group keeps compaction busy. The standalone `(c.connect :hvf :network)` session uses its own boot and the same service window sizes. All four network actors start with zero credit. In [the example](net/STACK.md#run-the-stack-on-the-desktop-kernel), `:uplink` pays `:nic`, `:ipv4` and `:udp` even before the guest knows which application wants a packet. `:web` pays `:application`. An interrupt announces work and adds no credit. The desktop guest commits reservations in SQLite. Standalone networking uses the Mac ledger. A clean disconnect returns unused time. `c.system-budget` and `c.refuel-system` apply only to `:native`.
 
 With a [LAN peer](display/README.md#run-against-another-space-station), each guest pays its own actors. A temporary receiver keeps a hosted ledger for one boot. A [resident Station](net/PAIR.md#keep-a-station-running) runs its [own SQLite bookkeeper](sql/README.md#the-resident-station) alongside its Space. The `:interface` sponsor pays 250 ms each for the receiving NIC, IPv4 and UDP actors. `:service` pays 250 ms for the application. An owner refill renews exhausted actors. Neither an attachment nor a packet can authorize a grant. Disconnect leaves the receiver running. Stopping it settles unused time. A crash forfeits unresolved holds once. The bookkeeper's independent recovery grant lets it do this even if every packet actor is out of time.
 
@@ -73,7 +74,7 @@ The two deposits are independent. The SQL guest now has 80 ms and the Mac has 10
 
 The selection survives closing the REPL. If you close the SQL guest while it is selected, ordinary deposits fail until you reopen it or explicitly select `:host`. The owner can still use `cadet.sql.deposit` and `cadet.sql.balance` directly or pass an explicit hosted database path to `cadet.deposit` and `cadet.balance`.
 
-To delegate a **single** allowance, use [an affine guest grant](sql/README.md#one-grant-one-recipient) or [a hosted display grant](display/README.md#hand-someone-one-cpu-grant). The recipient can transfer that reservation once or return it unused. The next example gives a worker permission to request new allowances.
+To delegate a **single** allowance, use [an affine guest grant](sql/README.md#one-grant-one-recipient) or [a desktop grant](display/README.md#hand-someone-one-cpu-grant). The recipient can transfer that reservation once or return it unused. The next example gives a worker permission to request new allowances.
 
 ## Reuse a deposit name
 

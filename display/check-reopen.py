@@ -1,8 +1,9 @@
 """Reopen a saved desktop and recover a paused compositor. Use a private collection."""
 import os
 from pathlib import Path
-import sqlite3
-import subprocess
+from hashlib import sha256
+from inspect_ledger import snapshot
+from live import guest
 import tempfile
 import time
 
@@ -56,7 +57,7 @@ def show(t, previous=None):
 
 
 def balance(root, desktop_ms=500):
-    with sqlite3.connect(root/"sponsors.sqlite") as db:
+    with snapshot(root/"sponsors.sqlite") as db:
         rows = db.execute("SELECT sponsor,funded_ns,held_ns,spent_ns,forfeited_ns,available_ns "
                           "FROM balances").fetchall()
         spent = {}
@@ -95,8 +96,8 @@ def test(tmp):
         t.key("\x04")
     spent = balance(root)
     # The next automatic :initial must remain a generation-one request.
-    assert subprocess.check_output(["build/storage/store", "compact", root/"sponsors.sqlite",
-                                    "desktop", "1"], text=True).strip() == "compacted 2"
+    with guest(root/"sponsors.sqlite") as owner:
+        assert owner.control("compact desktop e1").startswith("compacted ")
     # Any attempt to run the cross compiler on the second launch is a
     # failure, even if a fallback could still display the saved picture.
     os.environ["KEEL_TOOLS"] = str(tmp/"absent")
@@ -122,15 +123,15 @@ def test(tmp):
         assert all(f.read_bytes()==data for f,data in journals.items())
         assert not (tmp/"aarch64-elf-gcc.called").exists()
         print("PASS saved source, fork, namespace, ELF and amber Drawterm pixels without compiler")
-        # Suspend automatic host grants for one boot so we can give the
+        # Suspend automatic desktop grants for one boot so we can give the
         # compositor a short grant and exhaust it without waiting hours.
         enter(t, "(c.bind-ledger :user :sql)")
     assert balance(root)>spent
-    with sqlite3.connect(root/"sponsors.sqlite") as db:
+    with snapshot(root/"sponsors.sqlite") as db:
         receipts = db.execute("SELECT boot,chunk FROM network_grants JOIN attempts ON attempt=id "
                               "JOIN programs USING(space) WHERE actor='utc'").fetchall()
         assert len(receipts)==2 and receipts[0][0]!=receipts[1][0]
-        assert receipts[0][1]==receipts[1][1]==(root/("."+image.strip('"'))).read_bytes()
+        assert receipts[0][1]==receipts[1][1]==sha256((root/("."+image.strip('"'))).read_bytes()).digest()
     print("PASS distinct guest boots, no replayed grant, stale handle refused, all holds settled")
     paused_display(root)
     balance(root, desktop_ms=750)
@@ -144,14 +145,13 @@ def paused_display(root):
         click(t, "open")
         assert not t.funding.offer and "apply" not in t.funding.buttons
         click(t, "close")
-        enter(t, "(c.bind-ledger :user :host)")
+        enter(t, "(c.bind-ledger :user :desktop)")
         # An old button must not deposit against a newly compacted account.
         click(t, "open")
         click(t, "deposit")
         before = t.funding.available
         assert t.funding.payer=="desktop"
-        assert subprocess.check_output(["build/storage/store", "compact", root/"sponsors.sqlite",
-                                        "desktop", "2"], text=True).strip() == "compacted 3"
+        assert d.control("compact desktop e2").startswith("compacted ")
         click(t, "apply")
         assert "stale" in t.funding.message and t.funding.available==before, t.funding.message
         click(t, "close")

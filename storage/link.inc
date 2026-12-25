@@ -30,7 +30,7 @@ static word retired_view[MEMBERS][CLERK_WORDS],view_generation[MEMBERS];
 static unsigned view_input[MEMBERS]={0,1,2};
 static char view_name[MEMBERS][41];
 static word view_id(unsigned i) { return view_generation[i]<<32 | (i+1); }
-static const char *disk_path,*display_program;
+static const char *disk_path,*display_program,*desktop_volume;
 static int peripheral(void) { return display_mode || disk_path!=NULL; }
 static unsigned residents=MEMBERS;
 
@@ -115,7 +115,18 @@ static int start_network(int hvf) {
         (display_mode || network_only)?"build/display/live.img":"build/native/guest.img",
         NULL,NULL,NULL,NULL,NULL,NULL,NULL,NULL,NULL,NULL,NULL,NULL,NULL};
     char drive[PATH_MAX+80],book[PATH_MAX+80];
-    if (guest_book) {
+    if (display_mode) {
+        struct stat st;
+        if (!desktop_volume || *desktop_volume!='/' || strchr(desktop_volume,',') ||
+            strlen(desktop_volume)>=PATH_MAX || stat(desktop_volume,&st) || !S_ISREG(st.st_mode) ||
+            st.st_size!=1024*1024) die("expected a private desktop ledger volume");
+        snprintf(drive,sizeof drive,"if=none,id=desk,format=raw,cache=writeback,file=%s",desktop_volume);
+        unsigned n=sizeof args/sizeof *args-13;
+        args[n++]="-drive"; args[n++]=drive;
+        args[n++]="-device";
+        args[n++]="virtio-blk-pci,addr=2.0,drive=desk,iommu_platform=on,disable-legacy=on,vectors=0";
+        args[n++]="-device"; args[n]="loader,file=build/net/initial/desktop-book.elf";
+    } else if (guest_book) {
         const char *path=getenv("CADET_STATION_BOOK");
         if (!paired || initiator || !path || *path!='/' || strchr(path,',') || strlen(path)>=PATH_MAX)
             die("invalid Station ledger");
@@ -193,8 +204,9 @@ static void start_actors(void) {
         if (!transfer(guest_fd,&size,8,1) || !send_image(group->images[i].elf,size) ||
             !transfer(guest_fd,&ack,8,0) || ack!=slot+1) die("network actor load failed");
     }
-    if (guest_book) {
-        FILE *f=fopen("build/net/initial/book-entry.elf","rb");
+    if (guest_book || display_mode) {
+        FILE *f=fopen(display_mode ? "build/net/initial/desktop-entry.elf" :
+                      "build/net/initial/book-entry.elf","rb");
         if (!f) die("missing bookkeeper entry");
         static char entry[FILE_LIMIT];
         word size=fread(entry,1,sizeof entry,f);
@@ -202,7 +214,8 @@ static void start_actors(void) {
         fclose(f);
         word starve=getenv("CADET_TEST_STARVE")!=NULL;
         if (!transfer(guest_fd,&size,8,1) || !send_image(entry,size) ||
-            !transfer(guest_fd,&starve,8,1)) die("bookkeeper load failed");
+            (display_mode ? (!transfer(guest_fd,&ack,8,0) || ack!=9) :
+                            !transfer(guest_fd,&starve,8,1))) die("bookkeeper load failed");
     }
     group=&primary;
     if (!transfer(guest_fd,&ack,8,0) || ack!=STACK_READY) die("network startup failed");
@@ -295,7 +308,6 @@ static void finish_actors(word hz) {
     word returned[MEMBERS]={0};
     if (!transfer(guest_fd,stop,sizeof stop,1)) die("guest disconnected before retirement, outstanding grants held");
     unsigned count=residents-(display_mode && !group->images[3].size);
-    word ethernet[MEMBERS]={0};
     for (unsigned k=0;k<count;k++) {
         if (sql_mode && k==2) {
             BookReply ack;
@@ -335,7 +347,6 @@ static void finish_actors(word hz) {
                 r[7]!=28+2*i || r[5]>uplink.report.sample.left[i] ||
                 r[4]!=uplink.report.grants[i].ticks-r[5])
                 die("invalid desktop network receipt");
-            ethernet[i]=r[5];
         }
     }
     // All frames have retired. Return every unused allowance atomically.
@@ -343,16 +354,10 @@ static void finish_actors(word hz) {
         word receipt;
         if (!transfer(guest_fd,&receipt,8,0) || receipt<2)
             die("guest sponsor settlement unconfirmed");
-    } else if (!sql_mode) {
+    } else if (!sql_mode && !display_mode) {
         exec("BEGIN IMMEDIATE");
         for (unsigned i=0;i<MEMBERS;i++)
             if (group->report.sample.left[i]) settle_network(i,returned[i],hz);
-        if (display_mode) {
-            group=&uplink;
-            for (unsigned i=0;i<MEMBERS;i++)
-                if (group->report.sample.left[i]) settle_network(i,ethernet[i],hz);
-            group=&primary;
-        }
         exec("COMMIT");
     }
     int status;

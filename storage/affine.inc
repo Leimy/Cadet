@@ -1,4 +1,4 @@
-// Hosted resident ledger. The SPARK policy owns admission. An IMMEDIATE
+// Shared resident ledger. The SPARK policy owns admission. An IMMEDIATE
 // transaction serializes the snapshot, decision and durable change across
 // workers. Only the committed FUNDED result can reach the guest issuer.
 enum { DIRECT, RESERVE, GIVE, SURRENDER, COMPACT, INSPECT };
@@ -90,8 +90,15 @@ static void hold_grant(word hz,Refuel *r,int bearer) {
     finish_grant(q);
     group->report.attempt=sqlite3_last_insert_rowid(db);
     if (bearer) {
+#ifdef DESKTOP_BOOK
+        // Seed from the private owner channel. The freestanding VFS has no RNG.
+        q=query("INSERT INTO display_caps SELECT id,'t'||lower(hex(?3))"
+                " FROM attempts WHERE space=?1 AND id=?2");
+        sql(sqlite3_bind_blob(q,3,command.entropy,16,SQLITE_STATIC));
+#else
         q=query("INSERT INTO display_caps SELECT id,'t'||lower(hex(randomblob(16)))"
                 " FROM attempts WHERE space=?1 AND id=?2");
+#endif
         number(q,2,group->report.attempt);
         finish_grant(q);
     }

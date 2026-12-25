@@ -1,4 +1,4 @@
-;; Real Fennel console, private desktop control link, hosted SQLite ledger.
+;; Real Fennel console, private desktop control link, guest SQLite ledger.
 (fn expect [r status]
   (assert (= r.status status) (.. "expected " status ", got " (or r.status "?")))
   r)

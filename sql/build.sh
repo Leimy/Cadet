@@ -76,7 +76,18 @@ if [ "$mode" = --station ]; then
         "$d/sqlite3.o" $objects build/native/libcadet.a -o "$out/book.elf"
     id=$(shasum -a 256 "$out/book.elf" | cut -d ' ' -f1)
     ./native/link.sh "$out/book-entry.elf" sql/start.S -DSTATION_BOOK "-DENGINE_ID=\"$id\""
-    aarch64-elf-size "$out/space.elf" "$out/book.elf"
+    for unit in grants reconciliation receipt_store desk_receipts; do
+        aarch64-elf-gcc --RTS=build/rts -gnat2022 -mgeneral-regs-only -Os -fno-pie \
+            -ffunction-sections -fdata-sections -Istorage -c "storage/$unit.adb" -o "$out/$unit.o"
+    done
+    clang "$@" -Wall -Wextra -Werror -c display/desktop-book.c -o "$out/desktop-book.o"
+    aarch64-elf-ld -z max-page-size=4096 --gc-sections --defsym=station_image=1 -T sql/engine.ld \
+        "$out/desktop-book.o" "$out/grants.o" "$out/reconciliation.o" "$out/receipt_store.o" \
+        "$out/desk_receipts.o" "$out/vfs.o" "$out/libc.o" "$out/virtblk.o" "$out/local_block.o" \
+        "$out/registers.o" "$d/sqlite3.o" $objects build/native/libcadet.a -o "$out/desktop-book.elf"
+    id=$(shasum -a 256 "$out/desktop-book.elf" | cut -d ' ' -f1)
+    ./native/link.sh "$out/desktop-entry.elf" sql/start.S -DSTATION_SPACE "-DENGINE_ID=\"$id\""
+    aarch64-elf-size "$out/space.elf" "$out/book.elf" "$out/desktop-book.elf"
     exit
 fi
 # The hosted ledger and this native EL0 actor use the same SPARK policy.

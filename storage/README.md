@@ -15,7 +15,7 @@ Fennel REPL ── cadet.install ──► SQLite on the Mac
                CPU 0 runs    CPU 3 publishes or confirms
 ```
 
-This experiment uses SQLite **on the Mac**. The [live desktop](../display/README.md#reopen-a-saved-clock) also keeps its sponsor ledger on the Mac, in a separate collection. For SQLite running inside Keel, use the [guest SQL profile](../sql/README.md).
+This experiment uses SQLite **on the Mac**. The [live desktop](../display/README.md#who-pays-the-bookkeeper) runs its own SQLite bookkeeper inside the guest. For SQLite running inside Keel, use the [guest SQL profile](../sql/README.md).
 
 For an AArch64 ELF actor, follow [Recover a paid native clerk](NATIVE.md). The two storage guests use the same sponsor ledger. The example below runs a stored Fennel program.
 
@@ -122,7 +122,7 @@ The [test script](check.sh) kills real server processes at all three points and 
 
 ## Network grants
 
-The [live desktop](../display/README.md#send-udp-from-drawterm) and [standalone network profiles](../net/STACK.md) use the same [host worker](network.inc). It uses the same `balances` view and `attempts` table as clerks. A [refuel request](../net/STACK.md#run-out-of-credit-and-resume-a-packet) names the actor, sponsor, whole milliseconds and a sponsor-scoped reference. A short `BEGIN IMMEDIATE` transaction checks for replay and available funds, saves the ELF actually loaded at boot, records the boot and actor in `network_grants` and holds the cap. The worker sends the grant to the guest only after commit. Standalone networking uses the private `:network:` prefix. On the desktop, drawing and networking share the `:display:` ledger epoch and reference scope. The two groups keep separate images and counters under one `native_boots` row. Shutdown validates both sets of receipts before committing the refunds. Repeating a successful reference never issues a second grant. A refusal for insufficient funds creates no reservation.
+The [host worker](network.inc) relays grant requests. Standalone networking stores grants in the hosted ledger. The [live desktop](../display/README.md#who-pays-the-bookkeeper) instead runs the [same grant transactions](affine.inc) in guest SQLite. Each records the boot, actor, sponsor, amount and reference. The desktop records the ELF digest. The issuer waits for a committed hold before delivery. Standalone networking uses the private `:network:` prefix. On the desktop, drawing and networking share the `:display:` ledger epoch and reference scope. The two groups keep separate images and counters under one guest boot identifier. The guest settles each execution from its kernel receipt. Repeating a successful reference never issues a second grant. A refusal for insufficient funds creates no reservation.
 
 While an actor has credit, the full grant is held. Use `(cadet.network)` for live usage. Exhaustion settles the consumed ticks immediately on observation. On shutdown the worker checks all four retirement receipts and refunds surviving grants together. Each charge is rounded up to whole nanoseconds once per grant. The state `published` here means a normal retirement with the receipt in SQLite. A network packet has no Space result. For a saved collection you can inspect its history with
 
