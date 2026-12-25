@@ -7,20 +7,101 @@ package body Space_Loader with SPARK_Mode is
    Source : Images.Buffer with Import, External_Name => "elf_file";
    Collection : constant Disk_Service.Endpoint := Disk_Service.Collection;
 
+   type Entry_Bytes is array (0 .. 20479) of Images.Byte;
+   Entries : Entry_Bytes with Import, External_Name => "bootstrap_entries";
+   function Request return Word is (Disk_Service.Input (Collection));
+   function Reply return Word is (Disk_Service.Output (Collection));
+   Occupied : array (1 .. 3) of Desk_Book.Label := (others => (others => 0));
+
+   procedure Storage_Entry (Ledger : Boolean; PC : out Word) is
+      Offset : constant Natural := (if Ledger then 0 else 10240);
+   begin
+      for I in 0 .. 10239 loop Source (I) := Entries (Offset + I); end loop;
+      Images.Decode (Source, 10240, Staging, PC);
+   end Storage_Entry;
+
+   procedure Run (Op : Word) is
+   begin
+      Store (Request + 8, Op);
+      Store (Request + 4088, 0);
+      Disk_Service.Run (Collection);
+   end Run;
+
+   procedure Copy_Object (Size : Word)
+     with Pre => Size in 1 .. 65536
+   is
+      Pos : Word := 0;
+      Value, N : Word;
+   begin
+      while Pos < Size loop
+         pragma Loop_Invariant (Pos < Size);
+         Store (Request + 24, Pos);
+         Run (9);
+         Value := Load (Reply + 8);
+         N := Load (Reply + 24);
+         if Value /= 0 or N /= Word'Min (3968, Size - Pos) then Fail; end if;
+         for I in Word range 0 .. (N - 1) / 8 loop
+            Value := Load (Reply + 32 + I * 8);
+            for J in Word range 0 .. 7 loop
+               exit when 8 * I + J >= N;
+               Source (Natural (Pos + 8 * I + J)) := Images.Byte'Mod (Value);
+               Value := Value / 256;
+            end loop;
+         end loop;
+         Pos := Pos + N;
+      end loop;
+   end Copy_Object;
+
+   procedure Stage (Slot, Size : Word; PC : out Word)
+     with Pre => Slot <= 7 and Size in 1 .. 65536
+   is
+      Address : Word;
+   begin
+      Copy_Object (Size);
+      Images.Decode (Source, Size, Staging, Address);
+      PC := Address;
+      if Address /= 0 then
+         Desk_Book.Pin (Slot, Image_Digest (Source, Natural (Size)));
+      end if;
+   end Stage;
+
+   procedure Boot (Slot : Word; Selected : out Choice; Name : out Desk_Book.Label;
+                   Owner : out Boolean; Reason, PC : out Word) is
+      Size, N, Allowed : Word;
+   begin
+      PC := 0;
+      Selected := Blank;
+      Owner := False;
+      Name := (others => 0);
+      Store (Request + 16, Slot);
+      for I in Occupied'Range loop
+         for J in Name'Range loop
+            Store (Request + 88 + 48 * Word (I - 1) + 8 * Word (J), Occupied (I) (J));
+         end loop;
+      end loop;
+      Run (11);
+      Reason := Load (Reply + 8);
+      if Reason /= 0 then return; end if;
+      Size := Load (Reply + 16);
+      N := Load (Reply + 24);
+      if N /= 176 or Size not in 1 .. 65536 then Fail; end if;
+      for I in Selected'Range loop Selected (I) := Load (Reply + 32 + 8 * Word (I)); end loop;
+      for I in Name'Range loop Name (I) := Load (Reply + 152 + 8 * Word (I)); end loop;
+      Allowed := Load (Reply + 200);
+      Owner := Slot = 0 and Allowed = 1;
+      if Selected (0) > 3 then Fail; end if;
+      Stage (Slot, Size, PC);
+      if PC = 0 then
+         Reason := 13;
+      elsif Slot in 1 .. 3 then
+         for I in Name'Range loop Occupied (Natural (Slot)) (I) := Selected (I + 7); end loop;
+      end if;
+   end Boot;
+
    procedure Fetch (Port : in out Link; Slot : Word; Fresh, Vacant : Boolean;
                     Accepted : in out Choice; PC : out Word) is
-      Request : constant Word := Disk_Service.Input (Collection);
-      Reply : constant Word := Disk_Service.Output (Collection);
       Candidate : Choice := Accepted;
       Reason, Size, N, Value, Octet : Word;
-      Pos : Word := 0;
-
-      procedure Run (Op : Word) is
-      begin
-         Store (Request + 8, Op);
-         Store (Request + 4088, 0);
-         Disk_Service.Run (Collection);
-      end Run;
    begin
       PC := 0;
       --  Actor name and the renderer's three occupied surfaces.
@@ -51,28 +132,8 @@ package body Space_Loader with SPARK_Mode is
             end if;
          end loop;
          if Candidate (0) > 3 then Fail; end if;
-         while Pos < Size loop
-            pragma Loop_Invariant (Pos < Size);
-            Store (Request + 24, Pos);
-            Run (9);
-            Value := Load (Reply + 8);
-            N := Load (Reply + 24);
-            if Value /= 0 or N /= Word'Min (3968, Size - Pos) then Fail; end if;
-            for I in Word range 0 .. (N - 1) / 8 loop
-               Value := Load (Reply + 32 + I * 8);
-               for J in Word range 0 .. 7 loop
-                  exit when 8 * I + J >= N;
-                  Source (Natural (Pos + 8 * I + J)) := Images.Byte'Mod (Value);
-                  Value := Value / 256;
-               end loop;
-            end loop;
-            Pos := Pos + N;
-         end loop;
-         Images.Decode (Source, Size, Staging, PC);
-         if PC /= 0 then
-            Desk_Book.Pin (Slot, Image_Digest (Source, Natural (Size)));
-            if Fresh then Accepted := Candidate; end if;
-         end if;
+         Stage (Slot, Size, PC);
+         if PC /= 0 and Fresh then Accepted := Candidate; end if;
       end if;
       Send (Port, Reason);
       for V of Candidate loop

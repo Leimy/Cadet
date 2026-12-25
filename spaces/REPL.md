@@ -109,7 +109,7 @@ Try these read-only expressions in any session, one at a time.
 |---|---|
 | `./spaces/repl.sh` | Opens saved Spaces under `.cadet/`. Creates `main` on first use. |
 | `./display/terminal.sh` | Opens the same saved collection in Drawterm. The prompt runs on the Mac. |
-| `./display/terminal.sh --live` | Boots a guest with [two private disks](../display/README.md#where-does-my-program-live) in `.cadet-live/`. With `(c.start :utc)` the guest resolves the [saved clock](../display/README.md#reopen-a-saved-clock) and loads its ELF from the program Space. Station and outputs start fresh. |
+| `./display/terminal.sh --live` | Boots a guest with [two private disks](../display/README.md#where-does-my-program-live) in `.cadet-live/`. The guest reads `:desktop-boot` and loads the selected programs before the prompt opens. Station and outputs start fresh. |
 | `./display/terminal.sh --live --fresh` | Opens a disposable live desktop. Closing the window discards this collection. |
 | `./display/terminal.sh --program display/sketch.adb` | Disposable preview with the sketch in the simulation's place. Importing the file leaves the original on disk unchanged. |
 | `./spaces/repl.sh --fresh` | Starts with an empty `main` in a new directory under `build/spaces/`. Add a Fennel file name to run a script there and exit. |
@@ -440,6 +440,7 @@ On the [live desktop](../display/README.md#frame-rate-and-credit), `:frame` coun
 | `(c.build :zulu "display/utc.adb")` | After `(c.fork :timepiece :zulu)`, import the Ada body. A third argument can supply a matching specification file. Your [hosted compiler](../display/README.md#edit-source-with-the-hosted-compiler) publishes the AArch64 ELF in the fork. |
 | `(c.text :zulu :source)` | Read the stored text. Pass a third argument to replace it. Use `:interface` for a separate specification. |
 | `(c.build :zulu)` | Recompile from Space objects. Inspect `(c.show :gnat)`, `(c.text :gnat :diagnostics)` and `(c.reads :zulu :elf-aarch64)`. |
+| `(c.put :desktop-boot :extra :utc)` | [Start the saved clock](../display/README.md#reopen-a-saved-clock) at the next boot with up to 50 ms of `:time`. Undo with `(c.remove :desktop-boot :extra)`. |
 | `(c.start :utc)` | Load the actor's current ELF with its bound surface and input. [Use the free third channel](../display/README.md#load-a-utc-clock-without-rebooting) while the simulation runs. Supply a separate CPU grant. |
 | `(c.refuel :utc :time 50 :world)` | Give the new clock 50 ms of guest CPU from the desktop's `:time` account. Use a fresh reference for a new grant and the same reference for a retry in this epoch. |
 | `(c.hide :utc)` | Release the visible surface. The actor keeps its channel, execution state and credit. |

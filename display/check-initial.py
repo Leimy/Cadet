@@ -1,7 +1,9 @@
 """Boot the actual desktop, exercise its wire protocol and check idle and refill."""
 import argparse
 from pathlib import Path
-import re
+from unittest.mock import patch
+from volume import volume
+import boot
 import runpy
 import socket
 import struct
@@ -20,7 +22,9 @@ peer = runpy.run_path(str(BUILD.parent/"net/initial/check.py"))
 
 
 def run(folder, throttled, cpus=4):
-    image = LIVE.with_suffix(".img")
+    image = BUILD / 'display/desktop.img'
+    folder = folder / f'board-{cpus}-{throttled}'
+    folder.mkdir()
     trace = folder / "trace"
     if throttled:
         data = bytearray(image.read_bytes())
@@ -33,6 +37,17 @@ def run(folder, throttled, cpus=4):
             "-accel", "tcg", "-smp", str(cpus), "-m", "1G", "-nodefaults", "-display", "none",
             "-no-reboot", "-serial", "stdio", "-kernel", image,
             "-d", "int", "-D", trace]
+    # Exercise the server variant of the installed network programs so
+    # an unsolicited frame can wake the desktop. No UART executable upload.
+    for role in ("nic","ipv4","udp","service"):
+        (folder/f"client-{role}.elf").symlink_to(NET/f"{role}.elf")
+    legacy = folder/"sponsors.sqlite"
+    with volume(legacy) as ledger, volume(legacy,collection=True) as spaces:
+        with patch.object(boot,"NET",folder), patch.object(boot,"LIVE",LIVE):
+            boot.provision(spaces)
+    for slot,disk in enumerate((ledger,spaces),2):
+        args += ["-drive",f"if=none,id=d{slot},format=raw,file={disk}","-device",
+                 f"virtio-blk-pci,addr={slot}.0,drive=d{slot},iommu_platform=on,disable-legacy=on,vectors=0"]
     link, guest = socket.socketpair()
     wire, nic = socket.socketpair()
     args += ["-netdev", f"socket,id=link,fd={nic.fileno()}", "-device",
@@ -60,22 +75,29 @@ def run(folder, throttled, cpus=4):
         try:
             tag, online, hz = read(3)
             assert (tag, online) == (0x43414445544E08, cpus) and hz > 0
-            send(2**64 - 2)
-            # Use the server programs here so a frame alone can wake a
-            # sleeping desktop. Drawterm normally loads the client ELFs.
-            programs = list(enumerate(PROGRAMS,1))+list(enumerate(("nic","ipv4","udp","service"),5))
-            for number, name in programs:
-                elf = ((LIVE if number < 5 else NET) / (name + ".elf")).read_bytes()
-                send(len(elf))
-                link.sendall(re.sub(b"\0{1,255}", lambda m: bytes([0, len(m[0])]), elf))
-                assert read(1) == (number,)
+            send(2**64 - 2, 1, 0)
+            assert read(7)==(9,10,1,5,6,7,8)
+            for i in range(4):
+                result = read(24)
+                assert result[0]==int(i==3) and result[-2:]==(0,0)
             assert read(4) == (0x43414445544E02, 0x43414445540F, hz, 183)
+            def ledger_request(op,slot,ms,ref,actor):
+                send(0x4341444554424F4B,0,0,0,0)
+                link.sendall(struct.pack("<8Q32x41s41s41s37x",op,slot,ms,1,0,0,0,1,
+                                         b"tests",ref,actor.encode()))
+                return read(48)
+            def reserve(slot):
+                name = (PROGRAMS+("", "nic","ipv4","udp","application"))[slot]
+                assert ledger_request(0,slot,100,f"grant-{slot}".encode(),name)[0]==1
+            ledger_request(6,0,1000,b"initial","user")
             amount = hz // 10
             for target in range(1, 4):
+                reserve(target-1)
                 send(WIRE, 0, target, amount, 0)
                 reply = read(15 + cpus)
                 assert reply[:2] == (0, WIRE) and 0 < reply[3 + target] <= amount, reply
             for target in range(1, 5):
+                reserve(target+3)
                 send(ETHERNET, 0, target, amount, 0)
                 baseline = read(14 + cpus)
                 assert baseline[:2] == (0, ETHERNET) and baseline[3+target]
@@ -93,7 +115,7 @@ def run(folder, throttled, cpus=4):
                 cores = set()
                 # Affinity is opportunistic. Sample enough frames to see
                 # migration without requiring a prescribed CPU sequence.
-                for frame in range(41):
+                for frame in range(161):
                     if frame:
                         send(WIRE, frame, 0, 0, 33, 3 * 86400 + 123, 0, 0, 0)
                         reply = read(15 + cpus)
@@ -112,6 +134,8 @@ def run(folder, throttled, cpus=4):
                         assert read(73)[0] == 1
                     if mask & 2:
                         assert read(73)[0] == frame
+                    if frame >= 40 and len(cores) > 1:
+                        break
                 assert len(cores) > 1 and reply[3] > 0, (cores, reply)
                 assert all(reply[14 + k] for k in cores), reply
                 print("PASS fixed time, unchanged clock credit, simulation tickets 1 through", frame,
@@ -210,8 +234,9 @@ if __name__ == "__main__":
     args = parser.parse_args()
     if args.cpus and not args.outage:
         parser.error("--cpus applies to --outage")
-    image = LIVE.with_suffix(".img").read_bytes()
+    image = (BUILD / "display/live.img").read_bytes()
     assert image.startswith((KERNEL / "kernel.img").read_bytes())
+    assert (BUILD/"display/desktop.img").read_bytes().startswith(image)
     # Limit the duration of a throttle stall as well as the average rate.
     _, _, grant, _, _, period = struct.unpack_from("<6Q", image, 0x20000)
     assert 0 < period <= 16 and grant * 4 == period, (grant, period)

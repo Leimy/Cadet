@@ -1,10 +1,16 @@
 with Pages; use Pages;
 with Services; use Services;
+with Desk_Book;
 package Space_Loader with SPARK_Mode is
    --  One accepted descriptor per channel. Word zero selects the input.
    --  The next two labels occupy six words each, then the immutable ID.
    type Choice is array (0 .. 14) of Word;
    Blank : constant Choice := (others => 0);
+   procedure Storage_Entry (Ledger : Boolean; PC : out Word);
+   procedure Boot (Slot : Word; Selected : out Choice; Name : out Desk_Book.Label;
+                   Owner : out Boolean; Reason, PC : out Word)
+     with Pre => Slot <= 7,
+          Post => (if PC /= 0 then Reason = 0 and Selected (0) <= 3);
    procedure Fetch (Port : in out Link; Slot : Word; Fresh, Vacant : Boolean;
                     Accepted : in out Choice; PC : out Word)
      with Pre => Slot in 1 .. 3,

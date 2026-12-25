@@ -38,6 +38,35 @@ package body Desk_Book with SPARK_Mode is
       Send (Link_Port, 9);
    end Open;
 
+   procedure Start (Slot, Id, Boot, Limit : Word; Name : Label; Ticks, Attempt : out Word) is
+      Result, Ms : Word;
+   begin
+      Require (Pending = 0 and Active (Slot) = 0 and Pinned (Slot));
+      Ticks := 0;
+      Attempt := 0;
+      for K in Word range 0 .. 31 loop Store (Op + 8 * K, 0); end loop;
+      Store (Op, 17);
+      Store (Target, Slot);
+      Store (Amount, Limit);
+      Store (Op + 56, Boot);
+      for I in Digest'Range loop
+         Store (Op + 64 + 8 * Word (I), Identities (Slot) (I));
+      end loop;
+      for I in Label'Range loop Store (Op + 256 + Word (I) * 8, Name (I)); end loop;
+      Run;
+      Result := Load (Status);
+      if Result /= 1 then return; end if;
+      Attempt := Load (Status + 8);
+      Ms := Load (Status + 16);
+      if Ms not in 1 .. Limit or Attempt = 0 then Fail; end if;
+      Ticks := Ms * Hz / 1000;
+      if Ticks = 0 then Fail; end if;
+      Pending := Attempt;
+      Recipient := Slot;
+      Allowance := Ticks;
+      Issue (Slot, Id, Ticks);
+   end Start;
+
    procedure Request (Link_Port : in out Link) is
       V, Octet, Action, Slot, Ms : Word;
    begin
@@ -61,8 +90,9 @@ package body Desk_Book with SPARK_Mode is
          Send (Link_Port, Disk_Service.Renewals (Disk_Service.Ledger));
          return;
       end if;
-      --  Dynamic program identity belongs to the accepted guest image.
-      if Action in 0 | 2 and Pinned (Slot) then
+      --  The console never supplies an image identity.
+      if Action in 0 | 2 then
+         Require (Pinned (Slot));
          for I in Digest'Range loop
             Store (Op + 64 + 8 * Word (I), Identities (Slot) (I));
          end loop;

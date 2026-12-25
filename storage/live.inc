@@ -419,6 +419,7 @@ static void live(const char *mode) {
         start_qemu(hvf,"build/native/guest.img",cpus,&guest_pid,&guest_fd) : start_network(hvf);
     if (err) die("cannot start native guest");
     atexit(stop_live);
+    do { arc4random_buf(&boot_id,sizeof boot_id); boot_id &= INT64_MAX; } while (!boot_id);
     if (network_session() || peripheral()) start_actors();
     word hello[3];
     if (!transfer(guest_fd,hello,sizeof hello,0) || hello[0]!=NATIVE_HELLO ||
@@ -434,8 +435,6 @@ static void live(const char *mode) {
         finish_actors(hz);
         return;
     }
-    arc4random_buf(&boot_id,sizeof boot_id);
-    boot_id &= INT64_MAX;
     if (!guest_book && !display_mode) {
         sqlite3_stmt *boot=query("INSERT INTO native_boots(boot,cpus) VALUES(?1,?2)");
         number(boot,1,boot_id);
@@ -448,8 +447,7 @@ static void live(const char *mode) {
     if (!io(0,hello,sizeof hello,1) || !io(0,&cpus,sizeof cpus,1)) return;
     if (display_mode) {
         if (!io(0,&boot_id,8,1)) return;
-        for (unsigned i=1;i<residents && group->images[i].size;i++)
-            if (!io(0,&group->images[i].size,8,1) || !io(0,group->images[i].elf,group->images[i].size,1)) return;
+        if (!io(0,startup,sizeof startup,1)) return;
     }
     if (peripheral()) {
         resident_session(hz);

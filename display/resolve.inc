@@ -1,9 +1,10 @@
 // Inside the collection actor. Replay the launch fields from the same
 // framed journals as spaces/space.lua. Unrelated rows still move the cursor.
 // A private request holds one SQLite snapshot through the final object read.
-enum { PROGRAM, ENV, INPUT, SURFACE, ARCH, UNIT, SOURCE, INTERFACE, ELF, KIND, FIELDS };
+enum { PROGRAM, ENV, INPUT, SURFACE, ARCH, UNIT, SOURCE, INTERFACE, ELF, KIND, LEDGER, DISPLAY, CLOCK, SIMULATION, EXTRA, NIC_ROLE, IPV4_ROLE, UDP_ROLE, APP_ROLE, FIELDS };
 static const char *const keys[FIELDS]={"program","env","input","surface","arch","unit",
-                                      "source","interface","elf-aarch64","kind"};
+                                      "source","interface","elf-aarch64","kind","ledger","display","clock","simulation",
+                                      "extra","nic","ipv4","udp","application"};
 typedef struct { word g,n; char value[48]; int managed; } Field;
 typedef struct { Field row[FIELDS]; char reads[513]; } Projection;
 typedef struct { word input; char program[48],surface[48],image[16]; } Choice;
@@ -215,6 +216,46 @@ static int resolve(Choice *out) {
     return OK;
 }
 
+// The owner can opt a drawing client into the last channel, never a
+// device slot. Each device slot requires its own install-time object ID.
+typedef struct { Choice choice; char actor[48]; word owner; } Boot;
+_Static_assert(sizeof(Boot)==176,"boot selection");
+static int boot_choice(Boot *out) {
+    Projection plan,program;
+    if (q.seen>=8 || !fetch("desktop-boot",&plan)) return BAD_SPACE;
+    int role=DISPLAY+(int)q.seen;
+    Field *entry=&plan.row[role];
+    if (entry->managed) return BAD_SPACE;
+    const char *name=entry->value;
+    if (!*name) return MISSING;
+    if (!label(name)) return BAD_SPACE;
+    if (role>=CLOCK && role<=EXTRA) {
+        if (role==EXTRA) {
+            for (int k=DISPLAY;k<=APP_ROLE;k++)
+                if (!strcmp(name,keys[k])) return BAD_SPACE;
+            if (!strcmp(name,"user") || !strcmp(name,"sqlite")) return BAD_SPACE;
+        } else if (strcmp(name,keys[role])) return BAD_SPACE;
+        memcpy(out->actor,name,48);
+        memcpy(q.name,name,48);
+        return resolve(&out->choice);
+    }
+    if (!fetch(name,&program) || !current(&program)) return BAD_SPACE;
+    char expected[]="elf-Sys000";
+    expected[9]+=(char)q.seen;
+    if (program.row[ELF].managed || strcmp(program.row[ELF].value,expected) ||
+        program.row[ARCH].managed || strcmp(program.row[ARCH].value,"aarch64") ||
+        !load_object(expected)) return NO_IMAGE;
+    memcpy(out->choice.image,expected,sizeof expected);
+    memcpy(out->choice.program,name,48);
+    memcpy(out->actor,keys[role],strlen(keys[role])+1);
+    if (role==DISPLAY && fetch("ns_user",&program)) {
+        Field *f=&program.row[LEDGER];
+        out->owner=!f->managed && (!strcmp(f->value,"ledger_desktop_owner") ||
+                                   !strcmp(f->value,"ledger_host_owner"));
+    }
+    return OK;
+}
+
 static void private_load(void) {
     if (q.op==9) {
         if (q.offset>=extent) { r.status=INVALID; return; }
@@ -224,13 +265,14 @@ static void private_load(void) {
         return;
     }
     extent=0;
-    Choice choice={0};
+    Boot selection={0};
     if (!exec("BEGIN")) { r.status=STORAGE; return; }
-    r.status=q.op==8 || q.op==10 ? resolve(&choice) : INVALID;
+    r.status=q.op==11 ? boot_choice(&selection) :
+             q.op==8 || q.op==10 ? resolve(&selection.choice) : INVALID;
     if (!exec("COMMIT")) { exec("ROLLBACK"); r.status=STORAGE; }
     if (r.status==OK) {
         r.revision=extent;
-        r.count=sizeof choice;
-        memcpy(r.bytes,&choice,sizeof choice);
+        r.count=q.op==11 ? sizeof selection : sizeof(Choice);
+        memcpy(r.bytes,&selection,r.count);
     } else extent=0;
 }

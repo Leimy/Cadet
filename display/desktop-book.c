@@ -122,6 +122,37 @@ static void grant(void) {
     if (reply.status==FUNDED) ticks[command.slot]=r.ms*command.hz/1000;
 }
 
+// Private boot request. Only the issuer supplies the limits, slot and
+// installed image. The editable plan has no sponsor or deposit authority.
+static void start_client(void) {
+    static const char *const payer[]={"desktop","time","physics","time"};
+    if (command.slot>=4 || !command.boot || !command.ms || command.ms>250)
+        die("invalid startup");
+    word limit=command.ms;
+    memcpy(command.actor,(const void *)(ABOVE_IN+8+256),41);
+    if (!command.actor[0] || command.actor[40]) die("invalid startup actor");
+    strcpy(command.sponsor,payer[command.slot]);
+    space=command.sponsor;
+    if (command.slot!=3 && payer_epoch()==1 &&
+        !grant_value("SELECT count(*) FROM funding WHERE sponsor=?1")) {
+        command.op=D_FUND;
+        command.ms=500;
+        command.epoch=1;
+        strcpy(command.ref,"initial");
+        Answer a=reconcile();
+        if (a.code==0 || a.code==1 || a.code==4) fund(500,"initial",1,1);
+    }
+    word available=grant_value("SELECT max(0,available_ns) FROM balances WHERE sponsor=?1")/1000000;
+    reply=(DeskReply){0};
+    if (!available) return;
+    command.op=DIRECT;
+    command.epoch=payer_epoch();
+    command.ms=available<limit ? available : limit;
+    snprintf(command.ref,sizeof command.ref,"boot-%llu-%llu",boot_id,command.slot);
+    grant();
+    if (reply.status==FUNDED) reply.epoch=command.ms; // actual ms for issuer only
+}
+
 static void process(void) {
     space=command.sponsor;
     if (command.op==D_OPEN && seq==1) { initialize(); return; }
@@ -130,6 +161,7 @@ static void process(void) {
     if (!boot_id) boot_id=command.boot;
     if (command.boot!=boot_id || command.sponsor[40] || command.actor[40] || command.ref[40])
         die("wrong boot");
+    if (command.op==D_START) { start_client(); return; }
     if (command.op<=INSPECT) { grant(); return; }
     if (command.op==D_ACCOUNTS) {
         space=command.ref;

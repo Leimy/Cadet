@@ -24,4 +24,19 @@ theorem replayAfterFailure (old rejected rebound : Nat) :
   rfl
 
 #print axioms replayAfterFailure
+-- For the third drawing slot, use whole milliseconds and cap at 50.
+def extraGrant (owner loaded : Bool) (available : Nat) : Nat :=
+  if owner && loaded then min available 50 else 0
+
+theorem boundedStartup (owner loaded : Bool) (available : Nat)
+    (paid : 0 < extraGrant owner loaded available) :
+    owner = true ∧ loaded = true ∧ extraGrant owner loaded available ≤ available ∧
+      extraGrant owner loaded available ≤ 50 := by
+  cases owner
+  · exact False.elim (Nat.lt_irrefl 0 paid)
+  cases loaded
+  · exact False.elim (Nat.lt_irrefl 0 paid)
+  exact ⟨rfl, rfl, Nat.min_le_left _ _, Nat.min_le_right _ _⟩
+
+#print axioms boundedStartup
 end Collection

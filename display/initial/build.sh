@@ -27,7 +27,7 @@ done
 "$cc" -c display/initial/ports.S -o "$d/ports.o"
 "$cc" -c native/ports.S -o "$d/words.o"
 aarch64-elf-ld -z max-page-size=4096 --gc-sections -T "$k/actor.ld" \
-    --defsym=elf_file=0x40110000 --defsym=segments=0x40140000 --defsym=startup_page=0x40150000 \
+    --defsym=bootstrap_entries=0x40103000 --defsym=elf_file=0x40110000 --defsym=segments=0x40140000 --defsym=startup_page=0x40150000 \
     --defsym=third_tables=0x4016d000 --defsym=dma_tables=0x40178000 --defsym=disk_tables=0x40175000 "$d/board.o" "$d/network_start.o" "$d/network.o" "$d/mmio.o" "$d/lease.o" \
     -Map="$d/desktop.map" "$d/words.o" "$d/start.o" "$d/launch.o" "$d/services.o" "$d/disk_service.o" "$d/desk_book.o" "$d/image_digest.o" "$d/space_loader.o" "$d/keeper_policy.o" "$d/work_queues.o" "$d/desktop.o" "$d/receive_image.o" "$d/images.o" "$k/memory.o" \
     -o "$d/desktop.elf"
@@ -51,10 +51,10 @@ cp "$k/kernel.elf" build/display/live.elf
 cp "$k/kernel.map" build/display/live.map
 cp "$k/kernel.bin" build/display/live/kernel.bin
 sh kernel/check-layout.sh build/display/live
-python3 -B display/initial/pack.py
 ln -sf ../../display/live.img build/net/initial/network.img
 sh net/link-actors.sh build/net/initial "$d/datagrams.o"
 "$cc" --RTS=build/rts -gnat2022 -mgeneral-regs-only -Os -fno-pie \
     -c net/space_guard.ads -o "$d/space_guard.o"
 ./sql/build.sh --station
+python3 -B display/initial/pack.py
 touch build/display/live/initial.stamp

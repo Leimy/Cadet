@@ -28,14 +28,15 @@ static int display_mode,sql_mode,sql_retired,network_only,guest_book;
 static int network_session(void) { return guest_book || wire>=0; }
 static word retired_view[MEMBERS][CLERK_WORDS],view_generation[MEMBERS];
 #define DISPLAY_SPACE (1UL<<24)
-static struct { word reason,input; char program[48],surface[48],image[16]; } selection;
+typedef struct { word reason,input; char program[48],surface[48],image[16]; } Selection;
+static Selection selection;
+static struct { Selection choice; char actor[48]; word ticks,attempt; } startup[MEMBERS];
 _Static_assert(sizeof selection==128,"display launch result");
 static int from_space[MEMBERS];
-static int view_loaded(unsigned i) { return from_space[i] || primary.images[i].size; }
-static const unsigned view_input[MEMBERS]={0,1,2};
+static int view_loaded(unsigned i) { return from_space[i]; }
 static char view_name[MEMBERS][41];
 static word view_id(unsigned i) { return view_generation[i]<<32 | (i+1); }
-static const char *disk_path,*display_program,*desktop_volume;
+static const char *disk_path,*desktop_volume;
 static int peripheral(void) { return display_mode || disk_path!=NULL; }
 static unsigned residents=MEMBERS;
 
@@ -117,7 +118,7 @@ static int start_network(int hvf) {
         "-smp",count,"-m","1G","-nodefaults","-display","none","-no-reboot",
         "-serial","stdio","-cpu",hvf?"host":"cortex-a53","-accel",hvf?"hvf":"tcg",
         "-netdev",backend,"-device",device,"-kernel",
-        (display_mode || network_only)?"build/display/live.img":"build/native/guest.img",
+        display_mode?"build/display/desktop.img":network_only?"build/display/live.img":"build/native/guest.img",
         NULL,NULL,NULL,NULL,NULL,NULL,NULL,NULL,NULL,NULL,NULL,NULL,NULL};
     char drive[PATH_MAX+80],book[PATH_MAX+80];
     if (display_mode) {
@@ -130,7 +131,6 @@ static int start_network(int hvf) {
         args[n++]="-drive"; args[n++]=drive;
         args[n++]="-device";
         args[n++]="virtio-blk-pci,addr=2.0,drive=desk,iommu_platform=on,disable-legacy=on,vectors=0";
-        args[n++]="-device"; args[n++]="loader,file=build/net/initial/desktop-book.elf";
         const char *data=getenv("CADET_COLLECTION_DISK");
         if (!data || *data!='/' || strchr(data,',') || strlen(data)>=PATH_MAX ||
             stat(data,&st) || !S_ISREG(st.st_mode) || st.st_size!=1024*1024)
@@ -139,7 +139,6 @@ static int start_network(int hvf) {
         args[n++]="-drive"; args[n++]=book;
         args[n++]="-device";
         args[n++]="virtio-blk-pci,addr=3.0,drive=spaces,iommu_platform=on,disable-legacy=on,vectors=0";
-        args[n++]="-device"; args[n]="loader,file=build/net/initial/collection.elf";
     } else if (guest_book) {
         const char *path=getenv("CADET_STATION_BOOK");
         if (!paired || initiator || !path || *path!='/' || strchr(path,',') || strlen(path)>=PATH_MAX)
@@ -192,35 +191,53 @@ static void start_actors(void) {
     if (!transfer(guest_fd,hello,sizeof hello,0) || hello[0]!=STACK_HELLO ||
         hello[1]!=cpus || !hello[2] || !transfer(guest_fd,&option,sizeof option,1))
         die("network bootstrap or online CPU count mismatch");
+    if (display_mode) {
+        // Only a boot identity and the requested auto-funding profile go in.
+        const char *profile=getenv("CADET_BOOT_MS");
+        word ms=profile ? integer(profile) : 0;
+        if (ms!=0 && ms!=20 && ms!=50 && ms!=150) die("invalid desktop profile");
+        word start[]={boot_id,ms};
+        if (!transfer(guest_fd,start,sizeof start,1) ||
+            !transfer(guest_fd,&ack,8,0) || ack!=9 ||
+            !transfer(guest_fd,&ack,8,0) || ack!=10) die("desktop storage bootstrap failed");
+        if (!transfer(guest_fd,&ack,8,0) || ack!=1) die("invalid desktop-boot display program");
+        for (unsigned i=0;i<MEMBERS;i++)
+            if (!transfer(guest_fd,&ack,8,0) || ack!=i+5) die("invalid desktop-boot network program");
+        if (!transfer(guest_fd,startup,sizeof startup,0) ||
+            !transfer(guest_fd,&ack,8,0) || ack!=STACK_READY) die("desktop startup failed");
+        for (unsigned i=0;i<MEMBERS;i++) {
+            if (startup[i].choice.reason) continue;
+            if (!startup[i].actor[0] || startup[i].actor[40]) die("invalid boot name");
+            strcpy(view_name[i],startup[i].actor);
+            primary.names[i]=view_name[i];
+            from_space[i]=1;
+            primary.report.sample.left[i]=primary.report.grants[i].ticks=startup[i].ticks;
+            primary.report.grants[i].id=startup[i].attempt;
+        }
+        return;
+    }
     if (option==REPL_STACK-2) {
         byte seed[16];
         arc4random_buf(seed,sizeof seed);
         if (!transfer(guest_fd,seed,sizeof seed,1)) die("missing Station seed");
     }
-    for (unsigned slot=0;slot<(display_mode ? 8 : residents);slot++) {
-        group=slot>=MEMBERS ? &uplink : &primary;
-        unsigned i=slot%MEMBERS;
-        if (!group->names[i]) continue;
+    for (unsigned i=0;i<residents;i++) {
         char path[128];
-        if (group==&uplink) snprintf(path,sizeof path,"build/net/initial/client-%s.elf",names[i]);
-        else if (sql_mode && (i==1 || i==2)) snprintf(path,sizeof path,"build/sql/start.elf");
+        if (sql_mode && (i==1 || i==2)) snprintf(path,sizeof path,"build/sql/start.elf");
         else if (disk_path) snprintf(path,sizeof path,"build/disk/%s.elf",group->names[i]);
-        else if (display_mode) snprintf(path,sizeof path,"build/display/live/%s.elf",group->names[i]);
         else if (guest_book && i==APPLICATION_SLOT)
             snprintf(path,sizeof path,"build/net/initial/station.elf");
         else snprintf(path,sizeof path,"build/net/%s/%s%s.elf",network_only?"initial":"stack",initiator ? "client-" : "",names[i]);
-        // The owner may supply a different ELF for the second surface.
-        FILE *f=fopen(display_program && slot==2 ? display_program : path,"rb");
+        FILE *f=fopen(path,"rb");
         if (!f) die("missing resident actor, rebuild the boot profile");
         word size=group->images[i].size=fread(group->images[i].elf,1,FILE_LIMIT,f);
         if (!size || fgetc(f)!=EOF || ferror(f)) die("bad network actor");
         fclose(f);
         if (!transfer(guest_fd,&size,8,1) || !send_image(group->images[i].elf,size) ||
-            !transfer(guest_fd,&ack,8,0) || ack!=slot+1) die("network actor load failed");
+            !transfer(guest_fd,&ack,8,0) || ack!=i+1) die("network actor load failed");
     }
-    if (guest_book || display_mode) {
-        FILE *f=fopen(display_mode ? "build/net/initial/desktop-entry.elf" :
-                      "build/net/initial/book-entry.elf","rb");
+    if (guest_book) {
+        FILE *f=fopen("build/net/initial/book-entry.elf","rb");
         if (!f) die("missing bookkeeper entry");
         static char entry[FILE_LIMIT];
         word size=fread(entry,1,sizeof entry,f);
@@ -228,18 +245,7 @@ static void start_actors(void) {
         fclose(f);
         word starve=getenv("CADET_TEST_STARVE")!=NULL;
         if (!transfer(guest_fd,&size,8,1) || !send_image(entry,size) ||
-            (display_mode ? (!transfer(guest_fd,&ack,8,0) || ack!=9) :
-                            !transfer(guest_fd,&starve,8,1))) die("bookkeeper load failed");
-    }
-    if (display_mode) {
-        FILE *f=fopen("build/net/initial/collection-entry.elf","rb");
-        if (!f) die("missing collection entry");
-        static char entry[FILE_LIMIT];
-        word size=fread(entry,1,sizeof entry,f);
-        if (!size || fgetc(f)!=EOF || ferror(f)) die("invalid collection entry");
-        fclose(f);
-        if (!transfer(guest_fd,&size,8,1) || !send_image(entry,size) ||
-            !transfer(guest_fd,&ack,8,0) || ack!=10) die("collection load failed");
+            !transfer(guest_fd,&starve,8,1)) die("bookkeeper load failed");
     }
     group=&primary;
     if (!transfer(guest_fd,&ack,8,0) || ack!=STACK_READY) die("network startup failed");
@@ -331,7 +337,9 @@ static void finish_actors(word hz) {
     word stop[5]={0},seen=0;
     word returned[MEMBERS]={0};
     if (!transfer(guest_fd,stop,sizeof stop,1)) die("guest disconnected before retirement, outstanding grants held");
-    unsigned count=residents-(display_mode && !view_loaded(3));
+    unsigned count=residents;
+    if (display_mode)
+        for (unsigned i=1;i<residents;i++) if (!view_loaded(i)) count--;
     for (unsigned k=0;k<count;k++) {
         if (sql_mode && k==2) {
             BookReply ack;
@@ -339,7 +347,7 @@ static void finish_actors(word hz) {
                 die("guest ledger did not confirm retirement, check holds");
         }
         word r[CLERK_WORDS];
-        if (!transfer(guest_fd,r,sizeof r,0) || !(unsigned)r[0] || (unsigned)r[0]>count)
+        if (!transfer(guest_fd,r,sizeof r,0) || !(unsigned)r[0] || (unsigned)r[0]>residents)
             die("missing resident receipt");
         unsigned i=(unsigned)r[0]-1;
         if (r[0]!=view_id(i)) die("stale final receipt");

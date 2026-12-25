@@ -92,7 +92,10 @@ begin
       -- restart wakes the new client even if the old one parked its bell.
       for I in Slot loop
          Current := Load (Request + 2048 + Word (I)*8);
-         if Current / 4 > Life (I) then
+         if Current / 4 = 0 and Life (I) = 0 then
+            --  First incarnation, including the optional third startup client.
+            Inputs (I) := Source_Kind'Val (Current mod 4);
+         elsif Current / 4 > Life (I) then
             Inputs (I) := Source_Kind'Val (Current mod 4);
             Current := Current / 4;
             Life (I) := Current;

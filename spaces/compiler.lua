@@ -65,26 +65,6 @@ function M.mount(dir,seed)
     seed(api.namespace("user"),{compiler="gnat"})
 end
 
-function M.seed(name,index)
-    local s=open(name)
-    local state=s.state()
-    -- Reopening a desktop must preserve both a compiled revision and
-    -- any unbuilt edit. Never recopy the shipping ELF over either one.
-    if state.rows[output] or state.removed[output] or state.rows.source or state.removed.source then return end
-    local base=directory.."/"..index
-    local spec=io.open(base..".ads","rb")
-    if spec then spec:close() end
-    send(s,read(base..".unit"),save(read(base..".adb"),true),spec and save(read(base..".ads"),true))
-    return publish(s,output,save(read(base..".elf")),versions(s))
-end
-
-function M.check(name)
-    local reads=api.reads(name,output)
-    if reads and reads.source then
-        assert(current(open(name),reads),"source changed. Run (c.build :"..name..") before starting")
-    end
-end
-
 -- Read the request back from the service Space. The build uses only
 -- these pinned bytes and the fixed display runtime on the Mac.
 local function stage(id)

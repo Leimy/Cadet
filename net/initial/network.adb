@@ -2,6 +2,7 @@ with Pages; use Pages;
 with Desktop_Ports; use Desktop_Ports;
 with Services; use Services;
 with Receive_Image;
+with Space_Loader;
 with Desk_Book;
 with Keeper_Policy;
 with Work_Queues; use Work_Queues;
@@ -271,7 +272,10 @@ package body Network with SPARK_Mode is
    end Sample;
 
    procedure Open (Serial : in out Link; Rate, Count : Word; With_Desktop, With_Volume : Boolean) is
-      Size, PC : Word;
+      Size, PC, Reason : Word;
+      Selected : Space_Loader.Choice;
+      Name : Desk_Book.Label;
+      Owner : Boolean;
    begin
       Port := Serial;
       Hz := Rate;
@@ -287,8 +291,13 @@ package body Network with SPARK_Mode is
       end if;
       for K in Word range 0 .. 4095 loop Store (Base + K * 8, 0); end loop;
       for I in Channel loop
-         Read (Size);
-         Receive_Image (Port, Size, PC);
+         if With_Desktop then
+            Space_Loader.Boot (4 + Word (I), Selected, Name, Owner, Reason, PC);
+            if PC = 0 then Put (0); Flush (Port); Fail; end if;
+         else
+            Read (Size);
+            Receive_Image (Port, Size, PC);
+         end if;
          Install (I, PC);
          Put (Offset + Word (I + 1));
       end loop;

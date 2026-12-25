@@ -140,7 +140,8 @@ if __name__ == "__main__":
     kernel = (BUILD / "native/initial/kernel.img").read_bytes().ljust(0x20000, b"\0")
     assert (NET / "network.img").samefile(BUILD / "display/live.img")
     assert (BUILD / "display/live.img").read_bytes()[:0x20000] == kernel
-    print("PASS one desktop/network image and identical standalone privileged bytes")
+    assert (BUILD / "display/desktop.img").read_bytes().startswith((BUILD / "display/live.img").read_bytes())
+    print("PASS desktop and network share the same bootstrap prefix and standalone privileged bytes")
     with tempfile.TemporaryDirectory() as folder:
         run(Path(folder), args.cpus, args.mode, False)
         run(Path(folder), args.cpus, args.mode, True)

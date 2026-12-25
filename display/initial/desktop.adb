@@ -1,5 +1,4 @@
 with Pages; use Pages;
-with Receive_Image;
 with Space_Loader;
 with Desktop_Ports; use Desktop_Ports;
 with Services; use Services;
@@ -51,7 +50,6 @@ procedure Desktop (Hz, CPUs : Word) with SPARK_Mode is
    Exits : Word := 0;
    Accepted : array (Client) of Space_Loader.Choice := (others => Space_Loader.Blank);
    From_Space : constant Word := 2 ** 24;
-   Restarts : constant Word := 2 ** 23;
    Retire : constant Word := 2 ** 21;
    Drawing : Boolean;
    Upper : constant Word := 65536;
@@ -257,8 +255,67 @@ procedure Desktop (Hz, CPUs : Word) with SPARK_Mode is
       end if;
    end Sample;
 
+   --  Init delegates its image and grant authority here. The initial
+   --  template contains only the storage entries. All other roles come
+   --  from the private collection before the first console command.
+   procedure Boot_Desktop is
+      Boot_Id, Mode, Entry_PC, Attempt, Limit : Word;
+      Enabled : Boolean := False;
+      Owner : Boolean;
+      Selected : array (Channel) of Space_Loader.Choice := (others => Space_Loader.Blank);
+      Names : array (Channel) of Desk_Book.Label;
+      Reasons : array (Channel) of Word;
+   begin
+      Read (Boot_Id);
+      Read (Mode);
+      if Boot_Id = 0 or Mode not in 0 | 20 | 50 | 150 then Fail; end if;
+      Space_Loader.Storage_Entry (True, Entry_PC);
+      Desk_Book.Open (Port, Hz, Entry_PC);
+      Space_Loader.Storage_Entry (False, Entry_PC);
+      Disk_Service.Open (Collection, Hz, Entry_PC);
+      Store (Disk_Service.Input (Collection) + 8, 0);
+      Disk_Service.Run (Collection);
+      Put (10);
+      for I in Channel loop
+         Jobs (I).Ticket := Word (I + 1);
+         Space_Loader.Boot (Word (I), Selected (I), Names (I), Owner, Reasons (I), Entry_PC);
+         if I = 0 then
+            if Entry_PC = 0 then Put (0); Flush (Port); Fail; end if;
+            Enabled := Owner and Mode /= 0;
+         end if;
+         if Entry_PC /= 0 then
+            Install (I, Entry_PC, Word (I + 1));
+            if I /= 0 then
+               Accepted (I) := Selected (I);
+               Life (I, 0, Selected (I) (0));
+            end if;
+         elsif I /= 0 then
+            Life (I, 1, 0);
+         end if;
+      end loop;
+      Put (1);
+      Network.Open (Port, Hz, CPUs, True, False);
+      --  Authorize each execution only after all essential services exist.
+      for I in Channel loop
+         Attempt := 0;
+         Limit := Desk_Book.Boot_Limit (Word (I), Mode, Enabled, Jobs (I).Id);
+         if Limit /= 0 then
+            if Jobs (I).Id = 0 then Fail; end if;
+            Desk_Book.Start (Word (I), Jobs (I).Id, Boot_Id, Limit, Names (I),
+                             Jobs (I).Grant, Attempt);
+            Jobs (I).Left := Jobs (I).Grant;
+         end if;
+         Put (Reasons (I));
+         for V of Selected (I) loop Put (V); end loop;
+         for V of Names (I) loop Put (V); end loop;
+         Put (Jobs (I).Grant);
+         Put (Attempt);
+      end loop;
+      if Enabled then Settle; end if;
+   end Boot_Desktop;
+
    Msg : Network.Message;
-   Size, Value, PC, Id : Word;
+   Value, PC, Id : Word;
    Which : Channel;
 begin
    Require (CPUs in 2 .. 36 and Hz >= 1000);
@@ -276,26 +333,9 @@ begin
    Require (Value in Word'Last | Network.Combined | Network.Persistent);
    Drawing := Value = Network.Combined;
    if Drawing then
-      for I in Channel range 0 .. 2 loop
-         Read (Size);
-         Receive_Image (Port, Size, PC);
-         Install (I, PC, Word (I + 1));
-         Put (Jobs (I).Ticket);
-      end loop;
-      Jobs (3).Ticket := 4;
-      Life (3, 1, 0);
-   end if;
-   Network.Open (Port, Hz, CPUs, Drawing, Value = Network.Persistent);
-   if Drawing then
-      Read (Size);
-      Receive_Image (Port, Size, PC);
-      Desk_Book.Open (Port, Hz, PC);
-      Read (Size);
-      Receive_Image (Port, Size, PC);
-      Disk_Service.Open (Collection, Hz, PC);
-      Store (Disk_Service.Input (Collection) + 8, 0);
-      Disk_Service.Run (Collection);
-      Put (10);
+      Boot_Desktop;
+   else
+      Network.Open (Port, Hz, CPUs, False, Value = Network.Persistent);
    end if;
    Put (16#4341_4445_544E_02#);
    Put (16#4341_4445_540F#); Put (Hz); Put (183);
@@ -315,7 +355,7 @@ begin
          Network.Execute (Port, Msg);
       else
          Require (Msg (0) = Network.Ticket);
-         if Msg (4) in Restarts | Retire | From_Space then
+         if Msg (4) in Retire | From_Space then
             Id := Msg (3);
             if Id mod Span not in 2 .. 4 then Fail; end if;
             Which := Channel (Id mod Span - 1);
@@ -324,18 +364,11 @@ begin
                Close (Which);
                Final (Which);
             else
-               if Msg (4) = From_Space then
-                  if Msg (2) > 1 then Fail; end if;
-                  Space_Loader.Fetch (Port, Word (Which), Msg (2) = 1,
-                                      Jobs (Which).Id = 0 and Id / Span < Span - 1,
-                                      Accepted (Which), PC);
-                  Value := Accepted (Which) (0);
-               else
-                  --  Only the original boot clients use the boot image path.
-                  if Which = 3 or Accepted (Which) (13) /= 0 then Fail; end if;
-                  Receive_Image (Port, Msg (2) / 4, PC);
-                  Value := Msg (2) mod 4;
-               end if;
+               if Msg (2) > 1 then Fail; end if;
+               Space_Loader.Fetch (Port, Word (Which), Msg (2) = 1,
+                                   Jobs (Which).Id = 0 and Id / Span < Span - 1,
+                                   Accepted (Which), PC);
+               Value := Accepted (Which) (0);
                if PC = 0 or Jobs (Which).Id /= 0 or Id / Span = Span - 1 then
                   Put (0);
                else

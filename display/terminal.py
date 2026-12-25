@@ -706,7 +706,8 @@ def session(root, live, program=None, check=False, host=None, peer_cpus=None, po
             if host:
                 from station import station
                 peer = stack.enter_context(station(host, mode, peer_cpus, portable, resident=resident))
-            display = stack.enter_context(guest(collection/"sponsors.sqlite",mode, program=program, peer=peer))
+            display = stack.enter_context(guest(collection/"sponsors.sqlite",mode, program=program, peer=peer,
+                                               automatic=150 if program else 20 if check else 50))
             if resident:
                 env["CADET_SHARED"] = "1"
             env["CADET_LIVE"] = endpoint

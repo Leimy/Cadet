@@ -266,10 +266,6 @@ end
 function api.restart(actor)
     client(actor)
     local r=addressed("restart",actor)
-    if r.status=="bootstrap" then
-        -- The original two boot images predate the collection mount.
-        r=addressed("restart",actor,destination(api.bindings(client(actor))))
-    end
     if r.status=="stale" then return {status=r.status} end
     local a=r.actors[client(actor)]
     return drawingReply(r,{status=r.status,actor=a.actor,boot=a.boot,generation=a.generation,
@@ -494,7 +490,7 @@ function api.executable(name,machine,path)
     return api.put(name,key,save(image(path)))
 end
 
--- Hosted paths and boot-image comparison only. Live start resolves in the guest.
+-- Hosted paths only. Live start resolves in the guest.
 local function resolve(name,env,machine)
     local deps={}
     local function field(space,key)
@@ -517,61 +513,23 @@ end
 local sources={["local-time"]="seconds",["unix-time"]="epoch",gravity="gravity"}
 local buildDirectory
 local compiler=assert(loadfile("spaces/compiler.lua"))(api,open,write,inputs,formulas,save,image,database,collection)
-local clientsAtBoot={
-    {actor="clock",program="timepiece",input="local-time",surface="watch",payer="time"},
-    {actor="simulation",program="drawing",input="gravity",surface="lab",payer="physics"}
-}
-
--- A new guest boots with two known, unfunded images. Only pay them
--- automatically if they still match the owner's saved program and input.
-local function presentBootImage(i,client)
-    local b=api.bindings(client.actor)
-    if b.program~=client.program or b.input~=client.input then return false end
-    compiler.check(b.program)
-    local bytes=resolve(b.program,b.env,"aarch64")
-    if bytes~=image(buildDirectory.."/"..i..".elf") then return false end
-    return api.present(client.actor)
-end
-
+-- The issuer has already mounted and started the desktop. Only mount
+-- the hosted compiler and report startup state to the owner.
 local function mountPrograms(directory,seed,physics_ms)
     buildDirectory=directory
     compiler.mount(directory,seed)
     for name,key in pairs(sources) do
         seed(name,{kind="display-input",service=key})
     end
-    for i,client in ipairs(clientsAtBoot) do
-        seed(client.program,{arch="aarch64"})
-        compiler.seed(client.program,i)
-        seed(api.namespace(client.actor),{program=client.program,input=client.input})
-        if physics_ms then
-            seed(client.surface,{kind="draw-v1"})
-            seed(api.namespace(client.actor),{surface=client.surface})
-        end
-    end
-    -- Scripted consoles can drive their own grants and routes.
+    -- Discover every installed client, even for a script attached later.
+    local r=api.display()
     if not physics_ms then return end
-    local ledger=api.bindings("user").ledger
-    local automatic=ledger and ledger.ledger=="desktop"
-    local ref="boot-"..api.display("display").boot
-    local function fund(actor,payer,ms)
-        if not automatic then return end
-        -- The initial deposit is idempotent across boots. Never top up
-        -- an exhausted account or reuse a previous execution's grant.
-        local account=api.deposit(payer,500,"initial",1)
-        if account.status=="receipt-full" then account=api.balance(payer) end
-        local amount=math.min(ms,account.available//1000000)
-        if amount>0 and api.refuel(actor,payer,amount,ref).status=="funded" then return end
-        print(":"..actor.." needs credit. Check (c.balance :"..payer..") and (c.help :refuel).")
-    end
-    if not automatic then print("Automatic grants paused. Check (c.resolve :user :ledger).") end
-    fund("display","desktop",250)
-    for i,client in ipairs(clientsAtBoot) do
-        local ok,shown=pcall(presentBootImage,i,client)
-        if ok and shown then
-            fund(client.actor,client.payer,i==1 and 50 or physics_ms)
-        else
-            api.kill(client.actor)
-            print(":"..client.actor.." paused. Check saved bindings and program before (c.start :"..client.actor..").")
+    for message in displayRequest("startup\n"):gmatch("[^\n]+") do print(message) end
+    for name,actor in pairs(r.actors) do
+        if actor.status=="retired" then
+            print(":"..name.." paused. Check (c.show :desktop-boot) and saved bindings.")
+        elseif actor.status=="unfunded" then
+            print(":"..name.." needs credit. Check the ledger and (c.help :refuel).")
         end
     end
 end

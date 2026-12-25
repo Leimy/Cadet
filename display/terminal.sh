@@ -4,13 +4,21 @@ cd "$(dirname "$0")/.."
 case " $* " in
 *" --live "*|*" --check-live "*|*" --program "*|*" --program="*)
     d=build/display/live
-    network_ready() {
-        for actor in nic ipv4 udp service station space book book-entry desktop-entry desktop-book collection-entry collection client-nic client-ipv4 client-udp client-service busy; do
-            test -s "build/net/initial/$actor.elf" || return 1
+    # A provisioned desktop can boot without the loose install assets.
+    install=yes
+    case " $* " in
+        *" --fresh "*|*" --check-live "*|*" --program "*|*" --program="*) ;;
+        *) if python3 -B display/boot.py "$@"; then install=no; fi ;;
+    esac
+    assets_ready() {
+        for file in "$d"/display.elf "$d"/clock.elf "$d"/simulation.elf "$d"/clock.source "$d"/simulation.source \
+                    build/net/initial/client-nic.elf build/net/initial/client-ipv4.elf \
+                    build/net/initial/client-udp.elf build/net/initial/client-service.elf; do
+            test -s "$file" || return 1
         done
     }
-    if ! test -f "$d/initial.stamp" || ! test -f "$d.img" || ! test -f "$d/simulation.elf" || ! test -f "$d/display.elf" ||
-       ! network_ready || ! test -f "$d/clock.elf" || ! test -x build/storage/store; then
+    if ! test -f "$d/initial.stamp" || ! test -f build/display/desktop.img ||
+       ! test -x build/storage/store || { test "$install" = yes && ! assets_ready; }; then
         ./display/live-build.sh
     else
         for file in kernel/initial/*.ad? kernel/initial/entry.S kernel/initial/map.ld.S \
@@ -25,7 +33,7 @@ case " $* " in
             fi
         done
         for file in display/live/*.ad? display/live-build.sh spaces/guest_spaces.ad?; do
-            if [ "$file" -nt "$d/simulation.elf" ]; then
+            if [ "$install" = yes ] && [ "$file" -nt "$d/simulation.elf" ]; then
                 ./display/live-build.sh --actors
                 break
             fi

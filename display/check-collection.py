@@ -56,7 +56,7 @@ def check(root, mode, cpus):
             assert rpc(d,2,"draft") == (rev,committed)
             assert rpc(d,3,"draft")[1] == old[root/"draft"/"origin"]
             # A console cannot invoke the private issuer's launch operations.
-            for op in (8,9,10):
+            for op in (8,9,10,11):
                 assert rpc(d,op,"writer",status=3)==(0,b"")
             rpc(d,7,".elf-ABC123",b"original")
             rpc(d,7,".elf-ABC123",b"other",status=2)

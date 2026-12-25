@@ -75,17 +75,11 @@ static void resident_session(word hz) {
             else if (!group->report.sample.left[0] || group->report.pending || group->report.blocked ||
                      view_generation[view]==UINT32_MAX) group->report.status=9;
             else {
-                if (fresh || from_space[view]) {
-                    network_command(hz,fresh,view_id(view),DISPLAY_SPACE,(byte *)routes,sizeof routes);
-                    if (group->report.status==7 && fresh) {
-                        from_space[view]=1;
-                        strcpy(view_name[view],r.sponsor);
-                        group->names[view]=view_name[view];
-                    }
-                } else {
-                    ResidentImage *program=&group->images[view];
-                    network_command(hz,view_input[view],view_id(view),DISPLAY_RESTART,
-                                    (byte *)program->elf,program->size);
+                network_command(hz,fresh,view_id(view),DISPLAY_SPACE,(byte *)routes,sizeof routes);
+                if (group->report.status==7 && fresh) {
+                    from_space[view]=1;
+                    strcpy(view_name[view],r.sponsor);
+                    group->names[view]=view_name[view];
                 }
             }
         } else if (view && (r.slot==5 || retired_view[view][0] || !view_loaded(view))) {

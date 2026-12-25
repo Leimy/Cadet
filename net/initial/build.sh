@@ -1,5 +1,5 @@
 #!/bin/sh
-# Both sessions boot the live image. The console selects the actor set.
+# Both sessions use the same kernel. Drawterm also bundles the storage bootstrap.
 set -eu
 cd "$(dirname "$0")/../.."
 exec ./display/live-build.sh

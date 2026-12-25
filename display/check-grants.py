@@ -149,7 +149,7 @@ def live_load(folder, mode):
         pid = d.pid
         console(folder, d, "display/load.fnl")
         utc = (d.images/"actor.elf").read_bytes()
-        assert utc not in [(d.images/f"{i}.elf").read_bytes() for i in (1,2)]
+        assert utc not in [Path(f"build/display/live/{name}.elf").read_bytes() for name in ("clock","simulation")]
         for epoch, local in [(20000*86400-1, 57599), (20000*86400, 57600)]:
             previous = d.sequences[1:]
             for _ in range(4):
@@ -188,7 +188,7 @@ def image_sizes(folder, mode):
     db = folder/"sponsors.sqlite"
     expected = []
     with guest(db, mode) as d:
-        clock = (d.images/"1.elf").read_bytes()
+        clock = Path("build/display/live/clock.elf").read_bytes()
         boundary = ((len(clock)+8+3967)//3968)*3968
         forms = ["(local c cadet)", "(c.new :sizes)", "(c.surface :sky)",
                  "(c.bind :probe :program :sizes)", "(c.bind :probe :surface :sky)",
@@ -260,7 +260,7 @@ if __name__ == "__main__":
         with guest(folder/"sponsors.sqlite", sys.argv[1] if len(sys.argv)>1 else "hvf",
                    program="display/sketch.adb") as d:
             console(folder, d, "display/discovery.fnl")
-            digest=sha256((d.images/"1.elf").read_bytes()).digest()
+            digest=sha256(Path("build/display/live/clock.elf").read_bytes()).digest()
             for _ in range(4):
                 d.tick(42)
             assert d.frames[2][:4] == bytes.fromhex("492523ff")

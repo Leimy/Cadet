@@ -1,5 +1,6 @@
 """One private control socket to a desktop with a native guest ledger."""
 from volume import volume
+from boot import provision
 from contextlib import contextmanager
 from math import isqrt
 import os
@@ -96,7 +97,7 @@ def raster(commands):
 
 
 @contextmanager
-def guest(ledger, mode="hvf", cpus=None, program=None, peer=None):
+def guest(ledger, mode="hvf", cpus=None, program=None, peer=None, automatic=0):
     if cpus is None:
         cpus = int(os.getenv("CADET_CPUS", "4"))
     if not 4 <= cpus <= 36:
@@ -105,28 +106,25 @@ def guest(ledger, mode="hvf", cpus=None, program=None, peer=None):
     with host, child, volume(ledger) as disk, volume(ledger,collection=True) as collection, tempfile.TemporaryDirectory() as build:
         command = ["build/storage/store", "display", disk, mode, str(cpus)]
         directory = Path(build)
-        # Keep the exact boot sources alongside the two images for the REPL.
-        for i, actor, unit in ((1, "clock", "timepiece"), (2, "simulation", "particles")):
-            body = Path(f"build/display/live/{actor}.source")
-            if i==2 and program:
-                body = Path(program).resolve()
-                if body.suffix!=".adb" or not 1<=body.stat().st_size<=65536:
-                    raise ValueError("expected a 1..65536 byte Ada .adb")
-                unit = body.stem
-                spec = body.with_suffix(".ads")
-                if spec.is_file():
-                    if not 1<=spec.stat().st_size<=65536:
-                        raise ValueError("expected a 1..65536 byte Ada .ads")
-                    (directory/"2.ads").write_bytes(spec.read_bytes())
-            (directory/f"{i}.unit").write_text(unit)
-            (directory/f"{i}.adb").write_bytes(body.read_bytes())
         if program:
+            body = Path(program).resolve()
+            if body.suffix!=".adb" or not 1<=body.stat().st_size<=65536:
+                raise ValueError("expected a 1..65536 byte Ada .adb")
+            unit = body.stem
+            spec = body.with_suffix(".ads")
+            if spec.is_file():
+                if not 1<=spec.stat().st_size<=65536:
+                    raise ValueError("expected a 1..65536 byte Ada .ads")
+                (directory/"2.ads").write_bytes(spec.read_bytes())
+            (directory/"2.unit").write_text(unit)
+            (directory/"2.adb").write_bytes(body.read_bytes())
             args = ["./display/live-build.sh", "--space", unit, directory, directory/"2.adb"]
             if (directory/"2.ads").exists():
                 args.append(directory/"2.ads")
             subprocess.run(args, check=True)
-            command.append(directory/"actor.elf")
+        provision(collection, directory if program else None)
         env = os.environ.copy()
+        env["CADET_BOOT_MS"] = str(automatic)
         env["CADET_COLLECTION_DISK"] = str(collection)
         env.pop("CADET_DESKTOP_FD", None)
         descriptors = ()
@@ -140,7 +138,7 @@ def guest(ledger, mode="hvf", cpus=None, program=None, peer=None):
         child.close()
         host.settimeout(10)
         try:
-            yield Display(host, cpus, directory, peer)
+            yield Display(host, cpus, directory, peer, automatic)
         finally:
             host.close()  # EOF retires all actors and settles the SQLite holds.
             if worker.wait(timeout=12):
@@ -148,28 +146,28 @@ def guest(ledger, mode="hvf", cpus=None, program=None, peer=None):
 
 
 class Display:
-    def __init__(self, link, requested, directory, peer=None):
+    def __init__(self, link, requested, directory, peer=None, automatic=0):
         self.link, self.peer = link, peer
         magic, self.hz, self.pid, self.cpus = struct.unpack("<4Q", read(link, 32))
         expected = 0x434144455416 if peer else 0x434144455415
         if magic != expected or not self.hz or self.cpus != requested:
             raise ValueError("unexpected display guest, rebuild with ./storage/host.sh")
         self.boot_id, = struct.unpack("<Q", read(link, 8))
-        # Seed ordinary program Spaces from the original guest images,
-        # including the user's temporary --program build.
-        self.images = directory
-        for i in CHANNELS[:2]:
-            size, = struct.unpack("<Q", read(link, 8))
-            if not 0 < size <= 65536:
-                raise ValueError("invalid display program")
-            (directory/f"{i}.elf").write_bytes(read(link, size))
+        self.images = directory  # empty compiler workspace on ordinary boots
+        startup = struct.Struct("<QQ48s48s16s48sQQ")
+        self.startup = []
+        self.boot_messages = []
+        for i in range(4):
+            reason, profile, program, surface, image, actor, ticks, attempt = startup.unpack(read(link,startup.size))
+            if profile>3 or reason>13 or bool(ticks)!=bool(attempt):
+                raise ValueError("invalid guest boot descriptor")
+            self.startup.append((reason,profile,*(s.rstrip(b"\0").decode() for s in
+                                 (program,surface,image,actor)),ticks,attempt))
         self.inputs = [FRAME_ONLY, LOCAL, GRAVITY, FRAME_ONLY]
         self.actors = list(ACTORS)+[None]
         # Guest Space events are keyed by (channel, generation). Decode
         # old events with their original names, even after a replacement.
-        self.owners = [[name] for name in self.actors]
-        self.ports = {name:i for i,name in enumerate(ACTORS)}
-        self.from_space = set()
+        self.automatic = bool(automatic)
         self.boot = f"b{self.boot_id:024x}"
         self.retired = {3}
         self.generation = [0]*4
@@ -183,6 +181,27 @@ class Display:
         self.due = None
         self.query_number = 0
         self.answer = None
+        for i,(reason,profile,program,surface,image,actor,ticks,attempt) in enumerate(self.startup):
+            if reason:
+                self.retired.add(i)
+                if reason!=1:
+                    field = ("display","clock","simulation","extra")[i]
+                    message = f"Startup :{field} paused. {LAUNCH_ERRORS.get(reason,'Invalid program')}"
+                    self.boot_messages.append(message)
+                    print(message)
+                continue
+            self.retired.discard(i)
+            self.actors[i] = actor
+            self.inputs[i] = profile
+            if i and automatic:
+                self.names[i] = surface
+            if attempt:
+                self.sponsors[i] = ("desktop","time","physics","time")[i]
+        self.owners = [[name] for name in self.actors]
+        self.ports = {name:i for i,name in enumerate(self.actors) if name}
+        if automatic:
+            self.exchange(CONTROL)
+            self.due = time.monotonic()
 
     def exchange(self, slot, value=0, sponsor="", ref="", generations=None, op=DIRECT, epoch=1, query=b""):
         target = self.generation[1:] if generations is None else generations
@@ -363,17 +382,14 @@ class Display:
     def install(self, slot, actor, fresh, surface=None):
         if slot not in self.retired:
             return "active" if self.actors[slot] == actor else "full", 0
-        source = self.inputs[slot]
         if surface and surface in self.names:
             return "occupied", 0
         status, attempt = self.exchange(6, slot, actor, "1" if fresh else "0")
-        if fresh or slot in self.from_space:
-            reason, source, _, surface, _ = self.selection
-            if reason:
-                return "launch-error " + LAUNCH_ERRORS[reason], 0
+        reason, source, _, resolved, _ = self.selection
+        if reason:
+            return "launch-error " + LAUNCH_ERRORS.get(reason,"invalid program"), 0
         if status == "restarted":
-            if fresh:
-                self.from_space.add(slot)
+            surface = surface or resolved
             self.retired.remove(slot)
             self.sequences[slot] = 0
             self.last_cpu[slot] = 0
@@ -460,6 +476,8 @@ class Display:
                     0<int(epoch)<2**63 and target in ("0","1","2","3","4","5","6")):
                 return "invalid"
             return self.book(int(op),payer,int(ms),"" if ref=="-" else ref,int(epoch),actor,int(target))
+        if line == "startup\n":
+            return "\n".join(self.boot_messages)
         if line == "network\n":
             return self.network()
         if line == "collect-udp\n":
@@ -547,7 +565,7 @@ class Display:
                 return self.report("stale", 0)
             # A saved display record addresses one execution, even across
             # socket reconnects. A bare name deliberately follows the slot.
-            # Only boot clients can take an explicit destination on restart.
+            # The headless renderer can place a client on a test surface.
             arity = {"grant": 5, "give": 5, "kill": 2, "hide": 2, "present": 3,
                      "restart": 3 if len(parts)==5 else 2}.get(parts[0])
             if arity and len(parts) == arity + 2:
@@ -555,9 +573,7 @@ class Display:
                 if address != [self.boot, f"g{self.generation[slot]+1}"]:
                     return self.report("stale", 0)
             if parts[0] == "restart" and len(parts) in (2,3) and slot:
-                if slot not in self.from_space and len(parts)==2:
-                    return self.report("bootstrap", 0)
-                if slot in self.from_space and len(parts)!=2:
+                if self.automatic and len(parts)!=2:
                     return "invalid"
                 status, attempt = self.install(slot, parts[1], False, *parts[2:])
                 if status == "occupied" or status.startswith("launch-error "):

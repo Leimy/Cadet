@@ -12,6 +12,7 @@ end
 local spaces,workers={},{}
 local shared,branchID=nil,native_request_id
 local running={}
+local principal="user"
 local function tracking(name)
     local job=running[coroutine.running()]
     if job and job.name==name then return job.reads end
@@ -224,7 +225,18 @@ function api.compact(name)
     return api.info(name)
 end
 
+local fixed={["boot-display"]=true,["boot-nic"]=true,["boot-ipv4"]=true,
+             ["boot-udp"]=true,["boot-application"]=true}
 local function write(s,key,v,expected,id,reads,delegating)
+    if collection then
+        assert(not fixed[s.name],"installed system program. Fork it before editing")
+        if s.name=="desktop-boot" then
+            assert(principal=="user","only the owner may select startup clients")
+            assert(key=="extra" or ((key=="clock" or key=="simulation") and (v==nil or v==key)),
+                   "system roles are fixed. Use :extra for another drawing actor")
+            if v then label(v) end
+        end
+    end
     -- Enforce the binding shape on every path, including put and merge.
     if s.actor then
         label(key)
@@ -327,7 +339,6 @@ end
 local supervise,limited=assert(loadfile("spaces/supervision.lua"))(api,open,write,label,exists,namespaceOf,grant,withdraw)
 -- A nested coroutine created by a hosted callback inherits its caller
 -- for the duration of this synchronous dispatch.
-local principal="user"
 local function caller() return principal end
 local request=books.install(api,open,write,label,exists,namespaceOf,limited,accountPath,caller,bridge)
 local function loop(...)
@@ -474,7 +485,7 @@ local commands={
     {"present"," :clock","Move or resume the running actor on its current :surface binding. Its program, inputs and grant stay the same. Only one writer per surface."},
     {"build",' :zulu "display/utc.adb"',"In --live, first (c.fork :timepiece :zulu). Import the Ada body and optionally a matching .ads path. The Mac builds an ELF. Use (c.build :zulu) to rebuild saved text, or (c.text :gnat :diagnostics) for messages."},
     {"text"," :timepiece :source","Read the text behind a record. To replace it in your fork, use (c.text :zulu :source edited). An optional Ada specification goes under :interface. The --live desktop saves edits across launches."},
-    {"start"," :utc","The guest follows :utc's saved :program, :input and :surface and loads the ELF directly, even after a reboot. A new execution needs a grant, e.g. (c.refuel :utc :time 50)."},
+    {"start"," :utc","Start from the saved bindings, then (c.refuel :utc :time 50). For automatic startup with up to 50 ms from :time use (c.put :desktop-boot :extra :utc). Undo with (c.remove :desktop-boot :extra)."},
     {"restart"," :simulation","Replay a retired actor's last accepted ELF and input from this boot. Use start after rebooting or rebuilding. Both need fresh CPU credit."},
     {"kill"," :simulation","Retire a drawing actor or the :sqlite query actor. Keep the namespace. A saved display record targets one execution."},
     {"hide"," :simulation","Withdraw the current display route. The actor keeps its state and grant."},

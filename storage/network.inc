@@ -1,6 +1,5 @@
 #include "affine.inc"
 #include "../display/desktop-book.h"
-#include <CommonCrypto/CommonDigest.h>
 
 // The guest supplies the digest for programs loaded from a Space.
 static void desktop_book(DeskRequest *q,DeskReply *r) {
@@ -20,9 +19,6 @@ static void desktop_grant(Refuel *r,word op,word epoch,GrantReply *out) {
         if (r->slot>=MEMBERS || !group->names[r->slot]) die("invalid target");
         q.slot=r->slot+(group==&uplink ? MEMBERS : 0);
         strcpy(q.actor,group->names[r->slot]);
-        ResidentImage *image=&group->images[r->slot];
-        if (group!=&primary || !from_space[r->slot])
-            CC_SHA256(image->elf,(CC_LONG)image->size,q.digest);
     } else if (op==RESERVE) arc4random_buf(q.entropy,sizeof q.entropy);
     desktop_book(&q,&answer);
     group->report.status=answer.status;
@@ -79,19 +75,11 @@ static void network_command(word hz,word target,word ticks,word command,byte *da
     word msg[5]={selector(),(paired || peripheral()) ? group->packets : group->packets+group->report.pending,target,ticks,command};
     int resolving=display_mode && command==DISPLAY_SPACE;
     if (resolving) target=0; // fresh vs pinned, never credit
-    int installing=display_mode && command==DISPLAY_RESTART;
-    if (installing) {
-        unsigned i=(unsigned)ticks-1;
-        if (!i || i>=residents || target>3 || !len || len>FILE_LIMIT) die("invalid display installation");
-        msg[2]=((word)len<<2)|target;
-        target=0; // an input selection, never a grant
-    }
-    if (!transfer(guest_fd,msg,sizeof msg,1) ||
-        !(installing ? send_image((const char *)data,len) : transfer(guest_fd,data,len,1)))
+    if (!transfer(guest_fd,msg,sizeof msg,1) || !transfer(guest_fd,data,len,1))
         die("missing network session");
     if (resolving && !transfer(guest_fd,&selection,sizeof selection,0))
         die("missing guest program selection");
-    if (installing || resolving) {
+    if (resolving) {
         word next;
         unsigned i=(unsigned)ticks-1;
         if (!transfer(guest_fd,&next,8,0)) die("missing display load result");

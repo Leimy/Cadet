@@ -11,6 +11,7 @@ Run `./display/terminal.sh --live --fresh` for a disposable session. Without `--
 | What runs | Default allowance | What happens at zero |
 |---|---|---|
 | Clock and simulation | 50 ms each from `:time` and `:physics` respectively | Only that client stops. Refuel it from an account with available credit. |
+| [Optional drawing](display/README.md#reopen-a-saved-clock) in `:desktop-boot` | Up to 50 ms from `:time` after the clock | The guest loads it without credit. Refuel it later. |
 | Compositor (`:display`) | 250 ms from `:desktop` | Pictures and guest Station reads stop. Clients retain their grants. [Refuel the display](display/README.md#when-every-picture-freezes). |
 | [Guest collection actor](display/README.md#where-does-my-program-live) | Its own 1 ms at boot | The issuer may renew it once by 250 ms per storage request fragment. It cannot spend bookkeeper time. |
 | Guest bookkeeper | 1 ms at boot, then a separate machine reserve | At most one 250 ms recovery grant per trusted operation. Inspect with `(c.bookkeeper)`. |

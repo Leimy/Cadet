@@ -1,6 +1,6 @@
 # Draw on Keel from a Fennel terminal
 
-**Want both clocks and the simulation?** Start with `./display/terminal.sh --live`, then [add the UTC clock](#load-a-utc-clock-without-rebooting) and [edit its source in Fennel](#edit-source-with-the-hosted-compiler). Next time, [reopen your saved clock](#reopen-a-saved-clock) with two Fennel commands.
+**Want both clocks and the simulation?** Start with `./display/terminal.sh --live`, then [add the UTC clock](#load-a-utc-clock-without-rebooting) and [edit its source in Fennel](#edit-source-with-the-hosted-compiler). [Set your saved clock to start automatically](#reopen-a-saved-clock) when the guest boots.
 
 The live guest boots [one initial actor on 4–36 CPUs](../kernel/initial/README.md#one-actor-on-multiple-cpus). Try `./display/terminal.sh --live --fresh --cpus 10` for a disposable desktop. The [initial actor](../net/initial/network_start.adb) configures the NIC's DMA translation, then [starts](initial/start.adb) a scheduler on every CPU and a separate serial actor, then waits. The [CPU 0 scheduler](initial/desktop.adb) loads drawing programs and the four network actors. The [worker schedulers](../kernel/initial/README.md#can-work-continue-without-cpu-0) choose turns and steal queued work from one another. Keel's privileged boot and trap code use SPARK and AArch64 assembly.
 
@@ -165,7 +165,7 @@ To start your own file, copy it to `display/orbit.adb`, change both occurrences 
 
 - **A place to run.** The guest loads your ELF as `:simulation`, in a different address space from the clock. Its `:program` binding names the `:drawing` Space. This launcher takes one trusted SPARK procedure with the [Canvas](live/canvas.ads) and [Space Station](live/space_station.ads) libraries. The guest has three drawing channels. [Add a UTC clock](#load-a-utc-clock-without-rebooting) while both programs run.
 - **A place to draw.** The [desktop setup](../spaces/guest.lua) creates a drawing destination, binds the actor's local name `:surface` to it and connects the output. You can do the same with `(c.surface :lab)`, `(c.bind :simulation :surface :lab)` and `(c.present :simulation)`. The program draws into a 384 × 240 rectangle. Only the owner chooses its destination.
-- **CPU time.** The launcher deposits 500 milliseconds into the temporary guest account `:physics` and grants your program 150 ms of guest CPU. Sleeping costs no CPU grant. The clock and display have their own grants. `(c.display :simulation)` shows the remaining microseconds. If it runs out, `(c.refuel :simulation :physics 50 :next)` requests 50 ms. Pick a new reference for each new grant.
+- **CPU time.** The guest deposits 500 milliseconds into the temporary guest account `:physics` and grants your program 150 ms of guest CPU. Sleeping costs no CPU grant. The clock and display have their own grants. `(c.display :simulation)` shows the remaining microseconds. If it runs out, `(c.refuel :simulation :physics 50 :next)` requests 50 ms. Pick a new reference for each new grant.
 - **An input directory.** `Next_Frame` waits for work and gives you the inputs for one frame and a ticket. `Read (Inputs, "frame")` is this surface's frame number. Draw with `Clear`, `Box` and `Disc`, then `Publish` your picture with that ticket. The compositor checks it and the Mac draws it in the window. Edit between `Next_Frame` and `Publish`.
 
 The [physics program](live/particles.adb) uses this same loop. Each ball keeps a position and a velocity. On each frame `Advance` moves the ball, applies the `gravity` input, bounces it off a wall or relaunches it from the floor. Those records live in the actor's private memory. Pausing preserves them. Killing and restarting the actor initializes them again.
@@ -268,19 +268,31 @@ For example, **Grant 250 ms to :display** with `:desktop` selected has the same 
 
 ### Reopen a saved clock
 
-If you already created `:zulu` and `:utc`, close Drawterm with **Ctrl-D** at an empty prompt. Run `./display/terminal.sh --live` again. Once the local clock and simulation appear, enter these two forms in order.
+The guest reads a Space called `:desktop-boot` before the Fennel prompt opens. To see what will start next time, run
 
 ```fennel
-(c.start :utc)
-(c.refuel :utc :time 50)
+(c.show :desktop-boot)
+(c.bindings :utc)
 ```
 
-1. `start` follows the saved namespace to the `:zulu` program, `:unix-time` input and `:sky` surface. It checks the build inputs and loads the saved ELF into a new address space. Look for `"started"` and an image name. If Cadet reports `source changed`, rebuild the saved text with `(c.build :zulu)` and retry `start`. Passing a file path again would replace your edits.
-2. `refuel` gives the new execution 50 ms of CPU time. With no fourth argument, a live display request gets a fresh `:ref`. To retry a specific request use its original reference and epoch. [Check the balance](#frame-rate-and-credit) if credit is low.
+The first form lists the programs for system services and the names of the drawing actors. The second shows where `:utc` gets its program, input and surface. If you already saved both `:zulu` and `:ns_utc` before upgrading, the installer sets `:extra` to `:utc` once. If the entry is missing, [create the clock](#load-a-utc-clock-without-rebooting) if needed, then enroll it as the desktop owner.
 
-Use `(c.bindings :utc)` to inspect the three names, `(c.where :zulu)` to locate the Space and `(c.text :zulu :source)` to read your saved source. Fennel variables such as `edited` live only in the prompt that defined them. Save the text into the Space before closing.
+```fennel
+(c.put :desktop-boot :extra :utc)
+```
 
-The desktop remembers forks, drafts, executable bytes, bindings, surface names and the sponsor ledger. The launcher checks the two built-in clients against their saved programs and inputs before granting them credit. A changed program or missing binding can leave a client paused for you to inspect. Other actors wait for an explicit `start`. Use `restart` only to replay a retired actor from the **current boot**.
+Close Drawterm with **Ctrl-D** at an empty prompt. Run `./display/terminal.sh --live --cpus 10` again. The guest follows `:ns_utc` to `:zulu`, `:unix-time` and `:sky`, checks the build inputs and loads your saved ELF. It requests up to 50 ms from `:time` after funding the local clock. Check the result with
+
+```fennel
+(c.display :utc)
+(c.balance :time)
+```
+
+* If the clock loaded with no credit, [check the balance](#frame-rate-and-credit) and use `(c.refuel :utc :time 50)` when 50 ms is available. Revoking the owner's ledger binding disables all automatic funding.
+* If a binding is missing, the surface is taken or the build is stale, the guest skips that drawing without charging it. Use `(c.where :zulu)` and `(c.text :zulu :source)` to inspect the saved program. For a changed source, run `(c.build :zulu)` after reviewing it. Then run `(c.start :utc)` and `(c.refuel :utc :time 50)` to start it now. There is no automatic rebuild.
+* To stop future launches use `(c.remove :desktop-boot :extra)`. That choice survives compaction. To stop the current execution use `(c.kill :utc)`. You can still start it manually. Use `restart` only for a retired actor in this boot.
+
+The optional third channel can name another drawing actor with valid bindings. It has the same limit and payer. The two standard drawing entries can be removed and restored under their original names. The five essential service entries select fixed installed programs. Keep those entries intact.
 
 Each boot gets new actor identities, memory, pixels, Station offers and output samples. Closing the window settles active grants and returns unused credit. The guest bookkeeper commits the final charges before shutdown. Keel only sees the existing guest loading, scheduling and retirement operations.
 
@@ -311,9 +323,11 @@ The first two report `:source "guest"`, `:lifetime "persistent"` and `:volume "s
 
 The [SPARK loader](initial/space_loader.adb) reads that copy over private guest pages, validates the ELF and passes its fingerprint to the guest bookkeeper when you fund the clock. The reply names the program, image, input and destination. The executable stays in the guest throughout `start` and `restart`. The clock has no access to either disk.
 
-The Mac still hosts the prompt, compiler, renderer and trusted controls. The [Fennel client](../spaces/collection.lua) replays journals for inspection and edits, including `bind` and `present`. Bootstrapping the compositor, clock and simulation from host images precedes the collection mount. The prompt checks the built-in clients against saved programs before automatic funding. Those original clients use their boot images for restart until replaced with `start`.
+The Mac still hosts the prompt, compiler, renderer and trusted controls. The [Fennel client](../spaces/collection.lua) replays journals for inspection and edits, including `bind` and `present`. QEMU still needs a first instruction and code to read the disks. The Mac supplies [one bootstrap](initial/pack.py) with Keel, the initial actor, scheduler and serial code, and the two user-mode SQLite services. It supplies the boot ID and launch profile. The [guest issuer](initial/desktop.adb) opens both disks, reads `:desktop-boot` and loads the compositor, four network programs and selected drawings from the collection. No desktop ELF travels over the console. Network actors still require explicit funding.
 
 The [guest storage actor](collection.c) checks journal revisions, keeps objects immutable and commits each change before replying. A fork and its original snapshot commit together. A partial upload disappears on reboot.
+
+**First install.** Under the volume lock, the [offline installer](boot.py) writes the boot plan, system ELFs and missing defaults into a temporary copy, then replaces the disk. The installer and disk are trusted. A reserved name collision, insufficient space or dirty legacy journal stops the upgrade. For an interrupted legacy session, reopen and close it with the previous version first. Once formatted, the guest handles recovery. Rebuilding host files does not upgrade installed programs. There is no automatic system program updater.
 
 **Upgrading and backing up.** Close the old window before launching this version. The [launcher](volume.py) imports old journal directories and hidden objects once, leaving the originals untouched. Later boots ignore those files. A missing disk with a provisioning marker stops startup. For a backup, close Drawterm and copy the whole collection. Restore both disks from the same closed session. The [reboot test](check-reopen.py) starts a new guest with just the two disks and the compiler disabled.
 
@@ -506,6 +520,7 @@ The arguments name the actor, the payer, a limit in milliseconds and a receipt r
 | Actor | Output | Initial grant | Payer |
 |---|---|---|---|
 | `:clock` | Local time on `:watch` | 50 ms | `:time` |
+| `:extra` (optional) | Saved drawing such as `:utc` | Up to 50 ms after `:clock` | `:time` |
 | `:simulation` | Bouncing particles on `:lab` | 50 ms | `:physics` |
 | `:display` | Validates and publishes the frame lists | 250 ms | `:desktop` |
 
@@ -515,7 +530,7 @@ The arguments name the actor, the payer, a limit in milliseconds and a receipt r
 - `(c.display :utc)` reports **microseconds** left on the current grant.
 - `(c.get :ledger :time)` shows the account and its generation. In generation 1, `(c.deposit :time 500 :topup)` adds 500 ms once. In later generations append the generation number for a new deposit. Keep the original number when retrying. Use `refuel` to give credit to an unfunded or exhausted actor.
 - If you lost the reply to that REPL deposit, `(c.receipt :time 500 :topup 1)` checks the [original outcome](../BUDGETS.md#did-my-deposit-go-through) after compaction or restart.
-- The Funding panel records the generation when you open it. If someone compacts the account before you click Apply, the offer returns `stale`. Review the updated balance before deciding to deposit again. The desktop always submits its automatic `:initial` deposit in generation 1, even after reboot.
+- The Funding panel records the generation when you open it. If someone compacts the account before you click Apply, the offer returns `stale`. Review the updated balance before deciding to deposit again. The guest creates the automatic `:initial` deposit only for an unfunded standard account in generation 1. Rebooting or compacting cannot top it up.
 
 ### Who pays the bookkeeper?
 
@@ -533,7 +548,7 @@ The first two calls show your binding and the guest Space. In `(c.bind-ledger :u
 
 `remaining_ticks / frequency` gives the bookkeeper's seconds left. Reading those counters costs the bookkeeper nothing. The balance query runs SQLite and consumes some of its CPU time. It starts with **1 ms**. If that runs out, the [issuer](initial/desk_book.adb) can grant **250 ms once per accounting operation**, just like the [resident Station](../sql/README.md#the-resident-station). Unused time carries forward. A second exhaustion in the same operation stops processing. The counter `recovery_grants` includes any recovery during boot. There is no timer that refills the reserve. Only trusted management and settlement can request it. Ordinary frames and UDP traffic cannot draw on it.
 
-The [bookkeeper](desktop-book.c) runs SQLite in a separate guest address space. It owns the first VirtIO block device. The Mac supplies the console, disk file, execution names, boot image fingerprints and random ticket bytes. The [guest](initial/image_digest.adb) computes SHA-256 over every ELF loaded from a Space. The [collection actor](#where-does-my-program-live) owns the second device and has independent credit. The ledger stores a fingerprint of each approved image. Reopening a program uses the executable in its program Space.
+The [bookkeeper](desktop-book.c) runs SQLite in a separate guest address space. It owns the first VirtIO block device. The Mac supplies the console, disk file and random ticket bytes. The [guest](initial/image_digest.adb) computes SHA-256 over every ELF loaded from a Space. The [collection actor](#where-does-my-program-live) owns the second device and has independent credit. The ledger stores a fingerprint of each approved image. Reopening a program uses the executable in its program Space.
 
 **On first launch with an older desktop**, Cadet copies the old `sponsors.sqlite` and its journal, checks it and creates `sponsors.raw`. Close the old window first. The old file stays untouched as a historical backup. No live desktop writes go there. Only one guest can own a volume. Keep the whole collection together, including `sponsors.provisioned`. If the disk disappears, restore it from a closed desktop backup. Cadet refuses to recreate it from stale balances. The one-MiB disk splits space between the database and rollback journal. Oversized imports and mixed clerk databases are rejected. Compact settled accounts before the database fills. A storage error stops accounting.
 
@@ -726,6 +741,7 @@ python3 -Bu display/check-book.py hvf   # import, reserve, crash and reboot
 python3 -B display/check-grants.py hvf  # or tcg
 python3 -B display/check-live.py hvf    # or tcg
 ./display/terminal.sh --check-live
+python3 -Bu display/check-boot.py hvf  # automatic startup from the two disks without a shell
 python3 -Bu display/check-reopen.py    # saved clock, compiler blocked, funding controls
 ./display/terminal.sh --check-live --program display/sketch.adb
 ./display/build.sh          # landscape board

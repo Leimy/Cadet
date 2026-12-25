@@ -8,7 +8,7 @@ To have a second guest originate the request, see [Send UDP between two Keel gue
 
 **Already in Drawterm?** [Fund the actors and send UDP](../display/README.md#send-udp-from-drawterm) at that prompt. Choose the local test peer or [a second Keel Station on the LAN](../display/README.md#run-against-another-space-station). Drawing and networking share one boot of the [single initial actor kernel](../kernel/initial/README.md#how-does-a-device-reach-an-actor).
 
-For a headless session, use `:network` in the plain REPL. Both paths boot `build/display/live.img`. The initial actor receives a different set of ELFs. In Drawterm the guest originates requests to a private Mac peer. In the following server example the Mac originates requests to the guest. Both return the peer's reply to Fennel.
+For a headless session, use `:network` in the plain REPL. Headless networking uses `build/display/live.img` and receives its ELFs on the console. Drawterm uses `build/display/desktop.img`, the same kernel plus storage services for [booting from Spaces](../display/README.md#reopen-a-saved-clock). In Drawterm the guest originates requests to a private Mac peer. In the following server example the Mac originates requests to the guest. Both return the peer's reply to Fennel.
 
 From `keel-spark`, after [toolchain setup](../README.md#reproduce-on-apple-silicon), run
 
