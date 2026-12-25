@@ -1,0 +1,43 @@
+#!/bin/sh
+# The installed tree is read-only. Keep personal data between versions.
+set -eu
+cd "$(dirname "$0")"
+umask 077
+export PATH="$PATH:/opt/homebrew/bin:/usr/local/bin"
+export CADET_BUNDLE=1
+export CADET_DATA_HOME="${CADET_DATA_HOME:-$HOME/Library/Application Support/Cadet}"
+export KEEL_TOOLS="$HOME/Library/Caches/Cadet/aarch64-16.1.0-1"
+export CADET_DRAWTERM="$PWD/build/drawterm-cadet/drawterm"
+case "${1:-}" in
+    --demo)
+        tmp=$(mktemp -d "${TMPDIR:-/tmp}/cadet-demo.XXXXXXXX")
+        trap 'rm -rf "$tmp"' EXIT
+        build/spaces/cadet "$tmp" --demo
+        exit ;;
+    --repl)
+        mkdir -p "$CADET_DATA_HOME"
+        exec build/spaces/cadet "$CADET_DATA_HOME/.cadet" ;;
+    -h|--help)
+        echo 'Usage: ./cadet [--desk NAME | --fresh] [--cpus 4..36]
+       ./cadet --demo       temporary Spaces tutorial in Terminal
+       ./cadet --repl       saved hosted Fennel shell in Terminal
+       ./cadet --compiler   fetch the optional GNAT compiler now
+Default: saved Drawterm desktop. See README.md.'
+        exit ;;
+esac
+if ! command -v python3 >/dev/null; then
+    echo 'Install Python 3 (brew install python) for the desktop or run ./cadet --demo.' >&2
+    exit 1
+fi
+if [ "${1:-}" = --compiler ]; then exec python3 -B release/compiler.py; fi
+for arg in "$@"; do
+    case "$arg" in
+        --fresh|--desk|--desk=*|--cpus|--cpus=*) ;;
+        -*) echo 'Unsupported desktop option. Run ./cadet --help.' >&2; exit 2 ;;
+    esac
+done
+if ! command -v qemu-system-aarch64 >/dev/null; then
+    echo 'Install QEMU (brew install qemu) for the desktop or run ./cadet --demo.' >&2
+    exit 1
+fi
+exec python3 -B display/terminal.py --live "$@"

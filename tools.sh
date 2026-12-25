@@ -1,6 +1,10 @@
 #!/bin/sh
 # Apple silicon host. Cache toolchains locally and check every download.
 set -eu
+case "${1:-}" in
+    ""|--compiler) ;;
+    *) echo "usage: ./tools.sh [--compiler]" >&2; exit 2 ;;
+esac
 cd "$(dirname "$0")"
 mkdir -p "${KEEL_TOOLS:-.tools}"
 cd "${KEEL_TOOLS:-.tools}"
@@ -13,6 +17,9 @@ fetch() {
     printf '%s  %s\n' "$1" "$2" | shasum -a 256 -c -
 }
 while read -r digest file release; do
+    if [ "${1:-}" = --compiler ]; then
+        case "$file" in gnat-aarch64-elf-*) ;; *) continue ;; esac
+    fi
     fetch "$digest" "$file" "https://github.com/alire-project/GNAT-FSF-builds/releases/download/$release/$file"
     tar -xzf "$file"
 done <<'PACKAGES'

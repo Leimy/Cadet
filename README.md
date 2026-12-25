@@ -1,5 +1,7 @@
 # Keel · Cadet’s AArch64 microkernel prototype
 
+**[Download the Apple silicon preview](https://github.com/Leimy/Cadet/releases/tag/v0.1.0-alpha.1)** · [Verify and run](release/README.md) the prebuilt Fennel shell and Drawterm desktop on macOS 15 or newer. The desktop uses Python 3 and QEMU. The first native build fetches GNAT. This developer preview is not notarized.
+
 **[Build on Apple silicon](#reproduce-on-apple-silicon)** · Try the hosted shell with just Apple’s command line tools, or build the live desktop with the prebuilt GNAT compilers downloaded by `./tools.sh`.
 
 **[Getting started with Spaces](Getting%20Started.md)** · Catch a stale quote, fork the desktop for one boot, then edit and compile a clock that runs backwards. The first two experiments run in the Mac shell.

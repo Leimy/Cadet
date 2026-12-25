@@ -1,6 +1,11 @@
 #!/bin/sh
 set -eu
 cd "$(dirname "$0")/.."
+rts=build/rts
+if [ "${1:-}" = --space ] && [ "${CADET_BUNDLE:-}" = 1 ]; then
+    python3 -B release/compiler.py
+    rts="$KEEL_TOOLS/rts"
+fi
 . ./env.sh
 if [ "$#" -eq 0 ]; then
     ./policy/host.sh
@@ -8,11 +13,12 @@ if [ "$#" -eq 0 ]; then
     ./display/initial/build.sh
 fi
 d=build/display/live
+target=build/display/target.atp
 cc=aarch64-elf-gcc
 compile() {
-    "$cc" --RTS=build/rts -gnat2022 -mgeneral-regs-only -Os -fno-pie \
+    "$cc" --RTS="$rts" -gnat2022 -mgeneral-regs-only -Os -fno-pie \
         -fno-tree-loop-distribute-patterns -fstack-usage -I"$(dirname "$1")" -Idisplay/live -Ispaces \
-        -gnatet=build/display/target.atp -c "$1" -o "$2"
+        "-gnatet=$target" -c "$1" -o "$2"
 }
 link() {
     extra=
@@ -29,6 +35,7 @@ if [ "${1:-}" = --space ]; then
         [!a-z]*|*[!a-z0-9_]*|'') echo "Invalid Ada unit name" >&2; exit 2 ;;
     esac
     stage=$(mktemp -d "$3/job-XXXXXX")
+    target="$stage/target.atp"
     trap 'rm -rf "$stage"' EXIT
     cp "$4" "$stage/$unit.adb"
     if [ "$#" -eq 5 ]; then cp "$5" "$stage/$unit.ads"; fi

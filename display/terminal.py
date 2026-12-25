@@ -664,6 +664,8 @@ def main():
         if not args.live or not saved or not re.fullmatch("[a-z][a-z0-9-]{0,39}",args.desk):
             parser.error("--desk needs --live, a lowercase name and a saved collection")
         root = Path(".cadet-desktops")/args.desk
+    if root is not None and os.getenv("CADET_BUNDLE") == "1":
+        root = Path(os.environ["CADET_DATA_HOME"]) / root
     opened = False
     try:
         with session(root, live, args.program, args.check_live, host, args.peer_cpus,
