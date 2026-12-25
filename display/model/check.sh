@@ -5,7 +5,7 @@ out=$PWD/build/display/model
 java=${JAVA:-$PWD/build/caps/tools/jre/Contents/Home/bin/java}
 jar=${TLA_JAR:-$PWD/build/caps/tools/tla2tools.jar}
 mkdir -p "$out"
-cp display/model/Collection.* display/model/Launch.* display/model/Autostart.* "$out/"
+cp display/model/Collection.* display/model/Launch.* display/model/Autostart.* display/model/Trial.* "$out/"
 cd "$out"
 check_model() {
     model=$1
@@ -27,7 +27,8 @@ check_model() {
                 Mix|IgnoreEdit) invariant=Consistent ;;
                 PinEarly) invariant=Replay ;;
                 IgnoreOwner|PayMissing) invariant=Authorized ;;
-                ReplayGrant) invariant=Once ;;
+                SkipCheck) invariant=Checked ;;
+                ReplayGrant|KeepTicket) invariant=Once ;;
                 Rewire) invariant=Isolated ;;
             esac
             [ "$status" != 0 ] && grep "Invariant $invariant is violated" "$mode.log" || exit 1
@@ -38,3 +39,4 @@ check_model() {
 check_model Collection Early Overwrite AcceptOld
 check_model Launch Mix IgnoreEdit PinEarly
 check_model Autostart IgnoreOwner PayMissing ReplayGrant Rewire
+check_model Trial KeepTicket SkipCheck

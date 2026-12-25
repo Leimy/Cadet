@@ -39,4 +39,13 @@ theorem boundedStartup (owner loaded : Bool) (available : Nat)
   exact ⟨rfl, rfl, Nat.min_le_left _ _, Nat.min_le_right _ _⟩
 
 #print axioms boundedStartup
+-- The selection and remaining ticket after a durable claim.
+def bootOnce (armed valid : Bool) : Bool × Bool := (armed && valid, false)
+
+theorem noTrialRetry (armed valid nextValid : Bool) :
+    (bootOnce (bootOnce armed valid).2 nextValid).1 = false ∧
+    (bootOnce armed false).1 = false := by
+  cases armed <;> exact ⟨rfl, rfl⟩
+
+#print axioms noTrialRetry
 end Collection

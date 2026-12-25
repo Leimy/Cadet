@@ -2,6 +2,8 @@
 
 **[Run your first SPARK program](display/README.md#run-your-own-program)** · `./display/terminal.sh --program display/sketch.adb` opens a clock, your drawing and a Fennel prompt. Read [the program's offer and its live result](display/README.md#watch-a-service-through-a-space) with `(c.get :station :simulation)` and `(c.get :outputs :simulation)`.
 
+**[Try a desktop for one boot](display/README.md#try-a-desktop-for-one-boot)** · Open `./display/terminal.sh --live`. Fork `:desktop-boot`, try a quieter layout with `(c.boot :quiet)` and merge only the settings you want to keep. Run `(c.boot)` to see the active plan and any pending or rejected trial.
+
 **[Work offline on two desktops](display/README.md#work-offline-with-a-station-space)** · [Build the Cocoa Drawterm fork](display/README.md#build-the-cocoa-drawterm-fork), then attach two saved desks to one resident Station. Fund the network actors, fork `:shared`, disconnect, edit and reconcile over guest UDP. The [resident Station](sql/README.md#the-resident-station) stores the parent in guest SQLite on a VirtIO disk. See why a late writer cannot undo a deletion.
 
 **[Send UDP from Drawterm](display/README.md#send-udp-from-drawterm)** · Start `./display/terminal.sh --live` for the test peer or [connect to a second Station over the LAN](display/README.md#run-against-another-space-station) with `--station stud1.local`. [Start or inspect the resident receiver](net/PAIR.md#keep-a-station-running) from the Mac shell. The clock, simulation and network actors share one VM. Fund the four network actors and try `(c.udp 7001 "Hello from Drawterm!")` at the existing prompt.

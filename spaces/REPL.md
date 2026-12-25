@@ -440,6 +440,7 @@ On the [live desktop](../display/README.md#frame-rate-and-credit), `:frame` coun
 | `(c.build :zulu "display/utc.adb")` | After `(c.fork :timepiece :zulu)`, import the Ada body. A third argument can supply a matching specification file. Your [hosted compiler](../display/README.md#edit-source-with-the-hosted-compiler) publishes the AArch64 ELF in the fork. |
 | `(c.text :zulu :source)` | Read the stored text. Pass a third argument to replace it. Use `:interface` for a separate specification. |
 | `(c.build :zulu)` | Recompile from Space objects. Inspect `(c.show :gnat)`, `(c.text :gnat :diagnostics)` and `(c.reads :zulu :elf-aarch64)`. |
+| `(c.boot :quiet)` | [Try a fork for one boot](../display/README.md#try-a-desktop-for-one-boot). The owner can inspect with `(c.boot)` or cancel with `(c.boot :desktop-boot)`. The parent remains the default. |
 | `(c.put :desktop-boot :extra :utc)` | [Start the saved clock](../display/README.md#reopen-a-saved-clock) at the next boot with up to 50 ms of `:time`. Undo with `(c.remove :desktop-boot :extra)`. |
 | `(c.start :utc)` | Load the actor's current ELF with its bound surface and input. [Use the free third channel](../display/README.md#load-a-utc-clock-without-rebooting) while the simulation runs. Supply a separate CPU grant. |
 | `(c.refuel :utc :time 50 :world)` | Give the new clock 50 ms of guest CPU from the desktop's `:time` account. Use a fresh reference for a new grant and the same reference for a retry in this epoch. |

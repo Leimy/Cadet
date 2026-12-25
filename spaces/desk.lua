@@ -191,6 +191,14 @@ function api.fork(parent,name)
     create(root,name,remote and shared.origin(state) or parent,seed)
     return api.info(name)
 end
+function api.boot(name)
+    assert(collection and principal=="user","boot requires the live desktop owner")
+    if name and name~="desktop-boot" then
+        local base=open(label(name)).base
+        assert(base and base.parent=="desktop-boot","select a direct fork of :desktop-boot")
+    end
+    return collection.boot(name)
+end
 api["fork-actor"]=function(parent,child)
     return api.fork(api.namespace(parent),api.namespace(child))
 end
@@ -485,6 +493,7 @@ local commands={
     {"present"," :clock","Move or resume the running actor on its current :surface binding. Its program, inputs and grant stay the same. Only one writer per surface."},
     {"build",' :zulu "display/utc.adb"',"In --live, first (c.fork :timepiece :zulu). Import the Ada body and optionally a matching .ads path. The Mac builds an ELF. Use (c.build :zulu) to rebuild saved text, or (c.text :gnat :diagnostics) for messages."},
     {"text"," :timepiece :source","Read the text behind a record. To replace it in your fork, use (c.text :zulu :source edited). An optional Ada specification goes under :interface. The --live desktop saves edits across launches."},
+    {"boot"," :quiet","Try a direct fork of :desktop-boot once on the next boot. (c.boot) shows status. (c.boot :desktop-boot) cancels."},
     {"start"," :utc","Start from the saved bindings, then (c.refuel :utc :time 50). For automatic startup with up to 50 ms from :time use (c.put :desktop-boot :extra :utc). Undo with (c.remove :desktop-boot :extra)."},
     {"restart"," :simulation","Replay a retired actor's last accepted ELF and input from this boot. Use start after rebooting or rebuilding. Both need fresh CPU credit."},
     {"kill"," :simulation","Retire a drawing actor or the :sqlite query actor. Keep the namespace. A saved display record targets one execution."},
@@ -610,6 +619,9 @@ if os.getenv("CADET_LIVE") and os.getenv("CADET_IMAGES") then
             end
         end
     end
+    local boot=api.boot()
+    if boot.rejected then print("Rejected :"..boot.rejected.." ("..(boot.detail or "invalid plan").."). Using :desktop-boot.")
+    elseif boot.active~="desktop-boot" then print("Trying :"..boot.active.." for this boot only.") end
     bridge.mountPrograms(os.getenv("CADET_IMAGES"),seed,tonumber(os.getenv("CADET_DESKTOP_PHYSICS_MS")))
 end
 cadet=assert(loadfile("spaces/discovery.lua"))(api,caller,bridge,actorOf,exists,commands)

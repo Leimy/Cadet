@@ -7,6 +7,12 @@ package Space_Loader with SPARK_Mode is
    type Choice is array (0 .. 14) of Word;
    Blank : constant Choice := (others => 0);
    procedure Storage_Entry (Ledger : Boolean; PC : out Word);
+   --  Missing means intentionally absent. Any other rejection cancels
+   --  the entire trial before installation or sponsorship.
+   function Trial_Error (Reason, PC : Word) return Boolean is
+     (PC = 0 and Reason /= 1)
+     with Post => (if not Trial_Error'Result then PC /= 0 or Reason = 1);
+   procedure Select_Plan;
    procedure Boot (Slot : Word; Selected : out Choice; Name : out Desk_Book.Label;
                    Owner : out Boolean; Reason, PC : out Word)
      with Pre => Slot <= 7,

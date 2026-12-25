@@ -52,7 +52,7 @@ package body Space_Loader with SPARK_Mode is
       end loop;
    end Copy_Object;
 
-   procedure Stage (Slot, Size : Word; PC : out Word)
+   procedure Stage (Slot, Size : Word; PC : out Word; Preview : Boolean := False)
      with Pre => Slot <= 7 and Size in 1 .. 65536
    is
       Address : Word;
@@ -60,13 +60,16 @@ package body Space_Loader with SPARK_Mode is
       Copy_Object (Size);
       Images.Decode (Source, Size, Staging, Address);
       PC := Address;
-      if Address /= 0 then
+      if Address /= 0 and not Preview then
          Desk_Book.Pin (Slot, Image_Digest (Source, Natural (Size)));
       end if;
    end Stage;
 
-   procedure Boot (Slot : Word; Selected : out Choice; Name : out Desk_Book.Label;
-                   Owner : out Boolean; Reason, PC : out Word) is
+   procedure Inspect (Preview : Boolean; Slot : Word; Selected : out Choice;
+                      Name : out Desk_Book.Label; Owner : out Boolean; Reason, PC : out Word)
+     with Pre => Slot <= 7,
+          Post => (if PC /= 0 then Reason = 0 and Selected (0) <= 3)
+   is
       Size, N, Allowed : Word;
    begin
       PC := 0;
@@ -90,13 +93,45 @@ package body Space_Loader with SPARK_Mode is
       Allowed := Load (Reply + 200);
       Owner := Slot = 0 and Allowed = 1;
       if Selected (0) > 3 then Fail; end if;
-      Stage (Slot, Size, PC);
+      Stage (Slot, Size, PC, Preview);
       if PC = 0 then
          Reason := 13;
       elsif Slot in 1 .. 3 then
          for I in Name'Range loop Occupied (Natural (Slot)) (I) := Selected (I + 7); end loop;
       end if;
+   end Inspect;
+
+   procedure Boot (Slot : Word; Selected : out Choice; Name : out Desk_Book.Label;
+                   Owner : out Boolean; Reason, PC : out Word) is
+   begin
+      Inspect (False, Slot, Selected, Name, Owner, Reason, PC);
    end Boot;
+
+   procedure Select_Plan is
+      Selected : Choice;
+      Name : Desk_Book.Label;
+      Owner : Boolean;
+      Status, Reason, PC : Word;
+   begin
+      Run (12);
+      Status := Load (Reply + 8);
+      if Status = 1 then return; end if;
+      if Status /= 0 then Fail; end if;
+      --  The collection has durably consumed the ticket. Check drawing
+      --  channels together, including conflicts with an earlier surface.
+      --  System roles are fixed. No external edits can arrive during boot.
+      for Slot in Word range 1 .. 3 loop
+         Inspect (True, Slot, Selected, Name, Owner, Reason, PC);
+         if Trial_Error (Reason, PC) then
+            Store (Request + 16, Reason);
+            Run (13);
+            Status := Load (Reply + 8);
+            if Status /= 0 then Fail; end if;
+            exit;
+         end if;
+      end loop;
+      Occupied := (others => (others => 0));
+   end Select_Plan;
 
    procedure Fetch (Port : in out Link; Slot : Word; Fresh, Vacant : Boolean;
                     Accepted : in out Choice; PC : out Word) is

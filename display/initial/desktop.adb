@@ -276,6 +276,7 @@ procedure Desktop (Hz, CPUs : Word) with SPARK_Mode is
       Store (Disk_Service.Input (Collection) + 8, 0);
       Disk_Service.Run (Collection);
       Put (10);
+      Space_Loader.Select_Plan;
       for I in Channel loop
          Jobs (I).Ticket := Word (I + 1);
          Space_Loader.Boot (Word (I), Selected (I), Names (I), Owner, Reasons (I), Entry_PC);

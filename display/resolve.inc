@@ -216,13 +216,15 @@ static int resolve(Choice *out) {
     return OK;
 }
 
+#include "trial.inc"
+
 // The owner can opt a drawing client into the last channel, never a
 // device slot. Each device slot requires its own install-time object ID.
 typedef struct { Choice choice; char actor[48]; word owner; } Boot;
 _Static_assert(sizeof(Boot)==176,"boot selection");
 static int boot_choice(Boot *out) {
     Projection plan,program;
-    if (q.seen>=8 || !fetch("desktop-boot",&plan)) return BAD_SPACE;
+    if (q.seen>=8 || !fetch(active,&plan)) return BAD_SPACE;
     int role=DISPLAY+(int)q.seen;
     Field *entry=&plan.row[role];
     if (entry->managed) return BAD_SPACE;
@@ -257,6 +259,8 @@ static int boot_choice(Boot *out) {
 }
 
 static void private_load(void) {
+    if (q.op==12) { take_trial(); return; }
+    if (q.op==13) { fallback(q.seen); return; }
     if (q.op==9) {
         if (q.offset>=extent) { r.status=INVALID; return; }
         r.count=extent-q.offset;

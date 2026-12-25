@@ -35,7 +35,9 @@ static int initialize(void) {
         sqlite3_open_v2("main.db",&db,SQLITE_OPEN_READWRITE|SQLITE_OPEN_CREATE,"cadet")==SQLITE_OK &&
         exec("PRAGMA synchronous=FULL; PRAGMA journal_mode=DELETE;"
              "CREATE TABLE IF NOT EXISTS items(name TEXT PRIMARY KEY,rev INTEGER NOT NULL,"
-             "data BLOB NOT NULL,origin BLOB) WITHOUT ROWID;");
+             "data BLOB NOT NULL,origin BLOB) WITHOUT ROWID;"
+             "CREATE TABLE IF NOT EXISTS boot_trial(slot INTEGER PRIMARY KEY CHECK(slot=1),"
+             "name TEXT NOT NULL,rev INTEGER NOT NULL,base INTEGER NOT NULL);");
 }
 
 static int prepare(sqlite3_stmt **s,const char *sql) {
@@ -107,6 +109,10 @@ done:
 
 static void process(word length) {
     r.status=INVALID;
+    if (length==80 && q.op>=14 && q.op<=16 && !q.name[47]) {
+        trial_command();
+        return;
+    }
     if (q.op<LIST || q.op>OBJECT || !q.name[0] || q.name[47] ||
         q.offset>LIMIT || q.total>LIMIT) return;
     if (q.op<=ORIGIN) {

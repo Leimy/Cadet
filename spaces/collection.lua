@@ -14,6 +14,18 @@ local function call(op,name,seen,pos,total,bytes)
     return rev,reply:sub(25)
 end
 
+local bootErrors={[2]="plan changed after selection",[5]="unknown actor",
+    [6]="missing drawing surface",[7]="surface in use",[8]="invalid input",
+    [9]="unsupported architecture",[10]="source changed",[11]="missing executable",
+    [12]="invalid program, binding or system role",[13]="invalid ELF"}
+function M.boot(name)
+    local code,data=call(not name and 14 or name=="desktop-boot" and 16 or 15,name or "-",0,0,0)
+    local active,pending,rejected=string.unpack("<c48c48c48",data)
+    local function text(value) return value:match("^[^%z]+") end
+    return {active=text(active),pending=text(pending),rejected=text(rejected),
+            reason=code~=0 and code or nil,detail=bootErrors[code]}
+end
+
 local function get(op,name)
     local parts,rev,pos={},0,0
     repeat

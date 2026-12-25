@@ -296,6 +296,44 @@ The optional third channel can name another drawing actor with valid bindings. I
 
 Each boot gets new actor identities, memory, pixels, Station offers and output samples. Closing the window settles active grants and returns unused credit. The guest bookkeeper commits the final charges before shutdown. Keel only sees the existing guest loading, scheduling and retirement operations.
 
+### Try a desktop for one boot
+
+Start with a working saved desk. Run `./display/terminal.sh --live` from the repository root. For a separate practice desk, use `./display/terminal.sh --live --desk practice` every time. Avoid `--fresh` here because it discards both disks on exit.
+
+**Try a quieter desktop.** The boot Space maps drawing slots to actor names. Forking it copies those selections. Removing a row from the fork leaves the running simulation and the original plan alone.
+
+```fennel
+(c.fork :desktop-boot :quiet)
+(c.remove :quiet :simulation)
+(c.diff :quiet)
+(c.boot :quiet)
+```
+
+Look for `:pending "quiet"`. Close with Ctrl-D at an empty prompt and reopen the same desk. The simulation should be absent. Any enrolled UTC clock stays. Inspect the plan with
+
+```fennel
+(c.boot)
+(c.show :quiet)
+```
+
+Expect `:active "quiet"` and no pending trial. The next restart goes back to `:desktop-boot` automatically. To **keep** just this change, review `(c.diff :quiet)`, then use `(c.merge :quiet [:simulation])` and check `(c.show :desktop-boot)`. Restore the default with `(c.put :desktop-boot :simulation :simulation)`. Merging changes future boots only.
+
+**See fallback work.** With the simulation enabled in the parent, try a nonexistent drawing actor in the fork. Reuse the fork you made above.
+
+```fennel
+(c.put :quiet :extra :missing)
+(c.boot :quiet)
+```
+
+Reopen the same desk. Expect the original simulation back immediately. `(c.boot)` reports `:active "desktop-boot"`, `:rejected "quiet"` and `:detail "unknown actor"`. The guest skips the entire trial before issuing grants. The fork is still available to fix. A rejection report lasts for this boot.
+
+**What is protected?**
+
+* Only the desktop owner can select a direct fork. There is one pending selection. A new selection replaces it. `(c.boot :desktop-boot)` cancels it. Edit or compact either plan after selection and the guest rejects the stale request. Select again after making changes.
+* The [guest collection actor](trial.inc) durably consumes the selection before [SPARK checks the drawings](initial/space_loader.adb). Missing bindings, conflicting surfaces, stale builds, invalid ELFs and changed system roles cause immediate fallback. If the guest crashes after consumption, the next boot uses the parent. A crash before consumption leaves the request pending.
+* The parent is your known working **plan**. Keep it intact. Both plans share the current namespaces, programs, accounts and disks. Fork the program and actor too if you want independent edits. This cannot restore a damaged disk or roll back a shared edit. Normal CPU charges and [crash settlement](#who-pays-the-bookkeeper) still apply.
+* A valid drawing with no credit waits for funding. A program that hangs after loading needs a restart to return to the parent. There is no runtime watchdog or automatic promotion.
+
 ### Where does my program live?
 
 The desktop guest owns two private VirtIO disks. **`spaces.raw` holds your work.** It contains ordinary Spaces, namespaces, fork origins, deletion records, source text, compiler requests and executable bytes. **`sponsors.raw` holds CPU accounts.** Each disk has its own SQLite actor and address space. Closing Drawterm stops both actors. The next guest opens the same disks.
@@ -741,6 +779,7 @@ python3 -Bu display/check-book.py hvf   # import, reserve, crash and reboot
 python3 -B display/check-grants.py hvf  # or tcg
 python3 -B display/check-live.py hvf    # or tcg
 ./display/terminal.sh --check-live
+python3 -Bu display/check-trial.py hvf # fork, crash, fallback and selective merge
 python3 -Bu display/check-boot.py hvf  # automatic startup from the two disks without a shell
 python3 -Bu display/check-reopen.py    # saved clock, compiler blocked, funding controls
 ./display/terminal.sh --check-live --program display/sketch.adb
