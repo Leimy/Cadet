@@ -1,6 +1,6 @@
 # Keel · Cadet’s AArch64 microkernel prototype
 
-**[Getting started with Spaces](Getting%20Started.md)** · Catch a stale quote, publish just the answer, then fork the desktop for one boot. The first two experiments run in the Mac shell.
+**[Getting started with Spaces](Getting%20Started.md)** · Catch a stale quote, fork the desktop for one boot, then edit and compile a clock that runs backwards. The first two experiments run in the Mac shell.
 
 **[Run your first SPARK program](display/README.md#run-your-own-program)** · `./display/terminal.sh --program display/sketch.adb` opens a clock, your drawing and a Fennel prompt. Read [the program's offer and its live result](display/README.md#watch-a-service-through-a-space) with `(c.get :station :simulation)` and `(c.get :outputs :simulation)`.
 

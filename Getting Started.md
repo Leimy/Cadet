@@ -77,6 +77,51 @@ The simulation publishes into a Space. The plan that starts it is a Space too. T
 
 Press **Ctrl-D** at an empty prompt and repeat the same shell command. The clock runs alone. Check `(c.boot)`. Reopen once more and the balls are back. [Keep the change or try a broken plan](display/README.md#try-a-desktop-for-one-boot).
 
+## 4. Make a clock run backwards
+
+Stay in the practice desktop. Leave the clock and simulation running. Fork the clock’s program and look at the Ada source stored under `:source`.
+
+```fennel
+(c.fork :timepiece :reverse)
+(c.text :reverse :source)
+```
+
+Find the line starting with `T := Integer`. Use Fennel’s find-and-replace to subtract the time from 86,399, the last second of the day. Change the description the clock publishes, too.
+
+```fennel
+(let [body (c.text :reverse :source)
+      edited (string.gsub body "T := Integer" "T := 86_399 - Integer")
+      final (string.gsub edited "Local seconds since midnight" "Seconds until 23:59:59")]
+  (c.text :reverse :source final))
+```
+
+Here `final` is the edited text. Typing `:final` would save the word “final” as your entire program.
+
+**Ask a Space to compile it.** Your `:compiler` binding points to `:gnat`. That Space holds the request and result. GNAT runs on the Mac. Give `build` just the fork name so it uses your saved edit.
+
+```fennel
+(c.resolve :user :compiler)
+(c.build :reverse)
+(c.show :gnat)
+(= (c.get :gnat :result) (c.get :reverse :elf-aarch64))
+(c.reads :reverse :elf-aarch64)
+```
+
+Expect `true` from the comparison. Both Spaces point to the same executable. Remember how `reads` explained the quote? Now it tells you which source version produced a binary.
+
+Give the new clock its own panel. Fork the original clock’s bindings so both clocks get the same time input, then change just the program and destination.
+
+```fennel
+(c.surface :mirror)
+(c.fork-actor :clock :backwards)
+(c.bind :backwards :program :reverse)
+(c.bind :backwards :surface :mirror)
+(c.start :backwards)
+(c.refuel :backwards :time 50)
+```
+
+The last line gives the new actor 50 milliseconds of CPU time from `:time`. Watch one clock tick forward and the other tick back. Both run in Keel. Try `(c.get :outputs :backwards)` to read the countdown, then `(c.kill :backwards)` to stop just your copy.
+
 ## Pick your next experiment
 
 - [Make the total recalculate when the rate changes](spaces/SPACES.md#make-the-total-follow-the-rate)
