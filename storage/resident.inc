@@ -17,6 +17,18 @@ static void resident_session(word hz) {
         GrantReply receipt={0};
         if (display_mode && (!io(0,expected+1,3*sizeof(word),0) ||
                              !io(0,grant,sizeof grant,0))) break;
+        if (display_mode && r.slot==17) {
+            word header[5]={0x4341444554564f4cULL,r.ms}, reply[3];
+            byte data[4048]={0};
+            if (r.ms<80 || r.ms>sizeof data || !io(0,data,r.ms,0) ||
+                !transfer(guest_fd,header,sizeof header,1) ||
+                !transfer(guest_fd,data,(r.ms+7)&~7UL,1) ||
+                !transfer(guest_fd,reply,sizeof reply,0) || reply[2]>3968 ||
+                !transfer(guest_fd,data,(reply[2]+7)&~7UL,0) ||
+                !io(0,reply,sizeof reply,1) || !io(0,data,reply[2],1))
+                die("desktop Space service unavailable");
+            continue;
+        }
         if (display_mode && r.slot==16) {
             DeskRequest q={.op=grant[0],.epoch=grant[1],.ms=r.ms,.target=expected[1]};
             DeskReply answer={0};

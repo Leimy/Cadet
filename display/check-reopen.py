@@ -1,5 +1,6 @@
 """Reopen a saved desktop and recover a paused compositor. Use a private collection."""
 import os
+import shutil
 from pathlib import Path
 from hashlib import sha256
 from inspect_ledger import snapshot
@@ -105,7 +106,15 @@ def test(tmp):
     guard = tmp/"aarch64-elf-gcc"
     guard.write_text('#!/bin/sh\ntouch "$0.called"\nexit 1\n')
     guard.chmod(0o700)
-    journals = {f:f.read_bytes() for f in root.glob("*/space.log")}
+    assert not list(root.glob("*/space.log")) and not list(root.glob(".elf-*")) and not list(root.glob(".txt-*"))
+    # Give the new boot only the two raw disks, with no shell collection.
+    source, root = root, tmp/"restored"
+    root.mkdir()
+    for name in ("sponsors.raw","spaces.raw"):
+        shutil.copyfile(source/name,root/name)
+    with snapshot(root/"spaces.db") as db:
+        saved = db.execute("SELECT data FROM items WHERE name=?",("."+image.strip('"'),)).fetchone()[0]
+        assert db.execute("SELECT origin FROM items WHERE name='ns_utc'").fetchone()[0].startswith(b"ns_clock\n")
     with session(root, True) as t:
         desktop(t, False)
         assert t.display.boot!=old and "utc" not in t.display.actors
@@ -120,7 +129,9 @@ def test(tmp):
         enter(t, "(. (c.balance :time) :available)", str(400_000_000-spent))
         enter(t, f'(c.kill {{:actor :utc :boot "{old}" :generation {generation}}})', '"stale"')
         enter(t, "(. (c.display :utc) :status)", '"active"')
-        assert all(f.read_bytes()==data for f,data in journals.items())
+        for name in ("ns_utc","zulu"):
+            enter(t,f"(. (c.where :{name}) :source)",'"guest"')
+        assert not list(root.glob("*/space.log")) and not list(root.glob(".elf-*"))
         assert not (tmp/"aarch64-elf-gcc.called").exists()
         print("PASS saved source, fork, namespace, ELF and amber Drawterm pixels without compiler")
         # Suspend automatic desktop grants for one boot so we can give the
@@ -131,7 +142,7 @@ def test(tmp):
         receipts = db.execute("SELECT boot,chunk FROM network_grants JOIN attempts ON attempt=id "
                               "JOIN programs USING(space) WHERE actor='utc'").fetchall()
         assert len(receipts)==2 and receipts[0][0]!=receipts[1][0]
-        assert receipts[0][1]==receipts[1][1]==sha256((root/("."+image.strip('"'))).read_bytes()).digest()
+        assert receipts[0][1]==receipts[1][1]==sha256(saved).digest()
     print("PASS distinct guest boots, no replayed grant, stale handle refused, all holds settled")
     paused_display(root)
     balance(root, desktop_ms=750)

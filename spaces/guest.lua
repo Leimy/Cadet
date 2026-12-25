@@ -1,6 +1,6 @@
 -- Each native request pins its own immutable set of version observations.
 -- Only the hosted writer can publish a reply, after rechecking the fork.
-local api,open,write,value,keyname,label,inputs,formulas,slotVersion=...
+local api,open,write,value,keyname,label,inputs,formulas,slotVersion,collection=...
 local boot,send,receive,stop=connect_guest,send_job,collect_guest,disconnect_guest
 local network,udp=network_guest,udp_guest
 local system=system_guest
@@ -9,7 +9,7 @@ network_guest,udp_guest=nil,nil
 local route,policyControl=route_guest,policy_guest
 route_guest,policy_guest=nil,nil
 connect_guest,send_job,collect_guest,disconnect_guest=nil,nil,nil,nil
-local save=save_image
+local save=collection and collection.save or save_image
 save_image=nil
 local new_id=native_request_id
 native_request_id=nil
@@ -502,6 +502,7 @@ local function resolve(name,env,machine)
     local key="elf-"..machine
     local id=field(name,key)
     assert(type(id)=="string" and id:match("^elf%-%w%w%w%w%w%w$"),"missing "..key)
+    if collection then return collection.object(id),deps,id end
     return image(api.where().."/."..id),deps,id
 end
 
@@ -509,7 +510,7 @@ end
 -- extra input. The issuer passes that selection to the guest compositor.
 local sources={["local-time"]="seconds",["unix-time"]="epoch",gravity="gravity"}
 local buildDirectory
-local compiler=assert(loadfile("spaces/compiler.lua"))(api,open,write,inputs,formulas,save,image,database)
+local compiler=assert(loadfile("spaces/compiler.lua"))(api,open,write,inputs,formulas,save,image,database,collection)
 local clientsAtBoot={
     {actor="clock",program="timepiece",input="local-time",surface="watch",payer="time"},
     {actor="simulation",program="drawing",input="gravity",surface="lab",payer="physics"}

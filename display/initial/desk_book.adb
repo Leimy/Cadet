@@ -1,66 +1,29 @@
 with Keeper_Policy;
+with Disk_Service;
 with Desktop_Ports; use Desktop_Ports;
 package body Desk_Book with SPARK_Mode is
-   Input : constant Word := Shared + 18 * 4096;
-   Output : constant Word := Shared + 19 * 4096;
+   function Input return Word is (Disk_Service.Input (Disk_Service.Ledger));
+   function Output return Word is (Disk_Service.Output (Disk_Service.Ledger));
    --  Sequence precedes the request and the reply. See desktop-book.h.
-   Op : constant Word := Input + 8;
-   Target : constant Word := Op + 8;
-   Amount : constant Word := Target + 8;
-   Status : constant Word := Output + 8;
-   Keeper, Hz, Sequence, Credit, Recoveries : Word := 0;
+   function Op return Word is (Input + 8);
+   function Target return Word is (Op + 8);
+   function Amount return Word is (Target + 8);
+   function Status return Word is (Output + 8);
+   Hz : Word := 0;
    subtype Channel is Word range 0 .. 7;
    Active : array (Channel) of Word := (others => 0);
    Pending, Recipient, Allowance : Word := 0;
 
    procedure Run is
-      R : Report;
-      Ack, Result : Word;
-      Recovered : Boolean := False;
    begin
-      Sequence := Sequence + 1;
       Store (Op + 48, Hz);
-      Store (Input, Sequence);
-      Call (17, Keeper);
-      --  The issuer calls its child directly. No packet or frame can
-      --  schedule this execution. Only one reserve per transaction.
-      loop
-         if Credit = 0 then
-            Credit := Keeper_Policy.Reserve (Hz, Credit, Recovered);
-            Require (Credit /= 0);
-            Recoveries := Recoveries + 1;
-            Recovered := True;
-            Call (11, Keeper, Credit);
-         end if;
-         Control (4, Keeper, Hz / 500, 0, 0, R);
-         Require (R.Status in Paused | No_Time | 7);
-         Control (12, Keeper, 0, 0, 0, R);
-         Require (R.Status = 0 and R.Value in 1 .. 3 and R.Left <= Credit);
-         Credit := R.Left;
-         Ack := Load (Output);
-         exit when R.Value = 2 or (Credit = 0 and Ack = Sequence);
-      end loop;
-      Result := Load (Status);
-      Require (Ack = Sequence and Result /= Word'Last);
+      Disk_Service.Run (Disk_Service.Ledger);
    end Run;
 
    procedure Open (Link_Port : in out Link; Rate, PC : Word) is
-      R : Report;
    begin
-      Require (PC /= 0 and Rate in 1_000_000 .. 8_000_000_000);
       Hz := Rate;
-      Startup := (1, 48, 9, 0, Hz, 9, others => 0);
-      Control (8, PC, 36, 0, 0, R);
-      Require (R.Status = 0);
-      Keeper := R.Value;
-      Store (Input, 0);
-      Store (Output, 0);
-      Call (9, Keeper, 18, 16#400B_3000#, 0);
-      Call (9, Keeper, 19, 16#400B_2000#, 1);
-      Call (20, Keeper, 1);
-      Call (20, Keeper, 2);
-      Credit := Hz / 1000;
-      Call (11, Keeper, Credit);
+      Disk_Service.Open (Disk_Service.Ledger, Rate, PC);
       Store (Op, 15);
       Run;
       Send (Link_Port, 9);
@@ -85,8 +48,8 @@ package body Desk_Book with SPARK_Mode is
       if Action = 14 then
          --  Passive inspection must never debit or wake the bookkeeper.
          Send (Link_Port, Hz);
-         Send (Link_Port, Credit);
-         Send (Link_Port, Recoveries);
+         Send (Link_Port, Disk_Service.Remaining (Disk_Service.Ledger));
+         Send (Link_Port, Disk_Service.Renewals (Disk_Service.Ledger));
          return;
       end if;
       Store (Op + 40, Active (Slot));
@@ -136,10 +99,8 @@ package body Desk_Book with SPARK_Mode is
    end Settle;
 
    procedure Close is
-      R : Report;
    begin
       Require (Pending = 0 and (for all Id of Active => Id = 0));
-      Control (13, Keeper, 0, 0, 0, R);
-      Require (R.Status = 0 and R.Value = Credit);
+      Disk_Service.Close (Disk_Service.Ledger);
    end Close;
 end Desk_Book;

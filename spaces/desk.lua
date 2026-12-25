@@ -4,6 +4,11 @@ local R=dofile("spaces/records.lua")
 local inputs=dofile("spaces/inputs.lua")
 local root,attach,create,list=space_root,attach_log,create_log,list_spaces
 attach_log,create_log,list_spaces,space_root=nil,nil,nil,nil
+local collection
+if os.getenv("CADET_LIVE") then
+    collection=assert(loadfile("spaces/collection.lua"))(desktop_request,native_request_id)
+    create,list=collection.create,collection.list
+end
 local spaces,workers={},{}
 local shared,branchID=nil,native_request_id
 local running={}
@@ -64,25 +69,32 @@ end
 local function binding(s,row)
     return (s.actor and grant(row)) or value(row)
 end
-local function origin(dir)
-    local f,err,code=io.open(dir.."/origin","r")
-    if not f then assert(code==2,err); return nil end
-    local parent=f:read("l")
+local function origin(dir,lines)
+    local f
+    if collection then
+        if not lines then return nil end
+    else
+        local err,code
+        f,err,code=io.open(dir.."/origin","r")
+        if not f then assert(code==2,err); return nil end
+        lines=f:lines()
+    end
+    local parent=lines()
     local station,branch=parent:match("^station/(%x+)/(job%-%x+)$")
     if station then parent=shared.name else spaceName(parent) end
-    local g,n,count=assert(f:read("l")):match("^base (%d+) (%d+) (%d+)$")
+    local g,n,count=assert(lines()):match("^base (%d+) (%d+) (%d+)$")
     local base={parent=parent,station=station,branch=branch,g=tonumber(g)-1,n=tonumber(n),rows={}}
     for _=1,tonumber(count) do
-        local r=assert(R.parse(f:read("l")))
+        local r=assert(R.parse(lines()))
         assert(r.g<=base.g and r.n<=base.n and not base.rows[r.key])
         base.rows[r.key]=r
     end
-    local line=f:read("l")
+    local line=lines()
     -- Negative input versions are part of a fork's initial snapshot.
     -- The merge base uses the cut cursor for all missing names.
-    while line and line:match("^removed ") do line=f:read("l") end
-    assert(line=="seal "..n and not f:read("l"))
-    assert(f:close())
+    while line and line:match("^removed ") do line=lines() end
+    assert(line=="seal "..n and not lines())
+    if f then assert(f:close()) end
     return base
 end
 local function open(name)
@@ -91,12 +103,13 @@ local function open(name)
     local dir=root.."/"..name
     local hint=(name=="clerk" or name=="router") and
         (". Use (cadet."..name..") to install the native example") or ""
-    local f=assert(io.open(dir.."/space.log","r"),"unknown Space: "..name..hint)
-    f:close()
+    assert(exists(name),"unknown Space: "..name..hint)
     local store={named=true}
     local send=assert(loadfile("spaces/space.lua"))(store)
-    attach(send,dir,store)
-    local s={name=name,actor=actorOf(name),send=send,state=store.inspect,base=origin(dir)}
+    local lines
+    if collection then lines=collection.attach(send,name,store)
+    else attach(send,dir,store) end
+    local s={name=name,actor=actorOf(name),send=send,state=store.inspect,base=origin(dir,lines)}
     spaces[name]=s
     return s
 end
@@ -123,6 +136,10 @@ end
 function api.where(name)
     if not name then return root end
     local s=open(name)
+    if collection then
+        return {source="guest",name=name,lifetime="persistent",volume="spaces.raw",
+                directory="guest://spaces/"..name,origin=s.base and s.base.parent}
+    end
     local dir=root.."/"..name
     return {directory=dir,journal=dir.."/space.log",origin=s.base and dir.."/origin"}
 end
@@ -244,7 +261,7 @@ formulas=assert(loadfile("spaces/formulas.lua"))(api,dataSpace,write,value,keyna
 local function slotVersion(actor,slot)
     return inputs.version(open(api.namespace(actor)).state(),slot)
 end
-local withdraw,accountPath,bridge=assert(loadfile("spaces/guest.lua"))(api,dataSpace,write,value,keyname,label,inputs,formulas,slotVersion)
+local withdraw,accountPath,bridge=assert(loadfile("spaces/guest.lua"))(api,dataSpace,write,value,keyname,label,inputs,formulas,slotVersion,collection)
 api.disk,api.sql,bridge.book,bridge.grants,bridge.diskProfile=assert(loadfile("disk/api.lua"))(api,label,bridge.id)
 -- Install the bundled example once per collection. An existing executable
 -- may be a user's custom build, so never replace it during setup.

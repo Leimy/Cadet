@@ -1,6 +1,6 @@
 # Draw on Keel from a Fennel terminal
 
-**Want both clocks and the simulation?** Start with `./display/terminal.sh --live`, then [add the UTC clock](#load-a-utc-clock-without-rebooting) and [edit its source in Fennel](#edit-source-in-a-hosted-space). Next time, [reopen your saved clock](#reopen-a-saved-clock) with two Fennel commands.
+**Want both clocks and the simulation?** Start with `./display/terminal.sh --live`, then [add the UTC clock](#load-a-utc-clock-without-rebooting) and [edit its source in Fennel](#edit-source-with-the-hosted-compiler). Next time, [reopen your saved clock](#reopen-a-saved-clock) with two Fennel commands.
 
 The live guest boots [one initial actor on 4–36 CPUs](../kernel/initial/README.md#one-actor-on-multiple-cpus). Try `./display/terminal.sh --live --fresh --cpus 10` for a disposable desktop. The [initial actor](../net/initial/network_start.adb) configures the NIC's DMA translation, then [starts](initial/start.adb) a scheduler on every CPU and a separate serial actor, then waits. The [CPU 0 scheduler](initial/desktop.adb) loads drawing programs and the four network actors. The [worker schedulers](../kernel/initial/README.md#can-work-continue-without-cpu-0) choose turns and steal queued work from one another. Keel's privileged boot and trap code use SPARK and AArch64 assembly.
 
@@ -48,7 +48,7 @@ Use a trusted LAN and non-sensitive data. The resident hosts authenticate packet
 (c.show :draft)
 ```
 
-Close both windows with **Ctrl-D** at empty prompts. Reopen the same desks **without** a Station connection. The journals live under `.cadet-desktops/alice/` and `.cadet-desktops/bob/`. Avoid `--fresh` for work you want to keep.
+Close both windows with **Ctrl-D** at empty prompts. Reopen the same desks **without** a Station connection. The guests keep the journals in `.cadet-desktops/alice/spaces.raw` and `.cadet-desktops/bob/spaces.raw`. Avoid `--fresh` for work you want to keep.
 
 ```sh
 ./display/terminal.sh --live --desk alice
@@ -251,7 +251,7 @@ Each client sees `:frame` and at most one extra input selected by the owner. Ser
 ./display/terminal.sh --live
 ```
 
-This opens the **saved live desktop** in `.cadet-live/` on the Mac and boots a native guest with [the default CPU count](../README.md#choose-a-cpu-count). Use `./display/terminal.sh --live --cpus 10` for ten CPUs. The Mac hosts the Fennel prompt and compiler. The guest runs the drawing actors, network stack and [sponsor ledger](#who-pays-the-bookkeeper). You can start typing without a separate `c.connect` call.
+This opens the **saved live desktop** in `.cadet-live/` on the Mac and boots a native guest with [the default CPU count](../README.md#choose-a-cpu-count). Use `./display/terminal.sh --live --cpus 10` for ten CPUs. The Mac hosts the Fennel prompt and compiler. The guest runs the drawing actors, network stack, [persistent Spaces](#where-does-my-program-live) and [sponsor ledger](#who-pays-the-bookkeeper). You can start typing without a separate `c.connect` call.
 
 Use `--live --fresh` for a disposable desktop, for example to repeat a tutorial with names you already used. `--program FILE.adb` always opens a disposable preview. With no arguments the terminal opens your separate `.cadet/` collection without a drawing guest.
 
@@ -283,6 +283,28 @@ Use `(c.bindings :utc)` to inspect the three names, `(c.where :zulu)` to locate 
 The desktop remembers forks, drafts, executable bytes, bindings, surface names and the sponsor ledger. The launcher checks the two built-in clients against their saved programs and inputs before granting them credit. A changed program or missing binding can leave a client paused for you to inspect. Other actors wait for an explicit `start`. Use `restart` only to replay a retired actor from the **current boot**.
 
 Each boot gets new actor identities, memory, pixels, Station offers and output samples. Closing the window settles active grants and returns unused credit. The guest bookkeeper commits the final charges before shutdown. Keel only sees the existing guest loading, scheduling and retirement operations.
+
+### Where does my program live?
+
+The desktop guest owns two private VirtIO disks. **`spaces.raw` holds your work.** It contains ordinary Spaces, namespaces, fork origins, deletion records, source text, compiler requests and executable bytes. **`sponsors.raw` holds CPU accounts.** Each disk has its own SQLite actor and address space. Closing Drawterm stops both actors. The next guest opens the same disks.
+
+Try these after making the UTC clock.
+
+```fennel
+(c.where :zulu)
+(c.where (c.namespace :utc))
+(c.bindings :utc)
+(c.get :zulu :elf-aarch64)
+(c.reads :zulu :elf-aarch64)
+```
+
+The first two report `:source "guest"`, `:lifetime "persistent"` and `:volume "spaces.raw"`. A location like `guest://spaces/zulu` identifies a guest record. The third command explains how `:utc` finds its program, input and surface. The last two identify the saved image and the versions used to build it. With unchanged inputs, [reopening the clock](#reopen-a-saved-clock) requires no compilation.
+
+The [Fennel client](../spaces/collection.lua) still interprets bindings, replays the journal in memory and proposes edits. The [guest storage actor](collection.c) checks journal revisions, keeps objects immutable and commits each change before replying. A fork and its original snapshot commit together. A partial upload disappears on reboot. The Mac relays the selected ELF back to the [guest loader](initial/images.adb) for validation. Only the trusted console can ask the issuer to use the storage actor. A drawing client gets its selected inputs and surface, with no disk access.
+
+**Upgrading and backing up.** Close the old window before launching this version. The [launcher](volume.py) imports old journal directories and hidden objects once, leaving the originals untouched. Later boots ignore those files. A missing disk with a provisioning marker stops startup. For a backup, close Drawterm and copy the whole collection. Restore both disks from the same closed session. The [reboot test](check-reopen.py) starts a new guest with just the two disks and the compiler disabled.
+
+The prototype uses one MiB per disk, split between SQLite and its rollback journal. Each object or journal fits in 64 KiB. Compaction shortens a Space journal. Old immutable objects still occupy disk space, including those reachable from other forks. There is no automatic object reclamation yet. An oversized import or failed write reports an error.
 
 ### Stop the physics demo
 
@@ -365,9 +387,9 @@ The owner chooses the extra input at `start`. The compositor supplies `:local-ti
 
 Wait a couple of seconds and run `(c.display)` again. You should see the same guest PID and higher frame counts for all three clients. To remove just the new clock, use `(c.kill :utc)`. Leave it running for the next example.
 
-### Edit source in a hosted Space
+### Edit source with the hosted compiler
 
-The **compiler runs on the Mac**. The live desktop binds your local `:compiler` name to `:gnat`, an ordinary journaled Space serviced by a [host adapter](../spaces/compiler.lua). The Space holds the request and result. The cross-compiler, linker and display runtime are installed on the Mac. Forking the Space copies its data. Only the original mount has a running service, and only the trusted console can ask for a build. Editing a row never runs a command by itself.
+The **compiler runs on the Mac**. The live desktop binds your local `:compiler` name to `:gnat`, a Space on the guest disk serviced by a [host adapter](../spaces/compiler.lua). The adapter stages temporary source files on the Mac for GNAT and uploads the output before publishing its name. The Space holds the request and result. The cross-compiler, linker and display runtime are installed on the Mac. Forking the Space copies its data. Only the original mount has a running service, and only the trusted console can ask for a build. Editing a row never runs a command by itself.
 
 After the UTC example, try changing the blue lettering. Fennel's `string.gsub` returns the edited text and a count. Bind the text to a name before saving it.
 
@@ -498,7 +520,7 @@ The first two calls show your binding and the guest Space. In `(c.bind-ledger :u
 
 `remaining_ticks / frequency` gives the bookkeeper's seconds left. Reading those counters costs the bookkeeper nothing. The balance query runs SQLite and consumes some of its CPU time. It starts with **1 ms**. If that runs out, the [issuer](initial/desk_book.adb) can grant **250 ms once per accounting operation**, just like the [resident Station](../sql/README.md#the-resident-station). Unused time carries forward. A second exhaustion in the same operation stops processing. The counter `recovery_grants` includes any recovery during boot. There is no timer that refills the reserve. Only trusted management and settlement can request it. Ordinary frames and UDP traffic cannot draw on it.
 
-The [bookkeeper](desktop-book.c) runs SQLite in a separate guest address space. It owns the VirtIO block device. The Mac supplies the console, disk file, execution names, ELF fingerprints and random ticket bytes. It still saves your program Spaces and bindings. The ledger stores a fingerprint of each approved image. Reopening a program uses the executable in its program Space.
+The [bookkeeper](desktop-book.c) runs SQLite in a separate guest address space. It owns the first VirtIO block device. The Mac supplies the console, disk file, execution names, ELF fingerprints and random ticket bytes. The [collection actor](#where-does-my-program-live) owns the second device and has independent credit. The ledger stores a fingerprint of each approved image. Reopening a program uses the executable in its program Space.
 
 **On first launch with an older desktop**, Cadet copies the old `sponsors.sqlite` and its journal, checks it and creates `sponsors.raw`. Close the old window first. The old file stays untouched as a historical backup. No live desktop writes go there. Only one guest can own a volume. Keep the whole collection together, including `sponsors.provisioned`. If the disk disappears, restore it from a closed desktop backup. Cadet refuses to recreate it from stale balances. The one-MiB disk splits space between the database and rollback journal. Oversized imports and mixed clerk databases are rejected. Compact settled accounts before the database fills. A storage error stops accounting.
 
@@ -686,6 +708,7 @@ python3 -Bu display/check-initial.py --outage tcg --cpus 10  # just the schedule
 ./kernel/initial/prove.sh   # single-actor kernel and EL0 desktop services
 ./spaces/repl.sh --build
 ./storage/prove.sh          # shared SPARK grant policy
+python3 -Bu display/check-collection.py hvf 4  # interrupted uploads and stale journals
 python3 -Bu display/check-book.py hvf   # import, reserve, crash and reboot
 python3 -B display/check-grants.py hvf  # or tcg
 python3 -B display/check-live.py hvf    # or tcg

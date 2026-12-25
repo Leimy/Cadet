@@ -1,6 +1,6 @@
 with Pages; use Pages;
---  EL0 policy shared by the two SQLite owners. Only a trusted accounting
---  operation can call this function. A second cutoff fails closed.
+--  EL0 policy shared by private SQLite services. Only a trusted issuer
+--  can renew an exhausted service. A second cutoff fails closed.
 package Keeper_Policy with SPARK_Mode, Pure is
    function Reserve (Hz, Remaining : Word; Used : Boolean) return Word is
      (if Remaining = 0 and not Used and Hz in 1_000_000 .. 8_000_000_000

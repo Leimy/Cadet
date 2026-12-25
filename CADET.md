@@ -8,7 +8,7 @@ Unix gives many resources a common file interface. Cadet's design goal is that *
 
 On the [live desktop](display/README.md#watch-a-service-through-a-space), guest programs describe themselves in `:station` and publish measurements in `:outputs`. One clock reading can change every second while its description stays unchanged. Each Space has its own cursor. Publishing a result makes that result observable and leaves the actor's registers and private state private.
 
-The [hosted compiler](display/README.md#edit-source-in-a-hosted-space) applies the same idea to building a program. The owner's `compiler` binding selects `gnat`, a Space holding the latest request and result. Forking `gnat` copies its records. Only the original mount serves `c.build` requests. Each program Space keeps its own source, executable and input versions.
+The [hosted compiler](display/README.md#edit-source-with-the-hosted-compiler) applies the same idea to building a program. The owner's `compiler` binding selects `gnat`, a Space holding the latest request and result. Forking `gnat` copies its records. Only the original mount serves `c.build` requests. Each program Space keeps its own source, executable and input versions.
 
 Copying a service description preserves information about a computation. Authority to call it comes from a binding. A record may be historical, an execution may be suspended, and a new execution may have the same local name. A saved reference must distinguish those cases.
 

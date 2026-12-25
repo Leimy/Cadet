@@ -125,7 +125,16 @@ static int start_network(int hvf) {
         args[n++]="-drive"; args[n++]=drive;
         args[n++]="-device";
         args[n++]="virtio-blk-pci,addr=2.0,drive=desk,iommu_platform=on,disable-legacy=on,vectors=0";
-        args[n++]="-device"; args[n]="loader,file=build/net/initial/desktop-book.elf";
+        args[n++]="-device"; args[n++]="loader,file=build/net/initial/desktop-book.elf";
+        const char *data=getenv("CADET_COLLECTION_DISK");
+        if (!data || *data!='/' || strchr(data,',') || strlen(data)>=PATH_MAX ||
+            stat(data,&st) || !S_ISREG(st.st_mode) || st.st_size!=1024*1024)
+            die("expected a private desktop Space volume");
+        snprintf(book,sizeof book,"if=none,id=spaces,format=raw,cache=writeback,file=%s",data);
+        args[n++]="-drive"; args[n++]=book;
+        args[n++]="-device";
+        args[n++]="virtio-blk-pci,addr=3.0,drive=spaces,iommu_platform=on,disable-legacy=on,vectors=0";
+        args[n++]="-device"; args[n]="loader,file=build/net/initial/collection.elf";
     } else if (guest_book) {
         const char *path=getenv("CADET_STATION_BOOK");
         if (!paired || initiator || !path || *path!='/' || strchr(path,',') || strlen(path)>=PATH_MAX)
@@ -216,6 +225,16 @@ static void start_actors(void) {
         if (!transfer(guest_fd,&size,8,1) || !send_image(entry,size) ||
             (display_mode ? (!transfer(guest_fd,&ack,8,0) || ack!=9) :
                             !transfer(guest_fd,&starve,8,1))) die("bookkeeper load failed");
+    }
+    if (display_mode) {
+        FILE *f=fopen("build/net/initial/collection-entry.elf","rb");
+        if (!f) die("missing collection entry");
+        static char entry[FILE_LIMIT];
+        word size=fread(entry,1,sizeof entry,f);
+        if (!size || fgetc(f)!=EOF || ferror(f)) die("invalid collection entry");
+        fclose(f);
+        if (!transfer(guest_fd,&size,8,1) || !send_image(entry,size) ||
+            !transfer(guest_fd,&ack,8,0) || ack!=10) die("collection load failed");
     }
     group=&primary;
     if (!transfer(guest_fd,&ack,8,0) || ack!=STACK_READY) die("network startup failed");

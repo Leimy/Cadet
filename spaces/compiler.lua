@@ -1,14 +1,14 @@
 -- Synchronous hosted service for the live desktop. The owner delegates
 -- immutable objects to one mounted Space. No Space chooses a host command.
-local api,open,write,inputs,formulas,save,read,quote=...
+local api,open,write,inputs,formulas,save,read,quote,collection=...
 local M={}
 local directory,service
 local output="elf-aarch64"
 local fields={"arch","unit","source","interface"}
 
-local function path(id)
+local function textID(id)
     assert(type(id)=="string" and id:match("^txt%-%w%w%w%w%w%w$"),"expected a text object")
-    return api.where().."/."..id
+    return id
 end
 
 -- Keep arbitrary text out of the single-line journal. Forks and history
@@ -17,8 +17,9 @@ function api.text(name,key,text)
     local s=open(name)
     if text==nil then
         local id=api.get(name,key)
-        if id then return read(path(id)) end
-        return nil
+        if not id then return nil end
+        if collection then return collection.object(textID(id)) end
+        return read(api.where().."/."..textID(id))
     end
     assert(type(text)=="string" and not text:find("%z"),"expected source text")
     if s.state().room==0 then api.compact(name) end
@@ -86,13 +87,21 @@ end
 
 -- Read the request back from the service Space. The build uses only
 -- these pinned bytes and the fixed display runtime on the Mac.
+local function stage(id)
+    local name=directory.."/"..textID(id)
+    local bytes=collection.object(id)
+    local file=assert(io.open(name,"wb"))
+    assert(file:write(bytes))
+    assert(file:close())
+    return name
+end
 local function compile()
     if service.state().room<3 then api.compact(service.name) end
     local reads=versions(service)
     local job=api.show(service.name)
     local command="./display/live-build.sh --space "..quote(job.unit).." "..quote(directory)
-                  .." "..quote(path(job.source))
-    if job.interface then command=command.." "..quote(path(job.interface)) end
+                  .." "..quote(stage(job.source))
+    if job.interface then command=command.." "..quote(stage(job.interface)) end
     publish(service,"result","building",reads)
     local pipe=assert(io.popen(command.." 2>&1 >/dev/null","r"))
     local diagnostics=pipe:read(65536)
@@ -128,8 +137,8 @@ function api.build(name,body,spec)
     local program=api.show(name)
     assert(type(program.unit)=="string" and program.unit:match("^[a-z][a-z0-9_]*$"),
            "set :unit to the lowercase Ada procedure name")
-    path(program.source)
-    if program.interface then path(program.interface) end
+    textID(program.source)
+    if program.interface then textID(program.interface) end
     send(service,program.unit,program.source,program.interface)
     return publish(s,output,compile(),reads)
 end

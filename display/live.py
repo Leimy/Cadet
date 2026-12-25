@@ -95,7 +95,7 @@ def guest(ledger, mode="hvf", cpus=None, program=None, peer=None):
     if not 4 <= cpus <= 36:
         raise ValueError("choose 4..36 CPUs")
     host, child = socket.socketpair()
-    with host, child, volume(ledger) as disk, tempfile.TemporaryDirectory() as build:
+    with host, child, volume(ledger) as disk, volume(ledger,collection=True) as collection, tempfile.TemporaryDirectory() as build:
         command = ["build/storage/store", "display", disk, mode, str(cpus)]
         directory = Path(build)
         # Keep the exact boot sources alongside the two images for the REPL.
@@ -120,6 +120,7 @@ def guest(ledger, mode="hvf", cpus=None, program=None, peer=None):
             subprocess.run(args, check=True)
             command.append(directory/"actor.elf")
         env = os.environ.copy()
+        env["CADET_COLLECTION_DISK"] = str(collection)
         env.pop("CADET_DESKTOP_FD", None)
         descriptors = ()
         if peer:
@@ -408,14 +409,25 @@ class Display:
         return "data " + read(self.link, size).hex()
 
     def respond(self, link, stream, funding=None):
-        reply = self.request(stream, funding)
+        header = stream.readline(256)
+        if header.startswith(b"volume "):
+            if not re.fullmatch(rb"volume [0-9]{2,4}\n",header):
+                raise ValueError("invalid volume request")
+            n=int(header.split()[1])
+            if not 80<=n<=4048:
+                raise ValueError("invalid volume fragment")
+            packet=stream.read(n)
+            if len(packet)==n:
+                link.sendall(self.collection(packet))
+            return
+        reply = self.request(stream, funding, header)
         if self.peer and reply.startswith("submitted "):
             self.peer.notify(link.dup(), int(reply.split()[1]))
         else:
             link.sendall((reply+"\n").encode())
 
-    def request(self, stream, funding=None):
-        line = stream.readline(256).decode("ascii")
+    def request(self, stream, funding=None, header=None):
+        line = (header if header is not None else stream.readline(256)).decode("ascii")
         if funding and line.startswith("funding "):
             funding.reply(line[8:].strip())
             return "ok"
@@ -453,6 +465,14 @@ class Display:
         if len(elf) != int(count):
             return "invalid"
         return self.control(header, elf)
+
+    def collection(self, packet):
+        self.link.sendall(COMMAND.pack(17,len(packet),b"",b"",0,0,0,0,0)+packet)
+        reply=read(self.link,24)
+        size=struct.unpack_from("<Q",reply,16)[0]
+        if size>3968:
+            raise ValueError("invalid collection response")
+        return reply+read(self.link,size)
 
     def book(self, op, sponsor="user", ms=0, ref="", epoch=1, actor="user", target=0):
         self.link.sendall(COMMAND.pack(16,ms,sponsor.encode(),ref.encode(),target,0,0,op,epoch)

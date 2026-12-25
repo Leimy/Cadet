@@ -228,6 +228,9 @@ function api.describe(name,actor)
         elseif bridge.liveSpaces[name] then
             r.source,r.access,r.example="guest","read","(c.show :"..name..")"
             r.purpose=name=="station" and "Descriptions from live providers." or "Their latest published results."
+        elseif os.getenv("CADET_LIVE") and exists(name) then
+            r.source,r.lifetime="guest","persistent"
+            r.purpose=actorOf(name) and "Saved actor bindings." or "Saved on the desktop guest volume."
         end
         add(r)
     end

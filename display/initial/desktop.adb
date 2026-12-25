@@ -7,7 +7,33 @@ with Services; use Services;
 with Work_Queues;
 with Network;
 with Desk_Book;
+with Disk_Service;
 procedure Desktop (Hz, CPUs : Word) with SPARK_Mode is
+   Collection : constant Disk_Service.Endpoint := Disk_Service.Collection;
+   Collection_Port : constant Word := 16#4341_4445_5456_4F4C#;
+   --  Forward one bounded fragment. The actor owns decoding and commit.
+   procedure Transfer (Link_Port : in out Link; Length : Word) is
+      Value, Octet, N : Word;
+   begin
+      if Length not in 80 .. 4048 then Fail; end if;
+      for I in Word range 1 .. (Length + 7) / 8 loop
+         Value := 0;
+         for J in 0 .. 7 loop
+            Receive (Link_Port, Octet);
+            Value := Value or Octet * 2 ** (8 * J);
+         end loop;
+         Store (Disk_Service.Input (Collection) + I * 8, Value);
+      end loop;
+      Store (Disk_Service.Input (Collection) + 4088, Length);
+      Disk_Service.Run (Collection);
+      N := Load (Disk_Service.Output (Collection) + 24);
+      if N > 3968 then Fail; end if;
+      for I in Word range 1 .. 3 + (N + 7) / 8 loop
+         Value := Load (Disk_Service.Output (Collection) + I * 8);
+         Send (Link_Port, Value);
+      end loop;
+   end Transfer;
+
    subtype Channel is Work_Queues.Local_Slot;
    subtype Client is Channel range 1 .. 3;
    type Receipt is array (0 .. 9) of Word;
@@ -261,6 +287,12 @@ begin
       Read (Size);
       Receive_Image (Port, Size, PC);
       Desk_Book.Open (Port, Hz, PC);
+      Read (Size);
+      Receive_Image (Port, Size, PC);
+      Disk_Service.Open (Collection, Hz, PC);
+      Store (Disk_Service.Input (Collection) + 8, 0);
+      Disk_Service.Run (Collection);
+      Put (10);
    end if;
    Put (16#4341_4445_544E_02#);
    Put (16#4341_4445_540F#); Put (Hz); Put (183);
@@ -271,7 +303,9 @@ begin
                               and Msg (2) in 1 .. 4 and Msg (4) = 0);
       end if;
       exit when Msg (0) = 0;
-      if Drawing and Msg (0) = Desk_Book.Selector then
+      if Drawing and Msg (0) = Collection_Port then
+         Transfer (Port, Msg (1));
+      elsif Drawing and Msg (0) = Desk_Book.Selector then
          Desk_Book.Request (Port);
       elsif not Drawing or Msg (0) = Network.Ethernet then
          Require (Msg (0) = (if Drawing then Network.Ethernet else Network.Ticket));
@@ -324,7 +358,10 @@ begin
       end loop;
    end if;
    Network.Close (Port);
-   if Drawing then Desk_Book.Close; end if;
+   if Drawing then
+      Disk_Service.Close (Collection);
+      Desk_Book.Close;
+   end if;
    Flush (Port);
    Require (Port.Unsent = 0);
 end Desktop;

@@ -109,7 +109,7 @@ Try these read-only expressions in any session, one at a time.
 |---|---|
 | `./spaces/repl.sh` | Opens saved Spaces under `.cadet/`. Creates `main` on first use. |
 | `./display/terminal.sh` | Opens the same saved collection in Drawterm. The prompt runs on the Mac. |
-| `./display/terminal.sh --live` | Reopens `.cadet-live/` on the Mac and boots a new guest. [Load a saved clock](../display/README.md#reopen-a-saved-clock) from its program Space. Station and outputs start fresh. |
+| `./display/terminal.sh --live` | Boots a guest with [two private disks](../display/README.md#where-does-my-program-live) in `.cadet-live/`. [Load a saved clock](../display/README.md#reopen-a-saved-clock) from its program Space. Station and outputs start fresh. |
 | `./display/terminal.sh --live --fresh` | Opens a disposable live desktop. Closing the window discards this collection. |
 | `./display/terminal.sh --program display/sketch.adb` | Disposable preview with the sketch in the simulation's place. Importing the file leaves the original on disk unchanged. |
 | `./spaces/repl.sh --fresh` | Starts with an empty `main` in a new directory under `build/spaces/`. Add a Fennel file name to run a script there and exit. |
@@ -118,7 +118,7 @@ Try these read-only expressions in any session, one at a time.
 | `./spaces/repl.sh program.fnl` | Runs a trusted Fennel file against saved Spaces and exits. Paths are relative to Keel or absolute. |
 | `./spaces/repl.sh --check` | Runs tests in fresh directories under `build/spaces/`. |
 
-For example, the persistent Space `main` lives in `.cadet/main/space.log`. A fork named `experiment` has its own `.cadet/experiment/space.log` and an `origin` file containing the parent's name and a copy of the starting records. One writer can use the persistent directory at a time. Do not edit these files by hand. Git ignores `.cadet/`, `.cadet-live/` and `build/`. To back up your data, exit the relevant window and copy its entire collection, including fork origins, hidden `.txt-*` and `.elf-*` objects and the SQLite ledger. The `--archive` option only moves `.cadet/`.
+In the hosted REPL, the persistent Space `main` lives in `.cadet/main/space.log`. A fork named `experiment` has its own `.cadet/experiment/space.log` and an `origin` file containing the parent's name and a copy of the starting records. One writer can use the persistent directory at a time. Do not edit these files by hand. Git ignores `.cadet/`, `.cadet-live/` and `build/`. To back up your data, exit the relevant window and copy its entire collection, including fork origins, hidden `.txt-*` and `.elf-*` objects and the SQLite ledger. The `--archive` option only moves `.cadet/`. On the live desktop, `(c.where :main)` and `(c.where :ns_user)` identify persistent records in the guest's `spaces.raw`. Close Drawterm and back up that disk and `sponsors.raw` together.
 
 ## Two meanings of namespace
 
@@ -437,7 +437,7 @@ On the [live desktop](../display/README.md#frame-rate-and-credit), `:frame` coun
 | `(c.display :simulation)` | Read the status of this client. Save the record to address its `:boot` and `:generation`. The name alone targets the current execution. |
 | `(c.kill :simulation)` | Retire a [live Drawterm client](../display/README.md#stop-the-physics-demo). Also accepts `:clock` or the [SQL guest's query actor](../sql/README.md#terminate-just-the-query-actor) `:sqlite`. The trusted console has these specific rights. Use `c.hide` to pause a view. |
 | `(c.surface :sky)` | Create a named destination for a 384 × 240 frame. Bind it with `(c.bind :artist :surface :sky)`. |
-| `(c.build :zulu "display/utc.adb")` | After `(c.fork :timepiece :zulu)`, import the Ada body. A third argument can supply a matching specification file. Your [hosted compiler](../display/README.md#edit-source-in-a-hosted-space) publishes the AArch64 ELF in the fork. |
+| `(c.build :zulu "display/utc.adb")` | After `(c.fork :timepiece :zulu)`, import the Ada body. A third argument can supply a matching specification file. Your [hosted compiler](../display/README.md#edit-source-with-the-hosted-compiler) publishes the AArch64 ELF in the fork. |
 | `(c.text :zulu :source)` | Read the stored text. Pass a third argument to replace it. Use `:interface` for a separate specification. |
 | `(c.build :zulu)` | Recompile from Space objects. Inspect `(c.show :gnat)`, `(c.text :gnat :diagnostics)` and `(c.reads :zulu :elf-aarch64)`. |
 | `(c.start :utc)` | Load the actor's current ELF with its bound surface and input. [Use the free third channel](../display/README.md#load-a-utc-clock-without-rebooting) while the simulation runs. Supply a separate CPU grant. |

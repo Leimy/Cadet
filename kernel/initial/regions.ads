@@ -66,7 +66,7 @@ package Regions with Pure, SPARK_Mode is
    --  and private staging windows. EL0 selects links and image contents.
    --  Keep the shared pool above the staging and startup areas and
    --  below the first privileged trap stack.
-   subtype Page_Number is Word range 0 .. 19;
+   subtype Page_Number is Word range 0 .. 21;
    Shared_Base : constant Word := 16#402E_1000#;
    pragma Compile_Time_Error
      (Shared_Base + (Page_Number'Last + 1) * 4096 > 16#4030_0000#,
