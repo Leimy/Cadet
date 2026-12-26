@@ -1,29 +1,37 @@
 # Cadet for Apple silicon
 
-**[Download Cadet.app](https://github.com/Leimy/Cadet/releases/download/v0.1.0-alpha.2/Cadet-arm64.zip)** · [Checksum and installation](release/README.md) · [Release notes](https://github.com/Leimy/Cadet/releases/tag/v0.1.0-alpha.2)
+**[Download Cadet.app · Preview 3](https://github.com/Leimy/Cadet/releases/download/v0.1.0-alpha.3/Cadet-arm64.zip)** · [Install and verify](release/README.md) · [Take the tour](Getting%20Started.md) · [Read the evidence](WHY.md)
 
-Unzip the app and open it on an Apple silicon Mac with macOS 15 or newer. Developer preview 2 is signed ad hoc and has no Apple notarization. If macOS blocks the download, [build the app locally](#build-the-mac-app).
+**Seven units at six each cost 42. While your colleague works offline, you raise the price to eight. Should their answer still be accepted?**
 
-Cadet opens a clock, a simulation and a Fennel prompt. Apple Virtualization.framework runs one multicore guest with Keel, a small SPARK microkernel. Guest SQLite services keep your Spaces and CPU ledger across boots. No separate runtime is required. Cadet downloads GNAT the first time you compile an edit.
+Cadet is an early operating system experiment. It lets people work on separate copies and asks what changed when they bring the results back. The interesting part is catching an outdated answer even when nobody else edited that answer.
 
-Try this at the prompt. Run the last line twice while the simulation moves.
+Unzip the download, open **Cadet.app** and click **Guided tour**. Press Return for each step. You'll work on a temporary desktop, change the price, publish just the revised total, restart a live driver and time your own guest. Close the tour window to discard its edits.
+
+![The guided tour with the running clock, simulation, stale driver handle and measured query latency](mac/tour.png)
+
+The app includes the guest, Fennel prompt and starter programs. **The tour runs offline with no additional tools.** Compiling an edited program downloads GNAT on demand. Requires Apple silicon and macOS 15 or newer. This ad hoc signed preview is unnotarized. If blocked by macOS, [build locally](#build-the-mac-app). Use test data and trusted code.
+
+## What is a Space?
+
+Start with a document containing named values. Open **Spaces → timepiece → Open** to see the clock program. Choose **Fork…** to prepare a working copy. Programs, bindings and even live simulation outputs share this vocabulary. You can inspect them from the same prompt.
 
 ```fennel
-(c.display)
-(c.get :station :simulation)
+(c.bindings :clock)
 (c.get :outputs :simulation)
+(c.measure)
 ```
 
-- **[Getting started with Spaces](Getting%20Started.md)**. Reject a stale quote, fork the desktop for one boot and compile a clock that ticks backwards.
-- **[Keep an edited clock](mac/README.md#keep-an-edited-clock-across-boots)**. Give a second clock its own program, CPU grant and surface. Make it start automatically.
-- **[Restart the console driver](mac/README.md#when-a-driver-dies)**. Kill the live driver and keep your prompt, variables and drawings.
-- **[Talk to a Station from the Mac app](mac/README.md#talk-to-a-station)**. The source build supports `--station stud1.local` for guest UDP. Double-click for a local desktop. The [other networked desktop](display/README.md#work-offline-with-a-station-space) also supports offline reconciliation. Native TCP is future work.
+- **Safety.** Keel is a [small SPARK microkernel](kernel/initial/README.md). The clock, simulation and drivers run in separate guest address spaces with limited CPU grants. The scheduler and storage services run in user space. Fennel runs on your Mac with your account's authority.
+- **Evidence.** [Compare plain file replacement and a tracked merge](WHY.md#try-the-same-edit-two-ways). Files also work if the application tracks dependencies. Cadet makes that check part of publishing tracked results.
+- **Proofs.** The Apple build passed 422 GNATprove checks. TLA+ and Lean cover specific invariants. [Check what those results mean](VERIFICATION.md#apple-desktop), including the assumptions about hardware, DMA and the remaining C code.
+- **Speed.** A warm desktop status query took [105–113 µs at the median](WHY.md#is-it-fast-enough-to-interact-with) across five four-CPU boots on one Apple M5. This measures one round trip. Larger workloads need separate tests.
 
-**[Review Keel and Cadet](REVIEW.md)** · Trace the kernel boundary, create and fund an actor, reopen its saved state and see what happens when the bookkeeper stops. [Run a remote clerk and recover a missing receipt](BUDGETS.md#one-job-on-another-machine).
+## What to try next
 
-**[Kernel source and privilege boundary](kernel/README.md)** · Start with [AArch64 entry](kernel/initial/entry.S) and [SPARK trap handling](kernel/initial/machine.adb). The Mac app and networked board share the same kernel source with separate board mappings. The [build check](kernel/initial/check-link.sh) rejects privileged C in that image.
+[Make a clock run backwards](Getting%20Started.md#4-make-a-clock-run-backwards) · [Keep an edited clock across boots](mac/README.md#keep-an-edited-clock-across-boots) · [Restart the console driver](mac/README.md#when-a-driver-dies) · [Send UDP to a Station](mac/README.md#talk-to-a-station)
 
-Keel checks rights, isolates address spaces and enforces time limits. Cadet actors decide which work to run, what to share and how to publish results.
+[Review the kernel boundary](REVIEW.md) · [Create and fund an actor](BUDGETS.md) · [Trace the source](kernel/README.md) · [Build the app](#build-the-mac-app)
 
 ## Which system am I running?
 
@@ -32,7 +40,7 @@ For the download, follow [the Mac guide](mac/README.md). The commands below are 
 | Session and command | What runs there |
 |---|---|
 | [Hosted REPL](spaces/REPL.md) · `./spaces/repl.sh --demo` | Fennel and [Spaces](spaces/SPACES.md) run on the Mac. The demo creates a temporary `:trial` fork and a `:worker`. No VM starts. |
-| [Cadet for Mac](mac/README.md) · `open build/mac/Cadet.app` | AppKit and hosted Fennel. One four-CPU Keel guest by default, persistent guest Spaces and sponsor ledger, up to three drawings. Local vsock only. The optional `--studio` painter still boots once per drawing. |
+| [Cadet for Mac](mac/README.md) · `open build/mac/Cadet.app` | AppKit and hosted Fennel. One four-CPU Keel guest by default, persistent guest Spaces and sponsor ledger, up to three drawings. Local vsock and optional UDP with `--station HOST`. The optional `--studio` painter still boots once per drawing. |
 | [Optional networked desktop](display/README.md) · `./display/terminal.sh --live` | The Mac hosts the shell and [compiler](spaces/compiler.lua). Separate guest actors own the [programs and namespaces](display/README.md#where-does-my-program-live) and [ledger](display/README.md#who-pays-the-bookkeeper). The guest reads `:desktop-boot` and [loads the installed programs](display/initial/space_loader.adb) before the prompt opens. The [initial SPARK actor](net/initial/network_start.adb) sets up the device, starts a scheduler per CPU and a serial actor, then waits. Network actors, drawing programs, the [compositor](display/live/compositor.adb) and the [work queues](display/initial/work_queues.ads) run in guest user mode. |
 | [Standalone Keel](kernel/initial/README.md) · `python3 native/initial/run.py hvf --schedule` | A small first program creates a scheduler and a worker. It delegates permission to run the worker without granting access to its private memory. Build with `./native/build.sh --initial`. |
 | [Guest formulas](formula/LIVE.md) · `(c.connect :hvf)` | A fixed four-CPU guest runs a Fennel computation on a snapshot of a hosted fork. |

@@ -23,6 +23,11 @@
     NSMutableArray<NSString *> *history;
     NSInteger position;
     BOOL smoke, started, live, closing, tested, fresh;
+    BOOL tour, waiting, browsing;
+    NSUInteger lessonIndex, responseStart;
+    NSString *nextForm;
+    NSArray<NSString *> *lessons;
+    NSButton *tourButton, *spacesButton;
     NSImageView *tiles[3];
     NSTextField *captions[3];
     NSTask *controller;
@@ -78,7 +83,7 @@ static void stopWithError(NSString *message) {
     window=[[NSWindow alloc] initWithContentRect:NSMakeRect(0,0,996,544)
         styleMask:NSWindowStyleMaskTitled|NSWindowStyleMaskClosable|NSWindowStyleMaskMiniaturizable|NSWindowStyleMaskResizable
         backing:NSBackingStoreBuffered defer:NO];
-    window.title=live?@"Cadet    /    Apple Virtualization":@"Cadet    /    Keel Studio";
+    window.title=tour?@"Cadet    /    Guided tour    /    Temporary desktop":live?@"Cadet    /    Apple Virtualization":@"Cadet    /    Keel Studio";
     window.contentMinSize=NSMakeSize(900,500);
     window.releasedWhenClosed=NO;
     window.contentView=[[StudioContent alloc] initWithFrame:window.contentView.bounds];
@@ -155,7 +160,9 @@ static void stopWithError(NSString *message) {
 }
 - (void)run:(NSString *)command {
     if (!repl.running || !input) return;
-    [self append:[command stringByAppendingString:@"\n"]];
+    if (waiting || browsing) return;
+    if (command!=nextForm) [self append:[command stringByAppendingString:@"\n"]];
+    responseStart=logView.string.length;
     if (command.length) [history addObject:command];
     position=history.count;
     dispatch_async(writer, ^{
@@ -173,15 +180,20 @@ static void stopWithError(NSString *message) {
 }
 - (void)inspect:(NSButton *)sender {
     if ([sender.title isEqual:@"Actors"]) { [self run:@"(c.display)"]; return; }
+    if (waiting || browsing || !started) return;
     [self run:[sender.title isEqual:@"Bindings"] ? @"(c.bindings :artist)" : @"(c.spaces)"];
+    browsing=live;
 }
+#include "tour.inc"
 - (void)guide:(id)sender {
     [self append:[NSString stringWithContentsOfURL:[NSBundle.mainBundle URLForResource:(live?@"Desktop":@"Guide") withExtension:@"txt" subdirectory:(live?@"mac":nil)]
                                          encoding:NSUTF8StringEncoding error:nil]];
     [window makeFirstResponder:entry];
 }
 - (void)submit:(id)sender {
+    if (waiting || browsing) return;
     NSString *s=entry.stringValue;
+    if (tour && !s.length && nextForm) { [self advance:nil]; return; }
     entry.stringValue=@"";
     [self run:s];
 }
@@ -218,6 +230,7 @@ static void stopWithError(NSString *message) {
     history=[NSMutableArray new];
     writer=dispatch_queue_create("cadet.input",DISPATCH_QUEUE_SERIAL);
     live=![NSProcessInfo.processInfo.arguments containsObject:@"--studio"];
+    tour=live && [NSProcessInfo.processInfo.arguments containsObject:@"--tour"];
     [self setupWindow];
     NSFileManager *fm=NSFileManager.defaultManager;
     NSError *error=nil;
@@ -227,7 +240,7 @@ static void stopWithError(NSString *message) {
     if (![fm createDirectoryAtURL:session withIntermediateDirectories:NO attributes:private error:&error]) {
         stopWithError(error.localizedDescription); return;
     }
-    home=smoke?session:[[fm URLsForDirectory:NSApplicationSupportDirectory inDomains:NSUserDomainMask].firstObject
+    home=(smoke || tour)?session:[[fm URLsForDirectory:NSApplicationSupportDirectory inDomains:NSUserDomainMask].firstObject
                        URLByAppendingPathComponent:(live?@"Cadet/Desktop":@"Cadet/Studio")];
     NSURL *spaces=[home URLByAppendingPathComponent:@"Spaces"];
     if (![fm createDirectoryAtURL:home withIntermediateDirectories:YES attributes:private error:&error]) {
@@ -266,7 +279,7 @@ static void stopWithError(NSString *message) {
         @"(global remembered (c.vsock))\n(assert (= :restarted (c.kill remembered)))\n"
          "(assert (= :stale (c.kill remembered)))\n"
          "(when (= (+ 1 remembered.generation) (. (c.vsock) :generation)) (print (.. :session- :survived)))\n(c.display)"
-        :live?@"(c.display)":fresh?@"(c.draw :artist :dawn)":@"(c.bindings :artist)";
+        :live?@"(c.bindings :clock)":fresh?@"(c.draw :artist :dawn)":@"(c.bindings :artist)";
     dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED,0), ^{
         NSFileHandle *pipe=output.fileHandleForReading;
         NSMutableData *pending=[NSMutableData data];
@@ -283,7 +296,17 @@ static void stopWithError(NSString *message) {
                 if (!self->started && [self->logView.string hasSuffix:@">> "]) {
                     self->started=YES;
                     if(!self->live) self->status.stringValue=self->fresh?@"Starting Keel…":@"Ready    ·    Local Spaces reopened";
-                    [self run:self->initialCommand];
+                    if (self->tour && self->smoke) [self inspect:self->spacesButton];
+                    else if (self->tour) [self showStep];
+                    else {
+                        if (self->live && !self->smoke)
+                            [self append:@"\nNew here? Click Guided tour for a temporary desktop.\n"
+                                          "Click Spaces to explore. These names tell the clock where to find its program, input and drawing surface.\n>> "];
+                        [self run:self->initialCommand];
+                    }
+                } else if ([self->logView.string hasSuffix:@">> "]) {
+                    if (self->waiting) [self finishedStep];
+                    else if (self->browsing) [self showSpaces];
                 }
                 if ([text containsString:@"error:"]) self->status.stringValue=@"See the REPL for details";
                 if(!self->live) [self refresh];

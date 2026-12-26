@@ -1,7 +1,9 @@
 
 One desktop, one running Keel guest
 ───────────────────────────────────
+New here? Click Guided tour to open a temporary desktop.
 Press Return to evaluate a form. Use Up to recall it.
+Click Spaces to open a Space, inspect it or prepare a fork.
 
 (c.display)
 (c.show :station)

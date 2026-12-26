@@ -1,8 +1,10 @@
 -- Only the local, already running desktop is attached to this REPL.
-local commands,bridge=...
+local commands,bridge,api=...
+local now=monotonic_ns
+monotonic_ns=nil
 local available={}
 for name in ([[
-    help vsock station actors services ask accounts capabilities describe display present
+    help measure vsock station actors services ask accounts capabilities describe display present
     build text boot start restart kill hide surface new spaces where info show get put
     remove fork namespace bind bindings resolve fork-actor run reads inputs snapshot
     history cpus executable deposit receipt unacked ack receipt-status track-deposit
@@ -24,4 +26,17 @@ for i=#commands,1,-1 do
     end
 end
 commands[#commands+1]={"vsock","","Inspect the live console driver. (c.kill (c.vsock)) faults it during a reply. The supervisor restarts it. Repeating a kill with the old record returns :stale."}
+commands[#commands+1]={"measure","","Time 101 warm (c.display) calls, including the controller, vsock and guest. Reports microseconds."}
+function api.measure()
+    local samples={}
+    local warm=api.display()
+    for i=1,101 do
+        local start=now()
+        local report=api.display()
+        samples[i]=(now()-start)/1000
+        assert(report.boot==warm.boot and report.status=="ok","desktop unavailable")
+    end
+    table.sort(samples)
+    return {calls=#samples,cpus=warm.cpus,median_us=samples[51],p95_us=samples[96]}
+end
 bridge.available=available

@@ -474,6 +474,12 @@ void guest_api(lua_State *L) {
     lua_register(L,"collect_guest",collect);
     lua_register(L,"disconnect_guest",disconnect_guest);
 #else
+static int monotonic_ns(lua_State *L) {
+    struct timespec now;
+    if (clock_gettime(CLOCK_MONOTONIC,&now)) return luaL_error(L,"clock unavailable");
+    lua_pushinteger(L,(lua_Integer)now.tv_sec*1000000000+now.tv_nsec);
+    return 1;
+}
 // Wait in the REPL only. The controller keeps serving display ticks.
 static int wait_station(lua_State *L) {
     (void)L;
@@ -482,6 +488,7 @@ static int wait_station(lua_State *L) {
 }
 void guest_api(lua_State *L) {
     lua_register(L,"wait_station",wait_station);
+    lua_register(L,"monotonic_ns",monotonic_ns);
 #endif
     lua_register(L,"native_request_id",request_id);
     lua_register(L,"desktop_request",desktop_request);

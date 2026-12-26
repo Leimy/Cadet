@@ -1,25 +1,27 @@
 # Install Cadet for Apple silicon
 
-[Download Cadet-arm64.zip](https://github.com/Leimy/Cadet/releases/download/v0.1.0-alpha.2/Cadet-arm64.zip) · [SHA-256 checksum](https://github.com/Leimy/Cadet/releases/download/v0.1.0-alpha.2/Cadet-arm64.zip.sha256) · [Release notes](https://github.com/Leimy/Cadet/releases/tag/v0.1.0-alpha.2)
+**[Download Cadet-arm64.zip](https://github.com/Leimy/Cadet/releases/download/v0.1.0-alpha.3/Cadet-arm64.zip)** · [SHA-256 checksum](https://github.com/Leimy/Cadet/releases/download/v0.1.0-alpha.3/Cadet-arm64.zip.sha256) · [Preview 3 notes](https://github.com/Leimy/Cadet/releases/tag/v0.1.0-alpha.3)
 
-You need an Apple silicon Mac with macOS 15 or newer. The ZIP contains the app, Keel guest, Fennel prompt and starter programs. You can run them offline. The first time you compile an edit, Cadet downloads the pinned GNAT cross compiler.
+You need an Apple silicon Mac running macOS 15 or later. Choose **Cadet-arm64.zip** under Assets. The automatically generated source archives are for building from source.
 
-**Developer preview 2 is signed ad hoc and has no Apple notarization.** macOS may block a downloaded copy. If that happens, [build from source](../README.md#build-the-mac-app). Use trusted code at the prompt. Fennel and the compiler run under your Mac account.
+1. Double-click the ZIP in Finder and move **Cadet.app** to Applications.
+2. Open Cadet. Look for the clock, bouncing balls and a Fennel prompt.
+3. Click **Guided tour**. Press Return for each step. Closing this temporary window discards its changes. Your regular desktop is separate.
 
-1. Save the ZIP and checksum in the same folder. Keep the original archive to verify it. In Terminal, from that folder, run `shasum -a 256 -c Cadet-arm64.zip.sha256`. Expect `Cadet-arm64.zip: OK`. Stop if verification fails.
-2. Double-click the ZIP in Finder. Move `Cadet.app` to Applications and open it.
-3. Look for a clock, bouncing balls and the `>>` prompt. Type each line and press Return.
+The tour runs offline. The app bundles Keel, its starter programs and Fennel. You need no separate emulator, Python, Terminal setup or compiler for the tour. The first [program build](../Getting%20Started.md#4-make-a-clock-run-backwards) downloads GNAT. [Networking](../mac/README.md#talk-to-a-station) is optional.
 
-```fennel
-(c.display)
-(c.get :station :simulation)
-(c.get :outputs :simulation)
-```
+**This is an early experiment.** The app has an ad hoc signature and no Apple notarization. macOS may block it. If blocked, [build from source](../README.md#build-the-mac-app). Use test data and trusted code. The Fennel prompt and compiler run with your Mac account's privileges.
 
-Try the last line again while the balls are moving. Then [fork a Space and edit a clock](../Getting%20Started.md) or [restart the console driver without losing the prompt](../mac/README.md#when-a-driver-dies).
+### Verify a download
 
-Quit with Command-Q. Your programs, bindings and ledger live on [two private disks](../mac/README.md#what-persists) under `~/Library/Application Support/Cadet/Desktop/`. The earlier Terminal preview keeps a separate collection. There is no automatic migration.
+For a checksum comparison, save the ZIP and checksum in the same folder. Keep the archive. From that folder in Terminal run `shasum -a 256 -c Cadet-arm64.zip.sha256`. Expect `Cadet-arm64.zip: OK`. Stop if the check fails.
+
+### Upgrading
+
+Quit the previous version with Command-Q. Back up [both disks together](../mac/README.md#what-persists) before replacing the app. Preview 3 reuses preview 2's desktop directory. The legacy Terminal environment keeps a separate collection.
+
+[What makes this worth trying?](../WHY.md) · [Mac guide](../mac/README.md) · [Safety and proof boundaries](../VERIFICATION.md#apple-desktop)
 
 ## For maintainers
 
-[Build and test the app](../mac/README.md#build-and-test) with `./mac/build.sh` and `./mac/check.sh` after toolchain setup. Publish `build/mac/Cadet-arm64.zip` and its adjacent `.sha256` file. The [older packaging scripts](LEGACY.md) reproduce preview 1 only.
+[Build and test](../mac/README.md#build-and-test) with `./mac/build.sh` and `./mac/check.sh` after toolchain setup. Publish `build/mac/Cadet-arm64.zip` and its adjacent `.sha256` file. The [legacy scripts](LEGACY.md) reproduce preview 1 only.

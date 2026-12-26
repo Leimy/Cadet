@@ -1,7 +1,7 @@
 // The app owns a single controller. The controller serializes one REPL and
 // the desktop frame clock on one guest link, including final grant receipts.
 - (void)setupDesktop:(NSView *)v font:(NSFont *)heading {
-    label(v,NSMakeRect(22,490,400,30),@"Keel   /   Live desktop",heading).autoresizingMask=NSViewMinYMargin;
+    label(v,NSMakeRect(22,490,400,30),tour?@"Guided tour    /    Temporary guest":@"Keel   /   Live desktop",heading).autoresizingMask=NSViewMinYMargin;
     status=label(v,NSMakeRect(22,468,415,24),@"Starting Keel…",[NSFont systemFontOfSize:13]);
     status.autoresizingMask=NSViewMinYMargin;
     status.textColor=NSColor.secondaryLabelColor;
@@ -14,9 +14,14 @@
         [v addSubview:tiles[i]];
         captions[i]=label(v,NSZeroRect,@"",[NSFont monospacedSystemFontOfSize:12 weight:NSFontWeightMedium]);
     }
-    button(v,NSMakeRect(16,20,139,34),@"Actors",self,@selector(inspect:));
-    button(v,NSMakeRect(158,20,139,34),@"Spaces",self,@selector(inspect:));
-    button(v,NSMakeRect(300,20,144,34),@"Guide",self,@selector(guide:));
+    button(v,NSMakeRect(16,20,102,34),@"Actors",self,@selector(inspect:));
+    spacesButton=button(v,NSMakeRect(118,20,105,34),@"Spaces",self,@selector(inspect:));
+    button(v,NSMakeRect(223,20,92,34),@"Guide",self,@selector(guide:));
+    tourButton=button(v,NSMakeRect(315,20,129,34),tour?@"Run step":@"Guided tour",self,
+                      tour?@selector(advance:):@selector(openTour:));
+    tourButton.enabled=!tour;
+    tourButton.layer.backgroundColor=[NSColor.systemTealColor colorWithAlphaComponent:0.36].CGColor;
+    tourButton.toolTip=tour?@"Evaluate the next Fennel form":@"Open a temporary guest with its own disks";
 }
 - (void)layoutTiles {
     CGFloat area=window.contentView.bounds.size.height-130;
@@ -63,7 +68,7 @@
             t->name,t->surface,t->state,t->cpu,t->seq];
     }
     [self layoutTiles];
-    if(smoke && !tested && sequence[0]>=2 && sequence[1]>5 && tiles[0].image && tiles[1].image
+    if(smoke && !tour && !tested && sequence[0]>=2 && sequence[1]>5 && tiles[0].image && tiles[1].image
        && [logView.string containsString:@"remaining_us"]
        && [logView.string containsString:@"session-survived"]
        && ![logView.string containsString:@"error:"]) {
@@ -87,7 +92,7 @@
     env[@"CADET_VZ"]=@"1";
     NSArray *args=NSProcessInfo.processInfo.arguments;
     NSUInteger route=[args indexOfObject:@"--station"];
-    if (route!=NSNotFound) {
+    if (!tour && route!=NSNotFound) {
         if (route+1>=args.count) { stopWithError(@"Use --station HOST"); return NO; }
         env[@"CADET_STATION"]=args[route+1];
         status.stringValue=[@"Connecting to " stringByAppendingString:args[route+1]];

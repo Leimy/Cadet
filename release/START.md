@@ -1,4 +1,6 @@
-# Cadet for Apple silicon
+# Legacy Terminal preview 1
+
+For the current Mac app, see [Install Cadet](https://github.com/Leimy/Cadet/blob/codex/keel/release/README.md).
 
 Developer preview for macOS 15 or newer on an Apple silicon Mac. The executables have local ad hoc signatures. This preview is not Apple Developer ID signed or notarized. If macOS blocks it, use the [source build](https://github.com/Leimy/Cadet#reproduce-on-apple-silicon).
 

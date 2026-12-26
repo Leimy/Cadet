@@ -32,7 +32,7 @@ cp build/vz/store "$bin/store"
 cc -O2 -Wall -Werror -fobjc-arc -framework Foundation -framework Virtualization mac/machine.m -o "$bin/machine"
 cc -O2 -Wall -Werror -fobjc-arc -framework Cocoa -framework QuartzCore mac/main.m -o "$bin/Cadet"
 cc -O2 -Wall -Werror -fobjc-arc -framework Foundation -framework Virtualization mac/vz.m -o "$bin/paint"
-for f in mac/profile.lua mac/live.lua mac/Desktop.txt spaces/collection.lua display/funding.lua \
+for f in mac/profile.lua mac/live.lua mac/Desktop.txt mac/Tour.fnl spaces/collection.lua display/funding.lua \
     build/vz/desktop.img build/vz/collection.raw build/vz/sponsors.raw \
     display/live-build.sh native/link.sh build/native/actor.ld build/native/crt0.o build/native/libcadet.a \
     build/display/live/canvas.o build/display/live/space_station.o display/live/canvas.ads \

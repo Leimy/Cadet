@@ -70,7 +70,7 @@ Run `python3 -Bu net/check-shared.py stud1.local` against a resident Station or 
 
 ## Connect a live desktop
 
-For the [native Mac app](../mac/README.md#talk-to-a-station), run `build/mac/Cadet.app/Contents/MacOS/Cadet --station stud1.local` after building from source. It attaches to the same resident for UDP echo and uppercase. The following commands use the reference desktop.
+For the [native Mac app](../mac/README.md#talk-to-a-station), run `/Applications/Cadet.app/Contents/MacOS/Cadet --station stud1.local` after installation. It attaches to the same resident for UDP echo and uppercase. The following commands use the reference desktop.
 
 To type your own requests while the clocks and simulation run, follow [Send UDP from Drawterm](../display/README.md#send-udp-from-drawterm). For a separate **temporary** receiver use `--peer stud1.local --peer-cpus 36 --portable` on the live desktop command. Use `--station stud1.local` to share the running one. The local desktop keeps its existing kernel, serial actor and scheduler group. The [launcher](station.py) starts a headless `:network` Station on the peer using the same kernel and a separate temporary collection. The [receiving owner](station.fnl) funds four EL0 actors, including the normal [service ELF](service.c) without the deliberate delay in the experiment below.
 

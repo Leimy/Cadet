@@ -1,8 +1,14 @@
 # Cadet for Apple silicon
 
-[Download the Mac app](https://github.com/Leimy/Cadet/releases/download/v0.1.0-alpha.2/Cadet-arm64.zip) · [Verify and install](../release/README.md)
+[Download the Mac app](https://github.com/Leimy/Cadet/releases/download/v0.1.0-alpha.3/Cadet-arm64.zip) · [Verify and install](../release/README.md)
 
-Double-click `Cadet.app` on an Apple silicon Mac running macOS 15 or later. The clock and simulation run inside one Keel VM. Click **Actors** or **Spaces**, or type a form into the Fennel prompt and press Return. Up and Down recall commands. **Guide** opens a short experiment.
+Double-click `Cadet.app` on an Apple silicon Mac running macOS 15 or later. The clock and simulation run inside one Keel VM. Click **Guided tour**. A second app window opens a fresh guest with its own temporary disks. Press Return with an empty prompt or click **Run step**. You can type other Fennel forms between steps. **Finish tour** closes that guest and discards its edits. Closing the window also works. The regular desktop saves changes.
+
+**Spaces** lists the names visible to your prompt. Choose **Open** to read the values, **Info** for details such as a fork's parent, or **Fork…** where available to prepare a command. Replace the selected name and press Return. **Actors** inspects the running drawings. **Guide** prints examples. Up and Down recall commands.
+
+The [13 tour steps](Tour.fnl) use the real Fennel prompt. You can also open the temporary guest directly with `/Applications/Cadet.app/Contents/MacOS/Cadet --tour`. A separate guest isolates the example data. Fennel still runs as your Mac user.
+
+Try these in the regular desktop.
 
 ```fennel
 (c.display)
@@ -20,11 +26,10 @@ CADET_CPUS=6 /Applications/Cadet.app/Contents/MacOS/Cadet
 
 ### Talk to a Station
 
-This experiment needs a **source build** newer than the alpha.2 download. A normal double-click keeps the desktop offline. To add a NIC, quit the app first. From the checkout, with [a resident Station](../net/PAIR.md#keep-a-station-running) already running and key-based SSH working, launch the app like this.
+A normal double-click keeps the desktop offline. To add a NIC, quit the app first. With [a resident Station](../net/PAIR.md#keep-a-station-running) already running and key-based SSH working, launch the app like this.
 
 ```sh
-./mac/build.sh
-CADET_CPUS=10 build/mac/Cadet.app/Contents/MacOS/Cadet --station stud1.local
+CADET_CPUS=10 /Applications/Cadet.app/Contents/MacOS/Cadet --station stud1.local
 ```
 
 Omit `CADET_CPUS=10` for four CPUs. Replace the host with your Station if needed. The app uses your existing SSH configuration in batch mode. Both Macs need IPv4 UDP connectivity. The guest and Station keep their own CPU budgets.
@@ -46,7 +51,7 @@ One request can be outstanding. For a pending reply use `(c.udp)` to collect it 
 
 [The VM helper](station.inc) attaches an Apple VirtIO network device to a datagram socket. SSH establishes the route and keeps it alive using the existing remote Station service. Authenticated UDP carries Ethernet frames directly over the LAN. **Payloads are visible on the network.** Use a trusted LAN and test data. Only the remote service uses its existing Python launcher. The client needs neither Python nor QEMU.
 
-For a repeatable test with disposable local disks, run `./mac/station-check.sh stud1.local`. It spends a small amount of the existing Station's grant, verifies an unfunded send, exercises both services and restarts the console driver mid-session.
+From a built checkout, for a repeatable test with disposable local disks, run `./mac/station-check.sh stud1.local`. It spends a small amount of the existing Station's grant, verifies an unfunded send, exercises both services and restarts the console driver mid-session.
 
 ### If a drawing stops
 
@@ -186,6 +191,6 @@ The build also writes `build/mac/Cadet-arm64.zip` and its SHA-256 file. It signs
 ./spaces/repl.sh --check
 ```
 
-The first check verifies the ZIP and code signatures, tries to link C into the privileged image and exercises both app modes using disposable disks. It tests an edited clock in a four-CPU desktop, a stale kill after restart, and the same saved clock on six CPUs with the compiler cache removed. It checks the amber lettering in the actual drawing and verifies a 65,536-byte vsock round trip across the reboot. The test uses the build machine's cached compiler downloads.
+The first check verifies the ZIP and code signatures, tries to link C into the privileged image and exercises the regular desktop, [guided tour](Tour.fnl) and Studio using disposable disks. It compares the tour with [plain file replacement](compare.sh). It tests an edited clock in a four-CPU desktop, a stale kill after restart, and the same saved clock on six CPUs with the compiler cache removed. It checks the amber lettering in the actual drawing and verifies a 65,536-byte vsock round trip across the reboot. The test uses the build machine's cached compiler downloads.
 
 For the live board run [the Apple checks](../VERIFICATION.md#apple-desktop) with `./mac/prove.sh`. For Studio run `./display/prove.sh`. GNATprove covers the [SPARK display project](../display/display.gpr). It assumes the machine interfaces and does not verify AppKit, hosted policy, Apple virtualization, DMA or arbitrary replacements for the painter.

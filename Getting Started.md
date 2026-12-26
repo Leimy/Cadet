@@ -1,12 +1,28 @@
 # Getting started with Cadet Spaces
 
-A worker just quoted you **42**. Change the price before you accept the quote. Can the old answer sneak through?
+[Install the Mac app](release/README.md). Open it, click **Guided tour** and press Return. The tour tells you what each step will do, then runs that Fennel code. It has its own temporary desktop. Close the tour to discard its experiments. No compiler or network connection is needed.
+
+### Start with something you can see
+
+Watch the balls. In the regular desktop type this line twice, pressing Return each time.
+
+```fennel
+(c.get :outputs :simulation)
+```
+
+Look for `:frame` and `:value`. The simulation publishes its first ball's height. Think of `:outputs` as a document you can open while someone is writing in it. Cadet calls it a **Space**. The name `:simulation` picks one entry. The colon tells Fennel to use the name literally. `c` is short for `cadet`.
+
+Click **Spaces → timepiece → Open**. This time the document describes the clock program. **Info** lets you inspect it. **Fork…** prepares a command to make a working copy. You can change the suggested name before pressing Return.
+
+### Prefer to type the tour yourself?
+
+Use the regular desktop for the following examples. Its changes persist across boots. Choose fresh Space and actor names if you have tried them before.
 
 ## 1. Change the deal
 
-[Install Cadet for Mac](release/README.md) and open the app. At the `>>` prompt enter one line at a time and press Return. `c` is short for `cadet`. These examples create saved Spaces. Use fresh names if you have already tried them.
+A worker calculates seven times six. You'll change the price before accepting the answer. At the `>>` prompt enter one line at a time.
 
-Start with a price list and make a private fork. Bind the worker’s local name `:work` to that fork so the calculation can run there.
+Start with a price list. A **fork** is a working copy that remembers its starting point. A **binding** tells the worker which Space its local name `:work` means. Here the hosted Fennel function gets that copy as its argument `s`.
 
 ```fennel
 (c.new :prices)
@@ -37,7 +53,7 @@ Delete the note and compact the parent while the worker still has a copy. Raise 
 (c.merge :trial [:total :note])
 ```
 
-Expect `{:note "deleted" :total "stale"}`. The note stays deleted. The worker can still inspect the old quote. Neither side had to wait for the other to finish editing.
+Expect `{:note "deleted" :total "stale"}`. The note stays deleted. The worker can still inspect the old quote. Neither side had to wait for the other to finish editing. [How would plain files handle this?](WHY.md#try-the-same-edit-two-ways)
 
 ## 2. Keep the answer, leave the draft
 
