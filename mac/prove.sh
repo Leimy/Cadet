@@ -8,7 +8,7 @@ mkdir -p build/vz/proof
 if ! gnatprove -Pmac/board/vz.gpr --subdirs=apple -j4 --mode=all --checks-as-errors=on \
         --report=all --level=2 --timeout=3 --no-inlining \
         -u regions.adb machine.adb grants.adb network_start.adb network.adb \
-           services.adb vsock.adb >"$log" 2>&1; then
+           services.adb vsock.adb dma_trial.adb >"$log" 2>&1; then
     grep -A3 -E 'error:|medium:|high:|low:' "$log" || tail -20 "$log"
     exit 1
 fi
@@ -17,7 +17,7 @@ grep 'Success: all checks proved' "$log"
 # Only the single-access MMIO primitives and the barrier are external.
 awk '
 BEGIN {
-    split("Vsock.Init Vsock.Configure Vsock.Describe Vsock.Post Vsock.Collect Vsock.Receive Vsock.Octet Vsock.Transmit Services.Serial Services.Serial.Read_Page Services.Serial.Write_Page Regions.Descriptor", targets)
+    split("DMA_Trial DMA_Trial.Create DMA_Trial.Check_Late Vsock.Open Vsock.Begin_Reset Vsock.Poll_Reset Vsock.Scrub Vsock.Init Vsock.Configure Vsock.Describe Vsock.Post Vsock.Collect Vsock.Receive Vsock.Octet Vsock.Transmit Services.Serial Services.Serial.Read_Page Services.Serial.Write_Page Regions.Descriptor", targets)
     for (i in targets) required[targets[i]]=1
 }
 $1 ~ /^Vsock([.]|$)/ || ($1 in required) {

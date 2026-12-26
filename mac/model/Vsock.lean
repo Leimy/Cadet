@@ -49,6 +49,39 @@ theorem receive (n cursor : Nat) (valid : n ≤ 16384)
   exact ⟨Nat.add_le_add_left header 12288,
     Nat.add_lt_add_left (Nat.lt_of_lt_of_le pending valid) 12288⟩
 
+-- A reset request precedes this finite trace of device status reads.
+-- Neither driver death nor a timeout is a reset acknowledgement.
+def mayScrub : List Nat → Bool
+  | [] => false
+  | r :: rs => if r = 0 then true else mayScrub rs
+
+theorem quarantine (reads : List Nat) (busy : 0 ∉ reads) : mayScrub reads = false := by
+  induction reads with
+  | nil => rfl
+  | cons r rs ih =>
+    have nz : r ≠ 0 := by
+      intro eq
+      subst r
+      exact busy (List.Mem.head _)
+    have rest : 0 ∉ rs := fun h => busy (List.Mem.tail _ h)
+    exact (if_neg nz).trans (ih rest)
+
+-- Project the port check before credit updates and payload delivery.
+def delivered (current : Nat) : List (Nat × Nat) → List Nat
+  | [] => []
+  | (port, value) :: xs =>
+    if port = current then value :: delivered current xs else delivered current xs
+
+theorem oldStream (current retired : Nat) (fresh : retired ≠ current)
+    (bytes : List Nat) (later : List (Nat × Nat)) :
+    delivered current (bytes.map (fun b => (retired,b)) ++ later) = delivered current later := by
+  induction bytes with
+  | nil => rfl
+  | cons b bs ih =>
+    exact (if_neg fresh).trans ih
+
+#print axioms quarantine
+#print axioms oldStream
 #print axioms grant
 #print axioms receive
 end Cadet.Vsock

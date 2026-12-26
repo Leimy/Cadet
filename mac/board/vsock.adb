@@ -23,6 +23,10 @@ package body Vsock with SPARK_Mode is
    Next, Stop : Cursor := Header;
    Buffered : Payload := 0;
    CID : Word := 0;
+   Source : Local_Port := Local_Port'First;
+   Discarded : Word := 0;
+
+   function Stale_Packets return Word is (Discarded);
    --  Credit counters wrap modulo 2**32 independently of buffer offsets.
    Mask : constant := 16#FFFF_FFFF#;
    Received, Sent, Window, Forwarded : Word := 0;
@@ -138,7 +142,7 @@ package body Vsock with SPARK_Mode is
       Id : Word;
       IRQ : Word;
       R : Report;
-      pragma Unreferenced (IRQ, R);
+      pragma Unreferenced (IRQ);
       Done : Boolean;
    begin
       loop
@@ -171,16 +175,23 @@ package body Vsock with SPARK_Mode is
    procedure Receive (Opening : Boolean := False) is
       N, V, Op : Word;
    begin
-      Collect (Input, N);
-      if N not in Header .. Max_RX then Fail; end if;
-      V := R64 (RX);
-      if V /= 2 then Fail; end if;
-      V := R64 (RX + 8);
-      if V /= CID then Fail; end if;
-      V := R32 (RX + 16);
-      if V /= 9004 then Fail; end if;
-      V := R32 (RX + 20);
-      if V /= 49152 then Fail; end if;
+      loop
+         Collect (Input, N);
+         if N not in Header .. Max_RX then Fail; end if;
+         V := R64 (RX);
+         if V /= 2 then Fail; end if;
+         V := R64 (RX + 8);
+         if V /= CID then Fail; end if;
+         V := R32 (RX + 16);
+         if V /= 9004 then Fail; end if;
+         V := R32 (RX + 20);
+         exit when V = Source;
+         --  Reset retires queue ownership. The host can still have an old
+         --  stream. Discard its packets before touching credit or cursors.
+         if V not in Local_Port or V > Source then Fail; end if;
+         Discarded := Discarded + 1;
+         Post (Input);
+      end loop;
       V := R16 (RX + 28);
       if V /= 1 then Fail; end if;
       V := R32 (RX + 24);
@@ -219,15 +230,49 @@ package body Vsock with SPARK_Mode is
       W16 (Base + 28, 1);
    end Configure;
 
-   procedure Init is
+   procedure Begin_Reset (State : out Reset_State) is
+   begin
+      W8 (Base + 20, 0);
+      Fence;
+      State := Waiting;
+   end Begin_Reset;
+
+   procedure Scrub (Status : Word) with Pre => Status = 0;
+   procedure Scrub (Status : Word) is
+   begin
+      --  VirtIO guarantees no further access to the old queues after
+      --  status reads zero. Order that observation before any CPU store.
+      Fence;
+      for I in Word range 0 .. Bytes / 8 - 1 loop
+         Clear (Pool + 8 * I, 0);
+      end loop;
+      Fence;
+   end Scrub;
+
+   procedure Poll_Reset (State : in out Reset_State; Limit : Natural) is
+      Status : Word;
+   begin
+      if State /= Waiting then return; end if;
+      for Poll in 1 .. Limit loop
+         Status := R8 (Base + 20);
+         if Status = 0 then
+            Scrub (Status);
+            State := Scrubbed;
+            return;
+         end if;
+      end loop;
+      --  Timeout leaves the entire pool quarantined. No queue is enabled.
+   end Poll_Reset;
+
+   procedure Open (Port : Local_Port) is
+      State : Reset_State;
       V, Low : Word;
    begin
-      --  Do not clear queue memory until the device has acknowledged reset.
-      W8 (Base + 20, 0);
-      loop
-         V := R8 (Base + 20);
-         exit when V = 0;
-      end loop;
+      Source := Port;
+      Discarded := 0;
+      Begin_Reset (State);
+      Poll_Reset (State, 100_000);
+      if not Released (State) then Fail; end if;
       Next := Header; Stop := Header; Buffered := 0;
       Sent := 0; Received := 0;
       W8 (Base + 20, 1);
@@ -243,18 +288,20 @@ package body Vsock with SPARK_Mode is
       Low := R32 (Base + 12288);
       V := R32 (Base + 12292);
       CID := Low or V * 2 ** 32;
-      for I in Word range 0 .. Bytes / 8 - 1 loop
-         Clear (Pool + 8 * I, 0);
-      end loop;
       for Q in Queue loop Configure (Q); end loop;
       W8 (Base + 20, 15);
       Post (Events);
       Post (Input);
       W64 (TX, CID); W64 (TX + 8, 2);
-      W32 (TX + 16, 49152); W32 (TX + 20, 9004);
+      W32 (TX + 16, Source); W32 (TX + 20, 9004);
       W16 (TX + 28, 1); W32 (TX + 36, Max_RX - Header);
       Send (1);
       Receive (Opening => True);
+   end Open;
+
+   procedure Init is
+   begin
+      Open (Local_Port'First);
    end Init;
 
    function Readable return Word is (Boolean'Pos (Next < Stop));

@@ -70,6 +70,12 @@ Apple Virtualization.framework boots Keel as the guest kernel. There is no embed
 
 The CPU enforces the actor's page permissions. DMA is different. A device uses guest physical addresses supplied by its driver. [The proof](../VERIFICATION.md#apple-desktop) checks that this driver uses only the granted pages and gives the device ranges inside its 32 KiB pool. The board has no guest IOMMU enforcing that limit on replacement code or a misbehaving device.
 
+### When a driver dies
+
+The console's device can finish a write after its actor has died. The driver waits for an acknowledged device reset before clearing the DMA pool. If that wait times out, the pool stays quarantined. A replacement also needs a fresh guest port because the old host stream may still be open.
+
+Run `./mac/dma-check.sh` from the repository root after building the app for the [four-CPU experiment](../VERIFICATION.md#driver-retirement-on-apple-vz). It uses disposable disks and a test supervisor. In the normal app, quit and reopen Cadet if the serial actor fails. The interactive desktop still has one connection per boot.
+
 ## Optional single-frame Studio
 
 Run `build/mac/Cadet.app/Contents/MacOS/Cadet --studio` to open the earlier painter experiment. The first launch renders Dawn. Pick **Dusk** or **Night** to run the painter again. Click **Guide** for a short experiment, or type one line at a time and press Return. Up and Down recall commands.

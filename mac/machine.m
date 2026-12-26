@@ -9,6 +9,9 @@ static void check(NSError *e) {
 #include <signal.h>
 static VZVirtioSocketConnection *channel;
 static VZVirtioSocketListener *listener;
+#ifdef CADET_DMA_TRIAL
+#include "dma-peer.inc"
+#else
 static void pump(int from,int to) {
     char buf[16384];
     for (;;) {
@@ -27,11 +30,15 @@ static void pump(int from,int to) {
         }
     }
 }
+#endif
 @interface Machine : NSObject <VZVirtualMachineDelegate,VZVirtioSocketListenerDelegate>
 @end
 @implementation Machine
 - (BOOL)listener:(VZVirtioSocketListener *)sender shouldAcceptNewConnection:(VZVirtioSocketConnection *)conn
  fromSocketDevice:(VZVirtioSocketDevice *)device {
+#ifdef CADET_DMA_TRIAL
+    return trialConnection(conn);
+#else
     if (channel) return NO;
     channel=conn;
     // Retain the stream through final actor settlement.
@@ -39,6 +46,7 @@ static void pump(int from,int to) {
     dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED,0),^{ pump(fd,1); });
     dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED,0),^{ pump(0,fd); });
     return YES;
+#endif
 }
 - (void)guestDidStopVirtualMachine:(VZVirtualMachine *)vm { exit(0); }
 - (void)virtualMachine:(VZVirtualMachine *)vm didStopWithError:(NSError *)error { check(error); }
@@ -77,6 +85,9 @@ int main(int argc, char **argv) {
         machine = [[VZVirtualMachine alloc] initWithConfiguration:c];
         machine.delegate = owner;
         signal(SIGPIPE,SIG_IGN);
+#ifdef CADET_DMA_TRIAL
+        alarm(12);
+#endif
         listener=[VZVirtioSocketListener new];
         listener.delegate=owner;
         [(VZVirtioSocketDevice *)machine.socketDevices.firstObject setSocketListener:listener forPort:9004];
