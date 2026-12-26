@@ -10,7 +10,13 @@ for name in ([[
     define fund formula undefine diff merge compact
 ]]):gmatch("%S+") do available[name]=true end
 for i=#commands,1,-1 do
-    if not available[commands[i][1]] then table.remove(commands,i) end
+    local command=commands[i]
+    if not available[command[1]] then table.remove(commands,i)
+    elseif command[1]=="display" then
+        command[3]="Inspect a drawing actor or omit the name to see all of them. If a funded client is paused, check (c.balance :desktop) and try (c.refuel :display :desktop 250)."
+    elseif command[1]=="kill" then
+        command[3]="Stop a drawing actor and keep its namespace. Use (c.kill (c.vsock)) to try automatic console recovery."
+    end
 end
 commands[#commands+1]={"vsock","","Inspect the live console driver. (c.kill (c.vsock)) faults it during a reply. The supervisor restarts it. Repeating a kill with the old record returns :stale."}
 bridge.available=available

@@ -4,26 +4,36 @@ A worker just quoted you **42**. Change the price before you accept the quote. C
 
 ## 1. Change the deal
 
-New checkout? [Get the source and Apple’s build tools](README.md#reproduce-on-apple-silicon). From `keel-spark` on your Mac, run `./policy/host.sh` once to build the shell. The first build downloads Lua and Fennel. The disposable demo runs offline without a VM.
+[Install Cadet for Mac](release/README.md) and open the app. At the `>>` prompt enter one line at a time and press Return. `c` is short for `cadet`. These examples create saved Spaces. Use fresh names if you have already tried them.
 
-```sh
-./spaces/repl.sh --demo
-```
-
-At the `>>` prompt, try these in order. `c` is short for `cadet`.
+Start with a price list and make a private fork. Bind the worker’s local name `:work` to that fork so the calculation can run there.
 
 ```fennel
-(c.show :main)
+(c.new :prices)
+(c.put :prices :units 7)
+(c.put :prices :rate 6)
+(c.put :prices :note :draft)
+(c.fork :prices :trial)
+(c.bind :worker :work :trial)
+(c.run :worker :work (fn [s] (s.put :total (* (s.get :units) (s.get :rate))) (s.put :note :computed)))
+```
+
+Compare both Spaces and inspect the inputs to the calculation.
+
+```fennel
+(c.show :prices)
 (c.show :trial)
 (c.reads :trial :total)
 ```
 
-You have two Spaces. `:main` is yours. The worker used a fork called `:trial` to multiply 7 units by 6. `reads` shows which **versions** of those inputs produced 42.
+You have two Spaces. `:prices` is yours. The worker used a fork called `:trial` to multiply 7 units by 6. `reads` shows which **versions** of those inputs produced 42.
 
-The demo deleted `:note` from the parent and compacted its history while the worker still had a copy. Now raise the rate and try to bring back both edits.
+Delete the note and compact the parent while the worker still has a copy. Raise the rate and try to bring back both edits.
 
 ```fennel
-(c.put :main :rate 8)
+(c.remove :prices :note)
+(c.compact :prices)
+(c.put :prices :rate 8)
 (c.merge :trial [:total :note])
 ```
 
@@ -34,31 +44,23 @@ Expect `{:note "deleted" :total "stale"}`. The note stays deleted. The worker ca
 Fork the updated prices. A **binding** tells the worker which Space its local name `:work` points to. Redirect it to the new fork.
 
 ```fennel
-(c.fork :main :quote)
+(c.fork :prices :quote)
 (c.bind :worker :work :quote)
 ```
 
 `run` passes that Space to the function as `s`. The calculation never needs to know the name `:quote`.
 
 ```fennel
-(c.run :worker :work (fn [s]
-  (s.put :total (* (s.get :units) (s.get :rate)))
-  (s.put :memo :draft)))
+(c.run :worker :work (fn [s] (s.put :total (* (s.get :units) (s.get :rate))) (s.put :memo :draft)))
 (c.diff :quote)
 (c.merge :quote [:total])
-(c.show :main)
+(c.show :prices)
 (c.show :quote)
 ```
 
-Both now show **56**. Only the fork has the memo. Try `(c.history :main :total)` to see what got published.
+Both now show **56**. Only the fork has the memo. Try `(c.history :prices :total)` to see what got published.
 
 ## 3. Fork the desktop itself
-
-Press **Ctrl-D** to leave the demo. [Build the live desktop](README.md#build-the-live-desktop) once. The build instructions end by opening this separate saved desktop. Use the same command to return. No remote peer is needed.
-
-```sh
-./display/terminal.sh --live --desk practice
-```
 
 Watch the bouncing balls, then read the height of the first one. Repeat the second line while it moves.
 
@@ -75,11 +77,11 @@ The simulation publishes into a Space. The plan that starts it is a Space too. T
 (c.boot :quiet)
 ```
 
-Press **Ctrl-D** at an empty prompt and repeat the same shell command. The clock runs alone. Check `(c.boot)`. Reopen once more and the balls are back. [Keep the change or try a broken plan](display/README.md#try-a-desktop-for-one-boot).
+Quit with **Command-Q** and reopen Cadet. The clock runs alone. Check `(c.boot)`. Quit and reopen once more and the balls are back.
 
 ## 4. Make a clock run backwards
 
-Stay in the practice desktop. Leave the clock and simulation running. Fork the clock’s program and look at the Ada source stored under `:source`.
+Leave the clock and simulation running. Fork the clock’s program and look at the Ada source stored under `:source`.
 
 ```fennel
 (c.fork :timepiece :reverse)
@@ -89,13 +91,13 @@ Stay in the practice desktop. Leave the clock and simulation running. Fork the c
 Find the line starting with `T := Integer`. Use Fennel’s find-and-replace to subtract the time from 86,399, the last second of the day. Change the description the clock publishes, too.
 
 ```fennel
-(let [body (c.text :reverse :source)
-      edited (string.gsub body "T := Integer" "T := 86_399 - Integer")
-      final (string.gsub edited "Local seconds since midnight" "Seconds until 23:59:59")]
-  (c.text :reverse :source final))
+(global body (c.text :reverse :source))
+(global edited (string.gsub body "T := Integer" "T := 86_399 - Integer"))
+(global final (string.gsub edited "Local seconds since midnight" "Seconds until 23:59:59"))
+(c.text :reverse :source final)
 ```
 
-Here `final` is the edited text. Typing `:final` would save the word “final” as your entire program.
+Here `final` is the edited text. Typing `:final` would save the word “final” as your entire program. The first build downloads GNAT (about 128 MB).
 
 **Ask a Space to compile it.** Your `:compiler` binding points to `:gnat`. That Space holds the request and result. GNAT runs on the Mac. Give `build` just the fork name so it uses your saved edit.
 
@@ -125,5 +127,5 @@ The last line gives the new actor 50 milliseconds of CPU time from `:time`. Watc
 ## Pick your next experiment
 
 - [Make the total recalculate when the rate changes](spaces/SPACES.md#make-the-total-follow-the-rate)
-- [Build a UTC clock alongside the original](display/README.md#load-a-utc-clock-without-rebooting)
-- [Edit offline and reconcile two desktops](display/README.md#work-offline-with-a-station-space)
+- [Build a UTC clock alongside the original](mac/README.md#keep-an-edited-clock-across-boots)
+- [Optional networked board · edit offline and reconcile two desktops](display/README.md#work-offline-with-a-station-space)

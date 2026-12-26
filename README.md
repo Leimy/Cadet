@@ -1,36 +1,39 @@
-# Keel · Cadet’s AArch64 microkernel prototype
+# Cadet for Apple silicon
 
-**[Double-click Cadet](mac/README.md)** · Run `./tools.sh` and `./mac/build.sh`, then open `build/mac/Cadet.app`. One multicore Keel guest runs the clock, simulation and SQLite services. Edit a third clock from the Fennel prompt and keep it across boots. The local app uses Apple Virtualization.framework and runs without QEMU or Python.
+**[Download Cadet.app](https://github.com/Leimy/Cadet/releases/download/v0.1.0-alpha.2/Cadet-arm64.zip)** · [Checksum and installation](release/README.md) · [Release notes](https://github.com/Leimy/Cadet/releases/tag/v0.1.0-alpha.2)
 
-**[Download the Apple silicon preview](https://github.com/Leimy/Cadet/releases/tag/v0.1.0-alpha.1)** · [Verify and run](release/README.md) the prebuilt Fennel shell and Drawterm desktop on macOS 15 or newer. The desktop uses Python 3 and QEMU. The first native build fetches GNAT. This developer preview is not notarized.
+Unzip the app and open it on an Apple silicon Mac with macOS 15 or newer. Developer preview 2 is signed ad hoc and has no Apple notarization. If macOS blocks the download, [build the app locally](#build-the-mac-app).
 
-**[Build on Apple silicon](#reproduce-on-apple-silicon)** · Try the hosted shell with just Apple’s command line tools, or build the live desktop with the prebuilt GNAT compilers downloaded by `./tools.sh`.
+Cadet opens a clock, a simulation and a Fennel prompt. Apple Virtualization.framework runs one multicore guest with Keel, a small SPARK microkernel. Guest SQLite services keep your Spaces and CPU ledger across boots. No separate runtime is required. Cadet downloads GNAT the first time you compile an edit.
 
-**[Getting started with Spaces](Getting%20Started.md)** · Catch a stale quote, fork the desktop for one boot, then edit and compile a clock that runs backwards. The first two experiments run in the Mac shell.
+Try this at the prompt. Run the last line twice while the simulation moves.
 
-**[Run your first SPARK program](display/README.md#run-your-own-program)** · `./display/terminal.sh --program display/sketch.adb` opens a clock, your drawing and a Fennel prompt. Read [the program's offer and its live result](display/README.md#watch-a-service-through-a-space) with `(c.get :station :simulation)` and `(c.get :outputs :simulation)`.
+```fennel
+(c.display)
+(c.get :station :simulation)
+(c.get :outputs :simulation)
+```
 
-**[Try a desktop for one boot](display/README.md#try-a-desktop-for-one-boot)** · Open `./display/terminal.sh --live`. Fork `:desktop-boot`, try a quieter layout with `(c.boot :quiet)` and merge only the settings you want to keep. Run `(c.boot)` to see the active plan and any pending or rejected trial.
-
-**[Work offline on two desktops](display/README.md#work-offline-with-a-station-space)** · [Build the Cocoa Drawterm fork](display/README.md#build-the-cocoa-drawterm-fork), then attach two saved desks to one resident Station. Fund the network actors, fork `:shared`, disconnect, edit and reconcile over guest UDP. The [resident Station](sql/README.md#the-resident-station) stores the parent in guest SQLite on a VirtIO disk. See why a late writer cannot undo a deletion.
-
-**[Send UDP from Drawterm](display/README.md#send-udp-from-drawterm)** · Start `./display/terminal.sh --live` for the test peer or [connect to a second Station over the LAN](display/README.md#run-against-another-space-station) with `--station stud1.local`. [Start or inspect the resident receiver](net/PAIR.md#keep-a-station-running) from the Mac shell. The clock, simulation and network actors share one VM. Fund the four network actors and try `(c.udp 7001 "Hello from Drawterm!")` at the existing prompt.
+- **[Getting started with Spaces](Getting%20Started.md)**. Reject a stale quote, fork the desktop for one boot and compile a clock that ticks backwards.
+- **[Keep an edited clock](mac/README.md#keep-an-edited-clock-across-boots)**. Give a second clock its own program, CPU grant and surface. Make it start automatically.
+- **[Restart the console driver](mac/README.md#when-a-driver-dies)**. Kill the live driver and keep your prompt, variables and drawings.
+- **[Optional network experiments](display/README.md#work-offline-with-a-station-space)**. The separate networked board supports UDP and offline reconciliation. The Mac app uses local VirtIO sockets. Native TCP is future work.
 
 **[Review Keel and Cadet](REVIEW.md)** · Trace the kernel boundary, create and fund an actor, reopen its saved state and see what happens when the bookkeeper stops. [Run a remote clerk and recover a missing receipt](BUDGETS.md#one-job-on-another-machine).
 
-**[Kernel source and privilege boundary](kernel/README.md)** · Start with [AArch64 entry](kernel/initial/entry.S) and [SPARK trap handling](kernel/initial/machine.adb). The Drawterm desktop, `:network` and standalone initial-actor examples boot the same kernel image. The [build check](kernel/initial/check-link.sh) rejects privileged C in that image.
+**[Kernel source and privilege boundary](kernel/README.md)** · Start with [AArch64 entry](kernel/initial/entry.S) and [SPARK trap handling](kernel/initial/machine.adb). The Mac app and networked board share the same kernel source with separate board mappings. The [build check](kernel/initial/check-link.sh) rejects privileged C in that image.
 
 Keel checks rights, isolates address spaces and enforces time limits. Cadet actors decide which work to run, what to share and how to publish results.
 
 ## Which system am I running?
 
-Run shell commands from `keel-spark`. Type forms in parentheses at the Fennel prompt. See [setup](#reproduce-on-apple-silicon) for the build tools and [the REPL guide](spaces/REPL.md#where-is-my-space) for which launches use your saved data.
+For the download, follow [the Mac guide](mac/README.md). The commands below are for developers working from the `keel-spark` source directory. Type forms in parentheses at the Fennel prompt. See [setup](#reproduce-on-apple-silicon) for the build tools and [the REPL guide](spaces/REPL.md#where-is-my-space) for which launches use your saved data.
 
 | Session and command | What runs there |
 |---|---|
 | [Hosted REPL](spaces/REPL.md) · `./spaces/repl.sh --demo` | Fennel and [Spaces](spaces/SPACES.md) run on the Mac. The demo creates a temporary `:trial` fork and a `:worker`. No VM starts. |
 | [Cadet for Mac](mac/README.md) · `open build/mac/Cadet.app` | AppKit and hosted Fennel. One four-CPU Keel guest by default, persistent guest Spaces and sponsor ledger, up to three drawings. Local vsock only. The optional `--studio` painter still boots once per drawing. |
-| [Live desktop](display/README.md) · `./display/terminal.sh --live` | The Mac hosts the shell and [compiler](spaces/compiler.lua). Separate guest actors own the [programs and namespaces](display/README.md#where-does-my-program-live) and [ledger](display/README.md#who-pays-the-bookkeeper). The guest reads `:desktop-boot` and [loads the installed programs](display/initial/space_loader.adb) before the prompt opens. The [initial SPARK actor](net/initial/network_start.adb) sets up the device, starts a scheduler per CPU and a serial actor, then waits. Network actors, drawing programs, the [compositor](display/live/compositor.adb) and the [work queues](display/initial/work_queues.ads) run in guest user mode. |
+| [Optional networked desktop](display/README.md) · `./display/terminal.sh --live` | The Mac hosts the shell and [compiler](spaces/compiler.lua). Separate guest actors own the [programs and namespaces](display/README.md#where-does-my-program-live) and [ledger](display/README.md#who-pays-the-bookkeeper). The guest reads `:desktop-boot` and [loads the installed programs](display/initial/space_loader.adb) before the prompt opens. The [initial SPARK actor](net/initial/network_start.adb) sets up the device, starts a scheduler per CPU and a serial actor, then waits. Network actors, drawing programs, the [compositor](display/live/compositor.adb) and the [work queues](display/initial/work_queues.ads) run in guest user mode. |
 | [Standalone Keel](kernel/initial/README.md) · `python3 native/initial/run.py hvf --schedule` | A small first program creates a scheduler and a worker. It delegates permission to run the worker without granting access to its private memory. Build with `./native/build.sh --initial`. |
 | [Guest formulas](formula/LIVE.md) · `(c.connect :hvf)` | A fixed four-CPU guest runs a Fennel computation on a snapshot of a hosted fork. |
 | [Standalone UDP](net/STACK.md#run-the-stack-on-the-desktop-kernel) · `(c.connect :hvf :network)` | From the plain REPL, start the same guest image with just the network services. Build with `./net/initial/build.sh`. |
@@ -41,7 +44,7 @@ The [one-CPU budget probe](PROBE.md) in [src/keel.adb](src/keel.adb) and the oth
 
 ### Watch two CPUs race for one worker
 
-After [toolchain setup](#reproduce-on-apple-silicon), run this without opening Drawterm. Use `tcg` instead of `hvf` for emulation.
+After [toolchain setup](#reproduce-on-apple-silicon), run this headless test. Use `tcg` instead of `hvf` for emulation.
 
 ```sh
 ./display/live-build.sh
@@ -58,11 +61,12 @@ The prompt acts as `:user`. Start with `(c.station)`. Here `c` is short for `cad
 
 ## Choose a CPU count
 
-The live desktop and native REPL guests default to **4 vCPUs**. Choose **4–36** at boot, subject to host support. Set `CADET_CPUS=10` before a command to change its default. An explicit count wins. The standalone `native/initial/run.py` and `display/check-initial.py --outage` tests use `--cpus` and default to four independently of that variable. No kernel rebuild is needed.
+The Mac app defaults to **4 vCPUs** and accepts **4–16**. The networked desktop and native REPL guests default to four and accept **4–36**. All counts are subject to host support. Set `CADET_CPUS=10` before a command to change its default. An explicit count wins. The standalone `native/initial/run.py` and `display/check-initial.py --outage` tests use `--cpus` and default to four independently of that variable. No kernel rebuild is needed.
 
 | Session | Example |
 |---|---|
-| Live clock and simulation | `./display/terminal.sh --live --cpus 10` |
+| Installed Mac app | `CADET_CPUS=10 /Applications/Cadet.app/Contents/MacOS/Cadet` |
+| Optional networked desktop | `./display/terminal.sh --live --cpus 10` |
 | REPL and native demos | `CADET_CPUS=10 ./spaces/repl.sh --fresh native/eight.fnl` |
 | SPARK kernel with network actors | `(c.connect :hvf :network 10)` |
 | Native clerks and network actors | `(cadet.connect :hvf :native 10)` |
@@ -84,13 +88,11 @@ Build with `./sql/build.sh` and [send SQL from Fennel](sql/README.md). Separate 
 
 ## Draw on Keel
 
-Run `./display/terminal.sh --live` for a clock and particle simulation in [the Drawterm Fennel terminal](display/README.md). Click [Funding](display/README.md#fund-an-actor-with-the-mouse) to check accounts and grant CPU time, even when every picture has stopped. The guest saves edits, compiled programs and bindings in `.cadet-live/spaces.raw` and accounts in `.cadet-live/sponsors.raw`. [Automatically start your edited clock](display/README.md#reopen-a-saved-clock) with `(c.put :desktop-boot :extra :utc)` before rebooting. Use `--live --fresh` for a disposable desktop. [Add a third surface and load a UTC clock](display/README.md#load-a-utc-clock-without-rebooting) while both keep running. The [hosted compiler Space](display/README.md#edit-source-with-the-hosted-compiler) accepts stored source or a file and returns an AArch64 ELF. You can also [move the clock](display/README.md#move-the-clock-or-run-two-clocks) or [restart the simulation and try sending a late message](display/README.md#restart-without-rebooting).
-
-For the single-CPU Apple Virtualization painter, run `./display/terminal.sh --demo` and press **Return** to repaint the sky over VirtIO vsock.
+Use the [app guide](mac/README.md) to edit a clock in the compiler Space, give it a surface and keep it across reboots. For a separate single-frame painter, try [Studio](mac/README.md#optional-single-frame-studio).
 
 ## Try native networking
 
-For an open Drawterm session, use [the desktop instructions](display/README.md#send-udp-from-drawterm). For a headless test, the [network profile](net/STACK.md#run-the-stack-on-the-desktop-kernel) boots the same kernel from a plain REPL. The guest replies `HELLO, KEEL!` on a private Ethernet link.
+For the optional graphical setup, follow the [networked desktop instructions](display/README.md). For a headless test, the [network profile](net/STACK.md#run-the-stack-on-the-desktop-kernel) boots the same kernel from a plain REPL. The guest replies `HELLO, KEEL!` on a private Ethernet link.
 
 ```sh
 ./net/initial/build.sh
@@ -138,7 +140,7 @@ python3 net/pair.py stud1.local --portable --cpus 10 --peer-cpus 36 --system --p
 
 [Follow the two-guest experiment](net/PAIR.md). Both guests build and validate their own UDP packets. The receiver first exhausts shared dispatch credit. The REPL restores it before the automatic deadline. The application then runs out of its own credit. Press Return to refuel it, collect the original reply and compare that delay with a deliberate packet loss. The harness uses temporary collections and a direct UDP link on the test network.
 
-For a live view, add `--drawterm "build/drawterm-cadet/drawterm"` with the [Cocoa device export build](net/DRAWTERM.md). The Mac draws the guests' receipts. Both guests use [SPARK to validate incoming UDP datagrams](LANGUAGE.md#why-is-some-networking-in-c).
+An optional [graphical monitor](net/PAIR.md) shows the two guests’ receipts. Both guests use [SPARK to validate incoming UDP datagrams](LANGUAGE.md#why-is-some-networking-in-c).
 
 ## Reproduce on Apple silicon
 
@@ -153,7 +155,7 @@ Already cloned? Run the following commands from the directory containing `tools.
 
 ### Try Spaces without GNAT
 
-The first two [Getting Started](Getting%20Started.md) experiments run entirely on the Mac. This builds Lua and prepares Fennel.
+This optional hosted demo builds Lua and prepares Fennel. It starts with a disposable quote already calculated. The [app walkthrough](Getting%20Started.md) creates the quote from scratch.
 
 ```sh
 ./policy/host.sh
@@ -176,20 +178,7 @@ See [the app guide](mac/README.md) for a clock you can edit and keep across boot
 
 ### Build the live desktop
 
-The following commands are for Drawterm and the networked board.
-
-Check that `python3 --version` works. Install [QEMU](https://formulae.brew.sh/formula/qemu) if needed, for example with `brew install qemu`. The launcher looks for `qemu-system-aarch64` on your path. These commands build Keel, its guest programs and the [Cocoa Drawterm fork](display/README.md#build-the-cocoa-drawterm-fork) with graphical `-D` support.
-
-```sh
-./tools.sh
-./display/live-build.sh
-git clone --branch leimy https://github.com/Leimy/drawterm.git build/drawterm-cadet
-git -C build/drawterm-cadet checkout --detach d874889eb3b438c2f31e91915cf5e4d0a1763c1f
-CONF=osx-cocoa make -C build/drawterm-cadet -j4
-./display/terminal.sh --live --desk practice
-```
-
-Look for a clock, bouncing balls and the Fennel prompt. This is the saved practice desk in [Getting Started](Getting%20Started.md#3-fork-the-desktop-itself). No remote peer or 9vz launcher is required. Close with Ctrl-D at an empty prompt. Next time run just the last line.
+For the native app use [Build the Mac app](#build-the-mac-app). If you want a networked desktop, follow the [optional board setup](display/README.md#build-and-check). The two configurations keep separate guest disks.
 
 ### Where GNAT comes from
 

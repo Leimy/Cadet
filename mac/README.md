@@ -1,5 +1,7 @@
 # Cadet for Apple silicon
 
+[Download the Mac app](https://github.com/Leimy/Cadet/releases/download/v0.1.0-alpha.2/Cadet-arm64.zip) · [Verify and install](../release/README.md)
+
 Double-click `Cadet.app` on an Apple silicon Mac running macOS 15 or later. The clock and simulation run inside one Keel VM. Click **Actors** or **Spaces**, or type a form into the Fennel prompt and press Return. Up and Down recall commands. **Guide** opens a short experiment.
 
 ```fennel
@@ -13,7 +15,7 @@ Double-click `Cadet.app` on an Apple silicon Mac running macOS 15 or later. The 
 Try `(c.display)` again. Look for the same `:boot` and `:pid` with advancing frame numbers. The app starts with four virtual CPUs. To choose another count, quit first and run the executable from Terminal. Choose 4 through 16 within the Mac's virtualization limit.
 
 ```sh
-CADET_CPUS=6 build/mac/Cadet.app/Contents/MacOS/Cadet
+CADET_CPUS=6 /Applications/Cadet.app/Contents/MacOS/Cadet
 ```
 
 ### If a drawing stops
@@ -60,11 +62,11 @@ Quit with Command-Q to settle grants. Reopen the app. The guest reads the saved 
 
 The app creates private copies of two 1 MiB disks in `~/Library/Application Support/Cadet/Desktop/` on first launch. Guest SQLite stores program Spaces, source, executable objects, namespaces and the boot plan on `spaces.raw`. The guest bookkeeper owns `sponsors.raw`. Quit before backing up both files together. A new boot creates fresh executions and frames. The app uses the framework's fsync synchronization mode. We tested orderly restart, with no claim about sudden power loss.
 
-The optional compiler cache lives under `Desktop/Compiler`. Studio and the Drawterm desktop keep separate collections. There is no automatic import. The Mac app needs no QEMU, Python, Drawterm or external Lua. For network experiments use the [Drawterm board](../display/README.md). This Apple board exposes local vsock and two disks, with no Ethernet device.
+The optional compiler cache lives under `Desktop/Compiler`. Each desktop profile keeps its own collection. The app needs no external tools to run. Its guest has a local VirtIO socket and two disks. [Networking experiments](../net/STACK.md) use a separate board with Ethernet.
 
 ### Where code runs
 
-Apple Virtualization.framework boots Keel as the guest kernel. There is no embedded Drawterm. [AppKit](desktop.inc) paints the guest's drawing commands and presents the hosted Fennel prompt. A [controller](live.lua) sends time samples and REPL operations through a [session](session.inc) that survives a change of vsock connection in the [Virtualization.framework helper](machine.m). The guest runs the schedulers, drivers, display, clock, simulation, program loader and SQLite services. Closing the window ends the session. Keep Fennel input and compiler sources trusted since they run with your Mac account's authority.
+Apple Virtualization.framework boots Keel as the guest kernel. [AppKit](desktop.inc) paints the guest's drawing commands and presents the hosted Fennel prompt. A [controller](live.lua) sends time samples and REPL operations through a [session](session.inc) that survives a change of vsock connection in the [Virtualization.framework helper](machine.m). The guest runs the schedulers, drivers, display, clock, simulation, program loader and SQLite services. Closing the window ends the session. Keep Fennel input and compiler sources trusted since they run with your Mac account's authority.
 
 [Keel's privileged image](../kernel/initial/README.md) contains three SPARK units and two AArch64 assembly units. [The build](board.sh) checks that link separately before packing any userspace code. The [SPARK vsock driver](board/vsock.adb) runs in the EL0 serial actor. The [SQLite adapters](../display/collection.c) and some user runtime code still use C.
 
@@ -91,7 +93,7 @@ Run `./mac/check.sh` after building for the live test with disposable disks. It 
 
 ## Optional single-frame Studio
 
-Run `build/mac/Cadet.app/Contents/MacOS/Cadet --studio` to open the earlier painter experiment. The first launch renders Dawn. Pick **Dusk** or **Night** to run the painter again. Click **Guide** for a short experiment, or type one line at a time and press Return. Up and Down recall commands.
+Run `/Applications/Cadet.app/Contents/MacOS/Cadet --studio` to open the earlier painter experiment. The first launch renders Dawn. Pick **Dusk** or **Night** to run the painter again. Click **Guide** for a short experiment, or type one line at a time and press Return. Up and Down recall commands.
 
 ```fennel
 (c.station)
@@ -109,7 +111,7 @@ The buttons submit the same Fennel calls you can type. The artist reads its prog
 (c.bind :artist :surface :sky)
 ```
 
-Studio shows the latest frame and labels it with its destination. It saves the journals, bindings, source text and ELF objects under `~/Library/Application Support/Cadet/Studio/Spaces`. Check with `(c.where)`. The frame itself is transient. Reopening shows the saved bindings and waits for you to choose a palette. The Drawterm desktop and shell collections stay separate.
+Studio shows the latest frame and labels it with its destination. It saves the journals, bindings, source text and ELF objects under `~/Library/Application Support/Cadet/Studio/Spaces`. Check with `(c.where)`. The frame itself is transient. Reopening shows the saved bindings and waits for you to choose a palette. Studio keeps these files separate from the live desktop.
 
 ### Edit the Studio painter
 

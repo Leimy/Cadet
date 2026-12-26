@@ -4,6 +4,10 @@ Send a message to the guest and watch four independent AArch64 programs handle i
 
 To have a second guest originate the request, see [Send UDP between two Keel guests](PAIR.md). The walkthrough below uses the Mac as the Ethernet peer.
 
+## Transport status
+
+Guest networking currently supports UDP on the networked board. Native TCP is planned. Connection state, flow control, retransmission timers and CPU accounting belong in user-space actors. The [Mac app](../mac/README.md) uses local VirtIO sockets between its VM and host. The older [hosted TCP bridge](../spaces/README.md) runs its TCP endpoint on the Mac.
+
 ## Run the stack on the desktop kernel
 
 **Already in Drawterm?** [Fund the actors and send UDP](../display/README.md#send-udp-from-drawterm) at that prompt. Choose the local test peer or [a second Keel Station on the LAN](../display/README.md#run-against-another-space-station). Drawing and networking share one boot of the [single initial actor kernel](../kernel/initial/README.md#how-does-a-device-reach-an-actor).

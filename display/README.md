@@ -1,6 +1,6 @@
-# Draw on Keel from a Fennel terminal
+# Optional networked desktop and Drawterm
 
-[Cadet for Mac](../mac/README.md) runs the multicore desktop with AppKit, a hosted Fennel prompt and two private guest disks. Its local Apple Virtualization.framework board uses vsock. The Drawterm instructions below use QEMU and support Ethernet.
+[Cadet for Mac](../mac/README.md) runs the multicore desktop with AppKit, a hosted Fennel prompt and two private guest disks. Its local Apple Virtualization.framework board uses vsock. Use this optional setup for the networked desktop or the older graphical experiments. The networked board uses QEMU and supports Ethernet. The optional VirtIO socket painter uses 9vz. Both graphical paths here require [our Drawterm fork](#build-the-cocoa-drawterm-fork) with graphical `-D` support. The native Mac app handles vsock directly.
 
 **Want both clocks and the simulation?** Start with `./display/terminal.sh --live`, then [add the UTC clock](#load-a-utc-clock-without-rebooting) and [edit its source in Fennel](#edit-source-with-the-hosted-compiler). [Set your saved clock to start automatically](#reopen-a-saved-clock) when the guest boots.
 
@@ -750,7 +750,14 @@ The landscape program, surface service, PCI setup, queues and protocol logic are
 
 ## Build and check
 
-Follow the [clean build instructions](../README.md#reproduce-on-apple-silicon) for the Mac tools, prebuilt GNAT downloads, QEMU and Drawterm. Only the landscape profile needs 9vz. Use `NINE_VZ` to override `~/srcs/9vz/9vz`.
+Start with the [source checkout and Apple tools](../README.md#reproduce-on-apple-silicon). Check that `python3 --version` works. For the networked desktop, install [QEMU](https://formulae.brew.sh/formula/qemu) with `brew install qemu` if needed. The launcher looks for `qemu-system-aarch64` on your path. Only the landscape profile needs 9vz. Use `NINE_VZ` to override `~/srcs/9vz/9vz`.
+
+```sh
+./tools.sh
+./display/live-build.sh
+```
+
+Build the graphical client below. Then open a saved local desktop with `./display/terminal.sh --live --desk practice`. No remote peer is required. Close with Ctrl-D at an empty prompt.
 
 ### Build the Cocoa Drawterm fork
 
