@@ -1,0 +1,122 @@
+#!/bin/sh
+# A full AppKit desktop session without a window, using the packaged
+# controller, REPL and VM. Only the private test disks survive the reboot.
+set -eu
+cd "$(dirname "$0")/.."
+lua=$PWD/build/lua/lua-5.4.8/src/lua
+app=${1:-"$PWD/build/mac/Cadet.app"}
+tmp=$(mktemp -d /private/tmp/cadet-live.XXXXXX)
+finish() {
+    # Darwin may leave a FIFO reader polling indefinitely after the last close.
+    printf x >&3 || :
+    exec 3>&-
+    local_pid=$runner
+    runner=
+    wait "$local_pid"
+}
+cleanup() {
+    if [ -n "${runner:-}" ]; then finish || :; fi
+    rm -rf "$tmp"
+}
+trap cleanup EXIT
+mkdir "$tmp/Spaces" "$tmp/compile" "$tmp/Compiler Cache"
+cache=${KEEL_TOOLS:-"$PWD/.tools"}
+cp "$cache"/gnat-aarch64-elf-*.tar.gz "$cache/system.ads" "$tmp/Compiler Cache/"
+cd "$app/Contents/Resources"
+export CADET_LIVE="$tmp/link" CADET_IMAGES="$tmp/compile" CADET_HOME="$tmp/Spaces" CADET_BOOT_MS=150
+export CADET_LEDGER_DISK="$CADET_HOME/sponsors.raw" CADET_COLLECTION_DISK="$CADET_HOME/spaces.raw"
+export CADET_VZ=1 CADET_DESKTOP_PHYSICS_MS=150 KEEL_TOOLS="$tmp/Compiler Cache" TMPDIR="$tmp/"
+export PATH=/usr/bin:/bin:/usr/sbin:/sbin
+cp build/vz/sponsors.raw "$CADET_LEDGER_DISK"
+cp build/vz/collection.raw "$CADET_COLLECTION_DISK"
+mkfifo "$tmp/control"
+boot() {
+    export CADET_CPUS=$1
+    : >"$tmp/frames"
+    rm -f "$CADET_LIVE"
+    ../MacOS/controller <"$tmp/control" >"$tmp/frames" &
+    runner=$!
+    exec 3>"$tmp/control"
+    for i in $(jot 150); do
+        if [ -s "$tmp/frames" ]; then return; fi
+        sleep 0.1
+    done
+    exit 1
+}
+cat >"$tmp/first.fnl" <<'END'
+(local c cadet)
+(local before (c.display))
+(assert (= before.cpus 4))
+(assert (and (= nil c.connect) (= nil c.udp) (= nil c.disk) (= nil c.sql)))
+(assert (c.get :station :simulation))
+(assert (= :desktop (. (c.resolve :user :ledger) :ledger)))
+(c.fork :timepiece :zulu)
+(c.build :zulu "display/utc.adb")
+(c.text :zulu :source (string.gsub (c.text :zulu :source) "91DDFF" "FFB650"))
+(local id (c.build :zulu))
+(c.fork-actor :clock :utc)
+(c.surface :world)
+(c.bind :utc :program :zulu)
+(c.bind :utc :surface :world)
+(c.bind :utc :input :unix-time)
+(local run (c.start :utc))
+(assert (= run.status :started))
+(assert (= run.image id))
+(assert (= run.pid before.pid))
+(assert (= :funded (. (c.refuel :utc :time 50 :utc-test) :status)))
+(c.put :desktop-boot :extra :utc)
+(local old (c.display :simulation))
+(assert (= :retired (c.kill :simulation)))
+(assert (= :restarted (. (c.restart :simulation) :status)))
+(assert (= :stale (c.kill old)))
+(assert (= :funded (. (c.refuel :simulation :physics 20 :again) :status)))
+(local after (c.display))
+(assert (= before.boot after.boot))
+(c.put :main :boot before.boot)
+(c.put :main :image id)
+(print "PASS single boot, actor restart, stale kill, UTC compile, launch and funding" before.boot id)
+END
+cat >"$tmp/second.fnl" <<'END'
+(local c cadet)
+(var d (c.display))
+(for [i 1 30]
+  (when (= 0 d.actors.utc.frame)
+    (os.execute "sleep 0.1")
+    (set d (c.display))))
+(assert (> d.actors.utc.frame 0))
+(assert (= d.cpus 6))
+(assert (not= d.boot (c.get :main :boot)))
+(assert (= (c.get :main :image) (c.get :zulu :elf-aarch64)))
+(assert (= :world d.actors.utc.surface))
+(assert (= :active d.actors.utc.status))
+(assert (= :utc (. (c.show :station) :utc :service)))
+(print "PASS reboot with saved UTC program on six CPUs" d.boot d.actors.utc.frame)
+END
+boot 4
+../MacOS/live-repl "$CADET_HOME" "$tmp/first.fnl"
+finish
+mv "$tmp/Compiler Cache" "$tmp/unmounted"
+boot 6
+../MacOS/live-repl "$CADET_HOME" "$tmp/second.fnl"
+finish
+test ! -e "$tmp/Compiler Cache"
+# Check the actual vectors from the second guest. Each Update has three
+# 712-byte tiles after the 40-byte header (see frames.h).
+"$lua" - "$tmp/frames" <<'END'
+local f=assert(io.open(arg[1],"rb"))
+assert(f:seek("end",-2176))
+local data=assert(f:read(2176))
+local amber=0
+for slot=0,2 do
+    local name,surface,state,seq,cpu,generation,pos=string.unpack("<c48c48c16I8I8I8",data,41+712*slot)
+    if name:match("^utc%z") then
+        assert(surface:match("^world%z") and seq>0 and cpu<6)
+        for j=0,71 do
+            local v=string.unpack("<I8",data,pos+8*j)
+            if (v>>36)&0xffffff==0xffb650 then amber=amber+1 end
+        end
+    end
+end
+assert(amber>=8,"missing edited UTC lettering")
+print("PASS saved UTC lettering in the rebooted guest's drawing")
+END

@@ -18,9 +18,10 @@
 | EL1 · [Grants](initial/grants.ads), [Regions](initial/regions.ads) | Check time transfers, runner identities, page descriptors and memory ranges. |
 | EL0 · [Start](../display/initial/start.adb), [Launch](../display/initial/launch.adb), [Desktop](../display/initial/desktop.adb) | Create the desktop services and admit client programs. |
 | EL0 · [Services](../display/initial/services.adb), [Work_Queues](../display/initial/work_queues.ads), [atomic operations](../display/initial/ports.S) | Drive the UART and choose, claim or steal the next turn. |
+| EL0 · [Apple board setup](../mac/board/network_start.adb), [vsock](../mac/board/console.c) | Configure the two disks and console on Apple Virtualization.framework. The serial actor speaks vsock in place of the UART. |
 | EL0 · [Network_Start](../net/initial/network_start.adb), [Network](../net/initial/network.adb) | Configure PCI and DMA, admit four network actors and turn device events into work. |
 
-[Trace the boot sequence](initial/README.md#one-actor-on-multiple-cpus) or look up [a system call](initial/README.md#what-keel-knows). The [build guard](initial/check-link.py) covers the privileged boot and runtime image.
+[Trace the boot sequence](initial/README.md#one-actor-on-multiple-cpus) or look up [a system call](initial/README.md#what-keel-knows). The [build guard](initial/check-link.sh) covers the privileged boot and runtime image.
 
 ### Clerk, network and storage kernel
 
@@ -41,7 +42,7 @@ The following source table and dispatcher walkthrough cover the original native 
 
 ## Where is the display driver?
 
-The [live display](../display/README.md#run-a-clock-and-a-simulation) boots [one SPARK actor](../net/initial/network_start.adb). It creates a [serial driver and local schedulers](../display/initial/services.adb) and waits. The [CPU 0 scheduler](../display/initial/desktop.adb) admits programs and posts input. The [worker schedulers](initial/README.md#can-work-continue-without-cpu-0) claim and steal turns in EL0. [Keel](initial/machine.adb) enforces those choices with generic memory, execution and notification operations. The [link guard](initial/check-link.py) covers boot and runtime together. See [the desktop boot sequence](initial/README.md#one-actor-on-multiple-cpus) for the independent board grant and the limits of the current implementation.
+The [live display](../display/README.md#run-a-clock-and-a-simulation) boots [one SPARK actor](../net/initial/network_start.adb). It creates a [serial driver and local schedulers](../display/initial/services.adb) and waits. The [CPU 0 scheduler](../display/initial/desktop.adb) admits programs and posts input. The [worker schedulers](initial/README.md#can-work-continue-without-cpu-0) claim and steal turns in EL0. [Keel](initial/machine.adb) enforces those choices with generic memory, execution and notification operations. The [link guard](initial/check-link.sh) covers boot and runtime together. See [the desktop boot sequence](initial/README.md#one-actor-on-multiple-cpus) for the independent board grant and the limits of the current implementation.
 
 The [Apple Virtualization drawing board](../display/README.md) uses the single-CPU [trap entry](../ipc/entry.S), [SPARK rendezvous](../ipc/rendezvous.adb) and [split roots](../mmu/pages.adb). Its [boot extension](../display/board.adb) maps the painter and device service separately. [VirtIO](../display/virtio.adb) and [vsock and libdraw](../display/surface.adb) execute at EL0. The [link check](../display/build.sh) rejects either unit in privileged code. No runtime display policy lives in Keel.
 

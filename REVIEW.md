@@ -25,7 +25,7 @@ Follow one turn of the [live desktop](display/README.md). EL1 is privileged kern
 
 The following walkthrough uses the **clerk and network guest**. Its [board code](net/platform.c) and [page builder](kernel/native-pages.c) set up 23 contexts including eight clerk or supervisor slots. The privileged [dispatcher](kernel/dispatch.c) knows the issuer and dispatcher roles. It checks [delegation](kernel/delegation.inc), [notifications](kernel/notify.inc) and [credit](budget/credit.adb). A [user-mode scheduler](native/scheduler.c) can load a [placement policy](native/choose.c). The program disk and SQL guests share this runtime `kernel.bin`.
 
-The desktop, [network-only guest](net/STACK.md#run-the-stack-on-the-desktop-kernel) and [standalone examples](kernel/initial/README.md) share a different privileged image built from SPARK and assembly. The [link check](kernel/initial/check-link.py) verifies the inputs. See the [kernel source map](kernel/README.md) and [limits of the proofs](VERIFICATION.md).
+The desktop, [network-only guest](net/STACK.md#run-the-stack-on-the-desktop-kernel) and [standalone examples](kernel/initial/README.md) share a different privileged image built from SPARK and assembly. The [link check](kernel/initial/check-link.sh) verifies the inputs. See the [kernel source map](kernel/README.md) and [limits of the proofs](VERIFICATION.md).
 
 ## Create an actor and give it something to do
 

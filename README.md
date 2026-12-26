@@ -1,6 +1,6 @@
 # Keel · Cadet’s AArch64 microkernel prototype
 
-**[Double-click Cadet Studio](mac/README.md)** · Build a local Mac app with `./mac/build.sh` after `./tools.sh --compiler`. Fork and edit a SPARK painter from Fennel, then run it on Keel through Apple Virtualization. This single-frame app runs without QEMU or Python.
+**[Double-click Cadet](mac/README.md)** · Run `./tools.sh` and `./mac/build.sh`, then open `build/mac/Cadet.app`. One multicore Keel guest runs the clock, simulation and SQLite services. Edit a third clock from the Fennel prompt and keep it across boots. The local app uses Apple Virtualization.framework and runs without QEMU or Python.
 
 **[Download the Apple silicon preview](https://github.com/Leimy/Cadet/releases/tag/v0.1.0-alpha.1)** · [Verify and run](release/README.md) the prebuilt Fennel shell and Drawterm desktop on macOS 15 or newer. The desktop uses Python 3 and QEMU. The first native build fetches GNAT. This developer preview is not notarized.
 
@@ -18,7 +18,7 @@
 
 **[Review Keel and Cadet](REVIEW.md)** · Trace the kernel boundary, create and fund an actor, reopen its saved state and see what happens when the bookkeeper stops. [Run a remote clerk and recover a missing receipt](BUDGETS.md#one-job-on-another-machine).
 
-**[Kernel source and privilege boundary](kernel/README.md)** · Start with [AArch64 entry](kernel/initial/entry.S) and [SPARK trap handling](kernel/initial/machine.adb). The Drawterm desktop, `:network` and standalone initial-actor examples boot the same kernel image. The [build check](kernel/initial/check-link.py) rejects privileged C in that image.
+**[Kernel source and privilege boundary](kernel/README.md)** · Start with [AArch64 entry](kernel/initial/entry.S) and [SPARK trap handling](kernel/initial/machine.adb). The Drawterm desktop, `:network` and standalone initial-actor examples boot the same kernel image. The [build check](kernel/initial/check-link.sh) rejects privileged C in that image.
 
 Keel checks rights, isolates address spaces and enforces time limits. Cadet actors decide which work to run, what to share and how to publish results.
 
@@ -29,7 +29,7 @@ Run shell commands from `keel-spark`. Type forms in parentheses at the Fennel pr
 | Session and command | What runs there |
 |---|---|
 | [Hosted REPL](spaces/REPL.md) · `./spaces/repl.sh --demo` | Fennel and [Spaces](spaces/SPACES.md) run on the Mac. The demo creates a temporary `:trial` fork and a `:worker`. No VM starts. |
-| [Cadet Studio](mac/README.md) · `open build/mac/Cadet.app` | AppKit, Fennel and a separate local Space collection on the Mac. Each drawing boots the single-CPU split-root guest and returns one frame over vsock. |
+| [Cadet for Mac](mac/README.md) · `open build/mac/Cadet.app` | AppKit and hosted Fennel. One four-CPU Keel guest by default, persistent guest Spaces and sponsor ledger, up to three drawings. Local vsock only. The optional `--studio` painter still boots once per drawing. |
 | [Live desktop](display/README.md) · `./display/terminal.sh --live` | The Mac hosts the shell and [compiler](spaces/compiler.lua). Separate guest actors own the [programs and namespaces](display/README.md#where-does-my-program-live) and [ledger](display/README.md#who-pays-the-bookkeeper). The guest reads `:desktop-boot` and [loads the installed programs](display/initial/space_loader.adb) before the prompt opens. The [initial SPARK actor](net/initial/network_start.adb) sets up the device, starts a scheduler per CPU and a serial actor, then waits. Network actors, drawing programs, the [compositor](display/live/compositor.adb) and the [work queues](display/initial/work_queues.ads) run in guest user mode. |
 | [Standalone Keel](kernel/initial/README.md) · `python3 native/initial/run.py hvf --schedule` | A small first program creates a scheduler and a worker. It delegates permission to run the worker without granting access to its private memory. Build with `./native/build.sh --initial`. |
 | [Guest formulas](formula/LIVE.md) · `(c.connect :hvf)` | A fixed four-CPU guest runs a Fennel computation on a snapshot of a hosted fork. |
@@ -162,7 +162,21 @@ The first two [Getting Started](Getting%20Started.md) experiments run entirely o
 
 At the prompt, `(c.get :trial :total)` should return `42`. Press Ctrl-D to exit. You can skip this step if you want the desktop.
 
+### Build the Mac app
+
+On macOS 15 or later, build and open the local Virtualization.framework desktop.
+
+```sh
+./tools.sh
+./mac/build.sh
+open build/mac/Cadet.app
+```
+
+See [the app guide](mac/README.md) for a clock you can edit and keep across boots. The app runs without the build tools. Its first request to compile a program fetches the pinned cross compiler.
+
 ### Build the live desktop
+
+The following commands are for Drawterm and the networked board.
 
 Check that `python3 --version` works. Install [QEMU](https://formulae.brew.sh/formula/qemu) if needed, for example with `brew install qemu`. The launcher looks for `qemu-system-aarch64` on your path. These commands build Keel, its guest programs and the [Cocoa Drawterm fork](display/README.md#build-the-cocoa-drawterm-fork) with graphical `-D` support.
 

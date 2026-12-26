@@ -1,7 +1,10 @@
 package body Virtblk with SPARK_Mode is
    BAR : constant Word := 16#400C_0000#;
    Pool : constant Word := 16#400B_4000#;
-   IOVA : constant Word := 16#20_0000#;
+   --  A fixed translation selected at link time, never supplied by callers.
+   function IOVA return Word with Import, Convention => C,
+     External_Name => "block_bus_address", Global => null;
+   function Features return Word is (if IOVA = 16#20_0000# then 3 else 1);
    Avail : constant Word := Pool + 128;
    Used : constant Word := Pool + 160;
    Header : constant Word := Pool + 512;
@@ -47,9 +50,9 @@ package body Virtblk with SPARK_Mode is
       W32 (BAR+12, 16#200#);
       W32 (BAR, 1);
       V := R32 (BAR+4);
-      if (V and 3) /= 3 then return; end if;
+      if (V and Features) /= Features then return; end if;
       W32 (BAR+8, 1);
-      W32 (BAR+12, 3);  -- VERSION_1 and ACCESS_PLATFORM
+      W32 (BAR+12, Features);  -- ACCESS_PLATFORM only on the translated board
       W8 (BAR+20, 11);
       V := R8 (BAR+20);
       if V /= 11 then return; end if;
@@ -64,9 +67,9 @@ package body Virtblk with SPARK_Mode is
       V := R16 (BAR+24);
       if V < 8 then return; end if;
       W16 (BAR+24, 8);
-      W64 (BAR+32, IOVA);
-      W64 (BAR+40, IOVA + Avail - Pool);
-      W64 (BAR+48, IOVA + Used - Pool);
+      W32 (BAR+32, IOVA); W32 (BAR+36, 0);
+      W32 (BAR+40, IOVA + Avail - Pool); W32 (BAR+44, 0);
+      W32 (BAR+48, IOVA + Used - Pool); W32 (BAR+52, 0);
       V := R16 (BAR+30);
       if V >= 1024 then return; end if;
       Q.Doorbell := BAR + 16#3000# + V*4;

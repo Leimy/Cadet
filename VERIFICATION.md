@@ -11,6 +11,25 @@ mkdir -p build/verification
 
 All **49 TLA+ models** completed their configured runs. The suites also observed **183 expected counterexamples** in intentionally broken variants. All twenty Lean files checked. Of the 48 results queried with `#print axioms`, 40 reported no dependencies. The finite affinity, first future period boundary, LAN packet size, two return address, bounded startup and two sponsor accounting results reported propositional extensionality (`propext`). See the [run summary](build/verification/current-models.log). The models have different scopes and assumptions. A passing earlier model remains a statement about that particular design.
 
+## Apple desktop
+
+**Only a holder of the console right gets user mappings for the console. A running actor belongs to at most one CPU.** The Apple board changes the physical RAM bias, interrupt wiring and device pages. The execution and device grant rules stay in [Machine](kernel/initial/machine.adb). [Regions.Descriptor and Build](kernel/initial/regions.ads) specify the EL0 leaf permissions and private backing for each initial root. The [Device model](kernel/model/Device.tla) and [pinned and noInheritance](kernel/model/Device.lean) cover device ownership. [Claim](kernel/model/Claim.tla) and [exclusive](kernel/model/Claim.lean) cover dispatch. [Collection](display/model/Collection.lean) covers replay and bounded startup. These models do not encode Apple's PCI layout or device DMA.
+
+After `./tools.sh` and `./mac/build.sh`, run the following from this directory.
+
+```sh
+./mac/check.sh
+. ./env.sh
+mkdir -p build/vz/proof
+gnatprove -Pmac/board/vz.gpr -j4 --mode=all --checks-as-errors=on \
+    --report=all --level=2 --timeout=2 --no-inlining \
+    -u regions.adb machine.adb grants.adb network_start.adb network.adb
+```
+
+The selected Apple units passed 967 checks. The corresponding reference kernel units passed 785 checks and the shared Virtblk and Local_Block units passed 130 in the disk project. The Apple run uses [the VZ constant](mac/board/platform.ads), hence warnings about unreachable alternative board branches and unused arguments of the local network stub. We reran the kernel and display model suites (nine TLA+ models and six Lean files). See [the test](mac/reopen.sh) for separate checks of boot identity, stale execution handles and the saved clock's actual drawing after a compiler-free reboot.
+
+The [link guard](kernel/initial/check-link.sh) inspects both the input list and compilation units. Its negative test adds C and renames C to an allowed object. This assumes honest compiler and linker metadata. GNATprove assumes the imported interfaces, including MMIO and the disk bus address. Assembly, CPU and interrupt hardware, the hypervisor, guest DMA owners, C, host software and disk flush behavior remain outside this proof. The serial actor has a C vsock driver. Both disk owners and the console are trusted with DMA on this board.
+
 ## Desktop programs and namespaces
 
 **A committed journal revision can be replaced only once. A published program retains its original bytes.** The [guest actor](display/collection.c) stages fragments in private memory, commits complete objects before the [compiler client](spaces/compiler.lua) publishes their names, and inserts a fork and its origin in one transaction. The [journal client](spaces/collection.lua) waits for acknowledgement before applying an append. Compaction advances the storage revision even when the Space cursor stays fixed.
@@ -55,7 +74,7 @@ The [graphical test](display/terminal.py) also previewed a fork on the 10-CPU li
 
 ## Single initial actor and live desktop
 
-[The build check](kernel/initial/check-link.py) allowlists the privileged link inputs, then checks the compilation language and source for each unit. [Two negative links](kernel/initial/check-rejection.sh) exercise an extra C input and a renamed C input. [The desktop test](display/check-initial.py) compares the boot image prefix with the standalone kernel and runs the real display protocol on four and 36 TCG CPUs. It holds the clock input constant and checks that the clock credit stays fixed as the simulation moves between CPUs. It checks for actual steals over 40–160 updates without prescribing the order of the winners. It also checks completed scheduler turns, frame masks, trap traces, tickless idle, wakeup and balanced drawing and network receipts.
+[The build check](kernel/initial/check-link.sh) allowlists the privileged link inputs, then checks the compilation language and source for each unit. [Two negative links](kernel/initial/check-rejection.sh) exercise an extra C input and a renamed C input. [The desktop test](display/check-initial.py) compares the boot image prefix with the standalone kernel and runs the real display protocol on four and 36 TCG CPUs. It holds the clock input constant and checks that the clock credit stays fixed as the simulation moves between CPUs. It checks for actual steals over 40–160 updates without prescribing the order of the winners. It also checks completed scheduler turns, frame masks, trap traces, tickless idle, wakeup and balanced drawing and network receipts.
 
 [The parallel test](native/initial/parallel.adb) observed overlapping turns on four and ten CPUs under HVF and on four and 36 under TCG. The 36-CPU run exercised CPUs 1, 2 and 35. Tests also cover duplicate claims, stale identities, preemption, fault isolation, delegation and refund. See [the commands](kernel/initial/README.md#boundaries-and-evidence). GNATprove discharged **784 checks** in the [SPARK project](kernel/initial/initial.gpr) across the kernel, standalone actor examples, desktop bootstrap, service code, queue transitions, ELF decoder, network bootstrap and SPARK network units. The DMA and datagram units overlap with the network proof project. These include bounds, initialization, grant arithmetic and page permissions. The proof assumes the assembly interfaces and serialized kernel transitions. Startup, interrupt delivery, cache and translation maintenance, multicore interleavings and the Mac are outside its scope.
 

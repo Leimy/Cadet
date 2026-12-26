@@ -6,7 +6,7 @@ image=${1:-build/net/stack}
 case "$image" in
     build/display/live|build/native/initial/kernel)
         . ./env.sh
-        exec python3 -B kernel/initial/check-link.py "$image" ;;
+        exec kernel/initial/check-link.sh "$image" build/native/initial ;;
 esac
 for file in "$image"/*.d; do
     for dep in $(cat "$file"); do

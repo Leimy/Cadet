@@ -1,0 +1,38 @@
+
+One desktop, one running Keel guest
+───────────────────────────────────
+Press Return to evaluate a form. Use Up to recall it.
+
+(c.display)
+(c.show :station)
+(c.bindings :simulation)
+(c.balance :physics)
+
+If the simulation exhausts its grant, ask its sponsor for 50 ms of CPU.
+
+(c.refuel :simulation :physics 50)
+
+If all drawings are paused, check (c.display) and refuel the shared display first.
+
+(c.refuel :display :desktop 250)
+
+Build a second clock for a new surface. The first build downloads GNAT (about 128 MB).
+
+(c.fork :timepiece :zulu)
+(c.build :zulu "display/utc.adb")
+(global body (c.text :zulu :source))
+(c.text :zulu :source (string.gsub body "91DDFF" "FFB650"))
+(c.build :zulu)
+(c.fork-actor :clock :utc)
+(c.bind :utc :program :zulu)
+(c.surface :world)
+(c.bind :utc :surface :world)
+(c.bind :utc :input :unix-time)
+(c.start :utc)
+(c.refuel :utc :time 50)
+
+The desktop has its own persistent ledger and program Spaces. Save that clock in the boot plan with
+
+(c.put :desktop-boot :extra :utc)
+
+Use (c.help) for commands. Networking is unavailable on this local board.

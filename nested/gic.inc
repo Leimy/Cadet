@@ -2,8 +2,13 @@
 // Virtual timer PPI 27 is the sole enabled interrupt.
 setup_gic:
     msr cntv_ctl_el0, xzr
+#ifdef APPLE_VZ
+    mov x0, #0x10000000
+    ldr x1, =0x10010000
+#else
     mov x0, #0x08000000
     mov x1, #0x080a0000
+#endif
     ldr w2, [x1, #0x14]
     bic w2, w2, #2
     str w2, [x1, #0x14]

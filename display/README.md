@@ -1,6 +1,6 @@
 # Draw on Keel from a Fennel terminal
 
-For a double-clickable Apple silicon app with a Fennel prompt and a single SPARK painter, see [Cadet Studio](../mac/README.md). It uses Virtualization.framework and a separate hosted collection. The live desktop below uses QEMU.
+[Cadet for Mac](../mac/README.md) runs the multicore desktop with AppKit, a hosted Fennel prompt and two private guest disks. Its local Apple Virtualization.framework board uses vsock. The Drawterm instructions below use QEMU and support Ethernet.
 
 **Want both clocks and the simulation?** Start with `./display/terminal.sh --live`, then [add the UTC clock](#load-a-utc-clock-without-rebooting) and [edit its source in Fennel](#edit-source-with-the-hosted-compiler). [Set your saved clock to start automatically](#reopen-a-saved-clock) when the guest boots.
 

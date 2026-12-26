@@ -628,6 +628,7 @@ if os.getenv("CADET_STUDIO") or (os.getenv("CADET_LIVE") and os.getenv("CADET_IM
         bridge.mountPrograms(os.getenv("CADET_IMAGES"),seed,tonumber(os.getenv("CADET_DESKTOP_PHYSICS_MS")))
     end
 end
+if os.getenv("CADET_VZ") then assert(loadfile("mac/profile.lua"))(commands,bridge) end
 cadet=assert(loadfile("spaces/discovery.lua"))(api,caller,bridge,actorOf,exists,commands)
 if arg[#arg]=="--repl" then
     c=cadet  -- interactive shorthand with exactly the same caller checks

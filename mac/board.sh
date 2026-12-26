@@ -1,0 +1,46 @@
+#!/bin/sh
+set -eu
+cd "$(dirname "$0")/.."
+. ./env.sh
+d=build/vz
+mkdir -p "$d/proof" build/rts/adainclude build/rts/adalib
+cp "$KEEL_TOOLS/system.ads" build/rts/adainclude/
+gcc=aarch64-elf-gcc
+ld=aarch64-elf-ld
+compile() {
+    "$gcc" --RTS=build/rts -gnat2022 -g -mgeneral-regs-only -Os -fno-pie \
+        -ffunction-sections -fdata-sections -fno-tree-loop-distribute-patterns \
+        -fstack-usage -Imac/board -Immu -Ikernel/initial -Idisplay/initial -Inet -Inet/initial \
+        -gnatet="$d/target.atp" -c "$1" -o "$d/$(basename "$1" | cut -d. -f1).o"
+}
+for unit in grants regions machine; do compile kernel/initial/$unit.adb; done
+"$gcc" -g -c native/memory.S -o "$d/memory.o"
+"$gcc" -DAPPLE_VZ -E -P kernel/initial/map.ld.S -o "$d/kernel.ld"
+"$gcc" -g -DTIMER_TEST -DAPPLE_VZ -c kernel/initial/entry.S -o "$d/entry.o"
+"$ld" -z max-page-size=4096 -T "$d/kernel.ld" --gc-sections -Map="$d/kernel.map" \
+    "$d/entry.o" "$d/machine.o" "$d/grants.o" "$d/regions.o" "$d/memory.o" -o "$d/kernel.elf"
+./kernel/initial/check-link.sh "$d/kernel"
+aarch64-elf-objcopy -O binary "$d/kernel.elf" "$d/kernel.img"
+"$gcc" -E -P native/actor.ld.S -o "$d/actor.ld"
+compile display/initial/work_queues.ads
+compile net/keeper_policy.ads
+for unit in images receive_image services disk_service desk_book image_digest space_loader desktop launch start; do
+    compile display/initial/$unit.adb
+done
+compile mac/board/network_start.adb
+compile mac/board/network.adb
+"$gcc" -c net/initial/mmio.S -o "$d/mmio.o"
+"$gcc" -DAPPLE_VZ -D_ada_start=_ada_network_start -c display/initial/ports.S -o "$d/board.o"
+"$gcc" -c native/ports.S -o "$d/words.o"
+"$gcc" -Os -ffreestanding -mgeneral-regs-only -Wall -Werror -c mac/board/console.c -o "$d/console.o"
+(cd "$d" && "$ld" -z max-page-size=4096 --gc-sections -T actor.ld \
+    --defsym=bootstrap_entries=0x40103000 --defsym=elf_file=0x40110000 --defsym=segments=0x40140000 --defsym=startup_page=0x40150000 \
+    board.o network_start.o network.o mmio.o console.o -Map=desktop.map words.o start.o launch.o services.o \
+    disk_service.o desk_book.o image_digest.o space_loader.o keeper_policy.o work_queues.o desktop.o receive_image.o images.o memory.o -o desktop.elf)
+aarch64-elf-objcopy -O binary "$d/desktop.elf" "$d/desktop.bin"
+aarch64-elf-size "$d/kernel.elf" "$d/desktop.elf"
+./native/sdk.sh
+mkdir -p build/display/live
+./display/live-build.sh --vz
+CADET_VZ=1 ./sql/build.sh --station
+build/lua/lua-5.4.8/src/lua mac/pack.lua

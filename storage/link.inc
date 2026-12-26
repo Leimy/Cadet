@@ -40,6 +40,7 @@ static const char *disk_path,*desktop_volume;
 static int peripheral(void) { return display_mode || disk_path!=NULL; }
 static unsigned residents=MEMBERS;
 
+#ifndef CADET_VZ
 // The collection owns one dedicated image. Only create a missing file.
 // QEMU supplies a block device, never a host filesystem or a SQL connection.
 static int start_disk(int hvf) {
@@ -79,6 +80,7 @@ static int start_disk(int hvf) {
     return start_child(args,0,&guest_pid,&guest_fd);
 }
 
+static int apple_desktop(void) { return 0; }
 static int start_network(int hvf) {
     int link[2],yes=1;
     const char *role=getenv("CADET_PAIR_ROLE"),*fd=getenv("CADET_PAIR_FD");
@@ -165,6 +167,18 @@ static int start_network(int hvf) {
     return err;
 }
 
+#else
+static int apple_desktop(void) { return 1; }
+static int start_desktop(void) {
+    char n[16];
+    snprintf(n,sizeof n,"%llu",(unsigned long long)cpus);
+    char *collection=getenv("CADET_COLLECTION_DISK");
+    if (!collection || !desktop_volume) die("missing VZ volumes");
+    char *args[]={"../MacOS/machine",n,"build/vz/desktop.img",(char *)desktop_volume,collection,NULL};
+    return start_child(args,0,&guest_pid,&guest_fd);
+}
+#endif
+
 static void start_actors(void) {
     const char *names[]={"nic","ipv4","udp","service"};
     if (sql_mode) {
@@ -201,7 +215,7 @@ static void start_actors(void) {
             !transfer(guest_fd,&ack,8,0) || ack!=9 ||
             !transfer(guest_fd,&ack,8,0) || ack!=10) die("desktop storage bootstrap failed");
         if (!transfer(guest_fd,&ack,8,0) || ack!=1) die("invalid desktop-boot display program");
-        for (unsigned i=0;i<MEMBERS;i++)
+        if (!apple_desktop()) for (unsigned i=0;i<MEMBERS;i++)
             if (!transfer(guest_fd,&ack,8,0) || ack!=i+5) die("invalid desktop-boot network program");
         if (!transfer(guest_fd,startup,sizeof startup,0) ||
             !transfer(guest_fd,&ack,8,0) || ack!=STACK_READY) die("desktop startup failed");
@@ -371,7 +385,7 @@ static void finish_actors(word hz) {
         returned[i]=r[5];
         seen|=1UL<<i;
     }
-    if (display_mode) {
+    if (display_mode && !apple_desktop()) {
         // The guest retires the four network executions after the views.
         for (unsigned i=0;i<MEMBERS;i++) {
             word r[CLERK_WORDS];

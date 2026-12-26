@@ -8,6 +8,18 @@ package body Regions with SPARK_Mode is
    function Descriptor (I : Slot; Mask : Rights; Program : Image; J : Pages.Slot) return Word is
       VA : constant Word := 16#4000_0000# + Word (J mod 512) * Pages.Page_Size;
    begin
+      --  VZ enters with the MMU off at PA 0x70080000. The shared
+      --  supervisor-only L3 preserves W^X across every TTBR switch.
+      if Apple then
+         case J is
+            when 896 => return 16#7008_7003#;
+            when 897 .. 900 =>
+               return (16#7000_0000# + Word (J - 896) * 2 ** 21) or (Kernel_RW - 2)
+                 or (if J = 898 then Pages.Readonly else 0);
+            when 513 .. 516 => return 0;
+            when others => null;
+         end case;
+      end if;
       case J is
          when 1   => return Root (I) + 4096 + 3;
          when 512 => return Root (I) + 8192 + 3;
@@ -16,15 +28,22 @@ package body Regions with SPARK_Mode is
          when 514 => return 16#4040_0000# or (Kernel_RW - 2) or Pages.Readonly;
          when 1024 .. 1535 =>
             case VA is
-               when 16#4008_0000# .. 16#4008_7FFF# => return VA or Kernel_RX;
-               when 16#4008_8000# .. 16#4009_FFFF# => return VA or Kernel_RW;
+               when 16#4008_0000# .. 16#4008_7FFF# => return (Bias + VA) or Kernel_RX;
+               when 16#4008_8000# .. 16#4009_FFFF# => return (Bias + VA) or Kernel_RW;
                when Code_Base .. Code_Base + 32767 => return (Text (Program) + VA - Code_Base) or User_RX;
                when 16#400F_0000# .. 16#400F_7FFF# =>
-                  return (Data_Base + VA - 16#400F_0000#) or Kernel_RW or Pages.Readonly;
-               when Controller => return 16#0800_0000# or Kernel_RW or 4;
-               when Serial =>
+                  return (Bias + Data_Base + VA - 16#400F_0000#) or Kernel_RW or Pages.Readonly;
+               when Controller => return (if Apple then 16#1000_0000# else 16#0800_0000#) or Kernel_RW or 4;
+               when Serial .. Console_Last =>
                   if (Mask and Console) /= 0 then
-                     return 16#0900_0000# or User_RW or 4; -- device memory
+                     if not Apple then return 16#0900_0000# or User_RW or 4; end if;
+                     case VA - Serial is
+                        when 0 => return 16#5000_0000# or User_RW or 4;
+                        when 4096 => return 16#5000_1000# or User_RW or 4;
+                        when 8192 => return 16#5000_4000# or User_RW or 4;
+                        when 12288 => return 16#5000_8000# or User_RW or 4;
+                        when others => return (16#7042_0000# + VA - Serial - 16384) or User_RW;
+                     end case;
                   end if;
                when Data_Base .. Data_Base + 32767 =>
                   return (Backing (I) + VA - Data_Base) or User_RW;
@@ -55,14 +74,14 @@ package body Regions with SPARK_Mode is
    begin
       for J in Word range 0 .. 15 loop
          T (Leaf_At (16#4011_0000#) + Natural (J)) :=
-           (16#4011_0000# + J * 4096) or User_RW;
+           (Bias + 16#4011_0000# + J * 4096) or User_RW;
          T (Leaf_At (16#4014_0000#) + Natural (J)) :=
-           (16#402C_0000# + J * 4096) or User_RW;
+           (Bias + 16#402C_0000# + J * 4096) or User_RW;
       end loop;
       for J in Page_Number loop
          T (Leaf_At (16#4018_0000#) + Natural (J)) := Shared_Leaf (J, True);
       end loop;
-      T (Leaf_At (16#4015_0000#)) := 16#402E_0000# or User_RW;
+      T (Leaf_At (16#4015_0000#)) := (Bias + 16#402E_0000#) or User_RW;
    end Endow;
 
    function Resource_Entry (N : Resource) return Word is
@@ -73,6 +92,12 @@ package body Regions with SPARK_Mode is
    procedure Board (T : in out Pages.Tables) is
       J : constant Pages.Slot := Board_Base;
    begin
+      if Apple then
+         for N in 0 .. 2 loop
+            T (J + N) := (16#4002_8000# + 32768 * Word (N)) or User_RW or 4;
+         end loop;
+         return;
+      end if;
       T (J - 5) := 16#3F01_8000# or User_RW or 4;
       T (J - 4) := 16#1000_8000# or User_RW or 4;
       for N in 0 .. 2 loop
@@ -114,14 +139,19 @@ package body Regions with SPARK_Mode is
    function Extra (Kind : Extension; J : Pages.Slot) return Word is
    begin
       if Kind = Large_Image then
-         if J = 517 then return 16#40A0_0000# or (User_RX - 2); end if;
-         if J = 518 then return 16#40C0_0000# or (User_RW - 2); end if;
+         if J = 517 then return (Bias + 16#40A0_0000#) or (User_RX - 2); end if;
+         if J = 518 then return (Bias + 16#40C0_0000#) or (User_RW - 2); end if;
       elsif Kind = Other_Image then
-         if J = 519 then return 16#40E0_0000# or (User_RX - 2); end if;
-         if J = 520 then return 16#4100_0000# or (User_RW - 2); end if;
+         if J = 519 then return (Bias + 16#40E0_0000#) or (User_RX - 2); end if;
+         if J = 520 then return (Bias + 16#4100_0000#) or (User_RW - 2); end if;
       elsif J in Leaf (0) .. Leaf (1) then
-         return ((if Kind = Third_Device then 16#4041_8000# else 16#4041_3000#) + Word (J - Leaf (0)) * 4096) or User_RW;
+         return (Bias + (if Kind = Third_Device then 16#4041_8000# else 16#4041_3000#) + Word (J - Leaf (0)) * 4096) or User_RW;
       elsif J in Leaf (8) .. Leaf (11) then
+         if Apple then
+            return ((if Kind = Third_Device then 16#5200_0000# else 16#5100_0000#)
+                    + (case J - Leaf (8) is when 0 => 0, when 1 => 4096,
+                         when 2 => 32768, when others => 16384)) or User_RW or 4;
+         end if;
          return ((if Kind = Third_Device then 16#1000_8000# else 16#1000_4000#) + Word (J - Leaf (8)) * 4096) or User_RW or 4;
       end if;
       return 0;

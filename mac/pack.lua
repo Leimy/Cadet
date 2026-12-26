@@ -1,0 +1,86 @@
+-- Build-time image and first-install volumes. No SQLite on the running host.
+local dir="build/vz/"
+local live="build/display/live/"
+local function read(path)
+    local f=assert(io.open(path,"rb"))
+    local data=assert(f:read("a"))
+    f:close()
+    return data
+end
+local function file(name) return assert(io.open(dir..name,"wb")) end
+local function pad(s,n) return s..("\0"):rep(assert(#s<=n and n-#s)) end
+local kernel,init=read(dir.."kernel.img"),read(dir.."desktop.bin")
+assert(#init>0x5f000 and #init<=0x62000)
+local image=file("desktop.img")
+local function put(pos,bytes)
+    assert(image:seek("set",pos))
+    assert(image:write(bytes))
+end
+put(0,pad(kernel,0x20000))
+put(16,string.pack("<I8",0x1200000))
+put(0x20000,string.pack("<I8I8I8I8I8I8I8",3,47,4,0,3,16,4))
+put(0x21000,init)
+put(0x117ffff,"\0")
+for i,name in ipairs({"desktop-book","collection"}) do
+    local entry=read(dir.."sql/"..(i==1 and "desktop-entry" or "collection-entry")..".elf")
+    put(0x83000+(i-1)*10240,pad(entry,10240))
+    local elf=read(dir.."sql/"..name..".elf")
+    local root=0x40a00000+(i-1)*0x400000
+    assert(string.unpack("<I8",elf,25)==root and string.unpack("<I2",elf,55)==56 and string.unpack("<I2",elf,57)==2)
+    for j=0,1 do
+        local kind,flags,offset,va,pa,size,mem=string.unpack("<I4I4I8I8I8I8I8",elf,65+j*56)
+        assert(kind==1 and flags==5+j and va==pa and pa==root+0x200000*j)
+        assert(size>0 and size<=mem and mem<=0x200000 and offset+size<=#elf)
+        put(pa-0x40080000,elf:sub(offset+1,offset+size))
+    end
+end
+assert(image:close())
+
+local sql=assert(io.popen("/usr/bin/sqlite3 -bail :memory:","w"))
+sql:write([[PRAGMA page_size=1024;
+CREATE TABLE items(name TEXT PRIMARY KEY,rev INTEGER NOT NULL,data BLOB NOT NULL,origin BLOB) WITHOUT ROWID;
+PRAGMA user_version=1;
+BEGIN;
+]])
+local function insert(name,data)
+    assert(#data>0 and #data<=65536)
+    sql:write(("INSERT INTO items VALUES('%s',1,x'%s',NULL);\n"):format(name,
+        data:gsub(".",function(c) return ("%02x"):format(c:byte()) end)))
+end
+local function journal(name,...)
+    local s="CadetSpace1 "..name.."\n"
+    for i,kv in ipairs({...}) do
+        local row=("publish 1 v2 install-%d Create %s"):format(i,kv:gsub(" "," 1 ",1))
+        if not row:find("|",1,true) then row=row.."|" end
+        s=s..("%08d %03d %s\n"):format(i,#row,row)
+    end
+    insert(name,s)
+end
+insert(".elf-Sys000",read(live.."display.elf"))
+journal("boot-display","arch aarch64","elf-aarch64 elf-Sys000")
+journal("desktop-boot","display boot-display","clock clock","simulation simulation")
+for i,actor in ipairs({"clock","simulation"}) do
+    local program=i==1 and "timepiece" or "drawing"
+    local surface=i==1 and "watch" or "lab"
+    local unit=i==1 and "timepiece" or "particles"
+    insert(".elf-App00"..i,read(live..actor..".elf"))
+    insert(".txt-App00"..i,read(live..actor..".source"))
+    journal(program,"arch aarch64","unit "..unit,"source txt-App00"..i,
+        "elf-aarch64 elf-App00"..i.."|arch=1-1,interface=0-0,source=1-3,unit=1-2")
+    journal(surface,"kind draw-v1")
+    journal("ns_"..actor,"program "..program,"input "..(i==1 and "local-time" or "gravity"),"surface "..surface)
+end
+journal("ns_user","work main","ledger ledger_desktop_owner","compiler gnat")
+os.remove(dir.."install.db")
+sql:write("COMMIT;\nVACUUM INTO 'build/vz/install.db';\n")
+assert(sql:close())
+local function disk(name,data)
+    assert(#data<=524288-512)
+    local f=file(name..".raw")
+    f:write(pad(string.pack("<I8I8I8",0x3153465654444343,#data,~#data),512),data)
+    assert(f:seek("set",1048575))
+    f:write("\0")
+    assert(f:close())
+end
+disk("collection",read(dir.."install.db"))
+disk("sponsors","")

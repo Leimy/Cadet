@@ -408,15 +408,23 @@ static int system_command(const char *key,word hz) {
 #include "resident.inc"
 
 static void live(const char *mode) {
+#ifdef CADET_VZ
+    if (!display_mode || strcmp(mode,"vz")) die("expected VZ desktop");
+#else
     if (strcmp(mode,"hvf") && strcmp(mode,"tcg")) die("choose hvf or tcg");
+#endif
     if (setsid()<0) die("cannot detach storage worker");
     int yes=1;
     if (setsockopt(0,SOL_SOCKET,SO_NOSIGPIPE,&yes,sizeof yes))
         die("missing REPL control socket");
+#ifdef CADET_VZ
+    int err=start_desktop();
+#else
     int hvf=!strcmp(mode,"hvf");
     int err=disk_path ? start_disk(hvf) :
         !display_mode && !network_only && getenv("CADET_NO_NIC_FIXTURE") ?
         start_qemu(hvf,"build/native/guest.img",cpus,&guest_pid,&guest_fd) : start_network(hvf);
+#endif
     if (err) die("cannot start native guest");
     atexit(stop_live);
     do { arc4random_buf(&boot_id,sizeof boot_id); boot_id &= INT64_MAX; } while (!boot_id);

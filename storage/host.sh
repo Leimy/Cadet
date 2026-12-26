@@ -15,6 +15,13 @@ for unit in grants reconciliation receipt_store; do
 done
 # Only the argv/stdio shim needs to suppress references to libgnat.
 "$host" -gnat2022 -mmacosx-version-min=13.0 -O2 -gnatp -Istorage -c storage/receipt_host.adb -o "$d/receipt_host.o"
-cc -std=c17 -Wall -Wextra -Werror -O2 -Dmain=store_main storage/server.c \
-    "$d/receipt_host.o" "$d/receipt_store.o" "$d/reconciliation.o" "$d/grants.o" -lsqlite3 -o "$d/store.$$"
-mv "$d/store.$$" "$d/store"
+out=$d/store
+if [ "${1:-}" = --vz ]; then
+    out=build/vz/store
+    set -- -DCADET_VZ
+else
+    set --
+fi
+cc "$@" -std=c17 -Wall -Wextra -Werror -O2 -Dmain=store_main storage/server.c \
+    "$d/receipt_host.o" "$d/receipt_store.o" "$d/reconciliation.o" "$d/grants.o" -lsqlite3 -o "$out.$$"
+mv "$out.$$" "$out"

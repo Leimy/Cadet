@@ -10,6 +10,10 @@ ditto -x -k build/mac/Cadet-arm64.zip "$tmp"
 app="$tmp/Cadet.app"
 codesign --verify --deep --strict "$app"
 if find "$app" \( -name '*.py' -o -name 'qemu*' -o -name '*-gcc' \) | grep .; then exit 1; fi
+"$root/kernel/initial/check-rejection.sh" build/vz
+for binary in "$app"/Contents/MacOS/*; do
+    if strings "$binary" | grep -E 'qemu-system-|python3'; then exit 1; fi
+done
 cd "$app/Contents/Resources"
 mkdir "$tmp/session"
 run() {
@@ -67,5 +71,9 @@ cmp "$tmp/session/sky.bgra" "$tmp/edited"
 if ../MacOS/paint dusk "$tmp/session/bad.bgra" "$tmp/session" < /dev/null 2>/dev/null; then exit 1; fi
 test ! -e "$tmp/session/bad.bgra"
 echo "PASS edit, guest draw, failed build, reopen without compiler, revocation and ELF rejection"
-../MacOS/Cadet --smoke >"$tmp/gui.log"
+../MacOS/Cadet --studio --smoke >"$tmp/gui.log"
 grep 'PASS AppKit' "$tmp/gui.log"
+../MacOS/Cadet --smoke >"$tmp/desktop.log"
+grep 'PASS persistent Keel' "$tmp/desktop.log"
+grep 'PASS guest retirement' "$tmp/desktop.log"
+"$root/mac/reopen.sh" "$app"

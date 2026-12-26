@@ -40,7 +40,7 @@ done
 aarch64-elf-ld -z max-page-size=4096 -T "$d/kernel.ld" --gc-sections \
     -Map="$d/kernel.map" "$d/entry.o" "$d/machine.o" "$d/grants.o" \
     "$d/regions.o" "$d/memory.o" -o "$d/kernel.elf"
-python3 -B kernel/initial/check-link.py "$d/kernel"
+kernel/initial/check-link.sh "$d/kernel"
 aarch64-elf-objcopy -j .kernel -O binary "$d/kernel.elf" "$d/kernel.bin"
 aarch64-elf-objcopy -O binary "$d/kernel.elf" "$d/kernel.img"
 aarch64-elf-size "$d/kernel.elf" "$d/chain.elf" "$d/audit.elf" \

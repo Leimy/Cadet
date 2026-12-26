@@ -1,6 +1,76 @@
-# Cadet Studio for Apple silicon
+# Cadet for Apple silicon
 
-Double-click `Cadet.app` on an Apple silicon Mac running macOS 15 or later. The first launch renders Dawn. Pick **Dusk** or **Night** to run the painter again. Click **Guide** for a short experiment, or type one line at a time and press Return. Up and Down recall commands.
+Double-click `Cadet.app` on an Apple silicon Mac running macOS 15 or later. The clock and simulation run inside one Keel VM. Click **Actors** or **Spaces**, or type a form into the Fennel prompt and press Return. Up and Down recall commands. **Guide** opens a short experiment.
+
+```fennel
+(c.display)
+(c.get :station :simulation)
+(c.get :outputs :simulation)
+(c.bindings :clock)
+(c.balance :physics)
+```
+
+Try `(c.display)` again. Look for the same `:boot` and `:pid` with advancing frame numbers. The app starts with four virtual CPUs. To choose another count, quit first and run the executable from Terminal. Choose 4 through 16 within the Mac's virtualization limit.
+
+```sh
+CADET_CPUS=6 build/mac/Cadet.app/Contents/MacOS/Cadet
+```
+
+### If a drawing stops
+
+Read `(c.display)`. Each actor spends CPU time, measured in microseconds under `:remaining_us`. Grants are in **milliseconds**. If all the drawings say `:paused`, check the shared display first. The hosted prompt keeps working when a guest actor runs out of CPU.
+
+```fennel
+(c.refuel :display :desktop 250)
+(c.refuel :simulation :physics 50)
+(c.refuel :clock :time 50)
+```
+
+Use a line when that actor needs a grant. Omit the transaction name for a fresh request. Use `(c.balance :desktop)` or `(c.balance :time)` to check the sponsor. For an intentional stop, try `(c.kill :simulation)`, then `(c.restart :simulation)` and give the new execution its own credit. The clock keeps its original execution.
+
+### Keep an edited clock across boots
+
+Use fresh names on the first run. The first build downloads and verifies the AArch64 GNAT archive (about 128 MB). The compiler runs on the Mac. The original `:timepiece` stays intact.
+
+```fennel
+(c.fork :timepiece :zulu)
+(c.build :zulu "display/utc.adb")
+(global body (c.text :zulu :source))
+(c.text :zulu :source (string.gsub body "91DDFF" "FFB650"))
+(c.build :zulu)
+(c.reads :zulu :elf-aarch64)
+```
+
+The second build uses the saved source and makes the UTC lettering amber. Read `(c.text :gnat :diagnostics)` if a build fails. The guest checks the executable's input versions before launching. Now give a new actor its own program, drawing surface and time input.
+
+```fennel
+(c.fork-actor :clock :utc)
+(c.surface :world)
+(c.bind :utc :program :zulu)
+(c.bind :utc :surface :world)
+(c.bind :utc :input :unix-time)
+(c.start :utc)
+(c.refuel :utc :time 50)
+(c.put :desktop-boot :extra :utc)
+```
+
+Quit with Command-Q to settle grants. Reopen the app. The guest reads the saved program and bindings and starts the clock on `:world` without invoking GNAT. Check `(c.display :utc)` and `(c.get :station :utc)`. If needed, refuel it. To omit the third clock next boot, use `(c.remove :desktop-boot :extra)`. You can still use `(c.start :utc)` later.
+
+### What persists
+
+The app creates private copies of two 1 MiB disks in `~/Library/Application Support/Cadet/Desktop/` on first launch. Guest SQLite stores program Spaces, source, executable objects, namespaces and the boot plan on `spaces.raw`. The guest bookkeeper owns `sponsors.raw`. Quit before backing up both files together. A new boot creates fresh executions and frames. The app uses the framework's fsync synchronization mode. We tested orderly restart, with no claim about sudden power loss.
+
+The optional compiler cache lives under `Desktop/Compiler`. Studio and the Drawterm desktop keep separate collections. There is no automatic import. The Mac app needs no QEMU, Python, Drawterm or external Lua. For network experiments use the [Drawterm board](../display/README.md). This Apple board exposes local vsock and two disks, with no Ethernet device.
+
+### Where code runs
+
+[AppKit](desktop.inc) displays vectors and hosts the Fennel prompt. A [controller](live.lua) sends time samples and REPL operations over one connection to the [Virtualization.framework helper](machine.m). The guest runs the schedulers, drivers, display, clock, simulation, program loader and SQLite services. Closing the window ends the session. Keep Fennel input and compiler sources trusted since they run with your Mac account's authority.
+
+[Keel's privileged image](../kernel/initial/README.md) contains three SPARK units and two AArch64 assembly units. [The build](board.sh) checks that link separately before packing any userspace code. The [vsock driver](board/console.c), [SQLite adapters](../display/collection.c) and some runtime code are C at EL0. The device owners are trusted with DMA. This board has no guest IOMMU confinement for those devices. See [verification](../VERIFICATION.md#apple-desktop).
+
+## Optional single-frame Studio
+
+Run `build/mac/Cadet.app/Contents/MacOS/Cadet --studio` to open the earlier painter experiment. The first launch renders Dawn. Pick **Dusk** or **Night** to run the painter again. Click **Guide** for a short experiment, or type one line at a time and press Return. Up and Down recall commands.
 
 ```fennel
 (c.station)
@@ -20,7 +90,7 @@ The buttons submit the same Fennel calls you can type. The artist reads its prog
 
 Studio shows the latest frame and labels it with its destination. It saves the journals, bindings, source text and ELF objects under `~/Library/Application Support/Cadet/Studio/Spaces`. Check with `(c.where)`. The frame itself is transient. Reopening shows the saved bindings and waits for you to choose a palette. The Drawterm desktop and shell collections stay separate.
 
-## Edit a program Space
+### Edit the Studio painter
 
 This example changes the color of the dusk sky. The original `:painter` keeps its own source and executable.
 
@@ -38,20 +108,18 @@ The first build fetches the pinned AArch64 GNAT archive (about 128 MB) and runti
 
 Studio builds a trusted Ada `Scene` package with the [painter interface](../display/scene.ads) and a single read-only segment. Build only code you trust. Fennel, Lua and the compiler have your Mac account's authority. Edited programs do not automatically undergo formal verification.
 
-## Where the VM starts and stops
+### Where the Studio VM starts and stops
 
-[AppKit](main.m) runs a separate hosted REPL. The [Studio profile](studio.lua) exposes local Space operations and the compiler. On each draw the hosted shell resolves the current bindings and sends one ELF to [paint](vz.m), the only executable with Apple's virtualization entitlement. It checks the segment layout, installs the code and palette in the fixed guest template, and boots a one-vCPU ARM guest. No host disk or NIC is attached.
+[AppKit](main.m) runs a separate hosted REPL. The [Studio profile](studio.lua) exposes local Space operations and the compiler. On each draw the hosted shell resolves the current bindings and sends one ELF to [paint](vz.m), the Studio helper with Apple's virtualization entitlement. It checks the segment layout, installs the code and palette in the fixed guest template, and boots a one-vCPU ARM guest. No host disk or NIC is attached.
 
 This uses the existing [split-root Keel image](../display/map.ld). The [painter](../display/scene.adb) and [surface service](../display/surface.adb) run at EL0 in separate address spaces. The painter has a single IPC selector. The [board mappings](../display/board.adb) grant the PCI and device windows only to the service. The trusted service owns DMA. It sends 240 opaque rows and a flush over VirtIO vsock port 9004. The host checks the rectangles, acknowledges the complete frame and publishes it after the guest stops. A missing binding blocks a new draw. There is no continuous guest between frames.
-
-For the persistent multicore guest, clock, simulation, guest SQLite, sponsors, UDP or Drawterm, use the [live desktop](../display/README.md). Its boot code and drivers target QEMU's virtual board, including a PL011 serial port and SMMU configuration. Apple's board has a different RAM and device layout. Python currently bridges that desktop's terminal, frame handling and control traffic. Studio uses AppKit and Virtualization.framework directly. No QEMU, Python, Drawterm, 9vz or external Lua installation is needed to run Studio.
 
 ## Build and test
 
 From the project root with Apple command line tools installed, run the following. The build machine needs the cross compiler to create the bundled guest.
 
 ```sh
-./tools.sh --compiler
+./tools.sh
 ./mac/build.sh
 open build/mac/Cadet.app
 ```
@@ -63,6 +131,6 @@ The build also writes `build/mac/Cadet-arm64.zip` and its SHA-256 file. It signs
 ./spaces/repl.sh --check
 ```
 
-The first check extracts the ZIP, verifies signatures, boots the bundled guest and tests an edited fork, failed compilation, reopening without a compiler, removal of a binding and invalid input. It uses copies of the verified toolchain downloads from the build cache. It briefly opens a test window with disposable Spaces. To save a preview of that window, run `CADET_PREVIEW="$PWD/build/mac/Studio.png" ./mac/check.sh`.
+The first check verifies the ZIP and code signatures, tries to link C into the privileged image and exercises both app modes using disposable disks. It tests an edited clock in a four-CPU desktop, a stale kill after restart, and the same saved clock on six CPUs with the compiler cache removed. It checks the amber lettering in the actual drawing. The test uses the build machine's cached compiler downloads.
 
-With the full proof tools installed via `./tools.sh`, run `./display/prove.sh`. GNATprove covers the [SPARK display project](../display/display.gpr). It assumes the machine interfaces and does not verify AppKit, hosted policy, Apple virtualization, DMA or arbitrary replacements for the painter. The guest transition rules, TLA+ models and Lean theorems are unchanged.
+For the live board use [the Apple checks](../VERIFICATION.md#apple-desktop). For Studio run `./display/prove.sh`. GNATprove covers the [SPARK display project](../display/display.gpr). It assumes the machine interfaces and does not verify AppKit, hosted policy, Apple virtualization, DMA or arbitrary replacements for the painter. The guest transition rules, TLA+ models and Lean theorems are unchanged.

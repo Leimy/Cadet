@@ -1,0 +1,253 @@
+-- One reliable stream to the existing Cadet display worker. Guest tickets
+-- name a generation and a frame. A replacement never inherits old pixels.
+local pack,unpack=string.pack,string.unpack
+local function trim(s) return (s:gsub("%z+$","")) end
+local function words(n) return "<"..("I8"):rep(n) end
+local function fields(t) return table.concat(t," ") end
+local magic,hz,pid,cpus,id=unpack(words(5),receive(40))
+assert(magic==0x434144455415 and cpus==tonumber(os.getenv("CADET_CPUS")) and hz>0)
+local boot=("b%024x"):format(id)
+local status={[0]="ok","funded","unfunded","active","duplicate","conflict","retired","restarted",
+              "stale","busy","reserved","returned","consumed","compacted","full","rejected"}
+local errors={[3]="invalid launch","storage unavailable","unknown actor","bind a drawing surface first",
+              "surface already in use","invalid input","expected AArch64","source changed, rebuild first",
+              "missing elf-aarch64","check program bindings"}
+local sources={[0]="none","local-time","gravity","unix-time"}
+local actors,ports,messages={},{},{}
+for i=0,3 do
+    local reason,kind,program,surface,image,name,ticks,attempt=unpack(words(2).."c48c48c16c48I8I8",receive(192))
+    assert(reason<=13 and kind<=3 and (ticks==0)==(attempt==0))
+    name=trim(name)
+    if reason~=0 then
+        if reason~=1 then messages[#messages+1]=errors[reason] or "invalid boot entry" end
+        name=({[0]="display","clock","simulation",""})[i]
+    end
+    actors[i]={name=name,kind=kind,surface=reason==0 and trim(surface) or "",gen=0,seq=0,core=0,
+        owners={[0]=name},dead=reason~=0,left=ticks,
+        sponsor=ticks>0 and ({[0]="desktop","time","physics","time"})[i] or "-"}
+    if name~="" then ports[name]=i end
+end
+local blocked,epoch,ticket,selection,answer=false,0,"-"
+local command="<I8I8c41c41xxxxxxI8I8I8I8I8"
+local function state(i)
+    local a=actors[i]
+    if a.dead then return "retired" end
+    if blocked then return "waiting" end
+    if a.left==0 then return a.sponsor=="-" and "unfunded" or "exhausted" end
+    if i>0 and a.surface~="" and actors[0].left==0 then return "paused" end
+    return "active"
+end
+local function report(result,attempt)
+    local rows={fields{result,attempt or 0,pid,blocked and 1 or 0,cpus,boot,epoch,ticket}}
+    for i=0,3 do
+        local a=actors[i]
+        if a.name~="" then rows[#rows+1]=fields{a.name,state(i),a.surface~="" and a.surface or "-",
+            a.sponsor,a.left*1000000//hz,a.seq,a.gen+1,a.core} end
+    end
+    return table.concat(rows,"\n")
+end
+local blank=("\0"):rep(576)
+local function show()
+    local out=pack("<I8I8I8I8I8",pid,cpus,id,actors[0].left,actors[0].seq)
+    for i=1,3 do
+        local a=actors[i]
+        out=out..pack("<c48c48c16I8I8I8c576",a.name,a.surface,state(i),a.seq,a.core,a.gen,
+                      a.surface~="" and a.frame or blank)
+    end
+    present(out)
+end
+local function exchange(slot,n,payer,ref,op,seen,payload)
+    if slot==6 then payload=pack("c48c48c48",actors[1].surface,actors[2].surface,actors[3].surface) end
+    send(pack(command,slot,n or 0,payer or "",ref or "",actors[1].gen,actors[2].gen,actors[3].gen,op or 0,seen or 1)..(payload or ""))
+    local code,attempt,flags,d,x,y,serial,size,z,g,h,j,e,t=unpack(words(13).."c40",receive(144))
+    if slot==6 then selection={unpack(words(2).."c48c48c16",receive(128))} end
+    epoch,ticket=e,trim(t)
+    if ticket=="" then ticket="-" end
+    blocked=flags&1~=0
+    local left,gen={[0]=d,x,y,z},{[0]=0,g,h,j}
+    for i=0,3 do
+        local a=actors[i]
+        assert(gen[i]==a.gen+((code==7 and n==i) and 1 or 0),"stale generation")
+        a.gen=gen[i]
+        if not blocked then a.left=left[i] end
+        if i>0 and flags&(1<<i)~=0 then a.dead,a.surface,a.frame,a.core=true,"",nil,0 end
+    end
+    actors[0].seq=serial
+    if code==1 then actors[slot].sponsor=payer end
+    answer=nil
+    if size==56+13*88 then answer=receive(size)
+    elseif size~=0 then
+        local mask=7
+        if size==1752 or size==1880 then
+            -- inspection replies include all three views
+        else
+            local m,c0,c1,c2,c3,version=unpack("<BBBBBc3",receive(8))
+            assert(version=="\1DC" and m<8 and math.max(c0,c1,c2,c3)<cpus)
+            mask=m
+            size=size-8
+            actors[0].core,actors[1].core,actors[2].core,actors[3].core=c0,c1,c2,c3
+        end
+        for i=1,3 do
+            if mask&(1<<(i-1))~=0 then
+                assert(size>=584)
+                local a=actors[i]
+                local stamp,frame=unpack("<I8c576",receive(584))
+                size=size-584
+                if not a.dead and stamp>>32==a.gen then
+                    local seq=stamp&0xffffffff
+                    assert(seq>=a.seq,"out of order drawing")
+                    if seq>a.seq then a.frame,a.seq=frame,seq end
+                end
+            end
+        end
+        if size==128 then answer=receive(128) else assert(size==0) end
+    end
+    return assert(status[code]),attempt
+end
+local function sample()
+    local epoch=os.time()
+    local t=os.date("*t",epoch)
+    return (epoch<<20)+3600*t.hour+60*t.min+math.min(t.sec,59)
+end
+local due=0
+local function tick()
+    local when,mask,fast,running=clock_ms(),0,false,false
+    for i=1,3 do
+        local a=actors[i]
+        if a.surface~="" then
+            mask=mask|(1<<(i-1))
+            if a.left>0 then running=true; fast=fast or a.kind==0 or a.kind==2 end
+        end
+    end
+    exchange(4,sample()+mask*86400)
+    show()
+    due=blocked and when+200 or (actors[0].left>0 and running and when+(fast and 17 or 500) or nil)
+end
+local query=0
+local function describe(slot,key)
+    query=query+1
+    assert(query<1<<32)
+    local space=slot>=4
+    if not space and actors[slot].dead then return "retired" end
+    local token=space and query or actors[slot].gen<<32|query
+    local k=key and (#key<=8 and unpack("<I8",pack("c8",key)) or -1) or 0
+    local packet=pack(words(3),slot,token,k)
+    local limit=clock_ms()+1000
+    if blocked then exchange(8) end
+    repeat
+        if blocked then return "waiting" end
+        if actors[0].left==0 then return "refuel display" end
+        if not space and actors[slot].left==0 then return "refuel "..actors[slot].name end
+        exchange(7,space and 0 or sample(),nil,nil,nil,nil,packet)
+        if answer and answer:sub(1,16)==packet:sub(1,16) then
+            local function binding(label,unit,v,purpose)
+                label,unit,purpose=trim(label),trim(unit),trim(purpose)
+                assert(label:match("^[a-z][a-z0-9-]*$") and unit:match("^[a-z0-9/]+$") and purpose:match("^[ -~]+$"))
+                return fields{label,unit,v,purpose}
+            end
+            local rows={"ok"}
+            if not space then
+                for pos=17,73,56 do
+                    local l,u,v,p=unpack("<c8c8I8c32",answer,pos)
+                    if trim(l)~="" then rows[#rows+1]=binding(l,u,v,p) end
+                end
+            else
+                local cut,cursor,a,b,c=unpack(words(5),answer,17)
+                assert(cut<=cursor and cursor<=cut+10)
+                local function owner(i) return actors[i].name~="" and actors[i].name or "-" end
+                rows[1]=fields{"ok",boot,owner(1),a,owner(2),b,owner(3),c,cut,cursor}
+                for i=0,12 do
+                    local target,kind,version,stamp,l,u,v,p=unpack(words(4).."c8c8I8c32",answer,57+i*88)
+                    if kind~=0 and (i>=3 or (version<=cut and kind~=3)) then
+                        assert(target>=1 and target<=3 and kind<=3 and version>0 and version<=cursor and (i<3 or version==cut+i-2))
+                        local generation=stamp>>32
+                        local action=i<3 and "snapshot" or ({"Create","Change","Delete"})[kind]
+                        local row=fields{assert(actors[target].owners[generation]),action,version,generation+1,stamp&0xffffffff}
+                        rows[#rows+1]=row..(kind==3 and "" or " "..binding(l,u,v,p))
+                    end
+                end
+            end
+            return table.concat(rows,"\n")
+        end
+    until clock_ms()>=limit
+    return "busy"
+end
+local function request(line,bytes)
+    if bytes then
+        send(pack(command,17,#bytes,"","",0,0,0,0,0)..bytes)
+        local header=receive(24)
+        local n=unpack("<I8",header,17)
+        assert(n<=3968)
+        return header..receive(n)
+    end
+    if line=="startup" then return table.concat(messages,"\n") end
+    local p={}
+    for s in line:gmatch("%S+") do
+        if #s>40 or not s:match("^[a-z0-9-]+$") then return "invalid" end
+        p[#p+1]=s
+    end
+    local verb,name=p[1],p[2]
+    if verb=="book" and #p==8 then
+        local op=tonumber(name)
+        if not op or (op~=14 and (op<6 or op>11)) then return "invalid" end
+        send(pack(command,16,tonumber(p[4]),p[3],p[5]=="-" and "" or p[5],tonumber(p[8]),0,0,op,tonumber(p[6]))..pack("c41",p[7]))
+        return trim(receive(320)):match("^%s*(.-)%s*$")
+    end
+    if verb=="space" then return describe(assert(({station=4,outputs=5})[name])) end
+    local slot=ports[name]
+    if verb=="inspect" and slot and slot>0 then return describe(slot,p[3]) end
+    local where=({grant=6,give=6,reserve=5,surrender=5,compact=3})[verb]
+    local seen=1
+    if where and p[where] and p[where]:match("^e[1-9]%d*$") then seen=tonumber(table.remove(p,where))
+    elseif where and verb~="grant" then return "invalid" end
+    epoch,ticket=0,"-"
+    if verb=="status" then return report(exchange(8)) end
+    if verb=="epoch" or verb=="compact" then return report(exchange(8,0,name,nil,verb=="epoch" and 5 or 4,seen)) end
+    if verb=="reserve" or verb=="surrender" then
+        return report(exchange(8,tonumber(p[3]),name,p[4],verb=="reserve" and 1 or 3,seen))
+    end
+    if verb=="start" and not slot then
+        for i=1,3 do if actors[i].dead then slot=i;break end end
+        if not slot then return report("full") end
+    end
+    if not slot then return "invalid" end
+    local a=actors[slot]
+    if verb~="start" and name~=a.name then return report("stale") end
+    local arity=({grant=5,give=5,kill=2,hide=2,present=3,restart=2})[verb]
+    if arity and #p==arity+2 then
+        if p[arity+1]~=boot or p[arity+2]~="g"..(a.gen+1) then return report("stale") end
+        p[arity+2],p[arity+1]=nil,nil
+    end
+    local result,id="ok",0
+    if (verb=="restart" or verb=="start") and slot>0 then
+        if not a.dead then return report(a.name==name and "active" or "full") end
+        result,id=exchange(6,slot,name,verb=="start" and "1" or "0")
+        local reason,source,program,surface,image=table.unpack(selection)
+        if reason~=0 then return "launch-error "..(errors[reason] or "invalid launch") end
+        if result=="restarted" then
+            a.name,a.surface,a.kind,a.dead,a.seq,a.core,a.frame,a.sponsor=name,trim(surface),source,false,0,0,nil,"-"
+            ports[name],a.owners[a.gen]=slot,name
+            due=0
+            if verb=="start" then return report(result,id).."\nloaded "..fields{trim(program),trim(image),sources[source]} end
+        end
+    elseif a.dead then return report("retired")
+    elseif verb=="kill" and slot>0 then
+        result,id=exchange(5,slot)
+        if result=="retired" then a.dead,a.surface,a.frame=true,"",nil end
+    elseif verb=="present" and slot>0 then
+        for i=1,3 do if i~=slot and actors[i].surface==p[3] then return "occupied" end end
+        a.surface=p[3]
+    elseif verb=="hide" and slot>0 then a.surface=""
+    elseif verb=="grant" or verb=="give" then
+        result,id=exchange(slot,tonumber(p[4]),p[3],p[5],verb=="give" and 2 or 0,seen)
+    else return "invalid" end
+    due=0
+    return report(result,id)
+end
+exchange(8)
+while true do
+    if due and clock_ms()>=due then tick() end
+    local line,bytes=wait_message(due and math.max(0,due-clock_ms()) or -1)
+    if not line then break end
+    if line~="" then reply(request(line,bytes)..(bytes and "" or "\n")) end
+end

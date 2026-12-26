@@ -1,0 +1,8 @@
+project VZ extends "../../kernel/initial/initial.gpr" is
+   for Source_Dirs use (".");
+   for Object_Dir use "../../build/vz/proof";
+   package Builder is
+      for Global_Compilation_Switches ("Ada") use
+        ("-gnateT=" & VZ'Project_Dir & "../../build/vz/target.atp", "-gnat2022");
+   end Builder;
+end VZ;

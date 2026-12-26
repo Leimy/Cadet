@@ -87,7 +87,7 @@ local function compile()
                   .." "..quote(stage(job.source))
     if job.interface then command=command.." "..quote(stage(job.interface)) end
     publish(service,"result","building",reads)
-    if studio or os.getenv("CADET_BUNDLE")=="1" then
+    if studio or os.getenv("CADET_VZ") or os.getenv("CADET_BUNDLE")=="1" then
         local ready=io.open(os.getenv("KEEL_TOOLS").."/ready","r")
         if ready then ready:close()
         else print("First build downloads and verifies GNAT for AArch64 (128 MB). Please wait.") end

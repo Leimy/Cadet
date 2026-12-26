@@ -526,7 +526,7 @@ package body Machine with SPARK_Mode is
          Reply (OK);
       elsif not More (I).Installed then
          Reply (Denied);
-      elsif Op = 20 and A = 0 and Issuer /= 0 and Current = Issuer then
+      elsif Op = 20 and A = 0 and not Regions.Apple and Issuer /= 0 and Current = Issuer then
          Bind_Device (I);
       elsif Op = 20 and Issuer /= 0 and Current = Issuer and A in 1 .. Regions.Extension'Pos (Regions.Extension'Last) + 1 then
          declare

@@ -67,12 +67,14 @@ notify_peer:
 core:
     mrs x0,tpidrro_el0
     ret
+#ifndef APPLE_VZ
 readable:
     ldr x4,=SERIAL_PAGE
     ldr w0,[x4,#24]
     ubfx w0,w0,#4,#1
     eor w0,w0,#1
     ret
+#endif
 stamp:
     isb
     mrs x0,cntvct_el0
@@ -80,6 +82,7 @@ stamp:
 
 // Arm before the last empty check. The coordinator may wait on any
 // peripheral, even if there are no more serial commands this session.
+#ifndef APPLE_VZ
 .global arm_input
 arm_input:
     ldr x4,=SERIAL_PAGE
@@ -150,3 +153,4 @@ slow_word:
     subs x7,x7,#1
     b.ne 3b
     ret
+#endif

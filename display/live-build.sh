@@ -2,7 +2,15 @@
 set -eu
 cd "$(dirname "$0")/.."
 rts=build/rts
-if [ "${1:-}" = --space ] && [ "${CADET_BUNDLE:-}" = 1 ]; then
+if [ "${1:-}" = --space ] && [ "${CADET_VZ:-}" = 1 ]; then
+    if [ ! -f "$KEEL_TOOLS/ready" ]; then
+        ./tools.sh --compiler >"$3/install.log" 2>&1 || { tail -10 "$3/install.log" >&2; exit 1; }
+        mkdir -p "$KEEL_TOOLS/rts/adainclude" "$KEEL_TOOLS/rts/adalib"
+        cp "$KEEL_TOOLS/system.ads" "$KEEL_TOOLS/rts/adainclude/"
+        touch "$KEEL_TOOLS/ready"
+    fi
+    rts="$KEEL_TOOLS/rts"
+elif [ "${1:-}" = --space ] && [ "${CADET_BUNDLE:-}" = 1 ]; then
     python3 -B release/compiler.py
     rts="$KEEL_TOOLS/rts"
 fi

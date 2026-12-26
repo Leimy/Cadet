@@ -1,25 +1,30 @@
 with Grants; use Grants;
 with Pages;
+with Platform;
 package Regions with Pure, SPARK_Mode is
    use type Word;
    use type Pages.Tables;
    --  Native actor windows from kernel/layout.h. The immutable image is
    --  loaded once. The ELF's data segment is an EL1-only template.
+   --  Actor addresses stay fixed. Only physical backing moves.
+   Apple : constant Boolean := Platform.Apple;
+   Bias : constant Word := (if Apple then 16#3000_0000# else 0);
+   Console_Last : constant Word := (if Apple then 16#400D_BFFF# else 16#400D_0FFF#);
    Code_Base  : constant Word := 16#400A_1000#;
    Serial     : constant Word := 16#400D_0000#;
    Data_Base  : constant Word := 16#4010_0000#;
    Stack_Base : constant Word := 16#4012_0000#;
    Stack_Top  : constant Word := Stack_Base + 16#4000#;
-   Roots      : constant Word := 16#4060_0000#;
+   Roots      : constant Word := Bias + 16#4060_0000#;
    function Root (I : Slot) return Word is (Roots + I * 16#3000#);
    Extent : constant Word := 16#C000#;
    Count : constant Word := Slot'Last + 1;
    Extra_Base : constant Word := Roots + Count * 16#3000#;
    Images_Base : constant Word := Extra_Base + (Count - 8) * Extent;
    pragma Compile_Time_Error
-     (Images_Base + Count * 32768 > 16#40A0_0000#, "context pool exceeds kernel mapping");
+     (Images_Base + Count * 32768 > Bias + 16#40A0_0000#, "context pool exceeds kernel mapping");
    function Private_Base (I : Slot) return Word is
-     (if I < 8 then 16#4022_0000# + I * Extent
+     (if I < 8 then Bias + 16#4022_0000# + I * Extent
       else Extra_Base + (I - 8) * Extent);
    function Backing (I : Slot) return Word is (Private_Base (I))
      with Post =>
@@ -31,7 +36,7 @@ package Regions with Pure, SPARK_Mode is
    --  identical virtual windows and their own physical RX and RW templates.
    subtype Image is Word range 0 .. 2;
    function Text (Program : Image) return Word is
-     (if Program = 0 then Code_Base else 16#4040_0000# + (Program - 1) * 65536);
+     (if Program = 0 then Bias + Code_Base else Bias + 16#4040_0000# + (Program - 1) * 65536);
    function Template (Program : Image) return Word is
      (if Program = 0 then 16#400F_0000# else Text (Program) + 32768);
 
@@ -46,7 +51,7 @@ package Regions with Pure, SPARK_Mode is
          (J in Leaf_At (Code_Base) .. Leaf_At (Code_Base) + 7
             | Leaf_At (Data_Base) .. Leaf_At (Data_Base) + 7
             | Leaf_At (Stack_Base) .. Leaf_At (Stack_Base) + 3
-          or (J = Leaf_At (Serial) and (Mask and Console) /= 0)))
+          or (J in Leaf_At (Serial) .. Leaf_At (Console_Last) and (Mask and Console) /= 0)))
        and then
          (if J in Leaf_At (Code_Base) .. Leaf_At (Code_Base) + 7 then
              (Descriptor'Result and 16#FFFF_F000#) =
@@ -67,9 +72,9 @@ package Regions with Pure, SPARK_Mode is
    --  Keep the shared pool above the staging and startup areas and
    --  below the first privileged trap stack.
    subtype Page_Number is Word range 0 .. 21;
-   Shared_Base : constant Word := 16#402E_1000#;
+   Shared_Base : constant Word := Bias + 16#402E_1000#;
    pragma Compile_Time_Error
-     (Shared_Base + (Page_Number'Last + 1) * 4096 > 16#4030_0000#,
+     (Shared_Base + (Page_Number'Last + 1) * 4096 > Bias + 16#4030_0000#,
       "shared pages overlap privileged stacks");
    procedure Endow (T : in out Pages.Tables);
 
@@ -82,7 +87,7 @@ package Regions with Pure, SPARK_Mode is
    function Leaf (N : Resource) return Pages.Slot is
      (if N < 8 then Leaf_At (Pool) + N else Leaf_At (Registers) + N - 8);
    function Resource_Page (N : Resource) return Word is
-     (if N < 8 then 16#4040_0000# + 4096 * Word (N)
+     (if N < 8 then Bias + 16#4040_0000# + 4096 * Word (N)
       else 16#1000_0000# + 4096 * Word (N - 8));
    function Resource_Entry (N : Resource) return Word
      with Post =>

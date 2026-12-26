@@ -4,6 +4,8 @@ The board starts one ordinary, preemptible actor. That actor can reserve resourc
 
 The [live Cadet desktop](../../display/README.md#send-udp-from-drawterm) and [headless network session](../../net/STACK.md#run-the-stack-on-the-desktop-kernel) boot the same kernel with one [initial program](../../net/initial/network_start.adb). The desktop bootstrap also carries the two user-mode storage services. The [mixed clerk/UDP, disk and SQL guests](../README.md) still use their original resident services.
 
+The [Mac app](../../mac/README.md) compiles these privileged sources for the Apple board. The [build script](../../mac/board.sh) links and checks the kernel separately, then links the EL0 desktop. Inspect `build/vz/kernel.map` for privileged inputs and `build/vz/desktop.map` for the serial driver. The desktop and its clients communicate with the Mac over one vsock connection throughout the boot.
+
 ## Try it
 
 From `keel-spark`, after [toolchain setup](../../README.md#reproduce-on-apple-silicon), build once. Subsequent runs require Python, QEMU and the build products. Use `tcg` in place of `hvf` for emulation.
@@ -158,6 +160,6 @@ python3 native/initial/run.py hvf --check
 python3 native/initial/run.py tcg --parallel --cpus 36
 ```
 
-The [build guard](check-link.py) checks the full privileged link map and the language and source recorded for each compilation unit before producing the boot image. The only inputs are Machine, Grants and Regions in SPARK, plus AArch64 entry and memory routines. `Convention => C` specifies a calling convention. The [negative test](check-rejection.sh) tries an additional C object and a C object under an allowed filename. The [desktop test](../../display/check-initial.py) compares the kernel bytes, checks tickless idle and placement on 4 and 36 TCG CPUs and forces replenishment with a 1 ms allowance every 20 ms. See the [renewal evidence](../../VERIFICATION.md#independent-service-budgets).
+The [build guard](check-link.sh) checks the full privileged link map and the language and source recorded for each compilation unit before producing the boot image. The only inputs are Machine, Grants and Regions in SPARK, plus AArch64 entry and memory routines. `Convention => C` specifies a calling convention. The [negative test](check-rejection.sh) tries an additional C object and a C object under an allowed filename. The [desktop test](../../display/check-initial.py) compares the kernel bytes, checks tickless idle and placement on 4 and 36 TCG CPUs and forces replenishment with a 1 ms allowance every 20 ms. See the [renewal evidence](../../VERIFICATION.md#independent-service-budgets).
 
 GNATprove checks the [transfer and delegation contracts](grants.ads), disjoint backing ranges, page descriptors, initialization and runtime checks. The [audit ELF](../../native/initial/audit.adb) also tests refusal, subtree reclamation and root preemption. The emulated test checks exception traces for the specific data and stack addresses used by the [isolation tests](../../native/initial/isolation.S). The trusted boot inputs, assembly, register transfers, linker addresses and hardware remain outside the proof. These checks do not establish end-to-end isolation or multicore correctness.

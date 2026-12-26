@@ -6,6 +6,8 @@ cd "$(dirname "$0")/.."
 export MACOSX_DEPLOYMENT_TARGET=15.0
 ./policy/host.sh
 ./display/build.sh
+./mac/board.sh
+./storage/host.sh --vz
 mkdir -p build/mac
 stage=$(mktemp -d "${TMPDIR:-/tmp}/cadet-build.XXXXXX")
 trap 'rm -rf "$stage"' EXIT
@@ -23,9 +25,19 @@ src="$stage/lua-5.4.8/src"
 make -s -C "$src" -j4 posix
 cc -O2 -std=c17 -Wall -Wextra -Werror -DCADET_STUDIO -I"$src" spaces/shell.c spaces/journal.c \
     "$src/liblua.a" -o "$bin/cadet-repl"
+cc -O2 -Wall -Werror -Wno-unused-function -I"$src" mac/controller.c "$src/liblua.a" -o "$bin/controller"
+cc -O2 -std=c17 -Wall -Wextra -Werror -Wno-unused-function -DCADET_VZ -I"$src" spaces/shell.c spaces/journal.c spaces/guest-repl.c \
+    "$src/liblua.a" -o "$bin/live-repl"
+cp build/vz/store "$bin/store"
+cc -O2 -Wall -Werror -fobjc-arc -framework Foundation -framework Virtualization mac/machine.m -o "$bin/machine"
 cc -O2 -Wall -Werror -fobjc-arc -framework Cocoa -framework QuartzCore mac/main.m -o "$bin/Cadet"
 cc -O2 -Wall -Werror -fobjc-arc -framework Foundation -framework Virtualization mac/vz.m -o "$bin/paint"
-for f in build/display/vz.img build/display/scene.elf build/display/client.o \
+for f in mac/profile.lua mac/live.lua mac/Desktop.txt spaces/collection.lua display/funding.lua \
+    build/vz/desktop.img build/vz/collection.raw build/vz/sponsors.raw \
+    display/live-build.sh native/link.sh build/native/actor.ld build/native/crt0.o build/native/libcadet.a \
+    build/display/live/canvas.o build/display/live/space_station.o display/live/canvas.ads \
+    display/live/space_station.ads display/live/clock_face.ads display/live/clock_face.adb display/utc.adb display/sketch.adb \
+    build/display/vz.img build/display/scene.elf build/display/client.o \
     build/policy/fennel disk/api.lua sql/api.lua \
     spaces/desk.lua spaces/space.lua spaces/records.lua spaces/inputs.lua spaces/ledgers.lua \
     spaces/formulas.lua spaces/discovery.lua spaces/live_spaces.lua spaces/guest.lua spaces/compiler.lua \
@@ -50,7 +62,8 @@ for exe in "$bin/"*; do
         exit 1
     fi
 done
-codesign --force --sign - "$bin/cadet-repl"
+for f in cadet-repl live-repl controller store; do codesign --force --sign - "$bin/$f"; done
+codesign --force --sign - --entitlements mac/virtualization.plist "$bin/machine"
 codesign --force --sign - --entitlements mac/virtualization.plist "$bin/paint"
 codesign --force --sign - "$app"
 codesign --verify --strict --deep "$app"

@@ -11,18 +11,12 @@ fetch() {
         curl -fL "$2" -o "$d/$1.part"
         mv "$d/$1.part" "$d/$1"
     fi
-    python3 - "$d/$1" "$3" "$4" <<'PY'
-import hashlib, sys
-path, algo, expected = sys.argv[1:]
-with open(path,'rb') as f:
-    if hashlib.new(algo, f.read()).hexdigest() != expected:
-        sys.exit("wrong checksum for " + path)
-PY
+    printf '%s  %s\n' "$3" "$d/$1" | shasum -a 256 -c -
 }
 fetch sqlite.zip https://www.sqlite.org/2026/sqlite-amalgamation-3550000.zip \
-    sha3_256 d1ae05ff834bde94ce8d795034d3727ea12fae09711b96703539ba580b824214
+    c3408626159420e3096ff78825648787eb92e3e1250ecbae1ea096cfeb1fd782
 fetch compiler-rt.tar.xz "https://github.com/llvm/llvm-project/releases/download/llvmorg-21.1.8/$rt.tar.xz" \
-    sha256 dd54ae21aee1780fac59445b51ebff601ad016b31ac3a7de3b21126fd3ccb229
+    dd54ae21aee1780fac59445b51ebff601ad016b31ac3a7de3b21126fd3ccb229
 mode=${1:-}
 if [ "$mode" != --engine ] && [ "$mode" != --station ]; then
     ./disk/build.sh
@@ -54,28 +48,38 @@ for f in adddf3 divdf3 comparedf2 fixdfdi fixdfsi fixunsdfdi floatdidf floatundi
 done
 if [ "$mode" = --station ]; then
     out=build/net/initial
+    board=
+    if [ "${CADET_VZ:-}" = 1 ]; then
+        out=build/vz/sql
+        mkdir -p "$out"
+        board=-DAPPLE_VZ
+    fi
     for unit in virtblk local_block; do
         aarch64-elf-gcc --RTS=build/rts -gnat2022 -mgeneral-regs-only -Os -fno-pie \
             -fno-tree-loop-distribute-patterns -Idisk -c "disk/$unit.adb" -o "$out/$unit.o"
     done
-    aarch64-elf-gcc -c disk/registers.S -o "$out/registers.o"
-    for src in net/service net/space-service net/station-book sql/vfs sql/libc; do
+    aarch64-elf-gcc $board -c disk/registers.S -o "$out/registers.o"
+    sources="sql/vfs sql/libc"
+    if [ -z "$board" ]; then sources="$sources net/service net/space-service net/station-book"; fi
+    for src in $sources; do
         clang "$@" -Wall -Wextra -Werror -DSTATION_SPACE -c "$src.c" -o "$out/${src##*/}.o"
     done
-    aarch64-elf-ld -z max-page-size=4096 --gc-sections --defsym=station_image=1 -T sql/engine.ld \
-        "$out/service.o" "$out/space-service.o" "$out/vfs.o" "$out/libc.o" \
-        "$out/virtblk.o" "$out/local_block.o" "$out/registers.o" build/display/initial/space_guard.o \
-        "$d/sqlite3.o" $objects build/native/libcadet.a -o "$out/space.elf"
-    id=$(shasum -a 256 "$out/space.elf" | cut -d ' ' -f1)
-    ./native/link.sh "$out/station.elf" sql/start.S -DSTATION_SPACE "-DENGINE_ID=\"$id\""
-    aarch64-elf-gcc --RTS=build/rts -gnat2022 -mgeneral-regs-only -Os -fno-pie \
-        -Inet -c net/station_grants.adb -o "$out/station_grants.o"
-    aarch64-elf-ld -z max-page-size=4096 --gc-sections --defsym=book_image=1 -T sql/engine.ld \
-        "$out/station-book.o" "$out/station_grants.o" "$out/vfs.o" "$out/libc.o" \
-        "$out/virtblk.o" "$out/local_block.o" "$out/registers.o" \
-        "$d/sqlite3.o" $objects build/native/libcadet.a -o "$out/book.elf"
-    id=$(shasum -a 256 "$out/book.elf" | cut -d ' ' -f1)
-    ./native/link.sh "$out/book-entry.elf" sql/start.S -DSTATION_BOOK "-DENGINE_ID=\"$id\""
+    if [ -z "$board" ]; then
+        aarch64-elf-ld -z max-page-size=4096 --gc-sections --defsym=station_image=1 -T sql/engine.ld \
+            "$out/service.o" "$out/space-service.o" "$out/vfs.o" "$out/libc.o" \
+            "$out/virtblk.o" "$out/local_block.o" "$out/registers.o" build/display/initial/space_guard.o \
+            "$d/sqlite3.o" $objects build/native/libcadet.a -o "$out/space.elf"
+        id=$(shasum -a 256 "$out/space.elf" | cut -d ' ' -f1)
+        ./native/link.sh "$out/station.elf" sql/start.S -DSTATION_SPACE "-DENGINE_ID=\"$id\""
+        aarch64-elf-gcc --RTS=build/rts -gnat2022 -mgeneral-regs-only -Os -fno-pie \
+            -Inet -c net/station_grants.adb -o "$out/station_grants.o"
+        aarch64-elf-ld -z max-page-size=4096 --gc-sections --defsym=book_image=1 -T sql/engine.ld \
+            "$out/station-book.o" "$out/station_grants.o" "$out/vfs.o" "$out/libc.o" \
+            "$out/virtblk.o" "$out/local_block.o" "$out/registers.o" \
+            "$d/sqlite3.o" $objects build/native/libcadet.a -o "$out/book.elf"
+        id=$(shasum -a 256 "$out/book.elf" | cut -d ' ' -f1)
+        ./native/link.sh "$out/book-entry.elf" sql/start.S -DSTATION_BOOK "-DENGINE_ID=\"$id\""
+    fi
     for unit in grants reconciliation receipt_store desk_receipts; do
         aarch64-elf-gcc --RTS=build/rts -gnat2022 -mgeneral-regs-only -Os -fno-pie \
             -ffunction-sections -fdata-sections -Istorage -c "storage/$unit.adb" -o "$out/$unit.o"
@@ -95,7 +99,7 @@ if [ "$mode" = --station ]; then
         "$out/virtblk.o" "$out/local_block.o" "$out/registers.o" "$d/sqlite3.o" $objects build/native/libcadet.a -o "$out/collection.elf"
     id=$(shasum -a 256 "$out/collection.elf" | cut -d ' ' -f1)
     ./native/link.sh "$out/collection-entry.elf" sql/start.S -DSTATION_BOOK "-DENGINE_ID=\"$id\""
-    aarch64-elf-size "$out/space.elf" "$out/book.elf" "$out/desktop-book.elf" "$out/collection.elf"
+    aarch64-elf-size "$out/desktop-book.elf" "$out/collection.elf"
     exit
 fi
 # The hosted ledger and this native EL0 actor use the same SPARK policy.

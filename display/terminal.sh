@@ -22,7 +22,7 @@ case " $* " in
         ./display/live-build.sh
     else
         for file in kernel/initial/*.ad? kernel/initial/entry.S kernel/initial/map.ld.S \
-            kernel/initial/check-link.py kernel/check-layout.sh kernel/frames.inc kernel/layout.h kernel/smp.h \
+            kernel/initial/check-link.sh kernel/check-layout.sh kernel/frames.inc kernel/layout.h kernel/smp.h \
             native/initial/build.sh native/sdk.sh native/actor.ld.S mmu/pages.ads native/memory.S native/ports.S \
             nested/gic.inc vectors.inc pairs.inc \
             net/initial/*.ad? net/initial/mmio.S net/*.h net/client-*.c net/nic.c net/udp.c net/service.c net/space-service.c net/station-book.c net/station_grants.ad? disk/virtblk.ad? disk/local_block.ad? sql/build.sh sql/engine.ld sql/start.S sql/vfs.c sql/libc.c net/ipv4.c net/datagrams.ad? net/space_guard.ads net/keeper_policy.ads net/lease.ad? \

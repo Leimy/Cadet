@@ -2,6 +2,23 @@
 // starts runnable. Secondary PEs wait for an explicit EL0 assignment.
 #include "../layout.h"
 #include "../smp.h"
+#ifdef APPLE_VZ
+#define PA(x) (x + 0x30000000)
+.section .supervisor,"a"
+    .space 128*8
+    .set phys,0x70080000
+    .rept 8
+    .quad phys | 0x40000000000783
+    .set phys,phys+4096
+    .endr
+    .rept 24
+    .quad phys | 0x60000000000703
+    .set phys,phys+4096
+    .endr
+    .space 352*8
+#else
+#define PA(x) x
+#endif
 .section .text.boot, "ax"
 .global _start, __gnat_last_chance_handler
 _start:
@@ -24,6 +41,17 @@ boot:
     stp xzr,xzr,[x0],#16
     b 1b
 2:  bl setup_gic
+#ifdef APPLE_VZ
+    // PCI slot 7, INTx 71. Route only the console wake to PE 0.
+    mov x0,#0x10000000
+    mov w1,#128
+    str w1,[x0,#0x88]
+    mov w2,#0xc0
+    strb w2,[x0,#0x447]
+    mov x2,#0x6238
+    str xzr,[x0,x2]
+    str w1,[x0,#0x108]
+#else
     // CPU 0 owns the PL011 line. Its owner controls the UART mask.
     ldr x0,=boot_grant
     ldr x0,[x0,#32]
@@ -49,8 +77,17 @@ boot:
     strb w1,[x0,#0x424]
     mov x2,#0x6120
     str xzr,[x0,x2]
+#endif
 1:  bl local_gic
     dsb sy
+#ifdef APPLE_VZ
+    ldr x20,=boot_grant
+    ldr x20,[x20,#48]
+    cmp x20,#4
+    b.lo failed
+    cmp x20,#16
+    b.hi failed
+#endif
     mov x19,#1
 power:
     ldr x0,=0xc4000003
@@ -64,7 +101,11 @@ power:
     b.eq online
     cbnz x0,failed
     add x19,x19,#1
+#ifdef APPLE_VZ
+    cmp x19,x20
+#else
     cmp x19,#MAX_CPUS
+#endif
     b.lo power
 online:
     mrs x0,cntfrq_el0
@@ -122,7 +163,7 @@ secondary:
 
 stack:
     mrs x2,tpidrro_el0
-    ldr x9,=0x40304000
+    ldr x9,=PA(0x40304000)
     add x9,x9,x2,lsl #14
     mov sp,x9
     ret
@@ -130,7 +171,11 @@ stack:
 local_gic:
     msr cntv_ctl_el0,xzr
     mrs x2,tpidrro_el0
+#ifdef APPLE_VZ
+    ldr x1,=0x10010000
+#else
     mov x1,#0x080a0000
+#endif
     add x1,x1,x2,lsl #17
     ldr w2,[x1,#0x14]
     bic w2,w2,#2
@@ -198,7 +243,7 @@ fresh_memory:
 // Copy the constructor's staging windows to a reserved vacant slot.
 .global seal_image
 seal_image:
-    ldr x2,=0x402c0000
+    ldr x2,=PA(0x402c0000)
     mov x3,x0
     mov x4,#WINDOW
 1:  ldp x5,x6,[x2],#16
@@ -222,7 +267,7 @@ seal_image:
     mov x6,x30
     bl fresh_memory
     mov x30,x6
-    ldr x1,=0x402e0000
+    ldr x1,=PA(0x402e0000)
     sub x0,x0,#STACK_SIZE
     mov x2,#4096
 1:  ldp x3,x4,[x1],#16

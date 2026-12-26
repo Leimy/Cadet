@@ -35,6 +35,7 @@ static int start_child(char **args,int worker,pid_t *pid,int *fd) {
     else *fd=pair[0];
     return err;
 }
+#ifndef CADET_VZ
 static int start_qemu(int hvf,char *image,unsigned cpus,pid_t *pid,int *fd) {
     char count[16];
     snprintf(count,sizeof count,"%u",cpus);
@@ -44,6 +45,7 @@ static int start_qemu(int hvf,char *image,unsigned cpus,pid_t *pid,int *fd) {
         "-kernel",image,NULL};
     return start_child(args,0,pid,fd);
 }
+#endif
 static int transfer(int fd,void *data,size_t size,int writing) {
     char *p=data;
     while (size) {

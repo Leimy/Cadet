@@ -13,6 +13,7 @@
 #include "../net/stack.h"
 #include "../kernel/layout.h"
 
+#ifndef CADET_VZ
 static int serial=-1;
 static pid_t child;
 static pthread_t reader;
@@ -125,6 +126,7 @@ static int connect_guest(lua_State *L) {
     lua_pushinteger(L,cpus);
     return 4;
 }
+#endif
 // Send bearer tickets directly over the terminal's private socket. They
 // must not appear in an external command line or in the REPL transcript.
 static int desktop_request(lua_State *L) {
@@ -168,6 +170,7 @@ static int request_id(lua_State *L) {
     lua_pushstring(L,id);
     return 1;
 }
+#ifndef CADET_VZ
 static int send_job(lua_State *L) {
     size_t size;
     const char *packet=luaL_checklstring(L,1,&size);
@@ -469,6 +472,9 @@ void guest_api(lua_State *L) {
     lua_register(L,"route_guest",route_guest);
     lua_register(L,"collect_guest",collect);
     lua_register(L,"disconnect_guest",disconnect_guest);
+#else
+void guest_api(lua_State *L) {
+#endif
     lua_register(L,"native_request_id",request_id);
     lua_register(L,"desktop_request",desktop_request);
 }
