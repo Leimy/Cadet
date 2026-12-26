@@ -1,0 +1,54 @@
+import Init
+
+namespace Cadet.Vsock
+
+-- Offsets within the 8-page Console_Window grant, in bytes. A device
+-- conforming to these split rings may touch any byte in a posted span.
+inductive Span : Nat → Nat → Prop
+  | descriptors (q : Nat) (hq : q < 3) : Span (4096*q) 128
+  | available (q : Nat) (hq : q < 3) : Span (4096*q + 256) 22
+  | used (q : Nat) (hq : q < 3) : Span (4096*q + 512) 70
+  | event : Span 10240 4
+  | rx : Span 12288 16384
+  | tx (payload : Nat) (fits : payload ≤ 3808) : Span 28672 (44 + payload)
+
+private theorem fits {o n : Nat} (s : Span o n) : o + n ≤ 32768 := by
+  cases s with
+  | descriptors q h =>
+    exact Nat.le_trans (Nat.add_le_add_right (Nat.mul_le_mul_left 4096
+      (show q ≤ 2 from Nat.le_of_lt_succ h)) 128) (by decide)
+  | available q h =>
+    exact Nat.le_trans (Nat.add_le_add_right (Nat.add_le_add_right
+      (Nat.mul_le_mul_left 4096 (show q ≤ 2 from Nat.le_of_lt_succ h)) 256) 22) (by decide)
+  | used q h =>
+    exact Nat.le_trans (Nat.add_le_add_right (Nat.add_le_add_right
+      (Nat.mul_le_mul_left 4096 (show q ≤ 2 from Nat.le_of_lt_succ h)) 512) 70) (by decide)
+  | event | rx => decide
+  | tx _ h =>
+    exact Nat.le_trans (Nat.add_le_add_left (Nat.add_le_add_left h 44) 28672) (by decide)
+
+-- No truncation in the low 32-bit queue registers. The CPU alias of
+-- that byte is inside the eight mapped leaves, after the four MMIO pages.
+theorem grant (offset length i : Nat) (posted : Span offset length) (byte : i < length) :
+    0x70420000 + offset + i < 0x70428000 ∧
+    0x70420000 + offset + i < 2^32 ∧
+    0x400d4000 + offset + i < 0x400dc000 := by
+  have within := Nat.lt_of_lt_of_le (Nat.add_lt_add_left byte offset) (fits posted)
+  have phys : 0x70420000 + offset + i < 0x70428000 := by
+    rw [Nat.add_assoc]
+    exact Nat.add_lt_add_left within 0x70420000
+  refine ⟨phys, Nat.lt_trans phys (by decide), ?_⟩
+  rw [Nat.add_assoc]
+  exact Nat.add_lt_add_left within 0x400d4000
+
+-- The used length is device supplied. Only the validated suffix after
+-- the header may be read. It cannot extend into the transmit page.
+theorem receive (n cursor : Nat) (valid : n ≤ 16384)
+    (header : 44 ≤ cursor) (pending : cursor < n) :
+    12288 + 44 ≤ 12288 + cursor ∧ 12288 + cursor < 28672 := by
+  exact ⟨Nat.add_le_add_left header 12288,
+    Nat.add_lt_add_left (Nat.lt_of_lt_of_le pending valid) 12288⟩
+
+#print axioms grant
+#print axioms receive
+end Cadet.Vsock

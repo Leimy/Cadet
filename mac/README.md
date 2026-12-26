@@ -64,9 +64,11 @@ The optional compiler cache lives under `Desktop/Compiler`. Studio and the Drawt
 
 ### Where code runs
 
-[AppKit](desktop.inc) displays vectors and hosts the Fennel prompt. A [controller](live.lua) sends time samples and REPL operations over one connection to the [Virtualization.framework helper](machine.m). The guest runs the schedulers, drivers, display, clock, simulation, program loader and SQLite services. Closing the window ends the session. Keep Fennel input and compiler sources trusted since they run with your Mac account's authority.
+Apple Virtualization.framework boots Keel as the guest kernel. There is no embedded Drawterm. [AppKit](desktop.inc) paints the guest's drawing commands and presents the hosted Fennel prompt. A [controller](live.lua) sends time samples and REPL operations over one connection to the [Virtualization.framework helper](machine.m). The guest runs the schedulers, drivers, display, clock, simulation, program loader and SQLite services. Closing the window ends the session. Keep Fennel input and compiler sources trusted since they run with your Mac account's authority.
 
-[Keel's privileged image](../kernel/initial/README.md) contains three SPARK units and two AArch64 assembly units. [The build](board.sh) checks that link separately before packing any userspace code. The [vsock driver](board/console.c), [SQLite adapters](../display/collection.c) and some runtime code are C at EL0. The device owners are trusted with DMA. This board has no guest IOMMU confinement for those devices. See [verification](../VERIFICATION.md#apple-desktop).
+[Keel's privileged image](../kernel/initial/README.md) contains three SPARK units and two AArch64 assembly units. [The build](board.sh) checks that link separately before packing any userspace code. The [SPARK vsock driver](board/vsock.adb) runs in the EL0 serial actor. The [SQLite adapters](../display/collection.c) and some user runtime code still use C.
+
+The CPU enforces the actor's page permissions. DMA is different. A device uses guest physical addresses supplied by its driver. [The proof](../VERIFICATION.md#apple-desktop) checks that this driver uses only the granted pages and gives the device ranges inside its 32 KiB pool. The board has no guest IOMMU enforcing that limit on replacement code or a misbehaving device.
 
 ## Optional single-frame Studio
 
@@ -131,6 +133,6 @@ The build also writes `build/mac/Cadet-arm64.zip` and its SHA-256 file. It signs
 ./spaces/repl.sh --check
 ```
 
-The first check verifies the ZIP and code signatures, tries to link C into the privileged image and exercises both app modes using disposable disks. It tests an edited clock in a four-CPU desktop, a stale kill after restart, and the same saved clock on six CPUs with the compiler cache removed. It checks the amber lettering in the actual drawing. The test uses the build machine's cached compiler downloads.
+The first check verifies the ZIP and code signatures, tries to link C into the privileged image and exercises both app modes using disposable disks. It tests an edited clock in a four-CPU desktop, a stale kill after restart, and the same saved clock on six CPUs with the compiler cache removed. It checks the amber lettering in the actual drawing and verifies a 65,536-byte vsock round trip across the reboot. The test uses the build machine's cached compiler downloads.
 
-For the live board use [the Apple checks](../VERIFICATION.md#apple-desktop). For Studio run `./display/prove.sh`. GNATprove covers the [SPARK display project](../display/display.gpr). It assumes the machine interfaces and does not verify AppKit, hosted policy, Apple virtualization, DMA or arbitrary replacements for the painter. The guest transition rules, TLA+ models and Lean theorems are unchanged.
+For the live board run [the Apple checks](../VERIFICATION.md#apple-desktop) with `./mac/prove.sh`. For Studio run `./display/prove.sh`. GNATprove covers the [SPARK display project](../display/display.gpr). It assumes the machine interfaces and does not verify AppKit, hosted policy, Apple virtualization, DMA or arbitrary replacements for the painter.

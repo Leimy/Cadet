@@ -74,6 +74,11 @@ cat >"$tmp/first.fnl" <<'END'
 (assert (= before.boot after.boot))
 (c.put :main :boot before.boot)
 (c.put :main :image id)
+;; A maximum-size object spans multiple RX buffers and bounded TX batches.
+(local bytes (string.rep "0123456789abcdef" 4096))
+(c.text :main :stream bytes)
+(assert (= bytes (c.text :main :stream)))
+(print "PASS 65536-byte vsock round trip")
 (print "PASS single boot, actor restart, stale kill, UTC compile, launch and funding" before.boot id)
 END
 cat >"$tmp/second.fnl" <<'END'
@@ -85,6 +90,7 @@ cat >"$tmp/second.fnl" <<'END'
     (set d (c.display))))
 (assert (> d.actors.utc.frame 0))
 (assert (= d.cpus 6))
+(assert (= (string.rep "0123456789abcdef" 4096) (c.text :main :stream)))
 (assert (not= d.boot (c.get :main :boot)))
 (assert (= (c.get :main :image) (c.get :zulu :elf-aarch64)))
 (assert (= :world d.actors.utc.surface))

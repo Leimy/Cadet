@@ -1,6 +1,7 @@
 with Grants; use Grants;
 with Pages;
 with Platform;
+with Console_Window;
 package Regions with Pure, SPARK_Mode is
    use type Word;
    use type Pages.Tables;
@@ -9,9 +10,9 @@ package Regions with Pure, SPARK_Mode is
    --  Actor addresses stay fixed. Only physical backing moves.
    Apple : constant Boolean := Platform.Apple;
    Bias : constant Word := (if Apple then 16#3000_0000# else 0);
-   Console_Last : constant Word := (if Apple then 16#400D_BFFF# else 16#400D_0FFF#);
+   Console_Last : constant Word := (if Apple then Console_Window.Limit - 1 else 16#400D_0FFF#);
    Code_Base  : constant Word := 16#400A_1000#;
-   Serial     : constant Word := 16#400D_0000#;
+   Serial     : constant Word := Console_Window.Base;
    Data_Base  : constant Word := 16#4010_0000#;
    Stack_Base : constant Word := 16#4012_0000#;
    Stack_Top  : constant Word := Stack_Base + 16#4000#;
@@ -60,6 +61,11 @@ package Regions with Pure, SPARK_Mode is
           elsif J in Leaf_At (Data_Base) .. Leaf_At (Data_Base) + 7 then
              (Descriptor'Result and 16#FFFF_F000#) =
                Backing (I) + Word (J - Leaf_At (Data_Base)) * 4096
+          elsif Apple and then (Mask and Console) /= 0 and then
+            J in Leaf_At (Console_Window.Pool) .. Leaf_At (Console_Last) then
+             (Descriptor'Result and 16#FFFF_F000#) =
+               Console_Window.Physical + Word (J - Leaf_At (Console_Window.Pool)) * 4096
+             and (Descriptor'Result and (Pages.PXN or Pages.UXN)) = (Pages.PXN or Pages.UXN)
           elsif J in Leaf_At (Stack_Base) .. Leaf_At (Stack_Base) + 3 then
              (Descriptor'Result and 16#FFFF_F000#) =
                Backing (I) + 32768 + Word (J - Leaf_At (Stack_Base)) * 4096);

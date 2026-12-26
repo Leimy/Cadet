@@ -18,7 +18,7 @@
 | EL1 · [Grants](initial/grants.ads), [Regions](initial/regions.ads) | Check time transfers, runner identities, page descriptors and memory ranges. |
 | EL0 · [Start](../display/initial/start.adb), [Launch](../display/initial/launch.adb), [Desktop](../display/initial/desktop.adb) | Create the desktop services and admit client programs. |
 | EL0 · [Services](../display/initial/services.adb), [Work_Queues](../display/initial/work_queues.ads), [atomic operations](../display/initial/ports.S) | Drive the UART and choose, claim or steal the next turn. |
-| EL0 · [Apple board setup](../mac/board/network_start.adb), [vsock](../mac/board/console.c) | Configure the two disks and console on Apple Virtualization.framework. The serial actor speaks vsock in place of the UART. |
+| EL0 · [Apple board setup](../mac/board/network_start.adb), [SPARK vsock](../mac/board/vsock.adb) | Configure the two disks and console on Apple Virtualization.framework. The serial actor speaks vsock in place of the UART. |
 | EL0 · [Network_Start](../net/initial/network_start.adb), [Network](../net/initial/network.adb) | Configure PCI and DMA, admit four network actors and turn device events into work. |
 
 [Trace the boot sequence](initial/README.md#one-actor-on-multiple-cpus) or look up [a system call](initial/README.md#what-keel-knows). The [build guard](initial/check-link.sh) covers the privileged boot and runtime image.

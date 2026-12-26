@@ -29,13 +29,21 @@ for unit in images receive_image services disk_service desk_book image_digest sp
 done
 compile mac/board/network_start.adb
 compile mac/board/network.adb
-"$gcc" -c net/initial/mmio.S -o "$d/mmio.o"
+"$gcc" -DAPPLE_VZ -c net/initial/mmio.S -o "$d/mmio.o"
 "$gcc" -DAPPLE_VZ -D_ada_start=_ada_network_start -c display/initial/ports.S -o "$d/board.o"
 "$gcc" -c native/ports.S -o "$d/words.o"
-"$gcc" -Os -ffreestanding -mgeneral-regs-only -Wall -Werror -c mac/board/console.c -o "$d/console.o"
+compile mac/board/vsock.adb
+# The proved EL0 driver may call only the specified machine primitives.
+# Reject an unmodelled library or raw memory helper in the built object.
+imports=$(aarch64-elf-nm -u "$d/vsock.o")
+printf '%s\n' "$imports" | awk '
+$1 != "U" || $2 !~ /^(__gnat_last_chance_handler|control|barrier|(read|write)_(byte|half|word|double))$/ {
+    print "Unexpected vsock import", $0
+    exit 1
+}'
 (cd "$d" && "$ld" -z max-page-size=4096 --gc-sections -T actor.ld \
     --defsym=bootstrap_entries=0x40103000 --defsym=elf_file=0x40110000 --defsym=segments=0x40140000 --defsym=startup_page=0x40150000 \
-    board.o network_start.o network.o mmio.o console.o -Map=desktop.map words.o start.o launch.o services.o \
+    board.o network_start.o network.o mmio.o vsock.o -Map=desktop.map words.o start.o launch.o services.o \
     disk_service.o desk_book.o image_digest.o space_loader.o keeper_policy.o work_queues.o desktop.o receive_image.o images.o memory.o -o desktop.elf)
 aarch64-elf-objcopy -O binary "$d/desktop.elf" "$d/desktop.bin"
 aarch64-elf-size "$d/kernel.elf" "$d/desktop.elf"

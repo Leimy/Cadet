@@ -1,0 +1,35 @@
+#!/bin/sh
+# Run after mac/build.sh. The packaged desktop never invokes GNATprove.
+set -eu
+cd "$(dirname "$0")/.."
+. ./env.sh
+log=build/vz/prove.log
+mkdir -p build/vz/proof
+if ! gnatprove -Pmac/board/vz.gpr --subdirs=apple -j4 --mode=all --checks-as-errors=on \
+        --report=all --level=2 --timeout=3 --no-inlining \
+        -u regions.adb machine.adb grants.adb network_start.adb network.adb \
+           services.adb vsock.adb >"$log" 2>&1; then
+    grep -A3 -E 'error:|medium:|high:|low:' "$log" || tail -20 "$log"
+    exit 1
+fi
+grep 'Success: all checks proved' "$log"
+# Verify coverage separately from the number of discharged obligations.
+# Only the single-access MMIO primitives and the barrier are external.
+awk '
+BEGIN {
+    split("Vsock.Init Vsock.Configure Vsock.Describe Vsock.Post Vsock.Collect Vsock.Receive Vsock.Octet Vsock.Transmit Services.Serial Services.Serial.Read_Page Services.Serial.Write_Page Regions.Descriptor", targets)
+    for (i in targets) required[targets[i]]=1
+}
+$1 ~ /^Vsock([.]|$)/ || ($1 in required) {
+    if ($1 ~ /^Vsock[.](Clear|Fence|[RW](8|16|32|64))$/ && /skipped;/) next
+    if (!/and 0 pragma Assume statements\) and proved/ || /skipped;/) {
+        print "Incomplete SPARK coverage:", $0
+        bad=1
+    }
+    delete required[$1]
+}
+END {
+    for (name in required) { print "Missing proof:", name; bad=1 }
+    if (bad) exit 1
+    print "PASS SPARK coverage for vsock, serial page and console mapping"
+}' build/vz/proof/apple/gnatprove/gnatprove.out

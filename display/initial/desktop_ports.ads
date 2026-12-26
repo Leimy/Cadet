@@ -33,11 +33,11 @@ package Desktop_Ports with SPARK_Mode is
    function Arm_Input return Word with Import, Convention => C, External_Name => "arm_input",
      Side_Effects, Global => (In_Out => Environment), Always_Terminates;
    procedure Init with Import, Convention => C, External_Name => "uart_start",
-     Global => (In_Out => Environment), Always_Terminates;
+     Global => (In_Out => Environment), Always_Terminates => False;
    function Octet return Word with Import, Convention => C, External_Name => "octet",
      Side_Effects, Global => (In_Out => Environment), Always_Terminates => False;
-   --  Send one 64-bit little-endian protocol word.
-   procedure Transmit (V : Word) with Import, Convention => C, External_Name => "transmit_word",
+   --  Last marks the final word of a bounded batch. PL011 ignores it.
+   procedure Transmit (V, Last : Word) with Import, Convention => C, External_Name => "transmit_word",
      Global => (In_Out => Environment), Always_Terminates => False;
    function Stamp return Word with Import, Convention => C, External_Name => "stamp",
      Volatile_Function, Global => (Input => Environment);

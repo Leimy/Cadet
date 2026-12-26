@@ -9,26 +9,33 @@ mkdir -p build/verification
 ./check-models.sh >build/verification/current-models.log 2>&1
 ```
 
-All **49 TLA+ models** completed their configured runs. The suites also observed **183 expected counterexamples** in intentionally broken variants. All twenty Lean files checked. Of the 48 results queried with `#print axioms`, 40 reported no dependencies. The finite affinity, first future period boundary, LAN packet size, two return address, bounded startup and two sponsor accounting results reported propositional extensionality (`propext`). See the [run summary](build/verification/current-models.log). The models have different scopes and assumptions. A passing earlier model remains a statement about that particular design.
+All **50 TLA+ models** completed their configured runs. The suites also observed **186 expected counterexamples** in intentionally broken variants. All 21 Lean files checked. Of the 50 results queried with `#print axioms`, 42 reported no dependencies. The finite affinity, first future period boundary, LAN packet size, two return address, bounded startup and two sponsor accounting results reported propositional extensionality (`propext`). See the [run summary](build/verification/current-models.log). The models have different scopes and assumptions. A passing earlier model remains a statement about that particular design.
 
 ## Apple desktop
 
-**Only a holder of the console right gets user mappings for the console. A running actor belongs to at most one CPU.** The Apple board changes the physical RAM bias, interrupt wiring and device pages. The execution and device grant rules stay in [Machine](kernel/initial/machine.adb). [Regions.Descriptor and Build](kernel/initial/regions.ads) specify the EL0 leaf permissions and private backing for each initial root. The [Device model](kernel/model/Device.tla) and [pinned and noInheritance](kernel/model/Device.lean) cover device ownership. [Claim](kernel/model/Claim.tla) and [exclusive](kernel/model/Claim.lean) cover dispatch. [Collection](display/model/Collection.lean) covers replay and bounded startup. These models do not encode Apple's PCI layout or device DMA.
+**Every explicit driver access fits a granted window. Every DMA range offered to vsock fits its 32 KiB pool.** The [initial actor](display/initial/launch.adb) gives the serial actor the Console right and shares one page for messages. [Regions.Descriptor](kernel/initial/regions.ads) checks user permissions and the physical backing of each non-executable pool page. The driver and kernel share [window constants](mmu/console_window.ads). Queue policy stays in [EL0](mac/board/vsock.adb).
 
-After `./tools.sh` and `./mac/build.sh`, run the following from this directory.
+| Scope | Evidence |
+|---|---|
+| CPU | [Services.Serial](display/initial/services.adb) validates each batch count and accesses aligned words inside the shared page. The driver gets an end-of-batch flag. Preconditions on each imported load and store check alignment and the full access width within four MMIO pages or eight pool pages. |
+| DMA | Queue bases include space for the full descriptor table, available ring and used ring. Descriptor zero points to a fixed 4-byte event, 16,384-byte receive or at most 3,852-byte transmit buffer. There are no indirect or chained descriptors. Completion lengths and doorbell offsets are checked before indexing. |
+| Arithmetic | [Lean](mac/model/Vsock.lean) proves that each byte of every permitted ring and buffer has a CPU alias inside the pool and a guest physical address below 2³². A validated receive cursor stays below the transmit page. Neither theorem uses axioms. |
+| Transitions | [TLA+](mac/model/Vsock.tla) explored 24 states with one outstanding descriptor per queue, representative completion lengths and a 16-bit index wrap. Trusting an oversized reply, reposting before drain and using a peer address each broke the intended invariant. |
+
+After `./tools.sh` and `./mac/build.sh`, run the following from this directory. The last two commands use the model tools described above.
 
 ```sh
+./mac/prove.sh
 ./mac/check.sh
-. ./env.sh
-mkdir -p build/vz/proof
-gnatprove -Pmac/board/vz.gpr -j4 --mode=all --checks-as-errors=on \
-    --report=all --level=2 --timeout=2 --no-inlining \
-    -u regions.adb machine.adb grants.adb network_start.adb network.adb
+./mac/model/check.sh
+build/caps/tools/lean/bin/lean mac/model/Vsock.lean
 ```
 
-The selected Apple units passed 967 checks. The corresponding reference kernel units passed 785 checks and the shared Virtblk and Local_Block units passed 130 in the disk project. The Apple run uses [the VZ constant](mac/board/platform.ads), hence warnings about unreachable alternative board branches and unused arguments of the local network stub. We reran the kernel and display model suites (nine TLA+ models and six Lean files). See [the test](mac/reopen.sh) for separate checks of boot identity, stale execution handles and the saved clock's actual drawing after a compiler-free reboot.
+[The proof script](mac/prove.sh) isolates the Apple results from the reference project's cached analysis. GNATprove discharged **323 checks across seven units** including the driver and serial loop. The older 967 total included other units. The [report](build/vz/proof/apple/gnatprove/gnatprove.out) covers all 17 driver bodies and package-level entities. Ten external declarations cover the [assembly primitives](net/initial/mmio.S), including a zero-only use of the doubleword store. Warnings include the polling loop for device reset, an unused wait result and unused paths on this board. No progress or latency bound is claimed.
 
-The [link guard](kernel/initial/check-link.sh) inspects both the input list and compilation units. Its negative test adds C and renames C to an allowed object. This assumes honest compiler and linker metadata. GNATprove assumes the imported interfaces, including MMIO and the disk bus address. Assembly, CPU and interrupt hardware, the hypervisor, guest DMA owners, C, host software and disk flush behavior remain outside this proof. The serial actor has a C vsock driver. Both disk owners and the console are trusted with DMA on this board.
+[The packaged test](mac/reopen.sh) transfers a 65,536-byte object, verifies it after reboot, rejects a stale execution handle and checks the edited clock's drawing without the compiler. [The build](mac/board.sh) restricts driver imports. The [privileged link guard](kernel/initial/check-link.sh) rejects added or renamed C objects. [Claim](kernel/model/Claim.tla) and [exclusive](kernel/model/Claim.lean) cover dispatch independently. The [Device model](kernel/model/Device.tla) concerns the separately pinned interrupt device and does not prove vsock confinement.
+
+**Trust boundary.** These are source-level bounds for this driver with its grant valid throughout the boot. They assume correct compiler output, assembly accesses, page translation, coherent memory, the guest ABI and a VirtIO device that honors reset, ring ownership and descriptor bounds. Lean and TLC check separate models. There is no guest IOMMU enforcing the pool against arbitrary replacement code. The proofs do not cover the host, device implementation, general DMA revocation, disk firmware or power-loss behavior.
 
 ## Desktop programs and namespaces
 

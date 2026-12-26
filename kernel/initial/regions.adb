@@ -42,7 +42,7 @@ package body Regions with SPARK_Mode is
                         when 4096 => return 16#5000_1000# or User_RW or 4;
                         when 8192 => return 16#5000_4000# or User_RW or 4;
                         when 12288 => return 16#5000_8000# or User_RW or 4;
-                        when others => return (16#7042_0000# + VA - Serial - 16384) or User_RW;
+                        when others => return (Console_Window.Physical + VA - Console_Window.Pool) or User_RW;
                      end case;
                   end if;
                when Data_Base .. Data_Base + 32767 =>

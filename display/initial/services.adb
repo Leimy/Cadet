@@ -145,30 +145,41 @@ package body Services with SPARK_Mode is
    RX : constant Word := Serial_Page + 3840;
    Capacity : constant Word := (RX - TX) / 8;
    procedure Serial is
+      --  The only data exchanged with the coordinator is a single page.
+      function Read_Page (A : Word) return Word
+        with Volatile_Function, Pre => A in Serial_Page .. Serial_Page + 4088 and A mod 8 = 0;
+      function Read_Page (A : Word) return Word is (Load (A));
+      procedure Write_Page (A, Data : Word)
+        with Pre => A in Serial_Page .. Serial_Page + 4088 and A mod 8 = 0;
+      procedure Write_Page (A, Data : Word) is
+      begin
+         Store (A, Data);
+      end Write_Page;
       Count, V : Word;
    begin
       Init;
       loop
-         Count := Load (Serial_Page);
+         Count := Read_Page (Serial_Page);
          if Count = 0 then
-            V := Load (Serial_Page + 16);
+            V := Read_Page (Serial_Page + 16);
             if V /= 0 then V := Arm_Input; else V := 1; end if;
             if V /= 0 then
                loop
                   V := Octet;
-                  Store (RX + Count * 8, V);
+                  pragma Loop_Invariant (Count < 32);
+                  Write_Page (RX + Count * 8, V);
                   Count := Count + 1;
                   exit when Count = 32;
                   V := Readable;
                   exit when V = 0;
                end loop;
             end if;
-            Store (Serial_Page + 8, Count);
+            Write_Page (Serial_Page + 8, Count);
          else
-            Require (Count <= Capacity);
+            if Count > Capacity then Fail; end if;
             for I in Word range 1 .. Count loop
-               V := Load (TX + (I - 1) * 8);
-               Transmit (V);
+               V := Read_Page (TX + (I - 1) * 8);
+               Transmit (V, Boolean'Pos (I = Count));
             end loop;
          end if;
          Pause_Turn;
