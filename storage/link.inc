@@ -174,6 +174,7 @@ static int start_desktop(void) {
     snprintf(n,sizeof n,"%llu",(unsigned long long)cpus);
     char *collection=getenv("CADET_COLLECTION_DISK");
     if (!collection || !desktop_volume) die("missing VZ volumes");
+    paired=initiator=getenv("CADET_STATION")!=NULL;
     char *args[]={"../MacOS/machine",n,"build/vz/desktop.img",(char *)desktop_volume,collection,NULL};
     return start_child(args,0,&guest_pid,&guest_fd);
 }
@@ -215,7 +216,11 @@ static void start_actors(void) {
             !transfer(guest_fd,&ack,8,0) || ack!=9 ||
             !transfer(guest_fd,&ack,8,0) || ack!=10) die("desktop storage bootstrap failed");
         if (!transfer(guest_fd,&ack,8,0) || ack!=1) die("invalid desktop-boot display program");
-        if (!apple_desktop()) for (unsigned i=0;i<MEMBERS;i++)
+        if (apple_desktop()) {
+            word online=paired;
+            if (!transfer(guest_fd,&online,8,1)) die("missing VZ board selection");
+        }
+        if (!apple_desktop() || paired) for (unsigned i=0;i<MEMBERS;i++)
             if (!transfer(guest_fd,&ack,8,0) || ack!=i+5) die("invalid desktop-boot network program");
         if (!transfer(guest_fd,startup,sizeof startup,0) ||
             !transfer(guest_fd,&ack,8,0) || ack!=STACK_READY) die("desktop startup failed");
@@ -385,7 +390,7 @@ static void finish_actors(word hz) {
         returned[i]=r[5];
         seen|=1UL<<i;
     }
-    if (display_mode && !apple_desktop()) {
+    if (display_mode && (!apple_desktop() || paired)) {
         // The guest retires the four network executions after the views.
         for (unsigned i=0;i<MEMBERS;i++) {
             word r[CLERK_WORDS];

@@ -85,6 +85,16 @@
     }
     env[@"CADET_CPUS"]=@(count.integerValue).stringValue;
     env[@"CADET_VZ"]=@"1";
+    NSArray *args=NSProcessInfo.processInfo.arguments;
+    NSUInteger route=[args indexOfObject:@"--station"];
+    if (route!=NSNotFound) {
+        if (route+1>=args.count) { stopWithError(@"Use --station HOST"); return NO; }
+        env[@"CADET_STATION"]=args[route+1];
+        status.stringValue=[@"Connecting to " stringByAppendingString:args[route+1]];
+        NSString *agent=NSProcessInfo.processInfo.environment[@"SSH_AUTH_SOCK"];
+        if (agent) env[@"SSH_AUTH_SOCK"]=agent;
+        window.title=[@"Cadet    /    Station    /    " stringByAppendingString:args[route+1]];
+    }
     env[@"CADET_HOME"]=home.path;
     env[@"CADET_LIVE"]=[session URLByAppendingPathComponent:@"ctl"].path;
     env[@"CADET_IMAGES"]=session.path;
@@ -145,7 +155,9 @@
             if (!self->closing) {
                 self->entry.enabled=NO;
                 self->status.stringValue=@"Desktop stopped";
-                [self append:@"Keel stopped. Check the CPU count and that this desktop is open only once.\n"];
+                [self append:env[@"CADET_STATION"]?
+                    @"Station desktop stopped. Check the receiver, key-based SSH and UDP connectivity.\n":
+                    @"Keel stopped. Check the CPU count and that this desktop is open only once.\n"];
             }
         });
     });

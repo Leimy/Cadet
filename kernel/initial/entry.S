@@ -42,7 +42,7 @@ boot:
     b 1b
 2:  bl setup_gic
 #ifdef APPLE_VZ
-    // PCI slot 7, INTx 71. Route only the console wake to PE 0.
+    // PCI slot 7, INTx 71. Route the console wake to PE 0.
     mov x0,#0x10000000
     mov w1,#128
     str w1,[x0,#0x88]
@@ -51,6 +51,16 @@ boot:
     mov x2,#0x6238
     str xzr,[x0,x2]
     str w1,[x0,#0x108]
+    // Optional slot 1, INTx 65. Leave masked until its owner rearms it.
+    ldr x2,=boot_grant
+    ldr x2,[x2,#32]
+    tbz x2,#2,1f
+    orr w1,w1,#2
+    str w1,[x0,#0x88]
+    mov w2,#0xc0
+    strb w2,[x0,#0x441]
+    mov x2,#0x6208
+    str xzr,[x0,x2]
 #else
     // CPU 0 owns the PL011 line. Its owner controls the UART mask.
     ldr x0,=boot_grant
@@ -408,12 +418,20 @@ sleep:
     mrs x9,icc_iar1_el1
     cmp x9,#1023
     b.eq 1f
+#ifdef APPLE_VZ
+    cmp x9,#65
+#else
     cmp x9,#36
+#endif
     b.ne 2f
     // Level interrupt. Mask before EOI even when the owner has no credit.
     // Only CPU 0 receives this line. Latch a sequence across unrelated waits.
     ldr x10,=device_enable
+#ifdef APPLE_VZ
+    mov w11,#2
+#else
     mov w11,#16
+#endif
     str w11,[x10,#0x80]
     dsb sy
     adr x10,device_events

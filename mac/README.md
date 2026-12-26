@@ -18,6 +18,36 @@ Try `(c.display)` again. Look for the same `:boot` and `:pid` with advancing fra
 CADET_CPUS=6 /Applications/Cadet.app/Contents/MacOS/Cadet
 ```
 
+### Talk to a Station
+
+This experiment needs a **source build** newer than the alpha.2 download. A normal double-click keeps the desktop offline. To add a NIC, quit the app first. From the checkout, with [a resident Station](../net/PAIR.md#keep-a-station-running) already running and key-based SSH working, launch the app like this.
+
+```sh
+./mac/build.sh
+CADET_CPUS=10 build/mac/Cadet.app/Contents/MacOS/Cadet --station stud1.local
+```
+
+Omit `CADET_CPUS=10` for four CPUs. Replace the host with your Station if needed. The app uses your existing SSH configuration in batch mode. Both Macs need IPv4 UDP connectivity. The guest and Station keep their own CPU budgets.
+
+```fennel
+(. (c.network) :peer)
+(c.deposit :uplink 400 :first-link)
+(each [_ a (ipairs [:nic :ipv4 :udp :application])] (c.refuel a :uplink 100))
+(c.udp 7001 "Hello from Cadet!")
+(c.udp 7000 "echo this")
+(c.network)
+```
+
+Expect `"HELLO FROM CADET!"` and `"echo this"`. Compare the local `:boot` with `(c.display)`. The remote boot and CPU count are under `:peer`. Look at `:nic_irqs`, `:frames` and each actor's `:spent_ticks` to follow the work.
+
+The deposit gives a sponsor called `:uplink` 400 ms of CPU time. Each actor starts at zero and receives 100 ms. The deposit name identifies one payment across reboots. Check `(c.balance :uplink)` and choose a fresh name for another payment. A new boot needs new grants.
+
+One request can be outstanding. For a pending reply use `(c.udp)` to collect it before sending another. An unfunded sender needs credit first. A lost UDP packet and a stopped receiver can both leave a request pending indefinitely. Check `(. (c.network) :peer)` for a failed link. Quit and relaunch to attach again. This client supports the two UDP services above, with 0–1,472 payload bytes. Space reconciliation still uses the [other desktop](../display/README.md#work-offline-with-a-station-space).
+
+[The VM helper](station.inc) attaches an Apple VirtIO network device to a datagram socket. SSH establishes the route and keeps it alive using the existing remote Station service. Authenticated UDP carries Ethernet frames directly over the LAN. **Payloads are visible on the network.** Use a trusted LAN and test data. Only the remote service uses its existing Python launcher. The client needs neither Python nor QEMU.
+
+For a repeatable test with disposable local disks, run `./mac/station-check.sh stud1.local`. It spends a small amount of the existing Station's grant, verifies an unfunded send, exercises both services and restarts the console driver mid-session.
+
 ### If a drawing stops
 
 Read `(c.display)`. Each actor spends CPU time, measured in microseconds under `:remaining_us`. Grants are in **milliseconds**. If all the drawings say `:paused`, check the shared display first. The hosted prompt keeps working when a guest actor runs out of CPU.
@@ -62,7 +92,7 @@ Quit with Command-Q to settle grants. Reopen the app. The guest reads the saved 
 
 The app creates private copies of two 1 MiB disks in `~/Library/Application Support/Cadet/Desktop/` on first launch. Guest SQLite stores program Spaces, source, executable objects, namespaces and the boot plan on `spaces.raw`. The guest bookkeeper owns `sponsors.raw`. Quit before backing up both files together. A new boot creates fresh executions and frames. The app uses the framework's fsync synchronization mode. We tested orderly restart, with no claim about sudden power loss.
 
-The optional compiler cache lives under `Desktop/Compiler`. Each desktop profile keeps its own collection. The app needs no external tools to run. Its guest has a local VirtIO socket and two disks. [Networking experiments](../net/STACK.md) use a separate board with Ethernet.
+The optional compiler cache lives under `Desktop/Compiler`. Each desktop profile keeps its own collection. The default guest has a local VirtIO socket and two disks. With `--station` the guest loads four more programs from the boot plan. A collection predating networking can use the read-only copies in the guest collection actor without rewriting its boot plan. Removing a network role from a provisioned plan fails the network boot.
 
 ### Where code runs
 
@@ -70,7 +100,9 @@ Apple Virtualization.framework boots Keel as the guest kernel. [AppKit](desktop.
 
 [Keel's privileged image](../kernel/initial/README.md) contains three SPARK units and two AArch64 assembly units. [The build](board.sh) checks that link separately before packing any userspace code. The [SPARK vsock driver](board/vsock.adb) runs in the EL0 serial actor. The [SQLite adapters](../display/collection.c) and some user runtime code still use C.
 
-The CPU enforces the actor's page permissions. DMA is different. A device uses guest physical addresses supplied by its driver. [The proof](../VERIFICATION.md#apple-desktop) checks that this driver uses only the granted pages and gives the device ranges inside its 32 KiB pool. The board has no guest IOMMU enforcing that limit on replacement code or a misbehaving device.
+The [NIC](../net/client-nic.c), IPv4, UDP and application actors run at EL0 in separate address spaces. The guest checks the NIC ELF against the bundled build before granting it a device. The NIC and vsock have separate 32 KiB DMA pools. The C NIC remains trusted for its DMA descriptors.
+
+The CPU enforces the actor's page permissions. DMA is different. A device uses guest physical addresses supplied by its driver. [The vsock proof](../VERIFICATION.md#apple-desktop) checks that the serial driver uses only the granted pages and gives the device ranges inside its 32 KiB pool. The board has no guest IOMMU enforcing that limit on replacement code or a misbehaving device.
 
 ### When a driver dies
 

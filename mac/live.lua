@@ -5,7 +5,8 @@ local function trim(s) return (s:gsub("%z+$","")) end
 local function words(n) return "<"..("I8"):rep(n) end
 local function fields(t) return table.concat(t," ") end
 local magic,hz,pid,cpus,id=unpack(words(5),receive(40))
-assert(magic==0x434144455415 and cpus==tonumber(os.getenv("CADET_CPUS")) and hz>0)
+local online=os.getenv("CADET_STATION")
+assert(magic==(online and 0x434144455416 or 0x434144455415) and cpus==tonumber(os.getenv("CADET_CPUS")) and hz>0)
 local boot=("b%024x"):format(id)
 local status={[0]="ok","funded","unfunded","active","duplicate","conflict","retired","restarted",
               "stale","busy","reserved","returned","consumed","compacted","full","rejected"}
@@ -172,7 +173,50 @@ local function describe(slot,key)
     until clock_ms()>=limit
     return "busy"
 end
+local networkActors={"nic","ipv4","udp","application"}
+local function network(slot,value,payer,ref,op,seen,payload)
+    send(pack(command,slot,value or 0,payer or "",ref or "",0,0,0,op or 0,seen or 1)..(payload or ""))
+    local code,attempt,e,session,pending,frames,received,irqs,_,size,cutoffs,resumes=
+        unpack(words(12),receive(96))
+    assert(session==id)
+    local turns={unpack(words(cpus),receive(8*cpus))}
+    turns[cpus+1]=nil -- string.unpack returns the next byte offset too
+    local rows={"",fields(turns)}
+    local stopped
+    for _,actor in ipairs(networkActors) do
+        local left,grant,ticks,sponsor=unpack("<I8I8I8c41",receive(65))
+        local state=left>0 and "active" or grant>0 and "exhausted" or "unfunded"
+        if not stopped and left==0 then stopped=fields{state,actor,grant} end
+        sponsor=trim(sponsor)
+        rows[#rows+1]=fields{actor,state,sponsor=="" and "-" or sponsor,grant,ticks,left}
+    end
+    if slot==9 then
+        local f=assert(io.open(os.getenv("CADET_LIVE")..".station","r"))
+        local host,remote,n,sent,failed=f:read("l"):match("^(%S+) (b%x+) (%d+) (%d+) ([01])$")
+        f:close()
+        assert(host==online)
+        rows[1]=fields{boot,pid,cpus,hz,pending,frames,received,irqs,sent,cutoffs,resumes}
+        rows[#rows+1]=fields{"peer",host,remote,n,failed,1}
+        return table.concat(rows,"\n")
+    end
+    if slot<14 then
+        epoch,ticket=e,"-"
+        return report(assert(status[code]),attempt)
+    end
+    if size==-3 then return "submitted" end
+    if size==-2 then return "none" end
+    if size==-1 then return fields{"blocked",pending,stopped or "pending - 0"} end
+    assert(size>=0 and size<=1472)
+    return "data "..(receive(size):gsub(".",function(b) return ("%02x"):format(b:byte()) end))
+end
 local function request(line,bytes)
+    if bytes and line:match("^udp ") then
+        local port,size=line:match("^udp (700[01]) (%d+)$")
+        if not online or not port or #bytes~=tonumber(size) then return "invalid" end
+        return network(14,#bytes+((tonumber(port)-7000)<<16),nil,nil,nil,nil,bytes)
+    end
+    if online and line=="network" then return network(9) end
+    if online and line=="collect-udp" then return network(15) end
     if bytes then
         send(pack(command,17,#bytes,"","",0,0,0,0,0)..bytes)
         local header=receive(24)
@@ -225,6 +269,15 @@ local function request(line,bytes)
         for i=1,3 do if actors[i].dead then slot=i;break end end
         if not slot then return report("full") end
     end
+    if online and (verb=="grant" or verb=="give") then
+        for i,actor in ipairs(networkActors) do
+            if name==actor then
+                if #p==7 and (p[6]~=boot or p[7]~="g1") then return report("stale") end
+                if #p~=5 and #p~=7 then return "invalid" end
+                return network(9+i,tonumber(p[4]),p[3],p[5],verb=="give" and 2 or 0,seen)
+            end
+        end
+    end
     if not slot then return "invalid" end
     local a=actors[slot]
     if verb~="start" and name~=a.name then return report("stale") end
@@ -264,5 +317,5 @@ while true do
     if due and clock_ms()>=due then tick() end
     local line,bytes=wait_message(due and math.max(0,due-clock_ms()) or -1)
     if not line then break end
-    if line~="" then reply(request(line,bytes)..(bytes and "" or "\n")) end
+    if line~="" then reply(request(line,bytes)..(line:match("^volume ") and "" or "\n")) end
 end

@@ -93,8 +93,8 @@ package body Regions with SPARK_Mode is
       J : constant Pages.Slot := Board_Base;
    begin
       if Apple then
-         for N in 0 .. 2 loop
-            T (J + N) := (16#4002_8000# + 32768 * Word (N)) or User_RW or 4;
+         for N in 0 .. 3 loop
+            T (J + N) := ((if N = 3 then 16#4000_8000# else 16#4002_8000# + 32768 * Word (N))) or User_RW or 4;
          end loop;
          return;
       end if;

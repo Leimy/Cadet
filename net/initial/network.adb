@@ -1,3 +1,4 @@
+with Platform;
 with Pages; use Pages;
 with Desktop_Ports; use Desktop_Ports;
 with Services; use Services;
@@ -28,6 +29,7 @@ package body Network with SPARK_Mode is
    Outbox : constant Word := Shared;
    Inbox : constant Word := Shared + 4096;
    Volume : Boolean := False;
+   Enabled : Boolean := False;
    Seen : Word := 0;
    Empty : Boolean := True;
 
@@ -216,7 +218,7 @@ package body Network with SPARK_Mode is
       Value := 0;
       for I in 0 .. 7 loop
          exit when Word (I) >= Count;
-         if Online and Port.Available = 0 then
+         if Online and not Platform.Apple and Port.Available = 0 then
             loop
                Poll (Port, Ready);
                Events;
@@ -284,6 +286,14 @@ package body Network with SPARK_Mode is
       CPUs := Count;
       Offset := (if With_Desktop then 4 else 0);
       Volume := With_Volume;
+      if Platform.Apple then
+         Require (With_Desktop and not Volume);
+         Read (Size);
+         Require (Size <= 1);
+         Serial := Port;
+         if Size = 0 then return; end if;
+      end if;
+      Enabled := True;
       if Volume then
          Require (not With_Desktop);
          Read (Size); Store (Inbox, Size);
@@ -316,7 +326,19 @@ package body Network with SPARK_Mode is
    procedure Read_Command (Serial : in out Link; Msg : out Message) is
    begin
       Port := Serial;
-      for W of Msg loop Read (W, True); end loop;
+      loop
+         for W of Msg loop Read (W, True); end loop;
+         exit when not Platform.Apple or Msg (0) /= 16#4341_4445_5456_534B#;
+         if Msg (1) = Port.Id and Port.Generation < 16_383 then
+            Port.Interrupt_Next := 1;
+         end if;
+         Put (Port.Id);
+         Flush (Port);
+         Put (Port.Id);
+         Put (Port.Generation + 1);
+         Flush (Port);
+      end loop;
+      if Platform.Apple and Enabled then Events; end if;
       Serial := Port;
    end Read_Command;
 
@@ -325,6 +347,7 @@ package body Network with SPARK_Mode is
       Which : Channel;
    begin
       Port := Serial;
+      Require (Enabled);
       if Volume and Msg (4) = Mailbox and Msg (3) in 1 .. 4 then
          Events;
          case Msg (3) is
@@ -386,9 +409,10 @@ package body Network with SPARK_Mode is
       V : Word;
       R : Report;
    begin
+      if not Enabled then return; end if;
       Port := Serial;
       --  Shutdown refunds the last grant only. The device remains pinned
-      --  until QEMU resets it, even after its execution has been retired.
+      --  until the VM resets it, even after its execution has been retired.
       for I in Channel loop
          Control (13, Actors (I).Id, 0, 0, 0, R);
          Require (R.Status = 0 and R.Value <= Actors (I).Left);

@@ -27,7 +27,11 @@ SECTIONS {
     ASSERT(. <= PA(0x400a0000), "kernel state exceeds RW pages")
     image_size = . - _start;
     /* See Regions.Descriptor. The data alias is inaccessible from EL0. */
+#ifdef APPLE_VZ
+    device_enable = 0x400e0108;
+#else
     device_enable = 0x400e0104; /* EL1-only distributor page */
+#endif
     boot_grant = PA(0x400a0000);
     initial_tables = PA(0x40600000); /* 48 x 12 KiB */
     first_backing = PA(0x40220000);

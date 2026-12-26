@@ -9,9 +9,14 @@ for name in ([[
     forget-receipts balance refuel reserve give surrender ledger-epoch compact-ledger
     define fund formula undefine diff merge compact
 ]]):gmatch("%S+") do available[name]=true end
+if os.getenv("CADET_STATION") then available.network,available.udp=true,true end
 for i=#commands,1,-1 do
     local command=commands[i]
     if not available[command[1]] then table.remove(commands,i)
+    elseif command[1]=="network" then
+        command[3]="Show the remote Station, local actor credits and guest NIC interrupt count."
+    elseif command[1]=="udp" then
+        command[3]="Send 0–1472 bytes to the connected Station. Port 7000 echoes, 7001 uppercases ASCII. Use (c.udp) to collect a pending reply."
     elseif command[1]=="display" then
         command[3]="Inspect a drawing actor or omit the name to see all of them. If a funded client is paused, check (c.balance :desktop) and try (c.refuel :display :desktop 250)."
     elseif command[1]=="kill" then

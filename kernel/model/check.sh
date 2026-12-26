@@ -43,6 +43,7 @@ check BillMiss Accounted
 check RequireHome Progress
 model=Device
 check Device
+check IgnoreGrant Offline
 check LeaveSetup Sealed
 check Reassign Pinned
 check SlotOnly Authorized

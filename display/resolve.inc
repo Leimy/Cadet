@@ -222,6 +222,23 @@ static int resolve(Choice *out) {
 // device slot. Each device slot requires its own install-time object ID.
 typedef struct { Choice choice; char actor[48]; word owner; } Boot;
 _Static_assert(sizeof(Boot)==176,"boot selection");
+#ifdef APPLE_VZ
+#include "factory.h"
+// Older desktop disks have no system network objects or role bindings.
+// Supply defaults only for those disks. Never restore a removed binding
+// on a provisioned disk, or silently replace a failed program selection.
+static int legacy_network(Projection *plan) {
+    for (int i=NIC_ROLE;i<=APP_ROLE;i++) {
+        Field *f=&plan->row[i];
+        if (f->managed || f->g || f->n || *f->value) return 0;
+    }
+    sqlite3_stmt *s=NULL;
+    int ok=sqlite3_prepare_v2(db,"SELECT 1 FROM items WHERE name GLOB '.elf-Sys00[4-7]' LIMIT 1",
+                              -1,&s,NULL)==SQLITE_OK && sqlite3_step(s)==SQLITE_DONE;
+    sqlite3_finalize(s);
+    return ok;
+}
+#endif
 static int boot_choice(Boot *out) {
     Projection plan,program;
     if (q.seen>=8 || !fetch(active,&plan)) return BAD_SPACE;
@@ -229,6 +246,22 @@ static int boot_choice(Boot *out) {
     Field *entry=&plan.row[role];
     if (entry->managed) return BAD_SPACE;
     const char *name=entry->value;
+#ifdef APPLE_VZ
+    if (role>=NIC_ROLE && !*name && legacy_network(&plan)) {
+        static const struct { const unsigned char *data; size_t size; } images[]={
+            {factory_nic,sizeof factory_nic}, {factory_ipv4,sizeof factory_ipv4},
+            {factory_udp,sizeof factory_udp}, {factory_service,sizeof factory_service}
+        };
+        int i=role-NIC_ROLE;
+        if (images[i].size>LIMIT) return NO_IMAGE;
+        extent=images[i].size;
+        memcpy(executable,images[i].data,extent);
+        sqlite3_snprintf(sizeof out->choice.program,out->choice.program,"boot-%s",keys[role]);
+        sqlite3_snprintf(sizeof out->choice.image,out->choice.image,"elf-Sys00%d",4+i);
+        memcpy(out->actor,keys[role],strlen(keys[role])+1);
+        return OK;
+    }
+#endif
     if (!*name) return MISSING;
     if (!label(name)) return BAD_SPACE;
     if (role>=CLOCK && role<=EXTRA) {
@@ -247,6 +280,10 @@ static int boot_choice(Boot *out) {
     if (program.row[ELF].managed || strcmp(program.row[ELF].value,expected) ||
         program.row[ARCH].managed || strcmp(program.row[ARCH].value,"aarch64") ||
         !load_object(expected)) return NO_IMAGE;
+#ifdef APPLE_VZ
+    if (role==NIC_ROLE && (extent!=sizeof factory_nic || memcmp(executable,factory_nic,extent)))
+        return NO_IMAGE;
+#endif
     memcpy(out->choice.image,expected,sizeof expected);
     memcpy(out->choice.program,name,48);
     memcpy(out->actor,keys[role],strlen(keys[role])+1);

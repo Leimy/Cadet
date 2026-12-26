@@ -6,7 +6,7 @@ To have a second guest originate the request, see [Send UDP between two Keel gue
 
 ## Transport status
 
-Guest networking currently supports UDP on the networked board. Native TCP is planned. Connection state, flow control, retransmission timers and CPU accounting belong in user-space actors. The [Mac app](../mac/README.md) uses local VirtIO sockets between its VM and host. The older [hosted TCP bridge](../spaces/README.md) runs its TCP endpoint on the Mac.
+The reference board and the [native Mac app](../mac/README.md#talk-to-a-station) both run the four UDP actors. Native TCP is planned. Connection state, flow control, retransmission timers and CPU accounting belong in user-space actors. On the Mac, vsock carries console traffic and an optional VirtIO NIC carries Ethernet frames to the resident Station. The older [hosted TCP bridge](../spaces/README.md) runs its TCP endpoint on the Mac.
 
 ## Run the stack on the desktop kernel
 

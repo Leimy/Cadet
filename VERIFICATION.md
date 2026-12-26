@@ -9,7 +9,7 @@ mkdir -p build/verification
 ./check-models.sh >build/verification/current-models.log 2>&1
 ```
 
-All **52 TLA+ models** completed their configured runs. The suites also observed **194 expected counterexamples** in intentionally broken variants. All 21 Lean files checked. Of the 54 results queried with `#print axioms`, 46 reported no dependencies. The finite affinity, first future period boundary, LAN packet size, two return address, bounded startup and two sponsor accounting results reported propositional extensionality (`propext`). See the [run summary](build/verification/current-models.log). The models have different scopes and assumptions. A passing earlier model remains a statement about that particular design.
+In the last full run, all **52 TLA+ models** completed their configured runs. The suites also observed **194 expected counterexamples** in intentionally broken variants. All 21 Lean files checked. Of the 54 results queried with `#print axioms`, 46 reported no dependencies. The finite affinity, first future period boundary, LAN packet size, two return address, bounded startup and two sponsor accounting results reported propositional extensionality (`propext`). See the [run summary](build/verification/current-models.log). The models have different scopes and assumptions. A passing earlier model remains a statement about that particular design.
 
 ## Apple desktop
 
@@ -31,7 +31,7 @@ After `./tools.sh` and `./mac/build.sh`, run the following from this directory. 
 build/caps/tools/lean/bin/lean mac/model/Vsock.lean
 ```
 
-[The proof script](mac/prove.sh) isolates the Apple results from the reference project's cached analysis. GNATprove discharged **379 checks across eight units** including the driver, serial loop and retirement experiment. The [report](build/vz/proof/apple/gnatprove/gnatprove.out) covers all 24 driver bodies and package-level entities. Ten external declarations cover the [assembly primitives](net/initial/mmio.S), including a zero-only use of the doubleword store. Warnings include unused wait results, an initial assignment in the test and unused paths on this board. No progress or latency bound is claimed.
+[The proof script](mac/prove.sh) isolates the Apple results from the reference project's cached analysis. GNATprove discharged **422 checks across eight units** including the driver, serial loop and retirement experiment. The [report](build/vz/proof/apple/gnatprove/gnatprove.out) covers all 24 driver bodies and package-level entities. Ten external declarations cover the [assembly primitives](net/initial/mmio.S), including a zero-only use of the doubleword store. Warnings include unused wait results, an initial assignment in the test and unused paths on this board. No progress or latency bound is claimed.
 
 [The packaged test](mac/reopen.sh) transfers a 65,536-byte object, verifies it after reboot, rejects a stale execution handle and checks the edited clock's drawing without the compiler. [The build](mac/board.sh) restricts driver imports. The [privileged link guard](kernel/initial/check-link.sh) rejects added or renamed C objects. [Claim](kernel/model/Claim.tla) and [exclusive](kernel/model/Claim.lean) cover dispatch independently. The [Device model](kernel/model/Device.tla) concerns the separately pinned interrupt device and does not prove vsock confinement.
 
@@ -137,12 +137,14 @@ Build with `./display/live-build.sh` and `./spaces/repl.sh --build`. Run `python
 
 ### Device ownership and interrupts
 
+[The Apple networking test](mac/station-check.sh) exercised a real VirtIO NIC in the desktop VM with 4 and 10 local CPUs against one resident 36-CPU Station. It checked that an unfunded send emitted no frame, then exercised uppercase, empty echo and a 1,472-byte binary echo across a vsock restart. A separate run used a copy of the previous app's first-install volume. The C network driver, remote service, host carrier and DMA behavior are outside the SPARK proof. Interrupts latch while the console waits. The Apple coordinator services them on its next turn, including display ticks and reply collection.
+
 **One device stays bound to one execution for the boot.** Retiring the driver cannot give a replacement the ability to rearm the interrupt. A notification carries no credit.
 
 | Evidence | Scope |
 |---|---|
-| [Device.tla](kernel/model/Device.tla) | TLC explored 22 states for a device, a single event and two executions sharing a slot in succession. With fair notification, refueling and execution, a latched event reaches the handler or the owner retires. Five broken variants respectively retain setup access, reassign the device, check only the slot, lose an interrupt or create credit. Each violates its intended invariant. |
-| [Device.lean](kernel/model/Device.lean) | `pinned` and `noInheritance` cover arbitrary lists of operations on a nonzero binding. They assume serialized transitions and a replacement with a fresh identity. |
+| [Device.tla](kernel/model/Device.tla) | TLC explored 24 states with and without a boot grant for a device, a single event and two executions sharing a slot in succession. With fair notification, refueling and execution, a latched event reaches the handler or the owner retires. Six broken variants respectively ignore the grant, retain setup access, reassign the device, check only the slot, lose an interrupt or create credit. Each violates its intended invariant. |
+| [Device.lean](kernel/model/Device.lean) | `pinned` and `noInheritance` cover arbitrary lists of operations on a nonzero binding. They assume serialized transitions and a replacement with a fresh identity. `applePool` checks the Apple buffer layout arithmetic assuming the C driver uses its specified offsets and lengths. |
 | [Machine](kernel/initial/machine.adb), [Grants](kernel/initial/grants.ads) and [Regions](kernel/initial/regions.ads) | GNATprove checks the binding transition, removal of setup leaves and installation of the twelve mappings into empty leaves. User-mode startup checks that the issuer cannot rearm and the other actors cannot acquire the device. |
 | [Guest test](net/initial/check.py) | The desktop and headless profiles share one image with the standalone kernel's privileged bytes. Tests passed on 4 and 36 TCG CPUs and 10 HVF CPUs. They rejected a device without translated DMA support, obtained a reply before the next serial command and checked each grant through exhaustion, renewal and ledger reopen. TCG traces stayed quiet during the idle samples. |
 | [Paired guests](net/PAIR.md) | Two local VMs exchanged UDP under HVF and TCG. An application exhausted 1 ms, then completed the pending packet after refuel without retransmission. Dropping another packet left the sender waiting. |

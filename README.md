@@ -17,7 +17,7 @@ Try this at the prompt. Run the last line twice while the simulation moves.
 - **[Getting started with Spaces](Getting%20Started.md)**. Reject a stale quote, fork the desktop for one boot and compile a clock that ticks backwards.
 - **[Keep an edited clock](mac/README.md#keep-an-edited-clock-across-boots)**. Give a second clock its own program, CPU grant and surface. Make it start automatically.
 - **[Restart the console driver](mac/README.md#when-a-driver-dies)**. Kill the live driver and keep your prompt, variables and drawings.
-- **[Optional network experiments](display/README.md#work-offline-with-a-station-space)**. The separate networked board supports UDP and offline reconciliation. The Mac app uses local VirtIO sockets. Native TCP is future work.
+- **[Talk to a Station from the Mac app](mac/README.md#talk-to-a-station)**. The source build supports `--station stud1.local` for guest UDP. Double-click for a local desktop. The [other networked desktop](display/README.md#work-offline-with-a-station-space) also supports offline reconciliation. Native TCP is future work.
 
 **[Review Keel and Cadet](REVIEW.md)** · Trace the kernel boundary, create and fund an actor, reopen its saved state and see what happens when the bookkeeper stops. [Run a remote clerk and recover a missing receipt](BUDGETS.md#one-job-on-another-machine).
 
@@ -92,7 +92,7 @@ Use the [app guide](mac/README.md) to edit a clock in the compiler Space, give i
 
 ## Try native networking
 
-For the optional graphical setup, follow the [networked desktop instructions](display/README.md). For a headless test, the [network profile](net/STACK.md#run-the-stack-on-the-desktop-kernel) boots the same kernel from a plain REPL. The guest replies `HELLO, KEEL!` on a private Ethernet link.
+For the Apple Virtualization app, [attach the desktop to an existing Station](mac/README.md#talk-to-a-station). For the optional graphical setup, follow the [networked desktop instructions](display/README.md). For a headless test, the [network profile](net/STACK.md#run-the-stack-on-the-desktop-kernel) boots the same kernel from a plain REPL. The guest replies `HELLO, KEEL!` on a private Ethernet link.
 
 ```sh
 ./net/initial/build.sh

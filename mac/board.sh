@@ -28,7 +28,7 @@ for unit in images receive_image services disk_service desk_book image_digest sp
     compile display/initial/$unit.adb
 done
 compile mac/board/network_start.adb
-compile mac/board/network.adb
+compile net/initial/network.adb
 "$gcc" -DAPPLE_VZ -c net/initial/mmio.S -o "$d/mmio.o"
 "$gcc" -DAPPLE_VZ -D_ada_start=_ada_network_start -c display/initial/ports.S -o "$d/board.o"
 "$gcc" -c native/ports.S -o "$d/words.o"
@@ -49,6 +49,20 @@ aarch64-elf-objcopy -O binary "$d/desktop.elf" "$d/desktop.bin"
 aarch64-elf-size "$d/kernel.elf" "$d/desktop.elf"
 ./native/sdk.sh
 mkdir -p build/display/live
+compile net/datagrams.adb
+./native/link.sh "$d/client-nic.elf" net/client-nic.c -DAPPLE_VZ
+./native/link.sh "$d/client-ipv4.elf" net/client-ipv4.c
+./native/link.sh "$d/client-udp.elf" net/client-udp.c "$d/datagrams.o"
+./native/link.sh "$d/client-service.elf" net/client-service.c
+# Read-only defaults for pre-network collections. The collection actor
+# also compares an installed NIC image with the one shipped in this app.
+{
+    for role in nic ipv4 udp service; do
+        echo "static const unsigned char factory_$role[] = {"
+        xxd -i < "$d/client-$role.elf"
+        echo "};"
+    done
+} > "$d/factory.h"
 ./display/live-build.sh --vz
 CADET_VZ=1 ./sql/build.sh --station
 build/lua/lua-5.4.8/src/lua mac/pack.lua

@@ -1,6 +1,7 @@
 // The REPL owns a Lua guest directly. For native work the storage worker
 // owns QEMU and keeps the serial link open through settlement after EOF.
 #include <pthread.h>
+#include <time.h>
 #include <stdio.h>
 #include <sys/un.h>
 #include <sys/time.h>
@@ -473,7 +474,14 @@ void guest_api(lua_State *L) {
     lua_register(L,"collect_guest",collect);
     lua_register(L,"disconnect_guest",disconnect_guest);
 #else
+// Wait in the REPL only. The controller keeps serving display ticks.
+static int wait_station(lua_State *L) {
+    (void)L;
+    nanosleep(&(struct timespec){.tv_nsec=10000000},NULL);
+    return 0;
+}
 void guest_api(lua_State *L) {
+    lua_register(L,"wait_station",wait_station);
 #endif
     lua_register(L,"native_request_id",request_id);
     lua_register(L,"desktop_request",desktop_request);

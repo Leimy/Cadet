@@ -2,11 +2,12 @@
 EXTENDS Naturals
 \* One endowed constructor, one level interrupt, and two successive
 \* executions in the same slot. Other actors have no device authority.
-CONSTANTS LeaveSetup, Reassign, SlotOnly, DropIRQ, MintCredit
-VARIABLES setup, issuer, pinned, occupant, maps, armedBy, event, left, paid
-vars == <<setup, issuer, pinned, occupant, maps, armedBy, event, left, paid>>
+CONSTANTS LeaveSetup, Reassign, SlotOnly, DropIRQ, MintCredit, IgnoreGrant
+VARIABLES setup, issuer, pinned, occupant, maps, armedBy, event, left, paid, granted
+vars == <<setup, issuer, pinned, occupant, maps, armedBy, event, left, paid, granted>>
 
 Init ==
+    /\ granted \in BOOLEAN
     /\ setup = TRUE /\ issuer = FALSE /\ pinned = 0 /\ occupant = 1 /\ maps = {}
     /\ armedBy = 0 /\ event = "idle" /\ left = 0 /\ paid = 0
 
@@ -15,6 +16,7 @@ Provision ==
     /\ UNCHANGED <<pinned, occupant, maps, armedBy, event, left, paid>>
 
 Bind ==
+    /\ (granted \/ IgnoreGrant)
     /\ issuer /\ (pinned = 0 \/ (Reassign /\ occupant # pinned))
     /\ pinned' = occupant /\ maps' = {occupant}
     /\ UNCHANGED <<setup, issuer, occupant, armedBy, event, left, paid>>
@@ -51,9 +53,12 @@ Retire ==
     /\ occupant = 1 /\ pinned = 1 /\ occupant' = 2 /\ maps' = {}
     /\ UNCHANGED <<setup, issuer, pinned, armedBy, event, left, paid>>
 
-Next == Provision \/ Bind \/ Arm \/ Interrupt \/ Notify \/ Refuel \/ Run
-        \/ Retire \/ (occupant = 2 /\ UNCHANGED vars)
-Spec == Init /\ [][Next]_vars /\ WF_vars(Notify) /\ WF_vars(Refuel) /\ WF_vars(Run)
+Next == /\ UNCHANGED granted
+        /\ (Provision \/ Bind \/ Arm \/ Interrupt \/ Notify \/ Refuel \/ Run
+            \/ Retire \/ ((occupant = 2 \/ ~granted) /\ UNCHANGED vars))
+Spec == Init /\ [][Next]_vars /\ WF_vars(Notify /\ UNCHANGED granted)
+        /\ WF_vars(Refuel /\ UNCHANGED granted) /\ WF_vars(Run /\ UNCHANGED granted)
+Offline == ~granted => (pinned = 0 /\ maps = {} /\ armedBy = 0 /\ event = "idle")
 Sealed == issuer => ~setup
 Pinned == pinned \in {0, 1} /\ maps \subseteq {1} /\ (occupant = 2 => maps = {})
 Authorized == armedBy \in {0, 1}

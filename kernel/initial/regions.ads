@@ -94,6 +94,8 @@ package Regions with Pure, SPARK_Mode is
      (if N < 8 then Leaf_At (Pool) + N else Leaf_At (Registers) + N - 8);
    function Resource_Page (N : Resource) return Word is
      (if N < 8 then Bias + 16#4040_0000# + 4096 * Word (N)
+      elsif Apple then 16#5300_0000# + (case N is
+          when 8 => 0, when 9 => 4096, when 10 => 32768, when others => 16384)
       else 16#1000_0000# + 4096 * Word (N - 8));
    function Resource_Entry (N : Resource) return Word
      with Post =>

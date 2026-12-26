@@ -95,6 +95,8 @@ local function liveNetwork()
     end
     return r
 end
+local waitStation=wait_station
+wait_station=nil
 local function liveUDP(port,text)
     local answer
     if port then
@@ -102,7 +104,8 @@ local function liveUDP(port,text)
         -- Only a *new* submission may try to collect here. A second
         -- send must never pick up the previous caller's late reply.
         if answer=="submitted\n" then
-            for _=1,2 do
+            for _=1,waitStation and 25 or 2 do
+                if waitStation then waitStation() end
                 answer=displayRequest("collect-udp\n")
                 if answer~="blocked 1 pending - 0\n" then break end
             end

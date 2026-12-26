@@ -45,6 +45,7 @@ boot() {
 }
 cat >"$tmp/first.fnl" <<'END'
 (local c cadet)
+(assert (and (= nil c.network) (= nil c.udp)))
 (local before (c.display))
 (assert (= before.cpus 4))
 (global proof-of-life {:answer 42 :boot before.boot})

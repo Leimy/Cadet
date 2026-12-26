@@ -58,7 +58,14 @@ local function journal(name,...)
 end
 insert(".elf-Sys000",read(live.."display.elf"))
 journal("boot-display","arch aarch64","elf-aarch64 elf-Sys000")
-journal("desktop-boot","display boot-display","clock clock","simulation simulation")
+local plan={"display boot-display","clock clock","simulation simulation"}
+for i,role in ipairs({"nic","ipv4","udp","application"}) do
+    local key="elf-Sys00"..(3+i)
+    insert("."..key,read(dir.."client-"..(i==4 and "service" or role)..".elf"))
+    journal("boot-"..role,"arch aarch64","elf-aarch64 "..key)
+    plan[#plan+1]=role.." boot-"..role
+end
+journal("desktop-boot",table.unpack(plan))
 for i,actor in ipairs({"clock","simulation"}) do
     local program=i==1 and "timepiece" or "drawing"
     local surface=i==1 and "watch" or "lab"

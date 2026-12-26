@@ -4,7 +4,7 @@ The board starts one ordinary, preemptible actor. That actor can reserve resourc
 
 The [live Cadet desktop](../../display/README.md#send-udp-from-drawterm) and [headless network session](../../net/STACK.md#run-the-stack-on-the-desktop-kernel) boot the same kernel with one [initial program](../../net/initial/network_start.adb). The desktop bootstrap also carries the two user-mode storage services. The [mixed clerk/UDP, disk and SQL guests](../README.md) still use their original resident services.
 
-The [Mac app](../../mac/README.md) compiles these privileged sources for the Apple board. The [build script](../../mac/board.sh) links and checks the kernel separately, then links the EL0 desktop. Inspect `build/vz/kernel.map` for privileged inputs and `build/vz/desktop.map` for the serial driver. The desktop and its clients communicate with the Mac over one vsock connection throughout the boot.
+The [Mac app](../../mac/README.md) compiles these privileged sources for the Apple board. The [build script](../../mac/board.sh) links and checks the kernel separately, then links the EL0 desktop. Inspect `build/vz/kernel.map` for privileged inputs and `build/vz/desktop.map` for the serial driver. The desktop console uses vsock. The optional Apple board grant 7 adds a primary device to the base grant 3. The initial actor configures PCI slot 1 and delegates the device once. Keel maps eight RAM pages and four register pages, latches INTID 65 and restricts rearming to that execution. [Network policy, packet handling and charging](../../net/initial/network.adb) remain at EL0.
 
 ## Try it
 

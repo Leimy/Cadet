@@ -54,6 +54,13 @@ static int wait_message(lua_State *L) {
         if(header[i]!='\n') continue;
         header[i]=0;
         unsigned size;
+        unsigned port;
+        if(sscanf(header,"udp %u %u",&port,&size)==2) {
+            if((port!=7000 && port!=7001) || size>1472 || !transfer(client,buf,size,0)) break;
+            lua_pushstring(L,header);
+            lua_pushlstring(L,buf,size);
+            return 2;
+        }
         if(sscanf(header,"volume %u",&size)==1) {
             if(size<80 || size>sizeof buf || !transfer(client,buf,size,0)) break;
             lua_pushstring(L,header);

@@ -13,6 +13,7 @@ static VZVirtioSocketConnection *channel;
 #include "dma-peer.inc"
 #else
 #include "session.inc"
+#include "station.inc"
 #endif
 @interface Machine : NSObject <VZVirtualMachineDelegate,VZVirtioSocketListenerDelegate>
 @end
@@ -42,6 +43,17 @@ int main(int argc, char **argv) {
         NSMutableData *image=[NSMutableData dataWithContentsOfFile:@(argv[2])];
         if (image.length!=0x1180000) return 2;
         ((uint64_t *)image.mutableBytes)[0x20000/8+6]=c.CPUCount;
+#ifndef CADET_DMA_TRIAL
+        const char *station=getenv("CADET_STATION");
+        if (station) {
+            signal(SIGPIPE,SIG_IGN);
+            if (!configureStation(c,@(station))) {
+                fprintf(stderr,"Could not attach to Cadet Station on %s during %s.\n",station,phase);
+                return 1;
+            }
+            ((uint64_t *)image.mutableBytes)[0x20000/8+4]=7;
+        }
+#endif
         NSURL *boot=[NSURL fileURLWithPath:[NSTemporaryDirectory() stringByAppendingPathComponent:NSUUID.UUID.UUIDString]];
         if (![image writeToURL:boot atomically:YES]) return 1;
         c.bootLoader = [[VZLinuxBootLoader alloc] initWithKernelURL:boot];

@@ -44,4 +44,14 @@ The desktop has its own persistent ledger and program Spaces. Save that clock in
 
 (c.put :desktop-boot :extra :utc)
 
-Use (c.help) for commands. Networking is unavailable on this local board.
+Use (c.help) for commands. Double-clicking starts a local desktop.
+To reach an existing Station, quit and launch Cadet from Terminal with --station HOST.
+
+On a connected desktop try
+
+(c.network)
+(c.deposit :uplink 400 :first-link)
+(each [_ a (ipairs [:nic :ipv4 :udp :application])] (c.refuel a :uplink 100))
+(c.udp 7001 "Hello from Cadet!")
+
+The four actors share a sponsor and each gets 100 ms of CPU. The deposit name identifies one payment. Check (c.balance :uplink) before making another. If the reply is pending use (c.udp) to check again.

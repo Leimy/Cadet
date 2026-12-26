@@ -12,7 +12,14 @@ codesign --verify --deep --strict "$app"
 if find "$app" \( -name '*.py' -o -name 'qemu*' -o -name '*-gcc' \) | grep .; then exit 1; fi
 "$root/kernel/initial/check-rejection.sh" build/vz
 for binary in "$app"/Contents/MacOS/*; do
-    if strings "$binary" | grep -E 'qemu-system-|python3'; then exit 1; fi
+    # Only the machine helper names the existing remote SSH command.
+    # Keep rejecting local interpreters and emulator launchers.
+    if [ "${binary##*/}" = machine ]; then
+        strings "$binary" | grep -Fvx 'python3 -Bu "$HOME/.cadet-station/runtime/net/resident.py" attach' >"$tmp/strings"
+    else
+        strings "$binary" >"$tmp/strings"
+    fi
+    if grep -E 'qemu-system-|python3' "$tmp/strings"; then exit 1; fi
 done
 cd "$app/Contents/Resources"
 mkdir "$tmp/session"

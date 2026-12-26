@@ -34,6 +34,16 @@ theorem noInheritance (id replacement : Nat) (live : id ≠ 0)
   rw [pinned id live ops]
   exact fun h => fresh h.2
 
+-- Apple board RAM layout. Two ring pages followed by four RX pages and
+-- one TX page. A buffer uses at most 2048 bytes within its own page.
+theorem applePool (page offset length : Nat) (hp : page ≤ 4)
+    (ho : offset = 8192 + 4096 * page) (hl : length ≤ 2048) :
+    8192 ≤ offset ∧ offset + length ≤ 32768 ∧
+    0x70400000 + offset + length ≤ 0x70413000 ∧
+    0x70418000 + 8192 ≤ 0x70420000 := by
+  omega
+
+#print axioms applePool
 #print axioms pinned
 #print axioms noInheritance
 end Keel.Device

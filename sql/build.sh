@@ -93,7 +93,7 @@ if [ "$mode" = --station ]; then
     ./native/link.sh "$out/desktop-entry.elf" sql/start.S -DSTATION_SPACE "-DENGINE_ID=\"$id\""
     aarch64-elf-gcc --RTS=build/rts -gnat2022 -mgeneral-regs-only -Os -fno-pie \
         -c display/initial/collection_guard.ads -o "$out/collection_guard.o"
-    clang "$@" -Wall -Wextra -Werror -c display/collection.c -o "$out/collection.o"
+    clang "$@" $board -I"$out/.." -Wall -Wextra -Werror -c display/collection.c -o "$out/collection.o"
     aarch64-elf-ld -z max-page-size=4096 --gc-sections --defsym=book_image=1 -T sql/engine.ld \
         "$out/collection.o" "$out/collection_guard.o" "$out/vfs.o" "$out/libc.o" \
         "$out/virtblk.o" "$out/local_block.o" "$out/registers.o" "$d/sqlite3.o" $objects build/native/libcadet.a -o "$out/collection.elf"

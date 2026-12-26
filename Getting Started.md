@@ -128,4 +128,5 @@ The last line gives the new actor 50 milliseconds of CPU time from `:time`. Watc
 
 - [Make the total recalculate when the rate changes](spaces/SPACES.md#make-the-total-follow-the-rate)
 - [Build a UTC clock alongside the original](mac/README.md#keep-an-edited-clock-across-boots)
+- [Send UDP from the Mac app to a second Keel guest](mac/README.md#talk-to-a-station)
 - [Optional networked board · edit offline and reconcile two desktops](display/README.md#work-offline-with-a-station-space)

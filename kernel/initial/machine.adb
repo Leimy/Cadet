@@ -37,6 +37,7 @@ package body Machine with SPARK_Mode is
    Service_Grant : Boolean := False;
    Issuer : Slot := 0;
    Board_Grant : Boolean := False;
+   Primary_Grant : Boolean := False;
    Bound : Word := 0;
    Pinned : array (Regions.Extension) of Word := (others => 0);
    type Bits is mod 2 ** 32;
@@ -122,9 +123,9 @@ package body Machine with SPARK_Mode is
    procedure Boot (Hz, Mask, Spare, Milliseconds, Images, Endowment, CPUs, Period_MS : Word) is
       Budget : Word;
    begin
-      if CPUs not in 1 .. CPU'Last + 1 or else Endowment not in 0 | 1 | 3
+      if CPUs not in 1 .. CPU'Last + 1 or else (Endowment not in 0 | 1 | 3 and then not (Regions.Apple and Endowment = 7))
         or else (Endowment /= 0 and then Mask /= Construct + Console)
-        or else (Endowment = 3 and then (Images /= 0 or Period_MS = 0))
+        or else (Endowment in 3 | 7 and then (Images /= 0 or Period_MS = 0))
         or else Hz = 0 or else Milliseconds > Word'Last / Hz
         or else Period_MS > Word'Last / Hz
         or else (Period_MS /= 0 and (Endowment = 0 or Milliseconds > Period_MS))
@@ -142,7 +143,8 @@ package body Machine with SPARK_Mode is
       Frequency := Hz;
       Last_CPU := CPUs - 1;
       Service_Grant := Endowment /= 0;
-      Board_Grant := Endowment = 3;
+      Board_Grant := Endowment in 3 | 7;
+      Primary_Grant := (if Regions.Apple then Endowment = 7 else Board_Grant);
       Current := 0;
       Last_Id := 1;
       Last_Image := Images;
@@ -503,13 +505,13 @@ package body Machine with SPARK_Mode is
    procedure Bind_Device (I : Slot)
      with Post =>
        (if Bound /= Bound'Old then
-          Board_Grant and Bound'Old = 0 and Bound = Pool (I).Id and Bound /= 0
+          Board_Grant and Primary_Grant and Bound'Old = 0 and Bound = Pool (I).Id and Bound /= 0
           and Pool (I).Rule.Owner = Pool (Current).Id
           and More (I).Installed and not More (I).Started)
    is
       OK_Map : Boolean;
    begin
-      if Can_Bind (Board_Grant, More (I).Installed, More (I).Started,
+      if Primary_Grant and then Can_Bind (Board_Grant, More (I).Installed, More (I).Started,
                    Bound, Pool (I).Id, Pool (I).Rule.Owner, Pool (Current).Id)
       then
          Regions.Attach (Map (I), OK_Map);
@@ -537,7 +539,7 @@ package body Machine with SPARK_Mode is
             Targets (Here) (2) := Targets (Here) (2) or 2 ** 63;
          end if;
       elsif Op = 21 and May_Arm (Bound, Pool (Current).Id) then
-         Enable_Line := 16;
+         Enable_Line := (if Regions.Apple then 2 else 16);
          Reply (OK);
       elsif not Service_Grant or (Current /= 0 and Current /= Issuer) then
          Reply (Denied);
@@ -572,7 +574,7 @@ package body Machine with SPARK_Mode is
          Reply (OK);
       elsif not More (I).Installed then
          Reply (Denied);
-      elsif Op = 20 and A = 0 and not Regions.Apple and Issuer /= 0 and Current = Issuer then
+      elsif Op = 20 and A = 0 and Primary_Grant and Issuer /= 0 and Current = Issuer then
          Bind_Device (I);
       elsif Op = 20 and Issuer /= 0 and Current = Issuer and A in 1 .. Regions.Extension'Pos (Regions.Extension'Last) + 1 then
          declare
