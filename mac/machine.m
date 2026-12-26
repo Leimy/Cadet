@@ -7,29 +7,12 @@ static void check(NSError *e) {
 #include <errno.h>
 #include <poll.h>
 #include <signal.h>
-static VZVirtioSocketConnection *channel;
 static VZVirtioSocketListener *listener;
 #ifdef CADET_DMA_TRIAL
+static VZVirtioSocketConnection *channel;
 #include "dma-peer.inc"
 #else
-static void pump(int from,int to) {
-    char buf[16384];
-    for (;;) {
-        struct pollfd r={from,POLLIN,0};
-        if (poll(&r,1,-1)<0 && errno==EINTR) continue;
-        ssize_t n=read(from,buf,sizeof buf);
-        if (n<0 && (errno==EAGAIN || errno==EINTR)) continue;
-        if (n<=0) exit(0);
-        for(ssize_t i=0;i<n;) {
-            struct pollfd w={to,POLLOUT,0};
-            if (poll(&w,1,-1)<0 && errno==EINTR) continue;
-            ssize_t k=write(to,buf+i,n-i);
-            if(k<0 && (errno==EAGAIN || errno==EINTR)) continue;
-            if(k<=0) exit(1);
-            i+=k;
-        }
-    }
-}
+#include "session.inc"
 #endif
 @interface Machine : NSObject <VZVirtualMachineDelegate,VZVirtioSocketListenerDelegate>
 @end
@@ -39,13 +22,7 @@ static void pump(int from,int to) {
 #ifdef CADET_DMA_TRIAL
     return trialConnection(conn);
 #else
-    if (channel) return NO;
-    channel=conn;
-    // Retain the stream through final actor settlement.
-    int fd=conn.fileDescriptor;
-    dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED,0),^{ pump(fd,1); });
-    dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED,0),^{ pump(0,fd); });
-    return YES;
+    return acceptStream(conn);
 #endif
 }
 - (void)guestDidStopVirtualMachine:(VZVirtualMachine *)vm { exit(0); }
@@ -87,6 +64,10 @@ int main(int argc, char **argv) {
         signal(SIGPIPE,SIG_IGN);
 #ifdef CADET_DMA_TRIAL
         alarm(12);
+#else
+        if (pipe(wake)) return 1;
+        testStaleReply=getenv("CADET_TEST_STALE_REPLY")!=NULL;
+        streams=dispatch_queue_create("cadet.session",DISPATCH_QUEUE_SERIAL);
 #endif
         listener=[VZVirtioSocketListener new];
         listener.delegate=owner;

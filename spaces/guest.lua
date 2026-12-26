@@ -271,7 +271,21 @@ function api.restart(actor)
     return drawingReply(r,{status=r.status,actor=a.actor,boot=a.boot,generation=a.generation,
                            surface=a.surface,pid=r.pid,cpus=r.cpus})
 end
+if os.getenv("CADET_VZ") then
+    function api.vsock()
+        local session,id,generation=displayRequest("vsock\n"):match("^(b%x+) (%d+) (%d+)\n$")
+        assert(session,"cannot inspect vsock")
+        return {service="vsock",boot=session,id=tonumber(id),generation=tonumber(generation)}
+    end
+end
 function api.kill(actor)
+    if api.vsock then
+        if actor=="vsock" and not clients.vsock then actor=api.vsock() end
+        if type(actor)=="table" and actor.service=="vsock" then
+            assert(math.type(actor.id)=="integer" and actor.id>0,"invalid vsock identity")
+            return (displayRequest(("vsock %s %d\n"):format(label(actor.boot),actor.id)):match("^(%a+)\n$"))
+        end
+    end
     if actor=="sqlite" then return api.sql.kill() end
     client(actor)
     return addressed("kill",actor).status

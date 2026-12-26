@@ -17,7 +17,7 @@ grep 'Success: all checks proved' "$log"
 # Only the single-access MMIO primitives and the barrier are external.
 awk '
 BEGIN {
-    split("DMA_Trial DMA_Trial.Create DMA_Trial.Check_Late Vsock.Open Vsock.Begin_Reset Vsock.Poll_Reset Vsock.Scrub Vsock.Init Vsock.Configure Vsock.Describe Vsock.Post Vsock.Collect Vsock.Receive Vsock.Octet Vsock.Transmit Services.Serial Services.Serial.Read_Page Services.Serial.Write_Page Regions.Descriptor", targets)
+    split("DMA_Trial DMA_Trial.Create DMA_Trial.Check_Late Vsock.Open Vsock.Begin_Reset Vsock.Poll_Reset Vsock.Scrub Vsock.Init Vsock.Configure Vsock.Describe Vsock.Post Vsock.Collect Vsock.Receive Vsock.Octet Vsock.Transmit Machine.Prepare Machine.Reissue Services.Replace Services.Exchange Services.Serial Services.Serial.Transfer Services.Serial.Read_Word Services.Serial.Read_Page Services.Serial.Write_Page Regions.Descriptor", targets)
     for (i in targets) required[targets[i]]=1
 }
 $1 ~ /^Vsock([.]|$)/ || ($1 in required) {

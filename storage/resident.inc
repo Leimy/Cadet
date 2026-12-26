@@ -16,6 +16,15 @@ static void resident_session(word hz) {
         GrantReply receipt={0};
         if (display_mode && (!io(0,expected+1,3*sizeof(word),0) ||
                              !io(0,grant,sizeof grant,0))) break;
+#ifdef CADET_VZ
+        if (display_mode && r.slot==18) {
+            word header[5]={0x434144455456534bULL,r.ms}, reply[3];
+            if (!transfer(guest_fd,header,sizeof header,1) ||
+                !transfer(guest_fd,reply,sizeof reply,0) || !io(0,reply,sizeof reply,1))
+                die("desktop transport unavailable");
+            continue;
+        }
+#endif
         if (display_mode && r.slot==17) {
             word header[5]={0x4341444554564f4cULL,r.ms}, reply[3];
             byte data[4048]={0};

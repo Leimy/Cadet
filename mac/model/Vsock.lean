@@ -80,6 +80,41 @@ theorem oldStream (current retired : Nat) (fresh : retired ≠ current)
   | cons b bs ih =>
     exact (if_neg fresh).trans ih
 
+-- A session caches one complete request and its answer. The sequence is
+-- owned by the coordinator and survives reissue. Model only complete frames.
+structure Request where
+  seq : Nat
+  body : List Nat
+  deriving DecidableEq
+
+structure Cache where
+  last : Request
+  answer : List Nat
+  effects : Nat
+
+def applyBatch (c : Cache) (q : Request) (bytes : List Nat) : Option Cache :=
+  if q = c.last then some c
+  else if q.seq = c.last.seq + 1 then some ⟨q, bytes, c.effects + 1⟩
+  else none
+
+theorem replay (c : Cache) (q : Request) (first later : List Nat)
+    (next : q.seq = c.last.seq + 1) :
+    let done : Cache := ⟨q, first, c.effects + 1⟩
+    applyBatch c q first = some done ∧ applyBatch done q later = some done := by
+  have ne : q ≠ c.last := by
+    intro eq
+    subst q
+    exact (Nat.succ_ne_self _ next.symm)
+  exact ⟨(if_neg ne).trans (if_pos next), if_pos rfl⟩
+
+theorem rejectChanged (c : Cache) (q : Request) (bytes : List Nat)
+    (same : q.seq = c.last.seq) (different : q ≠ c.last) :
+    applyBatch c q bytes = none := by
+  have old : q.seq ≠ c.last.seq + 1 := fun h => Nat.succ_ne_self _ (h.symm.trans same)
+  exact (if_neg different).trans (if_neg old)
+
+#print axioms replay
+#print axioms rejectChanged
 #print axioms quarantine
 #print axioms oldStream
 #print axioms grant

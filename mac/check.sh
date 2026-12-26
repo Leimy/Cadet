@@ -74,6 +74,7 @@ echo "PASS edit, guest draw, failed build, reopen without compiler, revocation a
 ../MacOS/Cadet --studio --smoke >"$tmp/gui.log"
 grep 'PASS AppKit' "$tmp/gui.log"
 ../MacOS/Cadet --smoke >"$tmp/desktop.log"
+grep 'PASS AppKit REPL global' "$tmp/desktop.log"
 grep 'PASS persistent Keel' "$tmp/desktop.log"
 grep 'PASS guest retirement' "$tmp/desktop.log"
 "$root/mac/reopen.sh" "$app"

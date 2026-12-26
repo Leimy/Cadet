@@ -16,6 +16,15 @@ If all drawings are paused, check (c.display) and refuel the shared display firs
 
 (c.refuel :display :desktop 250)
 
+Try replacing the console driver while keeping this prompt and the drawings.
+
+(global saved (c.vsock))
+(c.kill saved)
+(c.vsock)
+(c.kill saved)
+
+Look for a new ID. The second kill returns :stale because saved still names the old driver.
+
 Build a second clock for a new surface. The first build downloads GNAT (about 128 MB).
 
 (c.fork :timepiece :zulu)

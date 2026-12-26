@@ -47,6 +47,27 @@ cat >"$tmp/first.fnl" <<'END'
 (local c cadet)
 (local before (c.display))
 (assert (= before.cpus 4))
+(global proof-of-life {:answer 42 :boot before.boot})
+(local original (c.vsock))
+(assert (= original.generation 2))
+(print "PASS recovered input after a stale reply during boot")
+(assert (= :restarted (c.kill original)))
+(assert (= :stale (c.kill original)))
+(local replacement (c.vsock))
+(assert (> replacement.id original.id))
+(assert (= replacement.generation (+ original.generation 1)))
+(assert (= :restarted (c.kill :vsock)))
+(assert (= :stale (c.kill replacement)))
+(local current (c.vsock))
+(assert (= current.generation (+ original.generation 2)))
+(assert (= proof-of-life.answer 42))
+(assert (= proof-of-life.boot current.boot))
+(local connected (c.display))
+(assert (= connected.pid before.pid))
+(assert (= connected.boot before.boot))
+(assert (= connected.actors.clock.generation before.actors.clock.generation))
+(assert (= connected.actors.simulation.generation before.actors.simulation.generation))
+(print "PASS same REPL, VM and drawings after live vsock kills" original.id replacement.id current.id)
 (assert (and (= nil c.connect) (= nil c.udp) (= nil c.disk) (= nil c.sql)))
 (assert (c.get :station :simulation))
 (assert (= :desktop (. (c.resolve :user :ledger) :ledger)))
@@ -90,6 +111,8 @@ cat >"$tmp/second.fnl" <<'END'
     (set d (c.display))))
 (assert (> d.actors.utc.frame 0))
 (assert (= d.cpus 6))
+(assert (= :stale (c.kill {:service :vsock :boot (c.get :main :boot) :id (. (c.vsock) :id)})))
+(assert (= 1 (. (c.vsock) :generation)))
 (assert (= (string.rep "0123456789abcdef" 4096) (c.text :main :stream)))
 (assert (not= d.boot (c.get :main :boot)))
 (assert (= (c.get :main :image) (c.get :zulu :elf-aarch64)))
@@ -98,7 +121,9 @@ cat >"$tmp/second.fnl" <<'END'
 (assert (= :utc (. (c.show :station) :utc :service)))
 (print "PASS reboot with saved UTC program on six CPUs" d.boot d.actors.utc.frame)
 END
+export CADET_TEST_STALE_REPLY=1
 boot 4
+unset CADET_TEST_STALE_REPLY
 ../MacOS/live-repl "$CADET_HOME" "$tmp/first.fnl"
 finish
 mv "$tmp/Compiler Cache" "$tmp/unmounted"

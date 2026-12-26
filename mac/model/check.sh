@@ -33,3 +33,9 @@ check FreeOnDeath Quarantine
 check FreeOnTimeout Quarantine
 check SkipScrub Erased
 check ReusePort Fresh
+model=Session
+check Session
+check MintCredit NoRefund
+check ForgetReply AtMostOnce
+check SkipBatch NoGap
+check AllowStale Fresh

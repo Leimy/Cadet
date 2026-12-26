@@ -64,7 +64,10 @@
     }
     [self layoutTiles];
     if(smoke && !tested && sequence[0]>=2 && sequence[1]>5 && tiles[0].image && tiles[1].image
-       && [logView.string containsString:@"remaining_us"]) {
+       && [logView.string containsString:@"remaining_us"]
+       && [logView.string containsString:@"session-survived"]
+       && ![logView.string containsString:@"error:"]) {
+        puts("PASS AppKit REPL global and stale kill after live vsock restart");
         tested=YES;
         printf("PASS persistent Keel boot %llu, pid %llu, %llu CPUs, clock %llu, simulation %llu\n",
                boot,vmPid,u->cpus,sequence[0],sequence[1]);

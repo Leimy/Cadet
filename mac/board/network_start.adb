@@ -1,5 +1,6 @@
 with Pages; use Pages;
 with Start;
+with Vsock;
 with Services; use Services;
 with Desktop_Ports; use Desktop_Ports;
 
@@ -30,6 +31,14 @@ begin
       Configure (16#4017_0000#, 16#1042_1AF4#, 16#5100_0000#, 16#406#);
       Configure (16#4017_1000#, 16#1042_1AF4#, 16#5200_0000#, 16#406#);
       Configure (16#4017_2000#, 16#1053_1AF4#, 16#5000_0000#, 6);
+   end if;
+   if Role = Driver then
+      declare
+         Generation : constant Word := Load (Incarnation);
+      begin
+         if Generation > Vsock.Local_Port'Last - Vsock.Local_Port'First then Fail; end if;
+         Vsock.Open (Vsock.Local_Port'First + Generation);
+      end;
    end if;
    Start (Role, Hz, CPUs, Grant, Period);
 end Network_Start;

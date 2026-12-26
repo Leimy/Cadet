@@ -64,7 +64,7 @@ The optional compiler cache lives under `Desktop/Compiler`. Studio and the Drawt
 
 ### Where code runs
 
-Apple Virtualization.framework boots Keel as the guest kernel. There is no embedded Drawterm. [AppKit](desktop.inc) paints the guest's drawing commands and presents the hosted Fennel prompt. A [controller](live.lua) sends time samples and REPL operations over one connection to the [Virtualization.framework helper](machine.m). The guest runs the schedulers, drivers, display, clock, simulation, program loader and SQLite services. Closing the window ends the session. Keep Fennel input and compiler sources trusted since they run with your Mac account's authority.
+Apple Virtualization.framework boots Keel as the guest kernel. There is no embedded Drawterm. [AppKit](desktop.inc) paints the guest's drawing commands and presents the hosted Fennel prompt. A [controller](live.lua) sends time samples and REPL operations through a [session](session.inc) that survives a change of vsock connection in the [Virtualization.framework helper](machine.m). The guest runs the schedulers, drivers, display, clock, simulation, program loader and SQLite services. Closing the window ends the session. Keep Fennel input and compiler sources trusted since they run with your Mac account's authority.
 
 [Keel's privileged image](../kernel/initial/README.md) contains three SPARK units and two AArch64 assembly units. [The build](board.sh) checks that link separately before packing any userspace code. The [SPARK vsock driver](board/vsock.adb) runs in the EL0 serial actor. The [SQLite adapters](../display/collection.c) and some user runtime code still use C.
 
@@ -72,9 +72,22 @@ The CPU enforces the actor's page permissions. DMA is different. A device uses g
 
 ### When a driver dies
 
-The console's device can finish a write after its actor has died. The driver waits for an acknowledged device reset before clearing the DMA pool. If that wait times out, the pool stays quarantined. A replacement also needs a fresh guest port because the old host stream may still be open.
+Try this in the live app. Save the execution you want to kill first. The kill deliberately faults the guest driver while it is returning the answer.
 
-Run `./mac/dma-check.sh` from the repository root after building the app for the [four-CPU experiment](../VERIFICATION.md#driver-retirement-on-apple-vz). It uses disposable disks and a test supervisor. In the normal app, quit and reopen Cadet if the serial actor fails. The interactive desktop still has one connection per boot.
+```fennel
+(global saved (c.vsock))
+(global before (c.display))
+(c.kill saved)
+(c.vsock)
+(c.kill saved)
+(= before.boot (. (c.display) :boot))
+```
+
+Expect `:restarted`, a new driver ID and generation, `:stale`, then `true`. The old record still means the old execution. A later `(c.kill :vsock)` targets the current driver. Prefer the record form if you have also named a drawing actor `:vsock`. The Mac keeps your REPL globals and history. The guest keeps your running programs, budgets and their frames. The new driver inherits the remaining CPU allowance and renewal deadline.
+
+The [desktop supervisor](../display/initial/services.adb) retries one interrupted exchange on a fresh guest port. The Mac retains its last answer so a retry cannot consume your next command or print a duplicate reply. The driver must observe device reset before clearing and reusing the DMA pool. A second fault in the same exchange, a failed recovery or exhausted ports can still stop the desktop. Quit and reopen in that case. A VM or app exit ends the REPL session.
+
+Run `./mac/check.sh` after building for the live test with disposable disks. It also runs the [lower-level experiment](../VERIFICATION.md#driver-retirement-on-apple-vz) that observes a device write after driver death.
 
 ## Optional single-frame Studio
 

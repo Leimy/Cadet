@@ -120,6 +120,9 @@ The next tests give a scheduler a live run right and try a direct read of the wo
 | Bind board resource · `#20` | The endowed constructor selects the primary device (0), a preloaded image (1) or the secondary device (2). Each can be mapped once per boot into an owned, installed, unstarted child. Occupied destinations reject the whole grant. |
 | Rearm · `#21` | Only the pinned identity may enable the line. The native runtime's `svc #0` with `x8 = 22` calls the same operation. |
 | Read event sequence · `#22` | Init or the endowed constructor may observe the board event count when the device grant is present. |
+| Reissue · `#23` | The endowed owner may replace a finished periodic leaf with a fresh execution in the same slot. It keeps the original image, entry argument, rights, remaining ticks and renewal window. Old run grants, links and extra mappings are cleared. Installed programs and constructors are excluded. |
+
+The [Mac desktop supervisor](../../display/initial/services.adb) uses reissue after a console fault. It remaps the exchange page and supplies a fresh port. The driver handles device reset. Keel never parses a batch, allocates a port or decides when to retry.
 
 [User stubs](../../native/initial/ports.S) pass registers only. On entry `x0–x4` carry an application word, rights, spare capacity, ticks and timer frequency. The online CPU count is in `x5` and init receives the period in ticks in `x6`. Creation takes a constructor selector, rights, spare count, ticks, argument and image number in `x0–x5`. The [receipt](../../native/initial/actors.ads) in `x0–x3` holds status, value, the caller's balance and a refund. `Run` normally zeros the value and refund. On a periodic cutoff the value holds the deadline. A fault or timeout is reported without exposing the stopped registers.
 

@@ -262,7 +262,11 @@ static void stopWithError(NSString *message) {
     repl.standardError=output;
     input=commands.fileHandleForWriting;
     if (![repl launchAndReturnError:&error]) { stopWithError(error.localizedDescription); return; }
-    initialCommand=live?@"(c.display)":fresh?@"(c.draw :artist :dawn)":@"(c.bindings :artist)";
+    initialCommand=live && smoke?
+        @"(global remembered (c.vsock))\n(assert (= :restarted (c.kill remembered)))\n"
+         "(assert (= :stale (c.kill remembered)))\n"
+         "(when (= (+ 1 remembered.generation) (. (c.vsock) :generation)) (print (.. :session- :survived)))\n(c.display)"
+        :live?@"(c.display)":fresh?@"(c.draw :artist :dawn)":@"(c.bindings :artist)";
     dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED,0), ^{
         NSFileHandle *pipe=output.fileHandleForReading;
         NSMutableData *pending=[NSMutableData data];

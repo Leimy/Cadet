@@ -52,8 +52,10 @@ package body Machine with SPARK_Mode is
       Core : CPU;
       Funding : Window;
       Links : Port_Set;
+      Initial_Arg : Word;
+      Program : Regions.Image;
    end record;
-   Clear : constant Extra := (False, False, False, False, False, 0, 0, Once, (others => 0));
+   Clear : constant Extra := (False, False, False, False, False, 0, 0, Once, (others => 0), 0, 0);
    More : array (Slot) of Extra := (others => Clear);
    Targets : array (CPU) of Target := (others => (others => 0))
      with Export, Convention => C, External_Name => "initial_target";
@@ -99,9 +101,17 @@ package body Machine with SPARK_Mode is
       Select_Frame;
    end Reply;
 
-   procedure Prepare (I : Slot; Program : Regions.Image; Arg : Word; G : Grant) is
+   procedure Prepare (I : Slot; Program : Regions.Image; Arg : Word; G : Grant)
+     with Post => Pool (I).State = Ready and Pool (I).Id = Last_Id
+       and Pool (I).Credit = G and Pool (I).Rule = (Pool'Old (Current).Id, Nobody)
+       and not More (I).Started and More (I).Links = Port_Set'(others => 0)
+       and More (I).Program = Program and More (I).Initial_Arg = Arg
+       and (for all J in Slot => (if J /= I then Pool (J) = Pool'Old (J)))
+   is
    begin
       More (I) := Clear;
+      More (I).Initial_Arg := Arg;
+      More (I).Program := Program;
       Regions.Build (Map (I), I, G.Mask, Program);
       Frames (I) := ((Arg, G.Mask, G.Free, G.Left, Frequency, Last_CPU + 1, others => 0),
                      Regions.Stack_Top, Regions.Code_Base, 16#340#);
@@ -434,6 +444,40 @@ package body Machine with SPARK_Mode is
       Reply (OK);
    end Provision;
 
+   --  Reuse a finished periodic leaf's reservation in place. The owner
+   --  cannot change the image, entry argument, grant or renewal deadline.
+   --  Prepare drops old runners, links, pending events and extra mappings.
+   procedure Reissue (I : Slot)
+     with Pre => I /= 0 and I /= Current and Pool (I).Rule.Owner = Pool (Current).Id,
+       Post => (if Frames (Current).X (0) = Status'Pos (OK) then
+         Pool'Old (I).State = Finished and More'Old (I).Funding.Period /= 0
+         and Pool (I).State = Ready and Pool (I).Id = Last_Id and Last_Id > Last_Id'Old
+         and (Pool'Old (I).Credit.Mask and Construct) = 0
+         and not More'Old (I).Installed and not More'Old (I).Detached
+         and More (I).Program = More'Old (I).Program
+         and More (I).Initial_Arg = More'Old (I).Initial_Arg
+         and Pool (I).Credit = Pool'Old (I).Credit
+         and More (I).Funding = More'Old (I).Funding
+         and Pool (I).Rule = (Pool (Current).Id, Nobody)
+         and not More (I).Started and More (I).Links = Port_Set'(others => 0))
+   is
+      Saved : constant Extra := More (I);
+      G : constant Grant := Pool (I).Credit;
+   begin
+      if Pool (I).State /= Finished or Saved.Funding.Period = 0
+        or Saved.Installed or Saved.Detached or (G.Mask and Construct) /= 0
+        or Last_Id = Word'Last
+      then
+         Reply (Denied);
+         return;
+      end if;
+      Last_Id := Last_Id + 1;
+      Fresh_Memory (Regions.Backing (I), Regions.Template (Saved.Program));
+      Prepare (I, Saved.Program, Saved.Initial_Arg, G);
+      More (I).Funding := Saved.Funding;
+      Reply (OK, Last_Id);
+   end Reissue;
+
    procedure Delay_Until (Deadline : Word) is
    begin
       Alarm (Here) := Deadline;
@@ -509,6 +553,8 @@ package body Machine with SPARK_Mode is
          Install (Id, A);
       elsif I = 0 or Pool (I).Rule.Owner /= Pool (Current).Id then
          Reply (Denied);
+      elsif Op = 23 and I /= Current then
+         Reissue (I);
       elsif Op = 9 and not More (I).Started and A in Regions.Page_Number
         and B in 16#4000_0000# .. 16#401F_FFFF# and B mod 4096 = 0 and D <= 1
       then
@@ -599,7 +645,7 @@ package body Machine with SPARK_Mode is
          if W.Period = 0 or else (Caller /= 0 and not More (Caller).Detached) then
             C.Turn := C.Turn - Word'Min (Bill, C.Turn);
          end if;
-         if W.Period /= 0 and C.Credit.Left = 0 and Cause <= 22 then
+         if W.Period /= 0 and C.Credit.Left = 0 and Cause <= 23 then
             if Cause /= 0 then F.PC := F.PC - 4; end if;
             if Caller = 0 or More (Caller).Detached then
                --  No synchronous caller. Only this PE waits for renewal.
@@ -614,7 +660,7 @@ package body Machine with SPARK_Mode is
             end if;
          elsif C.Credit.Left = 0 and W.Period = 0 and not More (Caller).Installed then
             Stop (Expired);
-         elsif Cause > 22 then
+         elsif Cause > 23 then
             Stop (Fault);
          elsif C.Turn = 0 or C.Credit.Left = 0 then
             --  A trapped call lost to the cutoff. Retry it on renewal.

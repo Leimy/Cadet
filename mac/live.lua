@@ -187,6 +187,21 @@ local function request(line,bytes)
         p[#p+1]=s
     end
     local verb,name=p[1],p[2]
+    if verb=="vsock" and (#p==1 or #p==3) then
+        local target=0
+        if #p==3 then
+            if name~=boot then return "stale" end
+            target=math.tointeger(p[3])
+            if not target or target<=0 then return "invalid" end
+        end
+        send(pack(command,18,target,"","",0,0,0,0,0))
+        local was,now,generation=unpack(words(3),receive(24))
+        if target~=0 then
+            if was~=target then return "stale" end
+            return now~=was and "restarted" or "limit"
+        end
+        return fields{boot,now,generation}
+    end
     if verb=="book" and #p==8 then
         local op=tonumber(name)
         if not op or (op~=14 and (op<6 or op>11)) then return "invalid" end

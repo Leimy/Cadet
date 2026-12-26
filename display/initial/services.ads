@@ -1,3 +1,4 @@
+with Platform;
 with Pages; use Pages;
 with Work_Queues; use Work_Queues;
 package Services with SPARK_Mode is
@@ -28,11 +29,17 @@ package Services with SPARK_Mode is
    procedure Drain;
    procedure Schedule (CPU, CPUs, Hz : Word; Observed : Word := 0);
    procedure Serial;
-   TX : constant Word := Serial_Page + 32;
+   --  The VZ bridge uses one request at a time. These three words are
+   --  rewritten by the supervisor before dispatch, including every retry.
+   Batch : constant Word := Serial_Page + 24;
+   Incarnation : constant Word := Serial_Page + 32;
+   Interrupt_Batch : constant Word := Serial_Page + 40;
+   TX : constant Word := Serial_Page + (if Platform.Apple then 48 else 32);
 
    --  State belongs to the caller. No cross-address-space Ada pointers.
    type Link is record
       Id, Unsent, Next, Available, Cutoffs, Renewals, Turns : Word;
+      Sequence, Generation, Interrupt_Next : Word;
    end record;
    procedure Flush (Port : in out Link);
    procedure Send (Port : in out Link; Value : Word);

@@ -140,8 +140,8 @@ package body Services with SPARK_Mode is
       end loop;
    end Schedule;
 
-   --  The serial actor alone touches the UART. One bounded exchange per
-   --  yield. RX waits for the first byte only, then drains available input.
+   --  One bounded exchange per yield. PL011 drains available input.
+   --  VZ frames each exchange so the host can replay one lost answer.
    RX : constant Word := Serial_Page + 3840;
    Capacity : constant Word := (RX - TX) / 8;
    procedure Serial is
@@ -155,12 +155,52 @@ package body Services with SPARK_Mode is
       begin
          Store (A, Data);
       end Write_Page;
+      procedure Read_Word (Value : out Word) is
+         Byte : Word;
+      begin
+         Value := 0;
+         for I in 0 .. 7 loop
+            Byte := Octet;
+            if Byte > 255 then Fail; end if;
+            Value := Value or Byte * 2 ** (8 * I);
+         end loop;
+      end Read_Word;
+
+      --  VZ retains the last answer until the coordinator advances
+      --  the sequence. A fresh driver can repeat an unfinished exchange.
+      procedure Transfer (Count : Word) is
+         Number : constant Word := Read_Page (Batch);
+         Ack, Size, Byte, Interrupt : Word;
+      begin
+         if Count > Capacity then Fail; end if;
+         Transmit (Number, 0);
+         Transmit (Count, Boolean'Pos (Count = 0));
+         for I in Word range 1 .. Count loop
+            Byte := Read_Page (TX + (I - 1) * 8);
+            Transmit (Byte, Boolean'Pos (I = Count));
+         end loop;
+         Read_Word (Ack);
+         Read_Word (Size);
+         if Ack /= Number or (if Count = 0 then Size not in 1 .. 32 else Size /= 0)
+         then Fail; end if;
+         for I in Word range 1 .. Size loop
+            Byte := Octet;
+            Write_Page (RX + (I - 1) * 8, Byte);
+         end loop;
+         Write_Page (Serial_Page + 8, Size);
+         --  Owner's deliberate kill point. The peer has applied the
+         --  batch, but the coordinator has not yet observed a yield.
+         Interrupt := Read_Page (Interrupt_Batch);
+         if Interrupt /= 0 then Fail; end if;
+      end Transfer;
       Count, V : Word;
    begin
-      Init;
+      if not Platform.Apple then Init; end if;
       loop
          Count := Read_Page (Serial_Page);
-         if Count = 0 then
+         if Platform.Apple then
+            Transfer (Count);
+         elsif Count = 0 then
             V := Read_Page (Serial_Page + 16);
             if V /= 0 then V := Arm_Input; else V := 1; end if;
             if V /= 0 then
@@ -186,22 +226,58 @@ package body Services with SPARK_Mode is
       end loop;
    end Serial;
 
+   --  Only the coordinator has reissue authority. Keep the pending
+   --  operation, including the byte cursors, in its private address space.
+   procedure Replace (Port : in out Link)
+     with Pre => Port.Generation < 16_383,
+       Post => Port.Generation = Port.Generation'Old + 1 and Port.Id /= Port.Id'Old
+         and Port.Sequence = Port.Sequence'Old and Port.Unsent = Port.Unsent'Old
+         and Port.Next = Port.Next'Old and Port.Available = Port.Available'Old
+   is
+      Old : constant Word := Port.Id;
+      R : Report;
+   begin
+      Control (23, Old, 0, 0, 0, R);
+      if R.Status /= 0 or R.Value <= Old then Fail; end if;
+      Port.Id := R.Value;
+      Port.Generation := Port.Generation + 1;
+      Call (9, Port.Id, 16, Serial_Page, 1);
+      Store (Queues, Port.Id);
+   end Replace;
+
    procedure Exchange (Port : in out Link; Polling : Boolean := False) is
       R : Report;
-      Throttled : Boolean := False;
+      Throttled, Replaced : Boolean := False;
    begin
       Store (Serial_Page + 16, Boolean'Pos (Polling));
       Store (Serial_Page, Port.Unsent);
+      if Platform.Apple then
+         if Port.Sequence = Word'Last then Fail; end if;
+         Port.Sequence := Port.Sequence + 1;
+         Store (Batch, Port.Sequence);
+         Store (Incarnation, Port.Generation);
+         Store (Interrupt_Batch, Port.Interrupt_Next);
+         Port.Interrupt_Next := 0;
+      end if;
       loop
          Control (4, Port.Id, Max_Turn, 0, 0, R);
          Port.Turns := Port.Turns + 1;
          exit when R.Status = Paused;
-         Require (R.Status = No_Time and R.Value /= 0);
-         Port.Cutoffs := Port.Cutoffs + 1;
-         Throttled := True;
-         --  The operation is still in the child's saved registers. No
-         --  resubmission, extra grant, or polling while waiting for credit.
-         Call (14, R.Value);
+         if Platform.Apple and R.Status = 5 then
+            --  One recovery attempt per batch. A persistent fault or
+            --  exhausted port space stops the link without recycling it.
+            if Replaced or Port.Generation >= 16_383 then Fail; end if;
+            Replace (Port);
+            Replaced := True;
+            Store (Incarnation, Port.Generation);
+            Store (Interrupt_Batch, 0);
+         else
+            Require (R.Status = No_Time and R.Value /= 0);
+            Port.Cutoffs := Port.Cutoffs + 1;
+            Throttled := True;
+            --  A cutoff preserves registers. Never resubmit the request.
+            Call (14, R.Value);
+         end if;
       end loop;
       if Throttled then Port.Renewals := Port.Renewals + 1; end if;
    end Exchange;
