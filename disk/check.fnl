@@ -1,4 +1,4 @@
-;; Run only inside the temporary collections created by check.py.
+;; Run only inside the temporary collections created by reboot.fnl.
 (local d cadet.disk)
 (local mode (or (os.getenv :CADET_ACCEL) :hvf))
 (local phase (os.getenv :DISK_PHASE))

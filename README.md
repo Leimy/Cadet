@@ -96,7 +96,7 @@ Run `./disk/build.sh`, then `./spaces/repl.sh --fresh`. [Grant the editor a fork
 
 ## Run SQLite inside Keel
 
-Build with `./sql/build.sh` and [send SQL from Fennel](sql/README.md). Separate SQLite actors store application data and [guest CPU accounts](sql/README.md#who-pays-for-the-first-lookup) on a dedicated VirtIO disk. Run `python3 -Bu sql/check.py hvf` to crash disposable guests before and after commit and check recovery.
+Build with `./sql/build.sh` and [send SQL from Fennel](sql/README.md). Separate SQLite actors store application data and [guest CPU accounts](sql/README.md#who-pays-for-the-first-lookup) on a dedicated VirtIO disk. Run `./fnl sql/reboot.fnl hvf` to crash disposable guests before and after commit and check recovery.
 
 ## Draw on Keel
 
@@ -136,7 +136,7 @@ build/net/peer hvf udp 7001 "Hello, Keel!"
 build/net/peer hvf sleep
 ```
 
-The guest replies `HELLO, KEEL!` on a private Ethernet link. The [sleep test](net/STACK.md#what-wakes-a-quiet-guest) checks that every online CPU can wait without an alarm, wakes them with serial and Ethernet input separately, and shows who pays for an unbound port and a valid request. Use port 7000 for echo or run `build/net/peer hvf stack` to see ARP, ping, UDP and four CPU receipts. Run `python3 net/bench.py hvf 8` to [compare untimed waits against three timer controls](net/STACK.md#measure-a-remote-wakeup). The [earlier two-actor guest](net/README.md) explores lending a packet page.
+The guest replies `HELLO, KEEL!` on a private Ethernet link. The [sleep test](net/STACK.md#what-wakes-a-quiet-guest) checks that every online CPU can wait without an alarm, wakes them with serial and Ethernet input separately, and shows who pays for an unbound port and a valid request. Use port 7000 for echo or run `build/net/peer hvf stack` to see ARP, ping, UDP and four CPU receipts. Run `./fnl net/bench.fnl hvf 8` to [compare untimed waits against three timer controls](net/STACK.md#measure-a-remote-wakeup). The [earlier two-actor guest](net/README.md) explores lending a packet page.
 
 Try [exhausting the shared dispatch allowance](BUDGETS.md#try-recovery-at-the-repl) with `./spaces/repl.sh --fresh native/system.fnl`. Each CPU can sleep through unused periods. A separate recovery reserve pays for an early refill when work is waiting.
 

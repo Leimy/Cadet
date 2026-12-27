@@ -20,3 +20,5 @@ done
 ```
 
 [probe.fnl](probe.fnl) runs commands with argument vectors and monotonic deadlines, matches disassembly symbols to exception returns and computes paired measurements. [suite.fnl](suite.fnl) reads guest counters and alternates launch order. [steps.fnl](steps.fnl) compares instruction paths in single-instruction mode for pipeline, fork/join and quorum. [runner.m](runner.m) exposes macOS process, timing and JSON facilities to the pinned interpreter. The guest, kernel proof obligations and guest CPU accounting are independent of the host test language.
+
+The [storage tests](../sql/README.md) use disposable directories. The REPL sends a marker at a transaction boundary so the harness can terminate its own QEMU descendant and check the disk in a new process. The host uses the macOS SQLite CLI to inspect offline copies. The [timeline and outage reports](../LOADER.md) accept a saved sponsors.sqlite path and write standalone HTML to standard output.

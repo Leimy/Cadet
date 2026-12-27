@@ -1,49 +1,4 @@
-"""Make a standalone interactive report from native/outage.sh's SQLite ledger."""
-import json
-from pathlib import Path
-import sqlite3
-import sys
-
-if len(sys.argv) != 2:
-    raise SystemExit("Usage: python3 native/outage.py PATH/data/sponsors.sqlite > outage.html")
-db = sqlite3.connect(Path(sys.argv[1]).resolve().as_uri() + "?mode=ro", uri=True)
-db.row_factory = sqlite3.Row
-cases = []
-for name, title in [("case9", "CPU powered off"), ("case7", "Delayed read"),
-                    ("case8", "Late reply"), ("case6", "Lost first turn"),
-                    ("case10", "Budget exhausted")]:
-    row = db.execute("""
-        SELECT a.id, a.hz, a.total, a.grant_ns, a.charge_ns, r.asid, f.*
-        FROM attempts a JOIN native_runs r ON r.attempt=a.id
-        JOIN native_fences f ON f.attempt=a.id WHERE a.space=?
-    """, ("@" + name,)).fetchone()
-    if not row:
-        raise SystemExit("Missing recovery receipt for " + name)
-    turns = db.execute("""
-        SELECT s.cpu, s.started, s.finished, c.generation
-        FROM native_slices s JOIN native_claims c USING(attempt,seq)
-        WHERE s.attempt=? ORDER BY s.seq
-    """, (row["id"],)).fetchall()
-    hz, seq = row["hz"], row["seq"]
-    cap = left = row["grant_ns"] * hz // 10**9
-    spans = []
-    zero = min(row["started"], turns[0]["started"])
-    for n, (cpu, start, end, gen) in enumerate(turns):
-        if n == seq:
-            if left != row["credit"] or start < row["fenced"] or gen != row["generation"]+1:
-                raise SystemExit("Invalid handoff")
-            spans.append(["lost", row["cpu"], row["started"]-zero, row["fenced"]-zero,
-                          row["generation"], 0])
-        cost = min(left, end-start)
-        left -= cost
-        spans.append(["before" if n < seq else "after", cpu, start-zero, end-zero, gen, cost])
-    if ((cap-left)*10**9 + hz-1)//hz != row["charge_ns"]:
-        raise SystemExit("Ledger disagrees with measured intervals")
-    cases.append(dict(title=title, hz=hz, spans=spans, answer=row["total"], credit=row["credit"],
-                      cap=row["grant_ns"], charge=row["charge_ns"], asid=row["asid"],
-                      lost=row["cpu"], resumed=turns[seq]["cpu"], retired=bool(row["retired"])))
-db.close()
-print("""<!doctype html><html lang="en"><meta charset="utf-8">
+<!doctype html><html lang="en"><meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <title>Cadet · Recovering a running clerk</title>
 <style>
@@ -63,9 +18,8 @@ output{display:block;margin-top:14px;font-size:14px;font-variant-numeric:tabular
 <p>Each row starts at the clerk’s first dispatch. Blue turns reached a checkpoint. Red stripes mark the abandoned interval. Green turns ran after recovery. Select a block to inspect its CPU and charge.</p>
 <div id="cases"></div>
 <p id="scale"></p><p>The unbilled interval runs from dispatch to revocation. Its duration includes waiting. The guest cannot measure how much work the missing CPU actually did. Each sponsor pays only for committed turns, capped at its grant.</p>
-</main><script>""")
-print("const cases =", json.dumps(cases), ";")
-print("""
+</main><script>
+@data@
 const max=Math.ceil(Math.max(...cases.map(c=>c.spans.at(-1)[3]*1000/c.hz))/20)*20;
 document.querySelector('#scale').textContent='All rows share a scale of 0 to '+max+' ms. Numbers inside blocks identify CPUs.';
 for(const c of cases){
@@ -97,4 +51,4 @@ for(const c of cases){
   if(kind==='lost')bar.onclick();
  }
 }
-</script></html>""")
+</script></html>

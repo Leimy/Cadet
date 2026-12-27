@@ -151,7 +151,7 @@ The [SPARK policy](../storage/grants.adb) is compiled into the guest's SQLite ac
 
 The claim and Keel's renewal happen in different systems. Even a crash one instruction before renewal can leave an uncertain hold. The ledger chooses at-most-once delivery. Repeating an application SQL write is a separate decision. This guarantee assumes one authoritative disk history. Booting independent copies of an old disk can duplicate spending rights.
 
-Run `python3 -Bu sql/check-grants.py hvf` or substitute `tcg`. The [harness](check-grants.py) builds a separate test issuer that stops delivery after each commit, checks that the recipient still has zero credit, then kills QEMU. Only `sqlite.raw` crosses into the next collection. Three shutdown warnings are expected. The [Fennel assertions](grants.fnl) cover recovery, a live query, duplicate claims, stale epochs, compaction, remote loans and the uncertain hold. `./storage/prove.sh` checks the SPARK decisions. The SQLite transactions and device behavior are tested separately.
+Run `./fnl sql/check-grants.fnl hvf` or substitute `tcg`. The [harness](check-grants.fnl) builds a separate test issuer that stops delivery after each commit, checks that the recipient still has zero credit, then kills QEMU. Only `sqlite.raw` crosses into the next collection. Three shutdown warnings are expected. The [Fennel assertions](grants.fnl) cover recovery, a live query, duplicate claims, stale epochs, compaction, remote loans and the uncertain hold. `./storage/prove.sh` checks the SPARK decisions. The SQLite transactions and device behavior are tested separately.
 
 ## Terminate just the query actor
 
@@ -161,7 +161,7 @@ Run `(cadet.sql.close)`, open again and use a fresh funding reference. The next 
 
 ## Kill a guest mid-transaction
 
-Run `python3 -Bu sql/check.py hvf` or `python3 -Bu sql/check.py tcg`. The [test](check.py) creates temporary collections. Each reboot receives only the raw disk bytes.
+Run `./fnl sql/reboot.fnl hvf` or `./fnl sql/reboot.fnl tcg`. The [test](reboot.fnl) creates temporary collections. Each reboot receives only the raw disk bytes.
 
 | When the test sends SIGKILL to QEMU | What the next guest must see |
 |---|---|

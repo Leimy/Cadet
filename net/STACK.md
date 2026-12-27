@@ -275,10 +275,10 @@ Suppose CPU 1 delivers a message to UDP while UDP is parked on CPU 3. The sender
 Run `build/net/peer hvf stack` to see the interrupt counts for every online CPU. For a repeatable comparison after building, run
 
 ```sh
-python3 net/bench.py hvf 8
+./fnl net/bench.fnl hvf 8
 ```
 
-The [benchmark](bench.py) runs four settings in the **same guest image**. All four use serial and NIC interrupts. The first two controls rely on timer waits of 500 µs or 50 µs to discover work queued by another CPU after startup. The other two use IPIs. Compare `ipi500` with the default `ipi` to isolate the cost of arming an idle timer while keeping the same user-space scheduler.
+The [benchmark](bench.fnl) runs four settings in the **same guest image**. All four use serial and NIC interrupts. The first two controls rely on timer waits of 500 µs or 50 µs to discover work queued by another CPU after startup. The other two use IPIs. Compare `ipi500` with the default `ipi` to isolate the cost of arming an idle timer while keeping the same user-space scheduler.
 
 After integration, a [two-round check](../build/net/hvf/combined-bench.csv) on this Mac ran 32 fresh HVF boots across all four settings. Both default idle trials recorded 902 ms with all four CPUs waiting, zero timed waits and under 4 µs of QEMU CPU time. The first echoes after the pause took 0.273 and 0.392 ms. These are standalone peer measurements. In a separate [interactive walkthrough](../build/net/hvf/interactive.log), the same boot reported 845 ms of common wait, three UDP replies and a clerk result of 42.
 

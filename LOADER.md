@@ -146,7 +146,7 @@ The [eight-clerk experiment](native/eight.fnl) starts from an empty collection. 
 CADET_ACCEL=hvf ./spaces/repl.sh --fresh native/eight.fnl
 ```
 
-Prefix the test command with `CADET_CPUS=10` to run the same eight clerks on ten CPUs. The [timeline](native/timeline.py) draws one lane per CPU from the saved boot record. Older ledgers default to four lanes.
+Prefix the test command with `CADET_CPUS=10` to run the same eight clerks on ten CPUs. The [timeline](native/timeline.fnl) draws one lane per CPU from the saved boot record. Older ledgers default to four lanes.
 
 For an interactive run open `./spaces/repl.sh --fresh`. Install the example program and set two inputs before creating the workers. Each worker's `work` binding selects a different copy of those inputs. The program binding selects the same code for all eight.
 
@@ -188,7 +188,7 @@ A **grant** is the maximum this job may spend across all CPUs. A **slice** is on
 The example prints its ledger path. To view a timeline, replace the input path below with that path. Open the resulting HTML locally and select a sponsor to highlight its CPU changes.
 
 ```sh
-python3 native/timeline.py PATH/sponsors.sqlite > build/native/eight.html
+./fnl native/timeline.fnl PATH/sponsors.sqlite > build/native/eight.html
 ```
 
 Slice histories and charges survive a REPL restart. A running register frame lives only in the guest. The [verification notes](VERIFICATION.md#time-slicing-and-migration) distinguish the model checks, proofs and guest measurements.
@@ -215,7 +215,7 @@ CADET_ACCEL=hvf ./spaces/repl.sh --fresh native/percpu.fnl
 Use the ledger path printed at the end to draw the timeline.
 
 ```sh
-python3 native/timeline.py PATH/sponsors.sqlite > build/native/percpu.html
+./fnl native/timeline.fnl PATH/sponsors.sqlite > build/native/percpu.html
 ```
 
 Open the HTML locally. Stripes mark scheduler calls, including the red stalled call. The dashed line on one CPU marks its takeover. Colored blocks are clerk turns. Select a clerk sponsor to follow its migrations, or select **Color by scheduler** to see which policy issued each turn. Times come from the guest counter. The guest can measure overlapping execution intervals, but the Mac controls when each virtual CPU gets physical CPU time.
@@ -280,7 +280,7 @@ CADET_ACCEL=hvf ./spaces/repl.sh --fresh native/steal.fnl
 The first example binds a clerk to a fork with 7 units at a rate of 6. CPU 2's scheduler loops on the second turn. Its deadline is 60 ms. The test requires an idle peer to **start and finish that turn during the stalled call**, then checks the answer, the failed claim and the bill. To inspect the actual run, substitute the printed ledger path below and open the HTML. Select a gold-edged block to see who won.
 
 ```sh
-python3 native/timeline.py "PATH/sponsors.sqlite" > build/native/steal.html
+./fnl native/timeline.fnl "PATH/sponsors.sqlite" > build/native/steal.html
 ```
 
 In your own connected session, use a fresh request ID with a bound worker and a funded account. The second argument sets the minimum wait for every turn in the group, including the first.
@@ -341,7 +341,7 @@ The [experiment](native/outage.fnl) boots a separate four-CPU QEMU image. Its [t
 To inspect the guest clock intervals, use the directory printed by the script and open the resulting HTML.
 
 ```sh
-python3 native/outage.py PATH/data/sponsors.sqlite > build/native/outage.html
+./fnl native/outage-report.fnl PATH/data/sponsors.sqlite > build/native/outage.html
 ```
 
 ### Protect your own clerk
