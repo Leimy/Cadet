@@ -73,7 +73,7 @@ def check(host,mode,reboot=None):
             script.write_text(("(local c cadet)\n"+forms).replace("KEY",prefix))
             console(paths[i],desktops[i],script)
 
-        for online in (True,False,True):
+        for phase, online in enumerate((True,False,True)):
             with ExitStack() as stack:
                 desktops=[]
                 for path in paths:
@@ -117,7 +117,7 @@ def check(host,mode,reboot=None):
 (assert (not (pcall c.diff :draft)))
 """)
                     print("PASS offline same-key edits, removal and compaction without a route")
-                elif not (paths[0]/"draft").exists():
+                elif phase == 0:  # forks persist in the guest volume, never a host directory
                     run(0, """
 (c.fork :shared :seed)
 (c.put :seed :KEY-rate 6)

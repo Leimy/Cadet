@@ -1,4 +1,4 @@
-// LAN carrier for the existing resident Station protocol (net/resident.py).
+// LAN carrier for the existing resident Station protocol (net/resident.fnl).
 // The host forwards opaque Ethernet frames, never builds an application reply.
 #include <arpa/inet.h>
 #include <CommonCrypto/CommonHMAC.h>
@@ -60,7 +60,7 @@ static BOOL attachStation(NSString *host) {
     controlTask.executableURL=[NSURL fileURLWithPath:@"/usr/bin/ssh"];
     controlTask.arguments=@[@"-4",@"-T",@"-oBatchMode=yes",@"-oConnectTimeout=8",@"--",host,
         // Executed by the remote resident host. No local interpreter.
-        @"python3 -Bu \"$HOME/.cadet-station/runtime/net/resident.py\" attach"];
+        @"cd \"$HOME/.cadet-station/runtime\" && build/policy/host-fnl net/resident.fnl attach"];
     NSPipe *in=[NSPipe pipe],*out=[NSPipe pipe];
     controlTask.standardInput=in;
     controlTask.standardOutput=out;

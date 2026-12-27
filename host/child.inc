@@ -1,6 +1,9 @@
 // Interactive test children reuse the same private stream as the desktop.
+#pragma clang diagnostic push
+#pragma clang diagnostic ignored "-Wunused-function"
 #define CADET_VZ
 #include "../spaces/process.h"
+#pragma clang diagnostic pop
 #include <sys/resource.h>
 #include <libproc.h>
 
@@ -17,33 +20,39 @@ static int dispose(lua_State *L) {
             kill(c->pid,SIGKILL);
             while (waitpid(c->pid,NULL,0)<0 && errno==EINTR) {}
         }
-        close(c->fd); c->pid=0;
+        c->pid=0;
     }
+    if (c->fd>=0) { close(c->fd); c->fd=-1; }
     return 0;
 }
+static int endpoint(lua_State *L, int index) {
+    Child *c=luaL_checkudata(L,index,"host.child");
+    luaL_argcheck(L,c->fd>=0,index,"closed endpoint");
+    return c->fd;
+}
 static int receive(lua_State *L) {
-    Child *c=child(L);
+    int fd=endpoint(L,1);
     lua_Integer n=luaL_checkinteger(L,2);
     luaL_argcheck(L,n>0 && n<=16777216,2,"invalid read size");
     luaL_Buffer b;
     char *buf=luaL_buffinitsize(L,&b,n);
-    if (!transfer(c->fd,buf,n,0)) return luaL_error(L,"short child read");
+    if (!transfer(fd,buf,n,0)) return luaL_error(L,"short child read");
     luaL_pushresultsize(&b,n);
     return 1;
 }
 static int send_bytes(lua_State *L) {
-    Child *c=child(L);
+    int fd=endpoint(L,1);
     size_t n;
     const char *data=luaL_checklstring(L,2,&n);
-    if (!transfer(c->fd,(void *)data,n,1)) return luaL_error(L,"short child write");
+    if (!transfer(fd,(void *)data,n,1)) return luaL_error(L,"short child write");
     return 0;
 }
 static int finish_input(lua_State *L) {
-    if (shutdown(child(L)->fd,SHUT_WR)) return luaL_error(L,"shutdown: %s",strerror(errno));
+    if (shutdown(endpoint(L,1),SHUT_WR)) return luaL_error(L,"shutdown: %s",strerror(errno));
     return 0;
 }
 static int ready(lua_State *L) {
-    struct pollfd item={child(L)->fd,POLLIN,0};
+    struct pollfd item={endpoint(L,1),POLLIN,0};
     int timeout=luaL_checkinteger(L,2);
     int n;
     do n=poll(&item,1,timeout); while (n<0 && errno==EINTR);
@@ -62,7 +71,8 @@ static int wait_child(lua_State *L) {
         if (now()>=end) { dispose(L); return luaL_error(L,"child timed out"); }
         usleep(1000);
     }
-    close(c->fd); c->pid=0;
+    c->pid=0;
+    if (c->fd>=0) { close(c->fd); c->fd=-1; }
     lua_pushinteger(L,WIFEXITED(status)? WEXITSTATUS(status):128+WTERMSIG(status));
     return 1;
 }
@@ -86,6 +96,7 @@ static int crash_guest(lua_State *L) {
     return luaL_error(L,"guest does not belong to test REPL");
 }
 static int spawn(lua_State *L) {
+    int extra=lua_isnoneornil(L,2)?-1:endpoint(L,2);
     luaL_checktype(L,1,LUA_TTABLE);
     size_t n=lua_rawlen(L,1);
     luaL_argcheck(L,n && n<=512,1,"expected 1..512 arguments");
@@ -98,17 +109,25 @@ static int spawn(lua_State *L) {
         luaL_argcheck(L,strlen(args[i])==size,1,"NUL in argument");
     }
     Child *c=lua_newuserdatauv(L,sizeof *c,0);
+    // Only this thread spawns children. Restore CLOEXEC before returning to Lua.
+    if (extra>=0 && fcntl(extra,F_SETFD,0)<0) return luaL_error(L,"cannot pass endpoint");
     int err=start_child(args,0,&c->pid,&c->fd);
+    if (extra>=0 && fcntl(extra,F_SETFD,FD_CLOEXEC)<0) close(extra);
     if (err) return luaL_error(L,"%s: %s",args[0],strerror(err));
+    luaL_setmetatable(L,"host.child");
+    return 1;
+}
+#include "io.inc"
+static void endpoints(lua_State *L) {
     if (luaL_newmetatable(L,"host.child")) {
         const luaL_Reg methods[]={{"__gc",dispose},{"close",dispose},{"read",receive},
           {"send",send_bytes},{"ready",ready},{"finish",finish_input},{"wait",wait_child},
-          {"crash",crash_guest},{NULL,NULL}};
+          {"crash",crash_guest},{"fd",descriptor},{"recv",recv_some},{"port",port_number},
+          {"accept",accept_link},{"connect",connect_link},{NULL,NULL}};
         luaL_setfuncs(L,methods,0);
         lua_pushvalue(L,-1); lua_setfield(L,-2,"__index");
     }
-    lua_setmetatable(L,-2);
-    return 1;
+    lua_pop(L,1);
 }
 static int children_cpu(lua_State *L) {
     struct rusage r;

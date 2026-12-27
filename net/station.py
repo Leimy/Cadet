@@ -76,7 +76,7 @@ def attachment(host):
     process = subprocess.Popen(command(host,"attach"),stdin=subprocess.PIPE,stdout=subprocess.PIPE)
     try:
         ready = json.loads(read_line(process))
-        require(isinstance(ready,list), f"{host} Station offline. Start it with net/stationctl.py")
+        require(isinstance(ready,list), f"{host} Station offline. Start it with ./fnl net/stationctl.fnl")
         src, dst = ready
         with socket.socket(socket.AF_INET,socket.SOCK_DGRAM) as link:
             link.bind((src,0))

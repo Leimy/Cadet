@@ -2,11 +2,7 @@
 (local p (require :host.probe))
 (local root (string.match (p.run ["pwd"]) "^(.-)\n"))
 (local mode (. (p.options {:tcg true :hvf true} nil :hvf) :engine))
-(fn temporary [test]
-  (local dir (assert (string.match (p.run ["mktemp" "-d" "/private/tmp/keel-test.XXXXXXXX"]) "^(/private/tmp/keel%-test%.%w+)\n$")))
-  (local (ok err) (xpcall test debug.traceback dir))
-  (p.run ["rm" "-rf" "--" dir])
-  (assert ok err))
+(local temporary (require :host.temporary))
 (fn mkdir [path] (p.run ["mkdir" "-p" path]) path)
 (fn missing [path]
   (local f (io.open path :rb))

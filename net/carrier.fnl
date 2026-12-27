@@ -1,0 +1,63 @@
+;; Keep at most one partial frame per attachment.
+(local host (require :host))
+(local eth (require :net.frame))
+(local fmt ">I8I2B")
+(local part 1200)
+(fn pieces [index frame]
+  (local n (length frame))
+  (assert (<= 60 n 1514))
+  (fcollect [offset 0 (- n 1) part]
+    (.. (string.pack fmt index n (// offset part)) (frame:sub (+ offset 1) (+ offset part)))))
+(fn assembly [] {:index 0 :parts {}})
+(fn accept [a packet]
+  (when (>= (length packet) (string.packsize fmt))
+    (local (index n i start) (string.unpack fmt packet))
+    (local offset (* i part))
+    (when (and (= index a.index) (<= 60 n 1514) (or (not a.n) (= a.n n))
+               (< offset n) (= (- (+ 1 (length packet)) start) (math.min part (- n offset))))
+      (set a.n n)
+      (tset a.parts i (or (. a.parts i) (packet:sub start)))
+      (when (and (. a.parts 0) (or (<= n part) (. a.parts 1)))
+        (local frame (.. (. a.parts 0) (or (. a.parts 1) "")))
+        (set a.parts {}) (set a.n nil) (set a.index (+ 1 index))
+        frame))))
+(fn signed [key direction packet] (.. (host.hmac key (.. direction packet)) packet))
+(fn verified [key direction packet]
+  (local body (packet:sub 33))
+  (when (host.hmac key (.. direction body) (packet:sub 1 32)) body))
+(fn route [link] {: link :token (host.key) :assembly (assembly) :rx [0 0] :tx [0 0]})
+(fn switch [] {:serial 1 :waiting {} :pending 0 :peak 0 :late 0})
+(fn record [trace frame request]
+  (local [index crc] trace)
+  (eth.observe frame request index true)
+  (tset trace 1 (+ 1 index)) (tset trace 2 (host.crc frame crc))
+  index)
+(fn admit [s r packet]
+  (local body (verified r.token :request packet))
+  (if (= body :hello)
+      (do (r.link:send (signed r.token :reply :ready)) (set r.verified true) nil)
+      (and r.verified (not r.pending) body)
+      (let [frame (accept r.assembly body)]
+        (when frame
+          ;; A guest answers the Ethernet source. Never reuse a return address.
+          (assert (< s.serial (- (lshift 1 40) 1)) "return addresses exhausted")
+          (record r.rx frame true)
+          (set s.serial (+ 1 s.serial))
+          (set r.pending (string.pack ">BI5" 2 s.serial))
+          (tset s.waiting r.pending r)
+          (set s.pending (+ 1 s.pending))
+          (set s.peak (math.max s.peak s.pending))
+          (.. (frame:sub 1 6) r.pending (frame:sub 13))))))
+(fn detach [s r]
+  (when r.pending
+    (tset s.waiting r.pending nil) (set r.pending nil)
+    (set s.pending (- s.pending 1))))
+(fn deliver [s bytes]
+  (local r (. s.waiting (bytes:sub 1 6)))
+  (if (not r) (set s.late (+ 1 s.late))
+      (let [frame (.. eth.client (bytes:sub 7))
+            index (record r.tx frame false)]
+        (detach s r)
+        (each [_ packet (ipairs (pieces index frame))]
+          (r.link:send (signed r.token :reply packet))))))
+{: fmt : pieces : assembly : accept : signed : verified : route : switch : admit : detach : deliver : record}

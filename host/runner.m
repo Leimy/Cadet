@@ -131,14 +131,13 @@ static int json(lua_State *L) {
     }
     return 1;
 }
-#pragma clang diagnostic push
-#pragma clang diagnostic ignored "-Wunused-function"
 #include "child.inc"
-#pragma clang diagnostic pop
 
 static int host(lua_State *L) {
     const luaL_Reg methods[]={{"run",run},{"now",clock_ns},{"json",json},{"spawn",spawn},{"cpu",children_cpu},{NULL,NULL}};
+    endpoints(L);
     luaL_newlib(L,methods);
+    luaL_setfuncs(L,io_methods,0);
     return 1;
 }
 int main(int argc,char **argv) {

@@ -1,0 +1,30 @@
+;; Called only under the receiver lock. The live VFS stays in the guest.
+(local host (require :host))
+(local p (require :host.probe))
+(local size 1048576)
+(fn volume [dir book]
+  (local base (.. dir "/" (if book :sponsors :shared)))
+  (local target (.. base ".raw"))
+  (local marker (.. base ".provisioned"))
+  (local legacy (.. dir "/shared.sqlite"))
+  (when (not (host.info target))
+    (assert (not (host.info marker)) (.. "missing volume, restore " target))
+    (var image "")
+    (when (not book)
+      (each [_ suffix (ipairs ["-wal" "-journal" "-shm"])]
+        (assert (not (host.info (.. legacy suffix))) "stop and recover the old SQLite owner first"))
+      (local (kind n) (host.info legacy))
+      (when kind
+        (assert (and (= kind :file) (<= 512 n 523776) (= 0 (% n 512))) "invalid legacy volume")
+        (local data (p.read legacy))
+        (assert (and (= n (length data)) (= "SQLite format 3\0" (data:sub 1 16))) "invalid legacy SQLite")
+        (set image (.. (string.pack "<I8I8I8" (tonumber "3153465654444343" 16) n (bnot n))
+                       (string.rep "\0" 488) data))))
+    (local tmp (assert (string.match (p.run ["mktemp" (.. base ".XXXXXXXX")]) "^(.+)\n$")))
+    (p.write tmp (.. image (string.rep "\0" (- size (length image)))))
+    (host.sync tmp) (assert (os.rename tmp target)) (host.sync dir))
+  (local (kind n) (host.info target))
+  (assert (and (= kind :file) (= n size)) "expected a dedicated 1 MiB Station volume")
+  (when (not (host.info marker)) (p.write marker "") (host.sync dir))
+  target)
+volume

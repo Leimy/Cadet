@@ -7,20 +7,22 @@ What can the sender learn when the receiver runs out of CPU time? **It knows onl
 The resident receiver runs one headless Keel guest under your account. Starting another desktop, closing the laptop or switching clients leaves this guest in place. From a prepared Apple Silicon checkout, ask for its status first if it is already installed.
 
 ```sh
-python3 -Bu net/stationctl.py status stud1.local
+./fnl net/stationctl.fnl status stud1.local
 ```
 
-For an upgrade from a hosted Station database, close connected desktops and run `python3 -Bu net/stationctl.py stop stud1.local` first. The [volume importer](shared.py) copies a closed legacy database into a new raw disk once. Keep the old file as a backup. Upgrade both ends together.
+When upgrading from the older Python receiver, stop it with the previous checkout first. Use matching client and receiver versions. A live receiver keeps its current runtime until stopped.
+
+For an upgrade from a hosted Station database, close connected desktops and run `./fnl net/stationctl.fnl stop stud1.local` first. The [volume importer](shared.fnl) copies a closed legacy database into a new raw disk once. Keep the old file as a backup. Upgrade both ends together.
 
 For first installation or a deliberate new boot after stopping the receiver, build locally and run
 
 ```sh
 ./display/live-build.sh
 ./spaces/repl.sh --build
-python3 -Bu net/stationctl.py start stud1.local --cpus 36 --portable
+./fnl net/stationctl.fnl start stud1.local --cpus 36 --portable
 ```
 
-The [owner command](stationctl.py) uses existing IPv4 SSH access and Python 3 on the second Mac. `--portable` includes Homebrew QEMU and its libraries. The [receiver](resident.py) runs independently of the launching SSH process. A lock prevents a second start from replacing an active runtime. No system service or login item is installed. After a reboot of the receiving **Mac**, start it again. That creates a new guest boot.
+The [owner command](stationctl.fnl) uses existing IPv4 SSH access and sends the same pinned Fennel runner as the checkout. No interpreter install is required on the second Mac. `--portable` includes Homebrew QEMU and its libraries. The [receiver](resident.fnl) runs independently of the launching SSH process. A lock prevents a second start from replacing an active runtime. No system service or login item is installed. After a reboot of the receiving **Mac**, start it again. That creates a new guest boot.
 
 **From each client**, start the [Drawterm walkthrough](../display/README.md#fund-the-network-actors) with
 
@@ -32,21 +34,21 @@ The [Fennel control script](station.fnl) runs on the remote Mac. The resident gu
 
 Run `status` to compare `remaining_ms` (live credit) with `ledger.accounts` (durable nanoseconds per actor). A grant stays `held` until renewal or retirement, even as the actor runs. `spent` counts settled usage. `attempt` increases on each grant and survives reboot. `bookkeeper.remaining_ticks / bookkeeper.frequency` gives the bookkeeper's remaining CPU seconds.
 
-* `python3 -Bu net/stationctl.py refuel stud1.local` renews each exhausted actor for 250 ms. Active grants stay untouched. Use `--sponsor interface` to bring up packet delivery alone or `--sponsor service` to resume the application. The guest can finish a request it already accepted. A frame sent before the NIC initializes may be lost.
-* `python3 -Bu net/stationctl.py stop stud1.local` refuses while clients are attached. After they leave, it settles the remaining grants and stops the receiver. The [account totals](../sql/README.md#the-resident-station) stay on disk.
+* `./fnl net/stationctl.fnl refuel stud1.local` renews each exhausted actor for 250 ms. Active grants stay untouched. Use `--sponsor interface` to bring up packet delivery alone or `--sponsor service` to resume the application. The guest can finish a request it already accepted. A frame sent before the NIC initializes may be lost.
+* `./fnl net/stationctl.fnl stop stud1.local` refuses while clients are attached. After they leave, it settles the remaining grants and stops the receiver. The [account totals](../sql/README.md#the-resident-station) stay on disk.
 * This prototype requires SSH access to the owning account. Use it with trusted clients. It provides no separate remote user identities. The resident UDP route carries echo (7000), uppercase (7001) and Space reconciliation (7002). SSH access to the owner account carries administrative authority independently of that route.
 
 ### How a reply finds the right client
 
 The Mac accepts up to eight simultaneous attachments, each with one request outstanding. There is no public control listener. A private Unix socket accepts a connection from each SSH session. Each gets a fresh session identifier and a UDP socket connected to its client address and port. A small bidirectional UDP exchange checks the path before the client VM starts. Only this setup exchange may retry. A host heartbeat on SSH every 30 seconds lets an abandoned route expire after 120 seconds of silence. No heartbeat calls into Keel or spends an actor grant. With no attached clients the host waits for events.
 
-Two fresh clients can both send from port 40001 with the same virtual addresses. The [switch](resident.py) gives each admitted frame a unique Ethernet source address with a 40-bit counter. The guest [replies to that address](ethernet.h). The switch restores the client's virtual MAC on the way out. The IP packet, UDP ports and application bytes remain intact. The switch consumes the return address once, forgets it on detach and refuses counter wrap. An old reply cannot follow a new attachment. This is a point-to-point virtual Ethernet service for UDP, with no general IP routing or durable reply mailbox.
+Two fresh clients can both send from port 40001 with the same virtual addresses. The [switch](carrier.fnl) gives each admitted frame a unique Ethernet source address with a 40-bit counter. The guest [replies to that address](ethernet.h). The switch restores the client's virtual MAC on the way out. The IP packet, UDP ports and application bytes remain intact. The switch consumes the return address once, forgets it on detach and refuses counter wrap. An old reply cannot follow a new attachment. This is a point-to-point virtual Ethernet service for UDP, with no general IP routing or durable reply mailbox.
 
 Run the [overlap and reconnect test](check-resident.py) against a running Station. Omit the hostname to use a disposable local receiver. The second command checks delayed and reordered replies without booting a guest.
 
 ```sh
 python3 -Bu net/check-resident.py stud1.local
-python3 -B net/check-switch.py
+./fnl net/check-switch.fnl
 ```
 
 ## Persistent Station Space
@@ -84,7 +86,7 @@ To repeat the [two-Mac checks](../VERIFICATION.md#udp-between-guests), use a dis
 
 ```sh
 ./display/terminal.sh --check-live --cpus 10 --peer stud1.local --peer-cpus 36 --portable
-python3 -B net/check-carrier.py
+./fnl net/check-carrier.fnl
 ```
 
 ## Try it
