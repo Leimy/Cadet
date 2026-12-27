@@ -165,6 +165,10 @@ cd keel-spark
 
 Already cloned? Run the following commands from the directory containing `tools.sh`.
 
+### Run a first test
+
+Run `./fnl host/check.fnl` to check the [Fennel test runner](host/README.md) without booting a guest. The first run builds the runner using the pinned Lua and Fennel versions. No global language installation is needed. Host tests have the same permissions as your shell.
+
 ### Try Spaces without GNAT
 
 This optional hosted demo builds Lua and prepares Fennel. It starts with a disposable quote already calculated. The [app walkthrough](Getting%20Started.md) creates the quote from scratch.

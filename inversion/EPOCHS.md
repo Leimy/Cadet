@@ -22,7 +22,7 @@ Each digit names a dispatch, with 1 and 2 identifying the paying client and 4 th
 
 ## Checks and measurements
 
-The [checker](check.py) verifies the pending tag and active epoch, interrupted payer, loop PC and remaining terms, unchanged absolute timer deadline, enabled timer, exact arithmetic results, one wake per client and the debit for each interval. TCG also counts IRQs, returns to the scheduler and resumes inside the loop. The existing drop and retain cases still deliver epoch 3 while epoch 3 is live and require a scheduler return.
+The [checker](check.fnl) verifies the pending tag and active epoch, interrupted payer, loop PC and remaining terms, unchanged absolute timer deadline, enabled timer, exact arithmetic results, one wake per client and the debit for each interval. TCG also counts IRQs, returns to the scheduler and resumes inside the loop. The existing drop and retain cases still deliver epoch 3 while epoch 3 is live and require a scheduler return.
 
 All 240 measured boots passed on 18 December 2026, including 60 delayed deliveries and 180 earlier cases. The harness also traced five TCG boots. Across all eight images, only three EL0 settings may differ.
 

@@ -15,3 +15,21 @@
 (assert (= (p.delta [1 2 8] [5 1 3]) 1))
 (assert (not (pcall p.path {:pcs [1 2] :addr {:a 1 :b 2}} [:b :a])))
 (print "PASS process status, timeout, binary I/O, ordering, medians and trace rejection")
+
+;; The packager also runs this test in an export without Git metadata.
+(when (host.info ".git")
+  (local paths (p.run ["git" "ls-files" "-z"]))
+  (each [path (paths:gmatch "[^%z]+")]
+    (assert (not (path:match "%.py[wc]?$")) (.. "use Fennel for host tools: " path))
+    (when (= :file (host.info path))
+      (local text (p.read path))
+      (assert (not (text:match "^#![^\n]*python")) path)
+      (when (or (path:match "%.sh$") (= path :fnl) (= path "release/cadet"))
+        (each [line (text:gmatch "[^\n]+")]
+          (assert (not (line:match "^%s*python%d*%s")) path)
+          (assert (not (line:match "^%s*exec%s+python%d*%s")) path)))
+      (when (path:match "%.md$")
+        (assert (not (text:match "%]%([%w_./%-]+%.py%)")) (.. "obsolete Python link in " path))
+        (each [script (text:gmatch "%./fnl%s+([%w_./%-]+%.fnl)")]
+          (assert (= (host.info script) :file) (.. path " references missing script " script))))))
+  (print "PASS no tracked Python files or direct Python launchers, documented Fennel scripts present"))

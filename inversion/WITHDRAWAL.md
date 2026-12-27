@@ -23,7 +23,7 @@ The dispatch orders are `111412` and `111124`. Each starts with three build slic
 
 ## Measured latency
 
-The [harness](check.py) measures guest virtual counter time from entry to CPU 3's successful cancel syscall. All columns are microseconds. Columns through dispatch are medians. The last column is the largest observed time to dispatch. Independent medians should not be added.
+The [harness](check.fnl) measures guest virtual counter time from entry to CPU 3's successful cancel syscall. All columns are microseconds. Columns through dispatch are medians. The last column is the largest observed time to dispatch. Independent medians should not be added.
 
 | Engine | Case | Boots | Slot claimed | CPU 0 IRQ | Scheduler in EL0 | Next dispatch | Maximum |
 |---|---|---:|---:|---:|---:|---:|---:|

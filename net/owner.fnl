@@ -16,7 +16,10 @@
     (inherited:close)
     (fn control [cmd]
       (when (not= cmd :ready) (child:send (.. cmd "\n")))
-      (io.line child))
+      (local reply (io.line child))
+      (when (and (= cmd :ready) options.env options.env.CADET_RESIDENT)
+        (assert (not (host.info (.. root "/sponsors.sqlite"))) "unexpected hosted Station ledger"))
+      reply)
     (use wire control child)
     (io.stop child)))
 owner
