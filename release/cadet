@@ -6,7 +6,7 @@ umask 077
 export PATH="$PATH:/opt/homebrew/bin:/usr/local/bin"
 export CADET_BUNDLE=1
 export CADET_DATA_HOME="${CADET_DATA_HOME:-$HOME/Library/Application Support/Cadet}"
-export KEEL_TOOLS="$HOME/Library/Caches/Cadet/aarch64-16.1.0-1"
+export KEEL_TOOLS="${CADET_COMPILER_CACHE:-$HOME/Library/Caches/Cadet/aarch64-16.1.0-1}"
 export CADET_DRAWTERM="$PWD/build/drawterm-cadet/drawterm"
 case "${1:-}" in
     --demo)
@@ -25,11 +25,7 @@ case "${1:-}" in
 Default: saved Drawterm desktop. See README.md.'
         exit ;;
 esac
-if ! command -v python3 >/dev/null; then
-    echo 'Install Python 3 (brew install python) for the desktop or run ./cadet --demo.' >&2
-    exit 1
-fi
-if [ "${1:-}" = --compiler ]; then exec python3 -B release/compiler.py; fi
+if [ "${1:-}" = --compiler ]; then exec ./fnl release/compiler.fnl; fi
 for arg in "$@"; do
     case "$arg" in
         --fresh|--desk|--desk=*|--cpus|--cpus=*) ;;
@@ -40,4 +36,4 @@ if ! command -v qemu-system-aarch64 >/dev/null; then
     echo 'Install QEMU (brew install qemu) for the desktop or run ./cadet --demo.' >&2
     exit 1
 fi
-exec python3 -B display/terminal.py --live "$@"
+exec ./fnl display/terminal.fnl --live "$@"

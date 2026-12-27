@@ -11,7 +11,7 @@ if [ "${1:-}" = --space ] && [ "${CADET_VZ:-}" = 1 ]; then
     fi
     rts="$KEEL_TOOLS/rts"
 elif [ "${1:-}" = --space ] && [ "${CADET_BUNDLE:-}" = 1 ]; then
-    python3 -B release/compiler.py
+    ./fnl release/compiler.fnl
     rts="$KEEL_TOOLS/rts"
 fi
 . ./env.sh

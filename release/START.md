@@ -1,4 +1,4 @@
-# Legacy Terminal preview 1
+# Cadet Terminal preview
 
 For the current Mac app, see [Install Cadet](https://github.com/Leimy/Cadet/blob/codex/keel/release/README.md).
 
@@ -10,7 +10,7 @@ Open Terminal in the extracted Cadet folder and run `./cadet --demo`. At the Fen
 
 ## Boot Keel in Drawterm
 
-The desktop uses Python 3 with SQLite and `qemu-system-aarch64` from your PATH. If needed, install them with [Homebrew](https://brew.sh/) using `brew install python qemu`. The Cocoa Drawterm fork and guest programs are included.
+The desktop uses the bundled Fennel runner, macOS SQLite and `qemu-system-aarch64` from your PATH. If needed, install QEMU with [Homebrew](https://brew.sh/) using `brew install qemu`. The Cocoa Drawterm fork and guest programs are included.
 
 ```sh
 ./cadet --desk practice
@@ -28,4 +28,4 @@ The Fennel prompt and compiler run on your Mac with your account's permissions. 
 
 ## Included software
 
-[Cadet source](https://github.com/Leimy/Cadet) · [Drawterm fork](https://github.com/Leimy/drawterm/commit/d874889eb3b438c2f31e91915cf5e4d0a1763c1f) · Lua 5.4.8 · Fennel 1.5.3 · SQLite 3.55.0 (public domain) · LLVM compiler-rt 21.1.8. See the Notices folder for third-party license texts. QEMU, Python and GNAT are separate downloads.
+[Cadet source](https://github.com/Leimy/Cadet) · [Drawterm fork](https://github.com/Leimy/drawterm/commit/d874889eb3b438c2f31e91915cf5e4d0a1763c1f) · Lua 5.4.8 · Fennel 1.5.3 · SQLite 3.55.0 (public domain) · LLVM compiler-rt 21.1.8. See the Notices folder for third-party license texts. QEMU and GNAT are separate downloads.

@@ -18,11 +18,11 @@ Expect the Fennel prompt. Try `(c.get :trial :total)` to see 42. Press Ctrl-D to
 Maintainers need the [source build tools](../README.md#reproduce-on-apple-silicon) including the full `./tools.sh` setup. Run these commands from a clean checkout at the commit you intend to ship.
 
 ```sh
-python3 -B release/package.py
-python3 -Bu release/check.py
-python3 -Bu release/check.py --compile
+./fnl release/package.fnl
+./fnl release/check.fnl
+./fnl release/check.fnl --compile
 ```
 
 The packager exports the Git index into an isolated directory, rebuilds the host and guest binaries and builds Drawterm from the pinned commit. It copies an explicit file list, checks the macOS architecture, deployment target and library paths, and creates the archive and checksum under `build/release/`. It never publishes a release.
 
-The checks extract into a temporary home, run both Terminal modes and exercise the live Drawterm window. The first check skips compilation. The second uses the network for the optional compiler download, rebuilds the saved program, and verifies all three surfaces through Drawterm. Run on a logged-in graphical Mac with Python 3.9 or later and QEMU available. The checks do not test Gatekeeper on another Mac.
+The new build includes a Fennel runner in place of preview 1’s Python dependency. The checks extract into a temporary directory, run both Terminal modes and exercise the live Drawterm window. The first check skips compilation. The second uses the network for the optional compiler download, rebuilds the saved program, and verifies all three surfaces through Drawterm. Run on a logged-in graphical Mac with QEMU available. The checks do not test Gatekeeper on another Mac.
