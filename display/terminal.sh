@@ -8,7 +8,7 @@ case " $* " in
     install=yes
     case " $* " in
         *" --fresh "*|*" --check-live "*|*" --program "*|*" --program="*) ;;
-        *) if python3 -B display/boot.py "$@"; then install=no; fi ;;
+        *) if ./fnl display/provisioned.fnl "$@"; then install=no; fi ;;
     esac
     assets_ready() {
         for file in "$d"/display.elf "$d"/clock.elf "$d"/simulation.elf "$d"/clock.source "$d"/simulation.source \
@@ -52,4 +52,4 @@ case " $* " in
 esac
 ./spaces/repl.sh --build
 cc -Wall -Werror -fobjc-arc -framework Cocoa display/paper.m -o build/display/paper
-exec python3 -B display/terminal.py "$@"
+exec ./fnl display/terminal.fnl "$@"

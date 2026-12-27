@@ -582,7 +582,7 @@ function api.draw(actor,theme)
     if studio then
         command="../MacOS/paint "..theme.." "..database(studio.."/"..name..".bgra").." "..database(studio)
     else
-        command="python3 -B display/host.py "..name.." "..theme
+        command="./fnl display/host.fnl "..name.." "..theme
     end
     local pipe=assert(io.popen(command,"w"))
     local sent,err=pipe:write(bytes)

@@ -1,0 +1,5 @@
+#!/bin/sh
+# 9vz needs an executable path for the connected vsock listener.
+set -eu
+cd "$(dirname "$0")/.."
+exec build/policy/host-fnl display/receive.fnl "$@"

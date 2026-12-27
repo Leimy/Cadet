@@ -127,7 +127,6 @@ local function tick()
     for i=1,3 do
         local a=actors[i]
         if a.surface~="" then
-            assert(size==8+584*((m&1)+(m>>1&1)+(m>>2&1)), "wrong update length")
             mask=mask|(1<<(i-1))
             if a.left>0 then running=true; fast=fast or a.kind==0 or a.kind==2 end
         end

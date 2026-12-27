@@ -1,4 +1,4 @@
-;; No host tick here. The Python driver supplies two exact midnight samples.
+;; No host tick here. The Fennel driver supplies two exact midnight samples.
 (local c cadet)
 (each [_ pair (ipairs [[:clock :watch] [:simulation :lab]])]
   (local [actor surface] pair)

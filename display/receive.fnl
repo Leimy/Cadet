@@ -1,0 +1,6 @@
+(local painter (require :display.painter))
+(local p (require :host.probe))
+(assert (and (= 1 (length arg)) (= "-0" (. arg 1))) "use the 9vz console listener")
+(p.write (assert (os.getenv :CADET_FRAME)) (painter.receive io.read))
+(io.write "\6") (io.flush)
+(io.read 1)

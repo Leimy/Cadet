@@ -266,7 +266,7 @@ Click **Funding** above the prompt, or click the orange banner when drawing stop
 3. If the account needs credit, choose **Deposit to payer**, pick an amount and click **Deposit**. This funds the account once.
 4. Choose **Grant to actor**, pick an amount and click **Grant**. A client with credit keeps its grant while the display is paused. After the display resumes, only unfunded or exhausted clients need a grant.
 
-For example, **Grant 250 ms to :display** with `:desktop` selected has the same effect as `(c.refuel :display :desktop 250)`. For an exact amount outside the presets you can use the REPL. The [panel](funding.py) uses the [owner's Cadet session](funding.lua) and its `:desktop` ledger binding. Switching to the SQL guest or removing the binding disables the controls. A click for an old execution cannot fund its replacement.
+For example, **Grant 250 ms to :display** with `:desktop` selected has the same effect as `(c.refuel :display :desktop 250)`. For an exact amount outside the presets you can use the REPL. The [panel](panel.fnl) uses the [owner's Cadet session](funding.lua) and its `:desktop` ledger binding. Switching to the SQL guest or removing the binding disables the controls. A click for an old execution cannot fund its replacement.
 
 ### Reopen a saved clock
 
@@ -367,9 +367,9 @@ The Mac still hosts the prompt, compiler, renderer and trusted controls. The [Fe
 
 The [guest storage actor](collection.c) checks journal revisions, keeps objects immutable and commits each change before replying. A fork and its original snapshot commit together. A partial upload disappears on reboot.
 
-**First install.** Under the volume lock, the [offline installer](boot.py) writes the boot plan, system ELFs and missing defaults into a temporary copy, then replaces the disk. The installer and disk are trusted. A reserved name collision, insufficient space or dirty legacy journal stops the upgrade. For an interrupted legacy session, reopen and close it with the previous version first. Once formatted, the guest handles recovery. Rebuilding host files does not upgrade installed programs. There is no automatic system program updater.
+**First install.** Under the volume lock, the [offline installer](install.fnl) writes the boot plan, system ELFs and missing defaults into a temporary copy, then replaces the disk. The installer and disk are trusted. A reserved name collision, insufficient space or dirty legacy journal stops the upgrade. For an interrupted legacy session, reopen and close it with the previous version first. Once formatted, the guest handles recovery. Rebuilding host files does not upgrade installed programs. There is no automatic system program updater.
 
-**Upgrading and backing up.** Close the old window before launching this version. The [launcher](volume.py) imports old journal directories and hidden objects once, leaving the originals untouched. Later boots ignore those files. A missing disk with a provisioning marker stops startup. For a backup, close Drawterm and copy the whole collection. Restore both disks from the same closed session. The [reboot test](check-reopen.py) starts a new guest with just the two disks and the compiler disabled.
+**Upgrading and backing up.** Close the old window before launching this version. The [launcher](volume.fnl) imports old journal directories and hidden objects once, leaving the originals untouched. Later boots ignore those files. A missing disk with a provisioning marker stops startup. For a backup, close Drawterm and copy the whole collection. Restore both disks from the same closed session. The [reboot test](check-reopen.fnl) starts a new guest with just the two disks and the compiler disabled.
 
 The prototype uses one MiB per disk, split between SQLite and its rollback journal. Each object or journal fits in 64 KiB. Compaction shortens a Space journal. Old immutable objects still occupy disk space, including those reachable from other forks. There is no automatic object reclamation yet. An oversized import or failed write reports an error.
 
@@ -666,7 +666,7 @@ Hiding withdraws the view immediately. One outstanding request can finish. Furth
 
 The [CPU 0 scheduler](initial/desktop.adb) gives each client a read-only request page and a writable reply page. The addresses are identical in each actor, backed by different memory. Init shares the page pool with that scheduler. Among the drawing programs, only the [display actor](live/compositor.adb) can collect all three replies. It copies and validates each list before publishing, keeps the previous complete image if the next one is pending, and never takes a destination from a client. Each actor parks between turns. Keel's timer can preempt any of them and preserve its continuation for renewal.
 
-The [clock](live/timepiece.adb) and [simulation](live/particles.adb) produce rectangles and discs in SPARK. The trusted [Mac adapter](live.py) supplies time, requests frames over the private QEMU serial channel and rasterizes those bounded lists for Drawterm. Sponsors pay for each drawing actor's EL0 execution. Each scheduler has its own 4 ms per 10 ms allowance. The serial actor and schedulers use board grants independent of the compositor's `:desktop` sponsor. The machine pays for kernel and host work, including compilation. The live guest shares its CPUs with the NIC and network actors. The compositor stays resident while individual clients can be replaced.
+The [clock](live/timepiece.adb) and [simulation](live/particles.adb) produce rectangles and discs in SPARK. The trusted [Mac adapter](live.fnl) supplies time, requests frames over the private QEMU serial channel and rasterizes those bounded lists for Drawterm. Sponsors pay for each drawing actor's EL0 execution. Each scheduler has its own 4 ms per 10 ms allowance. The serial actor and schedulers use board grants independent of the compositor's `:desktop` sponsor. The machine pays for kernel and host work, including compilation. The live guest shares its CPUs with the NIC and network actors. The compositor stays resident while individual clients can be replaced.
 
 ## Edit at the Fennel prompt
 
@@ -736,21 +736,21 @@ In a plain `./spaces/repl.sh` session the same commands open a standalone Drawte
 
 ### Follow one frame
 
-1. The [hosted REPL](../spaces/guest.lua) resolves the namespace once and reads the immutable program object from the collection. The [launcher](host.py) checks the ELF and fills a reserved 32 KiB slot in a private copy of the boot image. This board accepts one read-only, position-independent AArch64 segment with entry zero and one palette argument. Rebuild [scene.adb](scene.adb) with `./display/build.sh`. To update an existing program Space, run `(cadet.executable :painter :aarch64 "build/display/scene.elf")`. Installing with `cadet.painter` preserves an existing image.
+1. The [hosted REPL](../spaces/guest.lua) resolves the namespace once and reads the immutable program object from the collection. The [launcher](host.fnl) checks the ELF and fills a reserved 32 KiB slot in a private copy of the boot image. This board accepts one read-only, position-independent AArch64 segment with entry zero and one palette argument. Rebuild [scene.adb](scene.adb) with `./display/build.sh`. To update an existing program Space, run `(cadet.executable :painter :aarch64 "build/display/scene.elf")`. Installing with `cadet.painter` preserves an existing image.
 2. Your signed 9vz launcher starts a diskless, single-CPU Keel VM on Apple Virtualization with its console listener on port 9004. The [boot mapping](board.adb) assigns distinct EL0 roots, stacks and executable pages. The trusted device service alone gets PCI and DMA mappings. The [painter](client.S) checks that calling slot 2 fails, then uses its sole installed selector, slot 1.
 3. The [SPARK scene](scene.adb) computes two pixels at a time. Each of 46,080 synchronous calls carries their colors in one register. Keel's existing [IPC dispatcher](../ipc/rendezvous.adb) supplies a fresh ticket to the passive service. The [SPARK service](surface.adb) calculates the row and column from that ticket, forces opaque alpha and emits a bounded libdraw `y` upload per row followed by a `v` flush.
 4. The [SPARK VirtIO driver](virtio.adb) configures the VZ PCI device and split queues. The service connects to host CID 2, port 9004 and follows [VirtIO socket credit accounting](https://raw.githubusercontent.com/oasis-tcs/virtio-spec/master/device-types/vsock/description.tex). There is no TCP, Ethernet or QEMU relay on this path.
-5. The 9vz console option gives [a small receiver](receive.py) the accepted stream on descriptors 0 and 1. It validates image zero, all 240 ordered rectangles, the alpha bytes and flush before acknowledging. The guest exits after the final reply. The launcher publishes only a complete frame from a successful boot. The [terminal](terminal.py) places that frame in the named rectangle, then sends the composed window through the [local 9P client](../net/drawterm.py) to Cocoa Drawterm with `-D`. The guest never receives a host path, keyboard, clipboard or general 9P session.
+5. The 9vz console option gives [a small receiver](receive.fnl) the accepted stream on descriptors 0 and 1. It validates image zero, all 240 ordered rectangles, the alpha bytes and flush before acknowledging. The guest exits after the final reply. The launcher publishes only a complete frame from a successful boot. The [terminal](terminal.fnl) places that frame in the named rectangle, then sends the composed window through the [local 9P client](../net/screen.fnl) to Cocoa Drawterm with `-D`. The guest never receives a host path, keyboard, clipboard or general 9P session.
 
 ### Landscape boundaries and costs
 
 This is the [split-address-space IPC board](../mmu/README.md) on Apple Virtualization. Each draw boots a fresh guest. The [multicore QEMU board](../net/STACK.md) and its persistent SQLite sponsors remain separate. The two IPC participants share the original finite test allowance charged on traps. Device completions are polled during a frame. The host imposes an eight-second VM deadline. The host supplies a trusted service and owns surface placement. Its VZ PCI mappings are broad and there is no additional DMA isolation for an untrusted driver.
 
-The landscape program, surface service, PCI setup, queues and protocol logic are SPARK. AArch64 assembly handles the entry points, supervisor calls, MMIO register widths and barriers. Host-side Lua, Python and Objective-C handle the REPL, window and launch. There are no drawing, socket or terminal system calls in Keel.
+The landscape program, surface service, PCI setup, queues and protocol logic are SPARK. AArch64 assembly handles the entry points, supervisor calls, MMIO register widths and barriers. Host-side Fennel, Lua and Objective-C handle the REPL, window and launch. There are no drawing, socket or terminal system calls in Keel.
 
 ## Build and check
 
-Start with the [source checkout and Apple tools](../README.md#reproduce-on-apple-silicon). Check that `python3 --version` works. For the networked desktop, install [QEMU](https://formulae.brew.sh/formula/qemu) with `brew install qemu` if needed. The launcher looks for `qemu-system-aarch64` on your path. Only the landscape profile needs 9vz. Use `NINE_VZ` to override `~/srcs/9vz/9vz`.
+Start with the [source checkout and Apple tools](../README.md#reproduce-on-apple-silicon). `./fnl` bootstraps the [checkout runner](../host/README.md). For the networked desktop, install [QEMU](https://formulae.brew.sh/formula/qemu) with `brew install qemu` if needed. The launcher looks for `qemu-system-aarch64` on your path. Only the landscape profile needs 9vz. Use `NINE_VZ` to override `~/srcs/9vz/9vz`.
 
 ```sh
 ./tools.sh
@@ -761,7 +761,7 @@ Build the graphical client below. Then open a saved local desktop with `./displa
 
 ### Build the Cocoa Drawterm fork
 
-Cadet uses [Leimy's Drawterm fork](https://github.com/Leimy/drawterm/tree/leimy). The Mac [opens a private socket pair](../net/drawterm.py) and runs Drawterm with `-D` and a temporary root. This mode exports graphical devices directly over 9P on the inherited stream. The Mac terminal uses them to display pixels and read input. The guest receives neither a general 9P connection nor access to the Mac's filesystem. The headless Station needs no Drawterm.
+Cadet uses [Leimy's Drawterm fork](https://github.com/Leimy/drawterm/tree/leimy). The Mac [opens a private socket pair](../net/screen.fnl) and runs Drawterm with `-D` and a temporary root. This mode exports graphical devices directly over 9P on the inherited stream. The Mac terminal uses them to display pixels and read input. The guest receives neither a general 9P connection nor access to the Mac's filesystem. The headless Station needs no Drawterm.
 
 The `leimy` branch includes graphical `-D` support starting with [`d874889`](https://github.com/Leimy/drawterm/commit/d874889eb3b438c2f31e91915cf5e4d0a1763c1f). To reproduce the tested Cocoa build, run these commands from the Keel repository root with a fresh build directory.
 
@@ -790,11 +790,11 @@ The launcher checks `CADET_DRAWTERM`, then `build/drawterm-cadet/drawterm`, then
 ./display/terminal.sh --check-live
 ./fnl display/check-trial.fnl hvf # fork, crash, fallback and selective merge
 ./fnl display/check-boot.fnl hvf  # automatic startup from the two disks without a shell
-python3 -Bu display/check-reopen.py    # saved clock, compiler blocked, funding controls
+./fnl display/check-reopen.fnl    # saved clock, compiler blocked, funding controls
 ./display/terminal.sh --check-live --program display/sketch.adb
 ./display/build.sh          # landscape board
 ./display/prove.sh          # drawing actors, compositor and landscape board
-python3 -B display/check.py
+./fnl display/check.fnl
 ./display/terminal.sh --check
 ```
 
@@ -802,4 +802,4 @@ The [scheduler race](initial/outage.adb) forces CPU 0 to run out of scheduler cr
 
 [Guest checks](check-live.fnl) exhaust each startup actor, verify independent progress, compare the resumed simulation with an uninterrupted replay, restart both clients and check the SQLite receipts. The regression sends a stale kill, grant, Station query and four frame requests while the new client is funded. Its frame count and credit must stay unchanged until a correctly addressed request arrives. The [compiler and grant checks](check-grants.fnl) run the [Fennel build example](load.fnl) and drive both clocks through UTC midnight. `--check-live` compares the three displayed pictures with the guest drawings, saves a [local screenshot](../build/display/three-surfaces.png) and checks the lettering after a source edit.
 
-The [landscape tests](check.py) exercise malformed frames, ELF layout, forked namespaces, compaction, removal and reopening. The window test submits actual Fennel forms, checks multiline Return, repaints one destination, compares both rectangles with the guest buffers and reads back the entire screen through `/dev/draw`. See [the last verified frame](../build/display/terminal.png) and [proof scope](../VERIFICATION.md#drawing-over-vsock).
+The [landscape tests](check.fnl) exercise malformed frames, ELF layout, forked namespaces, compaction, removal and reopening. The window test submits actual Fennel forms, checks multiline Return, repaints one destination, compares both rectangles with the guest buffers and reads back the entire screen through `/dev/draw`. See [the last verified frame](../build/display/terminal.png) and [proof scope](../VERIFICATION.md#drawing-over-vsock).
