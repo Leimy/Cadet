@@ -12,6 +12,8 @@ The tour runs offline. The app bundles Keel, its starter programs and Fennel. Yo
 
 **This is an early experiment.** The app has an ad hoc signature and no Apple notarization. macOS may block it. If blocked, [build from source](../README.md#build-the-mac-app). Use test data and trusted code. The Fennel prompt and compiler run with your Mac account's privileges.
 
+Preview 3 uses the older Python Station receiver for optional LAN access. If your Station runs Fennel, [build and launch the matching Mac app](../mac/README.md#talk-to-a-station). Offline use is unchanged.
+
 ### Verify a download
 
 For a checksum comparison, save the ZIP and checksum in the same folder. Keep the archive. From that folder in Terminal run `shasum -a 256 -c Cadet-arm64.zip.sha256`. Expect `Cadet-arm64.zip: OK`. Stop if the check fails.

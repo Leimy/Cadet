@@ -76,10 +76,12 @@ The [AppKit window](document.inc) uses a [session adapter](document-session.inc)
 
 ### Talk to a Station
 
-A normal double-click keeps the desktop offline. To add a NIC, quit the app first. With [a resident Station](../net/PAIR.md#keep-a-station-running) already running and key-based SSH working, launch the app like this.
+**Use matching builds.** Preview 3 calls the older Python receiver. For the Fennel Station, [build the Mac app](../README.md#build-the-mac-app) from the same checkout used to install the Station.
+
+A normal double-click keeps the desktop offline. To add a NIC, quit the app first. With [a resident Station](../net/PAIR.md#keep-a-station-running) already running and key-based SSH working, launch the app from the checkout root.
 
 ```sh
-CADET_CPUS=10 /Applications/Cadet.app/Contents/MacOS/Cadet --station stud1.local
+CADET_CPUS=10 ./build/mac/Cadet.app/Contents/MacOS/Cadet --station stud1.local
 ```
 
 Omit `CADET_CPUS=10` for four CPUs. Replace the host with your Station if needed. The app uses your existing SSH configuration in batch mode. Both Macs need IPv4 UDP connectivity. The guest and Station keep their own CPU budgets.
