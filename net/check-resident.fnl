@@ -1,0 +1,72 @@
+;; Run two REPLs concurrently. Release both at the first UDP request.
+(local f (require :net.fixture))
+(local h (require :host))
+(local s (require :host.stream))
+(local client (require :net.client))
+(fn overlap [desktops]
+  (local fds [])
+  (local states {})
+  (fn add [fd state] (table.insert fds fd) (tset states fd state))
+  (each [_ d (ipairs desktops)]
+    (local endpoint (.. d.root "/control"))
+    (local listener (h.socket endpoint true))
+    (local shell (h.spawn ["env" "CADET_SHARED=1" (.. "CADET_LIVE=" endpoint) (.. "CADET_IMAGES=" d.images)
+                          "build/spaces/cadet" d.root "net/clients.fnl"]))
+    (local state {: d : listener : shell : endpoint})
+    (add listener state) (add shell state))
+  (local pending [])
+  (var active (length desktops))
+  (fn barrier [d conn line]
+    (table.insert pending [d conn line])
+    (when (= (length pending) (length desktops))
+      (each [_ [desk link header] (ipairs pending)]
+        (desk.respond link nil header)
+        (link:close))
+      (for [i (length pending) 1 -1] (table.remove pending))))
+  (while (> active 0)
+    (local ready (h.poll fds 15000))
+    (assert (next ready) "UDP barrier timed out")
+    (each [_ fd (ipairs ready)]
+      (local state (. states fd))
+      (if (= fd state.listener)
+          (let [conn (fd:accept) line (s.line conn 256)]
+            (if (line:find "^udp ") (barrier state.d conn line)
+                (do (state.d.respond conn nil line) (conn:close))))
+          (let [text (fd:recv)]
+            (if (= text "")
+                (do
+                  (assert (= (fd:wait 10) 0))
+                  (state.listener:close) (assert (os.remove state.endpoint))
+                  (for [i (length fds) 1 -1] (when (= state (. states (. fds i))) (table.remove fds i)))
+                  (set active (- active 1)))
+                (io.write text)))))))
+(fn same [a b]
+  (each [k v (pairs a)] (if (= (type v) :table) (same v (. b k)) (assert (= v (. b k)) k)))
+  (each [k (pairs b)] (assert (not= nil (. a k)))))
+(f.run (fn [root]
+  (fn status [] (f.manage :status))
+  (local initial (status))
+  (assert (= initial.status :running))
+  (fn round [names]
+    (f.clients root names true (fn [desktops]
+      (each [_ d (ipairs desktops)] (assert (and (= d.peer.boot initial.boot) (= d.peer.pid initial.pid))))
+      (local current (status))
+      (assert (and (>= current.clients (length names)) (= current.boot initial.boot)))
+      (overlap desktops)
+      (each [_ d (ipairs desktops)] (d.peer.verify 12)))))
+  (round [:alpha :beta])
+  (set f.opts.abandon true)
+  (client.attach f.opts (fn [peer] (assert (= peer.boot initial.boot))))
+  (set f.opts.abandon false)
+  (local idle (status))
+  (h.poll [] 1000)
+  (local later (status))
+  (when (and (= initial.clients 0) (= idle.frames later.frames))
+    (assert (= 0 later.clients))
+    (each [_ key (ipairs [:remaining_ms :bookkeeper :ledger])] (same (. idle key) (. later key)))
+    (print "PASS no clients and unchanged actor grants" initial.boot))
+  (round [:return])
+  (local final (status))
+  (assert (and (= final.boot initial.boot) (= final.pid initial.pid) (>= final.frames (+ initial.frames 36))
+               (>= final.peak_clients 2)))
+  (print "PASS simultaneous sessions and reconnect" final.boot)))

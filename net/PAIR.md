@@ -44,10 +44,10 @@ The Mac accepts up to eight simultaneous attachments, each with one request outs
 
 Two fresh clients can both send from port 40001 with the same virtual addresses. The [switch](carrier.fnl) gives each admitted frame a unique Ethernet source address with a 40-bit counter. The guest [replies to that address](ethernet.h). The switch restores the client's virtual MAC on the way out. The IP packet, UDP ports and application bytes remain intact. The switch consumes the return address once, forgets it on detach and refuses counter wrap. An old reply cannot follow a new attachment. This is a point-to-point virtual Ethernet service for UDP, with no general IP routing or durable reply mailbox.
 
-Run the [overlap and reconnect test](check-resident.py) against a running Station. Omit the hostname to use a disposable local receiver. The second command checks delayed and reordered replies without booting a guest.
+Run the [overlap and reconnect test](check-resident.fnl) against a running Station. Omit the hostname to use a disposable local receiver. The second command checks delayed and reordered replies without booting a guest.
 
 ```sh
-python3 -Bu net/check-resident.py stud1.local
+./fnl net/check-resident.fnl stud1.local
 ./fnl net/check-switch.fnl
 ```
 
@@ -68,7 +68,7 @@ One page carries a random candidate ID for first creation. The reverse page carr
 
 This first mount publishes scalar data. Keep formulas, program blobs, dependency history and capabilities local. Reconnect explicitly by reopening the saved desk. A successful local write needs no remote acknowledgement. A disconnected merge has an uncertain outcome until you inspect the parent and retry.
 
-Run `python3 -Bu net/check-shared.py stud1.local` against a resident Station or omit the host to use a disposable local one. The test removes the live keys it creates and leaves their deletion markers. A disposable receiver restarts during the test. To reboot the remote Station as well, [see the recovery test](../sql/README.md#the-resident-station).
+Run `./fnl net/check-shared.fnl stud1.local` against a resident Station or omit the host to use a disposable local one. The test removes the live keys it creates and leaves their deletion markers. A disposable receiver restarts during the test. To reboot the remote Station as well, [see the recovery test](../sql/README.md#the-resident-station).
 
 ## Connect a live desktop
 
