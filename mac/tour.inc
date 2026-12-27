@@ -60,7 +60,7 @@
 }
 - (void)advance:(id)sender {
     if (!started || waiting || !nextForm) return;
-    if (browsing) return;
+    if (browsing || !replReady || documentReply) return;
     tourButton.enabled=NO;
     [self run:nextForm];
     waiting=YES;
@@ -101,10 +101,17 @@
             choice.representedObject=name;
         }
     }
+    [menu insertItem:NSMenuItem.separatorItem atIndex:0];
+    NSMenuItem *example=[menu insertItemWithTitle:@"New quote example" action:@selector(quoteExample:) keyEquivalent:@"" atIndex:0];
+    example.target=self;
     return menu;
 }
 - (void)openSpace:(NSMenuItem *)choice {
     NSString *name=choice.representedObject;
+    if ([choice.title isEqual:@"Open"]) {
+        [self requestSpace:@[@"open",name] from:nil];
+        return;
+    }
     if ([choice.title isEqual:@"Fork…"]) {
         if (entry.stringValue.length) { [self append:@"Finish the current command before preparing a fork.\n"]; return; }
         entry.stringValue=[NSString stringWithFormat:@"(c.fork :%@ :my-copy)",name];
@@ -112,7 +119,7 @@
         [entry.currentEditor setSelectedRange:[entry.stringValue rangeOfString:@"my-copy" options:NSBackwardsSearch]];
         return;
     }
-    [self run:[NSString stringWithFormat:@"(c.%@ :%@)",[choice.title isEqual:@"Info"]?@"info":@"show",name]];
+    [self run:[NSString stringWithFormat:@"(c.info :%@)",name]];
 }
 - (void)showSpaces {
     browsing=NO;

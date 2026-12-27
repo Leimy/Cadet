@@ -14,6 +14,10 @@ Look for `:frame` and `:value`. The simulation publishes its first ball's height
 
 Click **Spaces → timepiece → Open**. This time the document describes the clock program. **Info** lets you inspect it. **Fork…** prepares a command to make a working copy. You can change the suggested name before pressing Return.
 
+### Prefer a document window?
+
+In the [new source build](mac/README.md#edit-a-space-in-a-document-window), choose **Spaces → New quote example**. Select **total** to see what changed. Recompute in a new fork, check the total and click **Publish selected**. Open the parent to verify your result. The download for preview 3 uses the prompt below.
+
 ### Prefer to type the tour yourself?
 
 Use the regular desktop for the following examples. Its changes persist across boots. Choose fresh Space and actor names if you have tried them before.

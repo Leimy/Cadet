@@ -24,6 +24,25 @@ Try `(c.display)` again. Look for the same `:boot` and `:pid` with advancing fra
 CADET_CPUS=6 /Applications/Cadet.app/Contents/MacOS/Cadet
 ```
 
+### Edit a Space in a document window
+
+Document windows are in the [source build](#build-and-test) after preview 3. Choose **Spaces → New quote example**. In the regular desktop each example makes a saved `sample-prices` and `sample-quote` pair, adding suffixes to avoid existing names. In **Guided tour** the same experiment uses temporary disks.
+
+![Quote review with a changed rate, a deleted note and a stale total](document.png)
+
+1. Select **total**. The clerk used 7 units at 6. The parent now charges 8. The value 42 is stale. The note was deleted in the parent. Neither field has a publish checkbox.
+2. Click **Recompute in new fork**. The new draft calculates 56 using the current price list. Your old draft stays open with 42 and its private memo. Recomputing only saves a draft.
+3. In the new window, choose **Add field…** and give `comment` the value `private`. Check only **total** in the Send column. Click **Publish selected**.
+4. Click **Open parent**. Expect 56 and no comment or deleted note. The comment lives in your new draft. The older memo is still in the original draft.
+
+For your own data, choose **Spaces → name → Open** and use the **Fork…** button inside the window. Enter a fresh name. Double-click an editable field or use **Add field…**, **Edit…** and **Remove…**. Saving edits updates the fork immediately. Values are integers or single tokens up to 240 characters. The window shows each field at fork time, in the parent now and in the draft. Read-only views include live outputs, actor namespaces and the ledger. Use the [compiler workflow](#keep-an-edited-clock-across-boots) for source text.
+
+**Refresh** reloads current values. The window checks both revisions before a write. A changed parent or fork requires a fresh review. Publishing calls the same per-field merge as `c.merge`. There is no all-or-nothing transaction across fields. A checked deletion removes that field in the parent. A deletion made by the parent blocks an older fork's attempt to restore the field.
+
+The built-in quote calculation is specifically **units × rate** for nonnegative integers within signed 64-bit range. It records the input versions. A changed parent input requires a fresh fork. If you edit the inputs locally, you can calculate in the current draft. Publish the changed inputs first, then review the total. The window does not replay arbitrary Fennel or edit managed formula outputs.
+
+The [AppKit window](document.inc) uses a [session adapter](document-session.inc) to send commands to the [existing owner session](documents.lua). It shares the REPL's serialized path to the guest collection. The hosted calculation uses the existing input tracker. Keel receives no new system calls, desktop policy or privileged code.
+
 ### Talk to a Station
 
 A normal double-click keeps the desktop offline. To add a NIC, quit the app first. With [a resident Station](../net/PAIR.md#keep-a-station-running) already running and key-based SSH working, launch the app like this.
@@ -191,6 +210,6 @@ The build also writes `build/mac/Cadet-arm64.zip` and its SHA-256 file. It signs
 ./spaces/repl.sh --check
 ```
 
-The first check verifies the ZIP and code signatures, tries to link C into the privileged image and exercises the regular desktop, [guided tour](Tour.fnl) and Studio using disposable disks. It compares the tour with [plain file replacement](compare.sh). It tests an edited clock in a four-CPU desktop, a stale kill after restart, and the same saved clock on six CPUs with the compiler cache removed. It checks the amber lettering in the actual drawing and verifies a 65,536-byte vsock round trip across the reboot. The test uses the build machine's cached compiler downloads.
+The [document test](document-test.fnl) covers a second price change, a stale selection, an unpublished note, a worker denied owner access and a guest reboot. The first check verifies the ZIP and code signatures, tries to link C into the privileged image and exercises the regular desktop, [guided tour](Tour.fnl) and Studio using disposable disks. It compares the tour with [plain file replacement](compare.sh). It tests an edited clock in a four-CPU desktop, a stale kill after restart, and the same saved clock on six CPUs with the compiler cache removed. It checks the amber lettering in the actual drawing and verifies a 65,536-byte vsock round trip across the reboot. The test uses the build machine's cached compiler downloads.
 
 For the live board run [the Apple checks](../VERIFICATION.md#apple-desktop) with `./mac/prove.sh`. For Studio run `./display/prove.sh`. GNATprove covers the [SPARK display project](../display/display.gpr). It assumes the machine interfaces and does not verify AppKit, hosted policy, Apple virtualization, DMA or arbitrary replacements for the painter.

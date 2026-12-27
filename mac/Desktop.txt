@@ -3,7 +3,12 @@ One desktop, one running Keel guest
 ───────────────────────────────────
 New here? Click Guided tour to open a temporary desktop.
 Press Return to evaluate a form. Use Up to recall it.
-Click Spaces to open a Space, inspect it or prepare a fork.
+Click Spaces → New quote example for a stale quote in a document window.
+Select total to see why 42 is stale. Recompute in a fresh fork, check total, then click Publish selected. Open parent to see 56.
+In your regular desktop this creates saved Spaces. Use the guided tour for temporary copies.
+
+Spaces → Open shows a document. Use Fork… in its window to start editing.
+Double-click an editable field. Edits save to the fork. Only checked fields publish.
 
 (c.display)
 (c.show :station)

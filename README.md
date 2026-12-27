@@ -12,6 +12,10 @@ Unzip the download, open **Cadet.app** and click **Guided tour**. Press Return f
 
 The app includes the guest, Fennel prompt and starter programs. **The tour runs offline with no additional tools.** Compiling an edited program downloads GNAT on demand. Requires Apple silicon and macOS 15 or newer. This ad hoc signed preview is unnotarized. If blocked by macOS, [build locally](#build-the-mac-app). Use test data and trusted code.
 
+## Try document windows in the source build
+
+[Build the new app](#build-the-mac-app) and choose **Spaces → New quote example**. See exactly which input changed, recompute in a fresh fork and check just the total for publication. [Walk through the document](mac/README.md#edit-a-space-in-a-document-window). The preview 3 download still uses the earlier menu and prompt.
+
 ## What is a Space?
 
 Start with a document containing named values. Open **Spaces → timepiece → Open** to see the clock program. Choose **Fork…** to prepare a working copy. Programs, bindings and even live simulation outputs share this vocabulary. You can inspect them from the same prompt.

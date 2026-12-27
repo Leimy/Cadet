@@ -26,6 +26,7 @@ for i=#commands,1,-1 do
     end
 end
 commands[#commands+1]={"vsock","","Inspect the live console driver. (c.kill (c.vsock)) faults it during a reply. The supervisor restarts it. Repeating a kill with the old record returns :stale."}
+commands[#commands+1]={"document"," :open :main","Inspect the same versioned rows as Spaces → Open. Use (c.document :example) to create a sample quote and price list. Each example makes new saved Spaces."}
 commands[#commands+1]={"measure","","Time 101 warm (c.display) calls, including the controller, vsock and guest. Reports microseconds."}
 function api.measure()
     local samples={}

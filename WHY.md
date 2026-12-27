@@ -39,7 +39,7 @@ Yes. Click **Spaces**. Open `prices` during the tour, inspect its **Info**, or c
 | Inspect a shortcut | `(c.bindings :clock)` shows what the clock calls its program, input and surface |
 | Watch a live value | `(c.get :outputs :simulation)` reads a value the guest published |
 
-A natural next interface is a document window with **Original**, **My changes** and **Publish selected**. A stale total could offer **Show changed inputs**. These are design ideas. The current preview has a menu and a prompt. It still needs an editor and clearer ways to recover from errors.
+The [document window in the source build](mac/README.md#edit-a-space-in-a-document-window) puts the starting values, current parent and working copy side by side. Select a stale total to see its changed inputs, recompute the quote and choose fields for publication. The preview 3 download uses the earlier menu and prompt.
 
 ## Where the isolation comes from
 

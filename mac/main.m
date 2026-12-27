@@ -12,7 +12,18 @@
 }
 @end
 
-@interface Studio : NSObject <NSApplicationDelegate,NSTextFieldDelegate,NSWindowDelegate> {
+@class SpaceWindow;
+@protocol SpaceSession
+- (void)requestSpace:(NSArray<NSString *> *)parts from:(SpaceWindow *)source;
+- (void)closedSpace:(SpaceWindow *)source;
+@end
+
+@interface Studio : NSObject <NSApplicationDelegate,NSTextFieldDelegate,NSWindowDelegate,SpaceSession> {
+    BOOL replReady,documentSmoke;
+    NSMutableDictionary<NSString *,SpaceWindow *> *documents;
+    SpaceWindow *documentSource;
+    NSMutableString *documentReply;
+    NSUInteger documentStage;
     NSWindow *window;
     NSTextField *entry, *status, *placeholder;
     NSTextView *logView;
@@ -67,6 +78,7 @@ static void stopWithError(NSString *message) {
     [NSApp terminate:nil];
 }
 
+#include "document.inc"
 @implementation Studio
 - (void)setupWindow {
     NSMenu *bar=[NSMenu new];
@@ -160,11 +172,17 @@ static void stopWithError(NSString *message) {
 }
 - (void)run:(NSString *)command {
     if (!repl.running || !input) return;
-    if (waiting || browsing) return;
+    if (waiting || browsing || documentReply) return;
+    for (SpaceWindow *doc in documents.allValues) [doc invalidate];
     if (command!=nextForm) [self append:[command stringByAppendingString:@"\n"]];
     responseStart=logView.string.length;
     if (command.length) [history addObject:command];
     position=history.count;
+    [self sendForm:command];
+    [window makeFirstResponder:entry];
+}
+- (void)sendForm:(NSString *)command {
+    replReady=NO;
     dispatch_async(writer, ^{
         NSError *error=nil;
         NSData *line=[[command stringByAppendingString:@"\n"] dataUsingEncoding:NSUTF8StringEncoding];
@@ -172,7 +190,6 @@ static void stopWithError(NSString *message) {
             [self append:error.localizedDescription];
         });
     });
-    [window makeFirstResponder:entry];
 }
 - (void)draw:(NSButton *)sender {
     status.stringValue=@"Booting a fresh Keel guest…";
@@ -180,18 +197,19 @@ static void stopWithError(NSString *message) {
 }
 - (void)inspect:(NSButton *)sender {
     if ([sender.title isEqual:@"Actors"]) { [self run:@"(c.display)"]; return; }
-    if (waiting || browsing || !started) return;
+    if (waiting || browsing || !replReady || documentReply || !started) return;
     [self run:[sender.title isEqual:@"Bindings"] ? @"(c.bindings :artist)" : @"(c.spaces)"];
     browsing=live;
 }
 #include "tour.inc"
+#include "document-session.inc"
 - (void)guide:(id)sender {
     [self append:[NSString stringWithContentsOfURL:[NSBundle.mainBundle URLForResource:(live?@"Desktop":@"Guide") withExtension:@"txt" subdirectory:(live?@"mac":nil)]
                                          encoding:NSUTF8StringEncoding error:nil]];
     [window makeFirstResponder:entry];
 }
 - (void)submit:(id)sender {
-    if (waiting || browsing) return;
+    if (waiting || browsing || documentReply) return;
     NSString *s=entry.stringValue;
     if (tour && !s.length && nextForm) { [self advance:nil]; return; }
     entry.stringValue=@"";
@@ -228,6 +246,7 @@ static void stopWithError(NSString *message) {
 - (void)applicationDidFinishLaunching:(NSNotification *)note {
     signal(SIGPIPE,SIG_IGN);
     history=[NSMutableArray new];
+    documents=[NSMutableDictionary dictionary];
     writer=dispatch_queue_create("cadet.input",DISPATCH_QUEUE_SERIAL);
     live=![NSProcessInfo.processInfo.arguments containsObject:@"--studio"];
     tour=live && [NSProcessInfo.processInfo.arguments containsObject:@"--tour"];
@@ -235,6 +254,7 @@ static void stopWithError(NSString *message) {
     NSFileManager *fm=NSFileManager.defaultManager;
     NSError *error=nil;
     smoke=[NSProcessInfo.processInfo.arguments containsObject:@"--smoke"];
+    documentSmoke=live && smoke && [NSProcessInfo.processInfo.arguments containsObject:@"--documents"];
     session=[[NSURL fileURLWithPath:@"/private/tmp"] URLByAppendingPathComponent:NSUUID.UUID.UUIDString];
     NSDictionary *private=@{NSFilePosixPermissions:@0700};
     if (![fm createDirectoryAtURL:session withIntermediateDirectories:NO attributes:private error:&error]) {
@@ -292,16 +312,19 @@ static void stopWithError(NSString *message) {
             if (!text) text=[[NSString alloc] initWithData:pending encoding:NSISOLatin1StringEncoding];
             pending.length=0;
             dispatch_async(dispatch_get_main_queue(), ^{
+                if (self->documentReply) { [self receiveDocument:text]; return; }
                 [self append:text];
+                self->replReady=[self->logView.string hasSuffix:@">> "];
                 if (!self->started && [self->logView.string hasSuffix:@">> "]) {
                     self->started=YES;
                     if(!self->live) self->status.stringValue=self->fresh?@"Starting Keel…":@"Ready    ·    Local Spaces reopened";
-                    if (self->tour && self->smoke) [self inspect:self->spacesButton];
+                    if (self->documentSmoke) [self quoteExample:nil];
+                    else if (self->tour && self->smoke) [self inspect:self->spacesButton];
                     else if (self->tour) [self showStep];
                     else {
                         if (self->live && !self->smoke)
                             [self append:@"\nNew here? Click Guided tour for a temporary desktop.\n"
-                                          "Click Spaces to explore. These names tell the clock where to find its program, input and drawing surface.\n>> "];
+                                          "Try Spaces → New quote example to review a stale calculation. These bindings tell the clock where to find its program, input and surface.\n>> "];
                         [self run:self->initialCommand];
                     }
                 } else if ([self->logView.string hasSuffix:@">> "]) {
@@ -334,6 +357,9 @@ static void stopWithError(NSString *message) {
     }
 }
 #include "desktop.inc"
+- (void)windowWillClose:(NSNotification *)notification {
+    if (notification.object==window && documents.count) [NSApp terminate:nil];
+}
 - (NSApplicationTerminateReply)applicationShouldTerminate:(NSApplication *)app {
     if (!controller.running) return NSTerminateNow;
     closing=YES;

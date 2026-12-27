@@ -5,6 +5,7 @@ set -eu
 cd "$(dirname "$0")/.."
 lua=$PWD/build/lua/lua-5.4.8/src/lua
 app=${1:-"$PWD/build/mac/Cadet.app"}
+root=$PWD
 tmp=$(mktemp -d /private/tmp/cadet-live.XXXXXX)
 finish() {
     # Darwin may leave a FIFO reader polling indefinitely after the last close.
@@ -21,7 +22,9 @@ cleanup() {
 trap cleanup EXIT
 mkdir "$tmp/Spaces" "$tmp/compile" "$tmp/Compiler Cache"
 cache=${KEEL_TOOLS:-"$PWD/.tools"}
-cp "$cache"/gnat-aarch64-elf-*.tar.gz "$cache/system.ads" "$tmp/Compiler Cache/"
+if [ "${2:-}" != --documents ]; then
+    cp "$cache"/gnat-aarch64-elf-*.tar.gz "$cache/system.ads" "$tmp/Compiler Cache/"
+fi
 cd "$app/Contents/Resources"
 export CADET_LIVE="$tmp/link" CADET_IMAGES="$tmp/compile" CADET_HOME="$tmp/Spaces" CADET_BOOT_MS=150
 export CADET_LEDGER_DISK="$CADET_HOME/sponsors.raw" CADET_COLLECTION_DISK="$CADET_HOME/spaces.raw"
@@ -43,6 +46,24 @@ boot() {
     done
     exit 1
 }
+if [ "${2:-}" = --documents ]; then
+    boot 4
+    ../MacOS/live-repl "$CADET_HOME" "$root/mac/document-test.fnl"
+    finish
+    boot 4
+    cat >"$tmp/reopen.fnl" <<'END'
+(local c cadet)
+(assert (= 63 (c.get :sample-prices :total)))
+(assert (= :edited (c.get :sample-quote :memo)))
+(assert (= 42 (c.get :sample-quote :total)))
+(assert (not (c.get :sample-prices :rate)))
+(assert (not (c.get :sample-prices :note)))
+(print "PASS independent drafts and selected edits survived reboot")
+END
+    ../MacOS/live-repl "$CADET_HOME" "$tmp/reopen.fnl"
+    finish
+    exit
+fi
 cat >"$tmp/first.fnl" <<'END'
 (local c cadet)
 (assert (and (= nil c.network) (= nil c.udp)))

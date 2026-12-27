@@ -23,7 +23,7 @@
 (do (c.remove :prices :note) (c.compact :prices) (c.put :prices :rate 8) (c.show :prices))
 
 ; Try to publish both changes
-; Merge checks each field you select. Look for stale on the total and deleted on the note. Even though both copies were editable, publication can fail.
+; Merge checks each selected field. Look for stale and deleted. For a side-by-side view, open Spaces → trial → Open before the next step.
 (c.merge :trial [:total :note])
 
 ; Redirect the same clerk
