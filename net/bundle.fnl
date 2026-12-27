@@ -39,6 +39,7 @@
   (when opts.station (p.extend paths ["net/station.fnl" (.. actors "service.elf")]))
   (when opts.resident
     (p.extend paths ["net/launch.fnl" "net/resident.fnl" "net/shared.fnl"])
+    (when opts.warehouse (p.extend paths ["-C" "build/warehouse"]))
     (each [_ name (ipairs [:station :space :book-entry :book])] (table.insert paths (.. actors name ".elf"))))
   (when opts.loan (p.extend paths ["net/lend.fnl" "net/options.fnl" "net/borrow.fnl" "build/net/stack/service.elf"]))
   (when (and (not opts.resident) (not opts.loan))
@@ -54,6 +55,15 @@
 (fn ssh [name command]
   (assert (and (name:match "^[%w_.@][%w_.@%-]*$") (<= (length name) 253)) "invalid SSH host")
   ["ssh" "-4" "-T" "-o" "BatchMode=yes" "-o" "ConnectTimeout=8" "--" name command])
+;; A private, disposable LAN fixture has its own disks and control socket.
+(fn isolated [opts action]
+  (local root opts.root)
+  (assert (root:match "^/private/tmp/cadet%-warehouse%.%w+$"))
+  (assert (or (= action :attach) (= action :status) (= action :stop) (= action :serve)))
+  (local flags (if (= action :serve)
+                  (do (assert (and (<= 4 opts.peer-cpus 36) (or (= opts.accel :hvf) (= opts.accel :tcg))))
+                      (string.format " --cpus %d --accel %s" opts.peer-cpus opts.accel)) ""))
+  (ssh opts.host (.. "cd " root " && exec build/policy/host-fnl net/resident.fnl " action " --root " root flags)))
 (fn bootstrap [size entry]
   (.. "set -eu; umask 077; dir=$(mktemp -d /private/tmp/cadet-receiver.XXXXXXXX); "
       "trap 'rm -rf \"$dir\"' EXIT; cd \"$dir\"; head -c " size
@@ -76,4 +86,4 @@
         (proc:send bytes)
         proc)
       (host.spawn (p.extend ["env" "-u" "SSH_CONNECTION" "build/policy/host-fnl"] args))))
-{: package : ssh : bootstrap : start : deploy}
+{: package : ssh : isolated : bootstrap : start : deploy}

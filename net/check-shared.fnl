@@ -5,24 +5,7 @@
 (local s (require :host.stream))
 (local t (require :display.harness))
 (local prefix (.. "test-" (string.sub (s.hex (h.key)) 1 10)))
-(fn submit [d text ?lose]
-  (local tag (.. "CS1 " (s.hex (h.key)) " "))
-  (local data (.. tag text))
-  (when ?lose (d.peer.drop (+ 1 (. (d.peer.counts) :rx 1))))
-  (var answer (d.network 14 (+ (length data) 131072) nil nil nil nil data))
-  (fn collect-reply []
-    (if ?lose
-        (do (assert (d.peer.wait (fn [stats] stats.discarded) 5000))
-            (assert (string.match (d.network 15) "^blocked 1")))
-        (let [deadline (+ (h.now) 5000000000)]
-          (while (not (answer:find "^data "))
-            (assert (< (h.now) deadline) answer)
-            (h.poll [] 5) (set answer (d.network 15)))
-          (local response (s.unhex (answer:sub 6)))
-          (assert (= (response:sub 1 (length tag)) tag))
-          (response:sub (+ 1 (length tag))))))
-  collect-reply)
-(fn rpc [d text ?lose] ((submit d text ?lose)))
+(local {: submit : rpc} (require :net.rpc))
 (fn race [desktops sid version]
   (fn proposal [i head]
     (string.format "commit %s %d %d %s-lost 1-%d %s-writer-%d %d" sid head version prefix version prefix i (+ 20 i)))

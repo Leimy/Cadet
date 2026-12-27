@@ -6,7 +6,8 @@
 (local bundle (require :net.bundle))
 (fn local-command [root action] ["./fnl" "net/resident.fnl" action "--root" root])
 (fn manage [opts action]
-  (local args (if opts.root (local-command opts.root action)
+  (local args (if (and opts.host opts.root) (bundle.isolated opts action)
+                  opts.root (local-command opts.root action)
                   (bundle.ssh opts.host (.. "cd \"$HOME/.cadet-station/runtime\" && build/policy/host-fnl net/resident.fnl " action))))
   (h.json (p.run args 35)))
 (fn start [opts ?starved]

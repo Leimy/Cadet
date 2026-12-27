@@ -1,12 +1,13 @@
 ;; Both QEMU desktops start with the same kernel and initial actor.
 (local p (require :host.probe))
+(local prefix (if (= (. arg 1) "--warehouse") "build/warehouse/" ""))
 (local kernel (p.read "build/native/initial/kernel.img"))
 (local program (p.read "build/display/initial/desktop.bin"))
 (fn pad [body size]
   (assert (<= (length body) size) "boot window changed")
   (.. body (string.rep "\0" (- size (length body)))))
 (fn save [name data]
-  (local file (.. "build/display/" name))
+  (local file (.. prefix "build/display/" name))
   (p.write (.. file ".tmp") data)
   (assert (os.rename (.. file ".tmp") (.. file ".img"))))
 (assert (< 0x5f000 (length program) 0x67001) "boot windows changed")
@@ -26,7 +27,7 @@
   (table.insert pieces (pad "" (- address cursor)))
   (table.insert pieces data)
   (set cursor (+ address (length data))))
-(fn extension [name] (p.read (.. "build/net/initial/" name ".elf")))
+(fn extension [name] (p.read (.. prefix "build/net/initial/" name ".elf")))
 (each [i name (ipairs [:desktop-entry :collection-entry])]
   (put (+ 0x40103000 (* 10240 (- i 1))) (pad (extension name) 10240)))
 (each [i name (ipairs [:desktop-book :collection])]

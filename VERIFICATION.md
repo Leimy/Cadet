@@ -11,6 +11,25 @@ mkdir -p build/verification
 
 In the last full run, all **52 TLA+ models** completed their configured runs. The suites also observed **194 expected counterexamples** in intentionally broken variants. All 21 Lean files checked. Of the 54 results queried with `#print axioms`, 46 reported no dependencies. The finite affinity, first future period boundary, LAN packet size, two return address, bounded startup and two sponsor accounting results reported propositional extensionality (`propext`). See the [run summary](build/verification/current-models.log). The models have different scopes and assumptions. A passing earlier model remains a statement about that particular design.
 
+## Offline warehouse
+
+**Station sales already booked plus outstanding allocations must fit in stock. Every offline sale must fit within its allocation.** A sealed wallet can no longer sell. Closing it replaces the hold with exactly its sold quantity and advances the generation. [Run the guest experiment](warehouse/README.md).
+
+- [GNATprove contracts](warehouse/escrow.ads) cover the [actual SPARK transitions](warehouse/escrow.adb). All nine checks passed, including both postconditions. They constrain successful changes, require unchanged state on rejection or replay, and tie duplicate receipts to their requests.
+- [Lean](warehouse/model/Widgets.lean) proves the bound for concurrent sales, the exact quantity returned on settlement and rejection of a grant behind a monotone generation floor. The settlement proof uses `propext`. The other two report no axiom dependencies.
+- [TLA+](warehouse/model/Widgets.tla) explored 2,343 states for four widgets, unit orders, one trusted owner and two grant generations. Crashes preserve committed rows and can lose acknowledgements. The model compares the distinct orders with the booked and unreported sales. Reopening a compacted grant, counting a sale twice, counting a close twice and reclaiming on timeout each gave a counterexample.
+
+Run after the warehouse build, using the model tools above. The counts here are from the warehouse suite separately from the earlier full run.
+
+```sh
+. ./env.sh
+gnatprove -Pwarehouse/warehouse.gpr -j2 --mode=all --checks-as-errors=on --report=all --level=2 -U
+build/caps/tools/lean/bin/lean warehouse/model/Widgets.lean
+./warehouse/model/check.sh
+```
+
+The models assume serialized transactions on persistent disks without rollback or cloning, a trusted owner relaying only issued grants and sealed summaries, and completion of the previous settlement before requesting the next grant. They do not verify the Fennel owner, C ABI, SQLite, transport, physical fulfillment or eventual recovery. [The crash test](warehouse/check.fnl) exercises the integration, including lost grant and settlement replies.
+
 ## Apple desktop
 
 **Every explicit driver access fits a granted window. Every DMA range offered to vsock fits its 32 KiB pool.** The [initial actor](display/initial/launch.adb) gives the serial actor the Console right and shares one page for messages. [Regions.Descriptor](kernel/initial/regions.ads) checks user permissions and the physical backing of each non-executable pool page. The driver and kernel share [window constants](mmu/console_window.ads). Queue policy stays in [EL0](mac/board/vsock.adb).

@@ -1,0 +1,11 @@
+project Warehouse is
+   for Target use "aarch64-elf";
+   for Runtime ("Ada") use Warehouse'Project_Dir & "../build/rts";
+   for Source_Dirs use (".");
+   for Source_Files use ("escrow.ads", "escrow.adb");
+   for Object_Dir use "../build/warehouse/proof";
+   package Builder is
+      for Global_Compilation_Switches ("Ada") use
+        ("-gnateT=" & Warehouse'Project_Dir & "../build/display/target.atp", "-gnat2022");
+   end Builder;
+end Warehouse;

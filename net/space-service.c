@@ -148,6 +148,28 @@ done:
     return result;
 }
 
+#ifdef CADET_WAREHOUSE
+#include "../warehouse/row.inc"
+extern WidgetStep widget_station;
+static const char *inventory(char **f,char *out) {
+    if (strcmp(f[1],identity)) return "wrong-space";
+    WidgetWord args[5],result;
+    for (unsigned i=0;i<5;i++) {
+        sqlite3_int64 value;
+        if (!number(f[i+2],&value)) return "invalid";
+        args[i]=value;
+    }
+    WidgetState state={{1}};
+    if (!widgets(identity,widget_station,&state,args,&result)) return "offline";
+    // Do not expose a different holder's identity.
+    sqlite3_snprintf(1400,out,"%llu %llu %llu %llu %llu",
+        (unsigned long long)result,(unsigned long long)state.field[0],
+        (unsigned long long)state.field[2],(unsigned long long)state.field[3],
+        (unsigned long long)state.field[5]);
+    return out;
+}
+#endif
+
 unsigned reconcile(unsigned char *body,unsigned n) {
     char input[601],out[1400],*f[8]={input};
     unsigned count=1;
@@ -168,6 +190,9 @@ unsigned reconcile(unsigned char *body,unsigned n) {
     }
     input[n]=0;
     sqlite3_int64 cut,base;
+#ifdef CADET_WAREHOUSE
+    if (count==7 && !strcmp(f[0],"widgets")) result=inventory(f,out);
+#endif
     if (count==3 && !strcmp(f[0],"read") && number(f[1],&cut) && number(f[2],&base))
         result=page(cut,base,out);
     if (count==8 && !strcmp(f[0],"commit") && number(f[2],&cut) && number(f[3],&base))

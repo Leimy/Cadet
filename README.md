@@ -39,6 +39,8 @@ Start with a document containing named values. Open **Spaces → timepiece → O
 
 [Review the kernel boundary](REVIEW.md) · [Create and fund an actor](BUDGETS.md) · [Trace the source](kernel/README.md) · [Build the app](#build-the-mac-app)
 
+**[Sell 35 widgets offline](warehouse/README.md)** · A source experiment with two Keel guests. Reserve 40, crash after a sale, lose a receipt and try to spend the same rights again.
+
 ## Which system am I running?
 
 For the download, follow [the Mac guide](mac/README.md). The commands below are for developers working from the `keel-spark` source directory. Type forms in parentheses at the Fennel prompt. See [setup](#reproduce-on-apple-silicon) for the build tools and [the REPL guide](spaces/REPL.md#where-is-my-space) for which launches use your saved data.

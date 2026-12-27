@@ -11,6 +11,7 @@
 (io.stdin:setvbuf :no)
 (fn connect []
   (if (not resident) (bundle.deploy {:host opts.host :initial true :station true :portable opts.portable :accel opts.accel})
+      (and opts.root opts.host) (h.spawn (bundle.isolated opts :attach))
       opts.root (h.spawn ["env" "-u" "SSH_CONNECTION" "build/policy/host-fnl" "net/resident.fnl" :attach "--root" opts.root])
       (h.spawn (bundle.ssh opts.host "cd \"$HOME/.cadet-station/runtime\" && build/policy/host-fnl net/resident.fnl attach"))))
 (fn handshake [proc link dst port]

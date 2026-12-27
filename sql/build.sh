@@ -18,6 +18,11 @@ fetch sqlite.zip https://www.sqlite.org/2026/sqlite-amalgamation-3550000.zip \
 fetch compiler-rt.tar.xz "https://github.com/llvm/llvm-project/releases/download/llvmorg-21.1.8/$rt.tar.xz" \
     dd54ae21aee1780fac59445b51ebff601ad016b31ac3a7de3b21126fd3ccb229
 mode=${1:-}
+escrow=
+if [ "$mode" = --warehouse ]; then
+    mode=--station
+    escrow=build/warehouse/escrow.o
+fi
 if [ "$mode" != --engine ] && [ "$mode" != --station ]; then
     ./disk/build.sh
     ./net/stack-build.sh --extended
@@ -54,6 +59,14 @@ if [ "$mode" = --station ]; then
         mkdir -p "$out"
         board=-DAPPLE_VZ
     fi
+    if [ -n "$escrow" ]; then
+        test -z "$board"
+        out=build/warehouse/build/net/initial
+        mkdir -p "$out"
+        aarch64-elf-gcc --RTS=build/rts -gnat2022 -mgeneral-regs-only -Os -fno-pie \
+            -ffunction-sections -Iwarehouse -c warehouse/escrow.adb -o "$escrow"
+        set -- "$@" -DCADET_WAREHOUSE
+    fi
     for unit in virtblk local_block; do
         aarch64-elf-gcc --RTS=build/rts -gnat2022 -mgeneral-regs-only -Os -fno-pie \
             -fno-tree-loop-distribute-patterns -Idisk -c "disk/$unit.adb" -o "$out/$unit.o"
@@ -66,7 +79,7 @@ if [ "$mode" = --station ]; then
     done
     if [ -z "$board" ]; then
         aarch64-elf-ld -z max-page-size=4096 --gc-sections --defsym=station_image=1 -T sql/engine.ld \
-            "$out/service.o" "$out/space-service.o" "$out/vfs.o" "$out/libc.o" \
+            "$out/service.o" "$out/space-service.o" $escrow "$out/vfs.o" "$out/libc.o" \
             "$out/virtblk.o" "$out/local_block.o" "$out/registers.o" build/display/initial/space_guard.o \
             "$d/sqlite3.o" $objects build/native/libcadet.a -o "$out/space.elf"
         id=$(shasum -a 256 "$out/space.elf" | cut -d ' ' -f1)
@@ -95,7 +108,7 @@ if [ "$mode" = --station ]; then
         -c display/initial/collection_guard.ads -o "$out/collection_guard.o"
     clang "$@" $board -I"$out/.." -Wall -Wextra -Werror -c display/collection.c -o "$out/collection.o"
     aarch64-elf-ld -z max-page-size=4096 --gc-sections --defsym=book_image=1 -T sql/engine.ld \
-        "$out/collection.o" "$out/collection_guard.o" "$out/vfs.o" "$out/libc.o" \
+        "$out/collection.o" "$out/collection_guard.o" $escrow "$out/vfs.o" "$out/libc.o" \
         "$out/virtblk.o" "$out/local_block.o" "$out/registers.o" "$d/sqlite3.o" $objects build/native/libcadet.a -o "$out/collection.elf"
     id=$(shasum -a 256 "$out/collection.elf" | cut -d ' ' -f1)
     ./native/link.sh "$out/collection-entry.elf" sql/start.S -DSTATION_BOOK "-DENGINE_ID=\"$id\""

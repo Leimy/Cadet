@@ -107,8 +107,28 @@ done:
     if (!sqlite3_get_autocommit(db)) exec("ROLLBACK");
 }
 
+#ifdef CADET_WAREHOUSE
+#include "../warehouse/row.inc"
+extern WidgetStep widget_warehouse;
+#endif
+
 static void process(word length) {
     r.status=INVALID;
+#ifdef CADET_WAREHOUSE
+    if (q.op==17 && length==120 && !q.seen && !q.offset && q.total==40 &&
+        !q.name[32] && strspn(q.name,"0123456789abcdef")==32) {
+        WidgetWord args[5];
+        WidgetState state={{0}};
+        memcpy(args,q.bytes,sizeof args);
+        r.status=STORAGE;
+        if (widgets(q.name,widget_warehouse,&state,args,&r.revision)) {
+            memcpy(r.bytes,&state,sizeof state);
+            r.count=sizeof state;
+            r.status=OK;
+        }
+        return;
+    }
+#endif
     if (length==80 && q.op>=14 && q.op<=16 && !q.name[47]) {
         trial_command();
         return;
