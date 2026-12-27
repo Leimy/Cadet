@@ -16,7 +16,7 @@ Click **Spaces → timepiece → Open**. This time the document describes the cl
 
 ### Prefer a document window?
 
-In the [new source build](mac/README.md#edit-a-space-in-a-document-window), choose **Spaces → New quote example**. Select **total** to see what changed. Click **Recompute in new fork…**. Review the saved Fennel, leave `billing` and 5,000 instructions in place, then click **Run once**. Check the total and click **Publish selected**. Open the parent to verify your result. Try [saving your own function](mac/README.md#save-your-own-calculation) to see how changing the code makes a result stale. The download for preview 3 uses the prompt below.
+Choose **Spaces → New quote example** to open a [document window](mac/README.md#edit-a-space-in-a-document-window). Select **total** to see what changed. Click **Recompute in new fork…**. Review the saved Fennel, leave `billing` and 5,000 instructions in place, then click **Run once**. Check the total and click **Publish selected**. Open the parent to verify your result. Try [saving your own function](mac/README.md#save-your-own-calculation) to see how changing the code makes a result stale.
 
 ### Prefer to type the tour yourself?
 

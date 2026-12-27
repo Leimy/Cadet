@@ -1,12 +1,12 @@
 # Cadet for Apple silicon
 
-[Download the Mac app](https://github.com/Leimy/Cadet/releases/download/v0.1.0-alpha.3/Cadet-arm64.zip) · [Verify and install](../release/README.md)
+[Download the Mac app](https://github.com/Leimy/Cadet/releases/download/v0.1.0-alpha.4/Cadet-arm64.zip) · [Verify and install](../release/README.md)
 
 Double-click `Cadet.app` on an Apple silicon Mac running macOS 15 or later. The clock and simulation run inside one Keel VM. Click **Guided tour**. A second app window opens a fresh guest with its own temporary disks. Press Return with an empty prompt or click **Run step**. You can type other Fennel forms between steps. **Finish tour** closes that guest and discards its edits. Closing the window also works. The regular desktop saves changes.
 
 **Spaces** lists the names visible to your prompt. Choose **Open** to read the values, **Info** for details such as a fork's parent, or **Fork…** where available to prepare a command. Replace the selected name and press Return. **Actors** inspects the running drawings. **Guide** prints examples. Up and Down recall commands.
 
-The [source build’s 15 tour steps](Tour.fnl) use the real Fennel prompt. Preview 3 has the earlier 13 steps. You can also open the temporary guest directly with `/Applications/Cadet.app/Contents/MacOS/Cadet --tour`. A separate guest isolates the example data. Fennel still runs as your Mac user.
+The [15 steps in Preview 4](Tour.fnl) use the real Fennel prompt. You can also open the temporary guest directly with `/Applications/Cadet.app/Contents/MacOS/Cadet --tour`. A separate guest isolates the example data. Fennel still runs as your Mac user.
 
 Try these in the regular desktop.
 
@@ -26,7 +26,7 @@ CADET_CPUS=6 /Applications/Cadet.app/Contents/MacOS/Cadet
 
 ### Edit a Space in a document window
 
-Document windows are in the [source build](#build-and-test) after preview 3. Choose **Spaces → New quote example**. In the regular desktop each example makes a saved `sample-prices` and `sample-quote` pair, adding suffixes to avoid existing names. In **Guided tour** the same experiment uses temporary disks.
+Choose **Spaces → New quote example**. In the regular desktop each example makes a saved `sample-prices` and `sample-quote` pair, adding suffixes to avoid existing names. In **Guided tour** the same experiment uses temporary disks.
 
 ![Quote review with a changed rate, a deleted note and a stale total](document.png)
 
@@ -41,7 +41,7 @@ For your own data, choose **Spaces → name → Open** and use the **Fork…** b
 
 ### Save your own calculation
 
-In the current source build, type these lines in the Fennel prompt. Use fresh names if needed.
+Type these lines in the Fennel prompt. Use fresh names if needed.
 
 ```fennel
 (c.new :stock)
@@ -76,15 +76,15 @@ The [AppKit window](document.inc) uses a [session adapter](document-session.inc)
 
 ### Talk to a Station
 
-**Use matching builds.** Preview 3 calls the older Python receiver. For the Fennel Station, [build the Mac app](../README.md#build-the-mac-app) from the same checkout used to install the Station.
+**Preview 4 connects to the Fennel Station.** The downloaded app includes the client. A Station owner can [install or upgrade the receiver](../net/PAIR.md#keep-a-station-running) on a second Mac. Preview 3 requires the older Python receiver.
 
-A normal double-click keeps the desktop offline. To add a NIC, quit the app first. With [a resident Station](../net/PAIR.md#keep-a-station-running) already running and key-based SSH working, launch the app from the checkout root.
+A normal double-click keeps the desktop offline. To add a NIC, quit the app first. With the Station running and key-based SSH working, launch the installed app from Terminal. Replace `stud1.local` with your Station’s hostname.
 
 ```sh
-CADET_CPUS=10 ./build/mac/Cadet.app/Contents/MacOS/Cadet --station stud1.local
+CADET_CPUS=10 /Applications/Cadet.app/Contents/MacOS/Cadet --station stud1.local
 ```
 
-Omit `CADET_CPUS=10` for four CPUs. Replace the host with your Station if needed. The app uses your existing SSH configuration in batch mode. Both Macs need IPv4 UDP connectivity. The guest and Station keep their own CPU budgets.
+Omit `CADET_CPUS=10` for four CPUs. For a local build, use `./build/mac/Cadet.app/Contents/MacOS/Cadet` from the checkout root. The app uses your existing SSH configuration in batch mode. Both Macs need IPv4 UDP connectivity. The guest and Station keep their own CPU budgets.
 
 ```fennel
 (. (c.network) :peer)

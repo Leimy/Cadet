@@ -4,17 +4,23 @@ What can the sender learn when the receiver runs out of CPU time? **It knows onl
 
 ## Keep a Station running
 
-The resident receiver runs one headless Keel guest under your account. Starting another desktop, closing the laptop or switching clients leaves this guest in place. From a prepared Apple Silicon checkout, ask for its status first if it is already installed.
+The resident receiver runs one headless Keel guest under your account. Starting another desktop, closing the laptop or switching clients leaves this guest in place.
+
+**Connecting to an existing Fennel Station?** Use [Preview 4](../release/README.md#connect-to-a-fennel-station). Only the Station owner needs the setup below.
+
+For a new Station, use the [matching source](https://github.com/Leimy/Cadet/tree/v0.1.0-alpha.4) on an Apple silicon Mac. Prepare [the build tools](../README.md#reproduce-on-apple-silicon), run `./tools.sh` and install Homebrew QEMU for `--portable`. Replace `stud1.local` with the receiving Mac's hostname. Check that you can log in with key-based SSH. The receiver needs Apple silicon and enough CPUs for the count you select.
+
+For an existing Fennel receiver, check its status first.
 
 ```sh
 ./fnl net/stationctl.fnl status stud1.local
 ```
 
-When upgrading from the older Python receiver, stop it with the previous checkout first. Use matching client and receiver versions. A live receiver keeps its current runtime until stopped.
+When upgrading from Preview 3, disconnect clients and stop the Python receiver using the [previous checkout](https://github.com/Leimy/Cadet/blob/v0.1.0-alpha.3/net/PAIR.md#keep-a-station-running). Back up `~/.cadet-station/shared.raw` and `sponsors.raw` together on the receiver after it stops. The new runtime reuses both disks. A live receiver keeps its current runtime until stopped.
 
 For an upgrade from a hosted Station database, close connected desktops and run `./fnl net/stationctl.fnl stop stud1.local` first. The [volume importer](shared.fnl) copies a closed legacy database into a new raw disk once. Keep the old file as a backup. Upgrade both ends together.
 
-For first installation or a deliberate new boot after stopping the receiver, build locally and run
+For first installation or a new boot after stopping the receiver, build locally and run the following. Omit `--cpus 36` for the four-CPU default.
 
 ```sh
 ./display/live-build.sh
@@ -24,7 +30,7 @@ For first installation or a deliberate new boot after stopping the receiver, bui
 
 The [owner command](stationctl.fnl) uses existing IPv4 SSH access and sends the same pinned Fennel runner as the checkout. No interpreter install is required on the second Mac. `--portable` includes Homebrew QEMU and its libraries. The [receiver](resident.fnl) runs independently of the launching SSH process. A lock prevents a second start from replacing an active runtime. No system service or login item is installed. After a reboot of the receiving **Mac**, start it again. That creates a new guest boot.
 
-**From each client**, start the [Drawterm walkthrough](../display/README.md#fund-the-network-actors) with
+Connect with the [Mac app](../mac/README.md#talk-to-a-station) for UDP echo and uppercase. For Space reconciliation, use the [Drawterm walkthrough](../display/README.md#fund-the-network-actors) from a prepared checkout.
 
 ```sh
 ./display/terminal.sh --live --fresh --station stud1.local

@@ -15,7 +15,7 @@ In both runs the worker starts with a private copy. The owner changes the rate a
 | Current rate | 8 | 8 |
 | Publish the old total | 42 is installed | `stale` leaves the total absent |
 | Publish the edited note | The note reappears | `deleted` keeps it absent |
-| Ask why | Comparing the old and current rate detects the change | `(c.reads :trial :total)` names both inputs and their versions |
+| Ask why | Comparing the old and current rate detects the change | `(c.reads :trial :total)` names the inputs and the saved function, with their versions |
 | Calculate again on current inputs | The application can repeat its calculation and checks | Rebind the clerk, compute 56 and accept just the total |
 
 Run `./mac/compare.sh` from the checkout to repeat the file experiment. It stages one file per field and uses a same-directory move for each selected result. [Apple documents replacement by name](https://developer.apple.com/library/archive/documentation/System/Conceptual/ManPages_iPhoneOS/man2/rename.2.html). The operation takes two paths. It has no argument for the rate that a computation read.
@@ -39,7 +39,7 @@ Yes. Click **Spaces**. Open `prices` during the tour, inspect its **Info**, or c
 | Inspect a shortcut | `(c.bindings :clock)` shows what the clock calls its program, input and surface |
 | Watch a live value | `(c.get :outputs :simulation)` reads a value the guest published |
 
-The [document window in the source build](mac/README.md#edit-a-space-in-a-document-window) puts the starting values, current parent and working copy side by side. Select a stale total to see its changed inputs, recompute the quote and choose fields for publication. The preview 3 download uses the earlier menu and prompt.
+The [document window](mac/README.md#edit-a-space-in-a-document-window) puts the starting values, current parent and working copy side by side. Select a stale total to see its changed inputs, recompute the quote and choose fields for publication.
 
 ## Where the isolation comes from
 
@@ -47,7 +47,7 @@ The clock, simulation, display service and console driver are native guest actor
 
 The guided tour interrupts the console driver while it is answering. A supervisor starts another execution. The old handle returns `stale`, the guest boot stays the same and you can still read 56. This is one recovery path. Host memory, the VM and the supervisor all have to survive it.
 
-The price clerk is a **hosted Fennel function**. In the source build the clerk writes the note, and the owner separately sponsors the [saved calculation](mac/README.md#save-your-own-calculation). It does not create another protected address space. The prompt and compiler run with your Mac privileges. Use trusted code only.
+The price clerk is a **hosted Fennel function**. In the tour the clerk writes the note, and the owner separately sponsors the [saved calculation](mac/README.md#save-your-own-calculation). It does not create another protected address space. The prompt and compiler run with your Mac privileges. Use trusted code only.
 
 ### What evidence supports the safety claims?
 
@@ -56,7 +56,7 @@ The price clerk is a **hosted Fennel function**. In the source build the clerk w
 - [TLA+](kernel/model/Device.tla) explores a bounded model of device delegation and interrupt delivery. Removing the boot grant check allows a device on an offline boot and violates the model's invariant. [Lean](kernel/model/Device.lean) proves a fresh identity cannot inherit rearm authority in the modeled transitions.
 - [Verification notes](VERIFICATION.md) distinguish these proofs from guest experiments. They do not establish correctness of the entire system, a hardware DMA sandbox, or the safety of arbitrary replacement drivers. There is no guest IOMMU in this configuration. In particular the C NIC driver remains trusted.
 
-See [Keel from boot to a document write](ARCHITECTURE.md) for the privileged link, how IPC works and timing results from the newer source build.
+See [Keel from boot to a document write](ARCHITECTURE.md) for the privileged link, how IPC works and additional timing results.
 
 ## Is it fast enough to interact with?
 

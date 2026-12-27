@@ -157,7 +157,7 @@ The new definition starts **unfunded**. The shop's billing service grants 5,000 
 
 The person who changes the price might have no idea how many calculations depend on it. Making them pay for every calculation would let the shop spend their allowance by installing more formulas. Here, **the party that wants a continuously updated answer pays for it**. Writing an unrelated note consumes none of the formula's allowance.
 
-**Prefer a reviewed answer?** The source build also supports `:manual` as a fourth argument to `cadet.define`. In that mode funding waits for `cadet.recompute`. You can inspect the old answer while it is stale and publish the new one after its inputs match the parent. The read set includes `_calc-total` for the function version. [Try a manual function in a document](../mac/README.md#save-your-own-calculation). The rest of this example uses the automatic mode.
+**Prefer a reviewed answer?** Cadet also supports `:manual` as a fourth argument to `cadet.define`. In that mode funding waits for `cadet.recompute`. You can inspect the old answer while it is stale and publish the new one after its inputs match the parent. The read set includes `_calc-total` for the function version. [Try a manual function in a document](../mac/README.md#save-your-own-calculation). The rest of this example uses the automatic mode.
 
 ## Try to spend the shop's money from a fork
 

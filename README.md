@@ -1,6 +1,6 @@
 # Cadet for Apple silicon
 
-**[Download Cadet.app · Preview 3](https://github.com/Leimy/Cadet/releases/download/v0.1.0-alpha.3/Cadet-arm64.zip)** · [Install and verify](release/README.md) · [Take the tour](Getting%20Started.md) · [Read the evidence](WHY.md) · [How Keel and IPC work](ARCHITECTURE.md)
+**[Download Cadet.app · Preview 4](https://github.com/Leimy/Cadet/releases/download/v0.1.0-alpha.4/Cadet-arm64.zip)** · [Install and verify](release/README.md) · [Take the tour](Getting%20Started.md) · [Read the evidence](WHY.md) · [How Keel and IPC work](ARCHITECTURE.md)
 
 **Seven units at six each cost 42. While your colleague works offline, you raise the price to eight. Should their answer still be accepted?**
 
@@ -12,9 +12,11 @@ Unzip the download, open **Cadet.app** and click **Guided tour**. Press Return f
 
 The app includes the guest, Fennel prompt and starter programs. **The tour runs offline with no additional tools.** Compiling an edited program downloads GNAT on demand. Requires Apple silicon and macOS 15 or newer. This ad hoc signed preview is unnotarized. If blocked by macOS, [build locally](#build-the-mac-app). Use test data and trusted code.
 
-## Try document windows in the source build
+## Try a Space in a document window
 
-[Build the new app](#build-the-mac-app) and choose **Spaces → New quote example**. See which input changed, review the saved Fennel and give it a limited instruction grant. Recompute in a fresh fork and check just the total for publication. [Try a different function](mac/README.md#save-your-own-calculation). [Walk through the document](mac/README.md#edit-a-space-in-a-document-window). The preview 3 download still uses the earlier menu and prompt.
+Choose **Spaces → New quote example**. See which input changed, review the saved Fennel and give it a limited instruction grant. Recompute in a fresh fork and check just the total for publication. [Try a different function](mac/README.md#save-your-own-calculation). [Walk through the document](mac/README.md#edit-a-space-in-a-document-window).
+
+**Have a Fennel Station?** [Connect the downloaded app](mac/README.md#talk-to-a-station) to try UDP between two Keel guests. Setting up the [receiver](net/PAIR.md#keep-a-station-running) is a separate step.
 
 ## What is a Space?
 
