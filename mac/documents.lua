@@ -1,6 +1,6 @@
 -- A document is a view of the existing owner session. The same serialized
 -- command that checks the two cursors performs the edit or merge.
-local api,bridge,open,value,inputs,write,formulas,fixed,exists=...
+local api,bridge,open,value,inputs,formulas,fixed,exists,label=...
 local function sorted(t)
     local keys={}
     for k in pairs(t) do keys[#keys+1]=k end
@@ -28,33 +28,16 @@ local function fresh(prefix)
     error("Choose a different name.")
 end
 
-local function product(rows)
-    local a,b=rows.units,rows.rate
-    -- Keep multiplication inside signed 64-bit integer range.
-    if math.type(a)=="integer" and math.type(b)=="integer" and
-       a>=0 and b>=0 and (b==0 or a<=math.maxinteger//b) then return a*b end
-end
-
--- This is an explicit built-in calculation. Never replay arbitrary Fennel
--- from a document, or infer executable code from a read set.
-local function calculate(name)
-    local s=open(name)
-    local state=s.state()
-    local total=assert(product(api.show(name)),"Expected nonnegative integer units and rate within range.")
-    assert(not formulas.managed(state,"total"),"The total belongs to a formula.")
-    local reads={}
-    for _,input in ipairs({"units","rate"}) do inputs.observe(reads,state,input) end
-    write(s,"total",total,state.rows.total,nil,reads)
-    formulas.refresh(s)
-end
-
-local function reason(change,key,base,parent,draft)
+local function reason(change,base,parent,draft)
     local problems={}
     for _,dep in ipairs(sorted(change.stale or {})) do
         local v=change.stale[dep]
         local was=base.rows[dep]
-        local message=dep.." (read version "..v.read..")"
-        if v.program then
+        local message=dep:gsub("^_calc%-","Function for ").." (read version "..v.read..")"
+        if dep:match("^_calc%-") then
+            if v.parent and v.parent~=v.read then message=message.." differs from parent version "..v.parent.."." end
+            if v.fork and v.fork~=v.read then message=message.." differs from draft version "..v.fork.."." end
+        elseif v.program then
             message=message..", program now "..v.program
         else
             if v.parent and (not was or was.version~=v.parent) then
@@ -72,6 +55,7 @@ local function reason(change,key,base,parent,draft)
         occupied="The parent created this field independently.",
         deleted="This field was deleted in the parent. Publishing cannot bring it back.",
         already="The parent already has this change.",
+        inputs="Publish the changed inputs first, then review this result.",
         managed="A formula or service owns this field.",
         untracked="The parent moved and this change has no recorded inputs.",
         ready="Select this change to publish it. Other fields stay in your draft."
@@ -101,58 +85,57 @@ local function inspect(name)
     for _,set in ipairs({current,parent,changes,base and base.rows or {}}) do
         for k in pairs(set) do if k:match("^[%w-]+$") then keys[k]=true end end
     end
-    local totalChange=changes.total
-    local fromParent=false
-    if base then
-        for _,k in ipairs({"units","rate"}) do
-            local old,now=base.rows[k],p.rows[k]
-            if (old and old.version)~=(now and now.version) then fromParent=true end
-        end
-        local source=fromParent and parent or current
-        local state=fromParent and p or f
-        local reads=api.reads(name,"total") or {}
-        -- A fork can inherit an earlier quote. A change to an input can
-        -- invalidate it even before the draft has touched the total.
-        local quote=reads.units and reads.rate and #sorted(reads)==2
-        if current.total and quote and not totalChange then
-            local stale=inputs.validate(name,"total",reads,base,f,p)
-            if stale then
-                totalChange={status="stale",stale=stale}
-                changes.total=totalChange
-            end
-        end
-        if product(source) and not formulas.managed(state,"total") and
-           (not current.total or (quote and totalChange and totalChange.status=="stale")) then
-            result.calculation=("%s × %s = %s"):format(source.units,source.rate,product(source))
-            result.newFork=fromParent
-        end
-    end
+    for _,k in ipairs(api.formula(name)) do keys[k]=true end
     for _,k in ipairs(sorted(keys)) do
         local ch=changes[k]
         local old=base and base.rows[k]
         local reads=api.reads(name,k)
-        local computed=reads and next(reads)~=nil
+        local manual=formulas.manual(f,k)
+        local computed=manual or (reads and next(reads)~=nil)
+        if base and manual and current[k]~=nil and (not ch or ch.status=="already") then
+            local stale=inputs.validate(name,k,reads or {},base,f,p)
+            if stale then ch={status="stale",stale=stale} end
+        end
         local row={key=k,draft=text(current[k]),present=current[k]~=nil,
                    writable=base~=nil and not computed and not formulas.managed(f,k),
                    status=base and "Unchanged" or "Saved"}
+        if manual then
+            -- Decide which *saved* function the owner will see and fund.
+            -- Never carry a grant across a fork or a change of source.
+            local newer=false
+            if base then
+                for dep,v in pairs(ch and ch.stale or {}) do
+                    local inherited=base.rows[dep]
+                    if v.parent and ((inherited and inherited.version~=v.parent)
+                       or (not inherited and (p.rows[dep] or (p.removed[dep] or 0)>base.n))) then newer=true end
+                end
+                local original=formulas.manual(base,k)
+                if original and original.version==manual.version and
+                   inputs.version(p,manual.key)~=manual.version then newer=true end
+            end
+            local recipe=api.formula(newer and base.parent or name,k)
+            if recipe and recipe.mode=="manual" then
+                row.source=recipe.source
+                row.newFork=newer
+                row.sponsor=not newer and recipe.sponsor or nil
+                row.left=newer and 0 or recipe.left
+                row.spent=newer and 0 or recipe.spent
+                row.detail=recipe.status=="current" and "Saved Fennel result." or "Manual Fennel formula."
+                if not base then row.status=recipe.status end
+            else
+                row.detail="The parent no longer has this manual function."
+            end
+        end
         if base then
             row.base=text(value(old))
             row.parent=text(parent[k])
             if ch then
-                row.status=ch.status
-                row.detail=reason(ch,k,base,parent,current)
+                row.status=ch.status=="inputs" and "Inputs first" or ch.status
+                row.detail=reason(ch,base,parent,current)
                 if ch.status=="ready" then
                     row.status=({create="Added",change="Edited",delete="Removed"})[ch.action]
                     row.ready=not fixed[base.parent]
                     if not row.ready then row.detail="Installed programs are read only." end
-                    -- The generic merge supports what-if computations. This
-                    -- UI publishes a quote only after its inputs are public.
-                    if k=="total" and reads and reads.units and reads.rate and
-                       (parent.units~=current.units or parent.rate~=current.rate) then
-                        row.ready=false
-                        row.status="Inputs first"
-                        row.detail="Publish the changed units or rate first, then review the total."
-                    end
                 end
             elseif (old and old.version)~=(p.rows[k] and p.rows[k].version) then
                 row.status="Parent edit"
@@ -166,20 +149,8 @@ local function inspect(name)
 end
 
 local function example()
-    local name=fresh("sample-prices")
-    api.new(name)
-    api.put(name,"units",7)
-    api.put(name,"rate",6)
-    api.put(name,"note","draft")
-    local fork=fresh("sample-quote")
-    api.fork(name,fork)
-    calculate(fork)
-    api.put(fork,"memo","private")
-    api.put(fork,"note","computed")
-    api.remove(name,"note")
-    api.compact(name)
-    api.put(name,"rate",8)
-    return fork
+    local seed=require("fennel").dofile("mac/quote.fnl")
+    return seed(api,fresh("sample-prices"),fresh("sample-quote"))
 end
 
 function api.document(action,name,stamp,...)
@@ -217,16 +188,23 @@ function api.document(action,name,stamp,...)
         end
         message=table.concat(reports,", ")
     elseif action=="calculate" then
-        assert(doc.calculation,"Review the current inputs before recomputing.")
-        if doc.newFork then
+        local key,sponsor,amount=...
+        local row=assert(map[key],"Select a manual formula.")
+        assert(row.source,"No manual formula available.")
+        label(sponsor)
+        assert(not row.sponsor or row.sponsor==sponsor,"Another sponsor owns this grant.")
+        amount=tonumber(amount)
+        assert(math.type(amount)=="integer" and amount>=0 and row.left+amount>0 and
+               amount<=1000000-row.left,"Give this function a balance of 1 to 1000000 instructions.")
+        if row.newFork then
             local target=fresh(name:sub(1,26).."-revised")
             api.fork(doc.parent,target)
-            message="Used current parent inputs. Other edits remain in "..name.."."
             name=target
-        else
-            message="Calculated in the draft. Nothing has been published."
         end
-        calculate(name)
+        if amount>0 then api.fund(name,key,sponsor,amount) end
+        local run=api.recompute(name,key)
+        message=("%s · %s charged, %s left · %s"):format(sponsor,run.charged,run.left,
+            run.reason and ("No result saved. "..run.reason) or ("Saved "..key.." in this draft."))
     else error("Unknown document action.") end
     local nextView=inspect(name)
     nextView.message=message
@@ -234,7 +212,7 @@ function api.document(action,name,stamp,...)
 end
 
 -- Compact one-line reply to the AppKit client. Arguments travel as
--- individual validated tokens. No document value is evaluated as code.
+-- individual validated tokens. Only explicit Recompute runs a saved function.
 local function json(v)
     if type(v)=="boolean" then return tostring(v) end
     if type(v)=="table" then

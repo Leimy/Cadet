@@ -47,7 +47,7 @@ The clock, simulation, display service and console driver are native guest actor
 
 The guided tour interrupts the console driver while it is answering. A supervisor starts another execution. The old handle returns `stale`, the guest boot stays the same and you can still read 56. This is one recovery path. Host memory, the VM and the supervisor all have to survive it.
 
-The price clerk is a **hosted Fennel function**. Its binding demonstrates naming and tracked reads. It does not create another protected address space. The prompt and compiler run with your Mac privileges. Use trusted code only.
+The price clerk is a **hosted Fennel function**. In the source build the clerk writes the note, and the owner separately sponsors the [saved calculation](mac/README.md#save-your-own-calculation). It does not create another protected address space. The prompt and compiler run with your Mac privileges. Use trusted code only.
 
 ### What evidence supports the safety claims?
 
@@ -56,11 +56,13 @@ The price clerk is a **hosted Fennel function**. Its binding demonstrates naming
 - [TLA+](kernel/model/Device.tla) explores a bounded model of device delegation and interrupt delivery. Removing the boot grant check allows a device on an offline boot and violates the model's invariant. [Lean](kernel/model/Device.lean) proves a fresh identity cannot inherit rearm authority in the modeled transitions.
 - [Verification notes](VERIFICATION.md) distinguish these proofs from guest experiments. They do not establish correctness of the entire system, a hardware DMA sandbox, or the safety of arbitrary replacement drivers. There is no guest IOMMU in this configuration. In particular the C NIC driver remains trusted.
 
+See [Keel from boot to a document write](ARCHITECTURE.md) for the privileged link, how IPC works and timing results from the newer source build.
+
 ## Is it fast enough to interact with?
 
 Try `(c.measure)`. One warm-up call precedes 101 timed `(c.display)` calls. The [timer](mac/profile.lua) measures elapsed time from the hosted shell through the controller and guest and back. It excludes typing, window rendering and boot. The 51st sorted sample is the median, the 96th is p95.
 
-Five consecutive runs of the packaged tour on an Apple M5, macOS 27.2.1, four virtual CPUs, default drawings active, networking off, gave these results. Each run started a fresh guest.
+Five consecutive runs of the preview 3 tour on an Apple M5, macOS 27.2.1, four virtual CPUs, default drawings active, networking off, gave these results. Each run started a fresh guest.
 
 | Microseconds per query | Run 1 | Run 2 | Run 3 | Run 4 | Run 5 |
 |---|---:|---:|---:|---:|---:|

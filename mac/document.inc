@@ -170,7 +170,16 @@ static NSTextField *docLabel(NSView *parent, NSRect frame, CGFloat size, NSFontW
     if (stale) summary.stringValue=[NSString stringWithFormat:@"Why is %@ stale?",name];
     summary.textColor=stale?NSColor.systemOrangeColor:NSColor.labelColor;
     NSString *why=r[@"detail"];
-    if ([name isEqual:@"total"] && model[@"calculation"] && [model[@"newFork"] boolValue])
+    calculate.hidden=!draft || !r[@"source"];
+    if (r[@"source"]) {
+        BOOL fresh=[r[@"newFork"] boolValue];
+        calculate.title=[NSString stringWithFormat:@"%@   ·   %@",
+            fresh?@"Recompute in new fork…":@"Recompute…",
+            r[@"sponsor"]?[NSString stringWithFormat:@"%@  ·  %@ left",r[@"sponsor"],r[@"left"]]:@"Choose sponsor"];
+        calculate.toolTip=r[@"source"];
+        if (!draft) why=[NSString stringWithFormat:@"%@  Fork to run this formula.\n%@",why ?: @"",r[@"source"]];
+    }
+    if (r[@"source"] && [r[@"newFork"] boolValue])
         why=[(why ?: @"") stringByAppendingString:@" Recompute uses a fresh fork of the parent. Your draft stays here."];
     explanation.stringValue=why ?: (draft?@"Edit a field in this fork. Check the changes you want to send to the parent.":
         [model[@"forkable"] boolValue]?@"Fork this Space to edit a working copy. The original stays intact until you publish.":
@@ -197,17 +206,12 @@ static NSTextField *docLabel(NSView *parent, NSRect frame, CGFloat size, NSFontW
     for (NSButton *b in @[add,edit,remove,publish]) b.hidden=!draft;
     for (NSString *k in @[@"check",@"base",@"parent"]) [grid tableColumnWithIdentifier:k].hidden=!draft;
     [grid tableColumnWithIdentifier:@"draft"].title=draft?@"My draft":@"Value";
-    calculate.hidden=!state[@"calculation"];
-    if (!calculate.hidden) {
-        NSString *verb=[state[@"newFork"] boolValue]?@"Recompute in new fork":@"Calculate total";
-        calculate.title=[NSString stringWithFormat:@"%@   ·   %@",verb,state[@"calculation"]];
-    }
     [grid reloadData];
     [grid sizeToFit];
     NSUInteger index=0;
     for (NSUInteger i=0;i<rows.count;i++) {
         if ([rows[i][@"key"] isEqual:chosen]) { index=i; break; }
-        if ([rows[i][@"key"] isEqual:@"total"]) index=i;
+        if (rows[i][@"source"] && (!rows[index][@"source"] || [rows[i][@"status"] isEqual:@"stale"])) index=i;
     }
     if (rows.count) [grid selectRowIndexes:[NSIndexSet indexSetWithIndex:index] byExtendingSelection:NO];
     [self notice:state[@"message"] ?: (draft?@"Check a field to publish it. Select its row for details.":@"")];
@@ -219,7 +223,49 @@ static NSTextField *docLabel(NSView *parent, NSRect frame, CGFloat size, NSFontW
 }
 - (void)refresh:(id)sender { [self request:@"open" fields:@[]]; }
 - (void)parent:(id)sender { [_sessionOwner requestSpace:@[@"open",model[@"parent"]] from:self]; }
-- (void)calculate:(id)sender { [self request:@"calculate" fields:@[]]; }
+- (void)calculate:(id)sender {
+    NSDictionary *row=[self selection];
+    if (!row[@"source"]) return;
+    NSString *stamp=model[@"stamp"];
+    NSAlert *alert=[NSAlert new];
+    alert.messageText=[NSString stringWithFormat:@"Recompute %@%@",row[@"key"],
+                       [row[@"newFork"] boolValue]?@" in a new fork":@""];
+    alert.informativeText=@"Review the saved Fennel before running it on this Mac. The sponsor grants Lua instructions for this draft and session. Guest CPU balances stay separate.";
+    NSView *form=[[NSView alloc] initWithFrame:NSMakeRect(0,0,410,182)];
+    NSScrollView *code=[[NSScrollView alloc] initWithFrame:NSMakeRect(0,112,410,70)];
+    code.hasVerticalScroller=YES;
+    code.borderType=NSBezelBorder;
+    NSTextView *source=[[NSTextView alloc] initWithFrame:code.contentView.bounds];
+    source.editable=NO;
+    source.font=[NSFont monospacedSystemFontOfSize:13 weight:NSFontWeightRegular];
+    source.string=row[@"source"];
+    source.textContainer.widthTracksTextView=YES;
+    source.autoresizingMask=NSViewWidthSizable;
+    code.documentView=source;
+    [form addSubview:code];
+    docLabel(form,NSMakeRect(0,75,150,23),13,NSFontWeightMedium).stringValue=@"Sponsor";
+    docLabel(form,NSMakeRect(0,40,150,23),13,NSFontWeightMedium).stringValue=@"Add instructions";
+    NSTextField *payer=[NSTextField textFieldWithString:row[@"sponsor"] ?: @"billing"];
+    payer.frame=NSMakeRect(155,75,245,25);
+    payer.editable=!row[@"sponsor"];
+    [form addSubview:payer];
+    NSTextField *amount=[NSTextField textFieldWithString:[row[@"left"] integerValue]>0?@"0":@"5000"];
+    amount.frame=NSMakeRect(155,40,245,25);
+    [form addSubview:amount];
+    payer.nextKeyView=amount;
+    NSTextField *balance=docLabel(form,NSMakeRect(0,2,410,23),13,NSFontWeightRegular);
+    balance.stringValue=[NSString stringWithFormat:@"%@ spent   ·   %@ left   ·   Maximum balance 1,000,000",row[@"spent"],row[@"left"]];
+    balance.textColor=NSColor.secondaryLabelColor;
+    alert.accessoryView=form;
+    alert.window.initialFirstResponder=payer.editable?payer:amount;
+    [alert addButtonWithTitle:@"Run once"];
+    [alert addButtonWithTitle:@"Cancel"];
+    [alert beginSheetModalForWindow:self.window completionHandler:^(NSModalResponse response) {
+        if (response!=NSAlertFirstButtonReturn) return;
+        if (![stamp isEqual:self->model[@"stamp"]]) { [self notice:@"Refresh and review the function again."]; return; }
+        [self request:@"calculate" fields:@[row[@"key"],payer.stringValue,amount.stringValue]];
+    }];
+}
 - (void)publish:(id)sender {
     if (!checked.count) return;
     [self request:@"publish" fields:[checked.allObjects sortedArrayUsingSelector:@selector(compare:)]];

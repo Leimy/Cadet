@@ -4,7 +4,11 @@ One desktop, one running Keel guest
 New here? Click Guided tour to open a temporary desktop.
 Press Return to evaluate a form. Use Up to recall it.
 Click Spaces → New quote example for a stale quote in a document window.
-Select total to see why 42 is stale. Recompute in a fresh fork, check total, then click Publish selected. Open parent to see 56.
+Select total to see why 42 is stale. Recompute in a fresh fork.
+Review the saved Fennel and grant 5000 Lua instructions from billing.
+Click Run once, check total and Publish selected. Open parent to see 56.
+(c.formula :sample-quote :total) shows source and session spending.
+These instructions run on your Mac. Guest CPU grants use milliseconds.
 In your regular desktop this creates saved Spaces. Use the guided tour for temporary copies.
 
 Spaces → Open shows a document. Use Fork… in its window to start editing.

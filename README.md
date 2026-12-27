@@ -1,6 +1,6 @@
 # Cadet for Apple silicon
 
-**[Download Cadet.app · Preview 3](https://github.com/Leimy/Cadet/releases/download/v0.1.0-alpha.3/Cadet-arm64.zip)** · [Install and verify](release/README.md) · [Take the tour](Getting%20Started.md) · [Read the evidence](WHY.md)
+**[Download Cadet.app · Preview 3](https://github.com/Leimy/Cadet/releases/download/v0.1.0-alpha.3/Cadet-arm64.zip)** · [Install and verify](release/README.md) · [Take the tour](Getting%20Started.md) · [Read the evidence](WHY.md) · [How Keel and IPC work](ARCHITECTURE.md)
 
 **Seven units at six each cost 42. While your colleague works offline, you raise the price to eight. Should their answer still be accepted?**
 
@@ -14,7 +14,7 @@ The app includes the guest, Fennel prompt and starter programs. **The tour runs 
 
 ## Try document windows in the source build
 
-[Build the new app](#build-the-mac-app) and choose **Spaces → New quote example**. See exactly which input changed, recompute in a fresh fork and check just the total for publication. [Walk through the document](mac/README.md#edit-a-space-in-a-document-window). The preview 3 download still uses the earlier menu and prompt.
+[Build the new app](#build-the-mac-app) and choose **Spaces → New quote example**. See which input changed, review the saved Fennel and give it a limited instruction grant. Recompute in a fresh fork and check just the total for publication. [Try a different function](mac/README.md#save-your-own-calculation). [Walk through the document](mac/README.md#edit-a-space-in-a-document-window). The preview 3 download still uses the earlier menu and prompt.
 
 ## What is a Space?
 

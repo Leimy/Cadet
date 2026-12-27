@@ -9,7 +9,7 @@ for name in ([[
     remove fork namespace bind bindings resolve fork-actor run reads inputs snapshot
     history cpus executable deposit receipt unacked ack receipt-status track-deposit
     forget-receipts balance refuel reserve give surrender ledger-epoch compact-ledger
-    define fund formula undefine diff merge compact
+    define fund recompute formula undefine diff merge compact
 ]]):gmatch("%S+") do available[name]=true end
 if os.getenv("CADET_STATION") then available.network,available.udp=true,true end
 for i=#commands,1,-1 do

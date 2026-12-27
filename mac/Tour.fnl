@@ -6,16 +6,24 @@
 ; Imagine a small document with three fields. A colon introduces a name in Fennel. Save seven units at six each. These changes live on the tour's temporary guest disk.
 (do (c.new :prices) (c.put :prices :units 7) (c.put :prices :rate 6) (c.put :prices :note :draft) (c.show :prices))
 
+; Save the calculation
+; This function reads two fields and returns an answer. The price list keeps its source. Manual means you decide when to spend an allowance.
+(c.define :prices :total "(fn [s] (* (s.get :units) (s.get :rate)))" :manual)
+
 ; Give a clerk a working copy
 ; A fork remembers which version it came from. A binding tells the clerk where its local name :work points. The original stays open for edits.
 (do (c.fork :prices :trial) (c.bind :clerk :work :trial) (c.bindings :clerk))
 
+; Sponsor one draft
+; The fork inherited the function with zero credit. Give it 5,000 Lua instructions on this Mac. This is a session grant, separate from guest CPU time.
+(c.fund :trial :total :billing 5000)
+
 ; Calculate a quote
-; This Fennel function runs on the Mac. Its argument s gives it the bound Space. It leaves the price list alone. Expect a total of 42 in the fork.
-(do (global quote-price (fn [s] (s.put :total (* (s.get :units) (s.get :rate))) (s.put :note :computed))) (c.run :clerk :work quote-price) (c.show :trial))
+; The clerk edits its own note. As owner, run the saved function once in that working copy. Look for 42 under last, the cost under charged and the remaining allowance under left.
+(do (c.run :clerk :work (fn [s] (s.put :note :computed))) (c.recompute :trial :total))
 
 ; What did 42 depend on?
-; Each value below identifies an input version. Use c.reads for dependencies and c.history for a field’s past. Only reads through this tracked view count.
+; Each value identifies an input version. _calc-total is the saved function itself. Use c.reads for dependencies and c.history for a field’s past. Only reads through this tracked view count.
 (c.reads :trial :total)
 
 ; Change the deal
@@ -27,8 +35,8 @@
 (c.merge :trial [:total :note])
 
 ; Redirect the same clerk
-; Make a fresh fork. Change the binding and reuse the exact same calculation. Look for the new total of 56 and a note that belongs to the clerk.
-(do (c.fork :prices :revised) (c.bind :clerk :work :revised) (c.run :clerk :work quote-price) (c.show :revised))
+; Make a fresh fork, change the binding and sponsor the inherited function. Look for 56 and a note that belongs to the clerk.
+(do (c.fork :prices :revised) (c.bind :clerk :work :revised) (c.run :clerk :work (fn [s] (s.put :note :computed))) (c.fund :revised :total :billing 5000) (c.recompute :revised :total) (c.show :revised))
 
 ; Accept just the total
 ; Choose the total alone. Compare the published price list with the working copy. You can now inspect either one from Spaces.

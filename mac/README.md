@@ -6,7 +6,7 @@ Double-click `Cadet.app` on an Apple silicon Mac running macOS 15 or later. The 
 
 **Spaces** lists the names visible to your prompt. Choose **Open** to read the values, **Info** for details such as a fork's parent, or **Fork…** where available to prepare a command. Replace the selected name and press Return. **Actors** inspects the running drawings. **Guide** prints examples. Up and Down recall commands.
 
-The [13 tour steps](Tour.fnl) use the real Fennel prompt. You can also open the temporary guest directly with `/Applications/Cadet.app/Contents/MacOS/Cadet --tour`. A separate guest isolates the example data. Fennel still runs as your Mac user.
+The [source build’s 15 tour steps](Tour.fnl) use the real Fennel prompt. Preview 3 has the earlier 13 steps. You can also open the temporary guest directly with `/Applications/Cadet.app/Contents/MacOS/Cadet --tour`. A separate guest isolates the example data. Fennel still runs as your Mac user.
 
 Try these in the regular desktop.
 
@@ -31,7 +31,7 @@ Document windows are in the [source build](#build-and-test) after preview 3. Cho
 ![Quote review with a changed rate, a deleted note and a stale total](document.png)
 
 1. Select **total**. The clerk used 7 units at 6. The parent now charges 8. The value 42 is stale. The note was deleted in the parent. Neither field has a publish checkbox.
-2. Click **Recompute in new fork**. The new draft calculates 56 using the current price list. Your old draft stays open with 42 and its private memo. Recomputing only saves a draft.
+2. Click **Recompute in new fork…**. Read the saved function. Leave the sponsor as `billing`, grant 5,000 Lua instructions and click **Run once**. The new draft shows 56 and reports the cost. Your old draft stays open with 42 and its private memo. Recomputing only saves a draft.
 3. In the new window, choose **Add field…** and give `comment` the value `private`. Check only **total** in the Send column. Click **Publish selected**.
 4. Click **Open parent**. Expect 56 and no comment or deleted note. The comment lives in your new draft. The older memo is still in the original draft.
 
@@ -39,7 +39,38 @@ For your own data, choose **Spaces → name → Open** and use the **Fork…** b
 
 **Refresh** reloads current values. The window checks both revisions before a write. A changed parent or fork requires a fresh review. Publishing calls the same per-field merge as `c.merge`. There is no all-or-nothing transaction across fields. A checked deletion removes that field in the parent. A deletion made by the parent blocks an older fork's attempt to restore the field.
 
-The built-in quote calculation is specifically **units × rate** for nonnegative integers within signed 64-bit range. It records the input versions. A changed parent input requires a fresh fork. If you edit the inputs locally, you can calculate in the current draft. Publish the changed inputs first, then review the total. The window does not replay arbitrary Fennel or edit managed formula outputs.
+### Save your own calculation
+
+In the current source build, type these lines in the Fennel prompt. Use fresh names if needed.
+
+```fennel
+(c.new :stock)
+(c.put :stock :delivered 19)
+(c.put :stock :used 4)
+(c.define :stock :remaining "(fn [s] (- (s.get :delivered) (s.get :used)))" :manual)
+(c.fork :stock :counts)
+```
+
+Open **Spaces → counts → Open**, select **remaining**, then click **Recompute…**. Choose `audit` as sponsor and enter **1**. The run exhausts its allowance and saves no answer. Try again with **5000**. Expect **15**. Inspect what was paid and what the answer depends on.
+
+```fennel
+(c.formula :counts :remaining)
+(c.reads :counts :remaining)
+```
+
+The same two actions at the prompt are `(c.fund :counts :remaining :audit 5000)` to add instructions and `(c.recompute :counts :remaining)` to spend them. If credit remains, **Add instructions** defaults to zero. Running again consumes the existing balance. Opening a document never executes its formula.
+
+Now try changing just the function in the parent. Suppose one item was returned.
+
+```fennel
+(c.define :stock :remaining "(fn [s] (+ 1 (- (s.get :delivered) (s.get :used))))" :manual)
+```
+
+**Refresh** the draft. Its answer is stale because the version of `_calc-remaining` changed. **Recompute in new fork…** shows the replacement function and asks for a fresh grant. Run it to get 16. The old fork still has 15. Publish only the reviewed result. If you edit inputs in the draft, publish those inputs first. A function installed only in a fork can be tried locally. To share the result, define the function on the parent and compute in a new fork.
+
+**Who pays?** The hosted owner authorizes a named allowance for one Space, output and function version. It counts Lua instructions on your Mac, including tracked reads. The sponsor name identifies this grant. It cannot debit a native guest account. The source, output and read versions persist in the guest. A fork, replacement definition or new session starts without spending authority. A failed run still costs instructions and retains the prior value. Manual outputs stay visible for comparison. Automatic formulas omit `:manual`, hide pending values and keep their caches private.
+
+Use trusted functions of up to 120 bytes that return an integer or token. The function receives a read-only `s.get` view. Compilation and storage are outside the meter. This experiment provides no sandbox against hostile source. The [example](quote.fnl) keeps the nonnegative price and overflow checks in its own Fennel. The [architecture guide](../ARCHITECTURE.md) follows a click through the Mac, guest and microkernel.
 
 The [AppKit window](document.inc) uses a [session adapter](document-session.inc) to send commands to the [existing owner session](documents.lua). It shares the REPL's serialized path to the guest collection. The hosted calculation uses the existing input tracker. Keel receives no new system calls, desktop policy or privileged code.
 
@@ -210,6 +241,6 @@ The build also writes `build/mac/Cadet-arm64.zip` and its SHA-256 file. It signs
 ./spaces/repl.sh --check
 ```
 
-The [document test](document-test.fnl) covers a second price change, a stale selection, an unpublished note, a worker denied owner access and a guest reboot. The first check verifies the ZIP and code signatures, tries to link C into the privileged image and exercises the regular desktop, [guided tour](Tour.fnl) and Studio using disposable disks. It compares the tour with [plain file replacement](compare.sh). It tests an edited clock in a four-CPU desktop, a stale kill after restart, and the same saved clock on six CPUs with the compiler cache removed. It checks the amber lettering in the actual drawing and verifies a 65,536-byte vsock round trip across the reboot. The test uses the build machine's cached compiler downloads.
+The [document test](document-test.fnl) covers a second price change, a stale selection, a replaced function, an exhausted loop, a worker denied owner access and a guest reboot with fresh funding. The first check verifies the ZIP and code signatures, tries to link C into the privileged image and exercises the regular desktop, [guided tour](Tour.fnl) and Studio using disposable disks. It compares the tour with [plain file replacement](compare.sh). It tests an edited clock in a four-CPU desktop, a stale kill after restart, and the same saved clock on six CPUs with the compiler cache removed. It checks the amber lettering in the actual drawing and verifies a 65,536-byte vsock round trip across the reboot. The test uses the build machine's cached compiler downloads.
 
 For the live board run [the Apple checks](../VERIFICATION.md#apple-desktop) with `./mac/prove.sh`. For Studio run `./display/prove.sh`. GNATprove covers the [SPARK display project](../display/display.gpr). It assumes the machine interfaces and does not verify AppKit, hosted policy, Apple virtualization, DMA or arbitrary replacements for the painter.

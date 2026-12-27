@@ -4,6 +4,10 @@
 local api,open,write,value,keyname,label,inputs=...
 local M={}
 local function definition(key) return "_fn-"..key end
+-- Manual results are reviewable draft values. Their definition travels
+-- through a fork, but the owner's grant never does.
+local function manual(key) return "_calc-"..key end
+function M.manual(state,key) return state.rows[manual(key)] end
 local function source(row)
     return (row.value:gsub("..",function(h) return string.char(tonumber(h,16)) end))
 end
@@ -22,30 +26,37 @@ local function matches(state,reads)
         if dep=="*" then
             for k in pairs(state.rows) do if not reads[k] then return false end end
         elseif inputs.version(state,dep)~=v or
-               (M.managed(state,dep) and not reads[definition(dep)]) then
+               (M.managed(state,dep) and not reads[definition(dep)]) or
+               (M.manual(state,dep) and not reads[manual(dep)]) then
             return false
         end
     end
     return true
 end
 M.matches=matches
-function M.current(state,key)
-    local def=state.rows[definition(key)]
+local function fresh(state,key)
+    local def=state.rows[definition(key)] or M.manual(state,key)
     if not def then return true end
     local r=state.rows[key]
     return r and r.reads and r.reads[def.key]==def.version and matches(state,r.reads)
 end
 
+-- Keep the last manual result visible for comparison, even when stale.
+function M.current(state,key)
+    return not M.managed(state,key) or fresh(state,key)
+end
+
 local exhausted={}
 local function evaluate(state,key,grant)
     local reads,observed={},{}
-    inputs.observe(reads,state,definition(key))
+    inputs.observe(reads,state,grant.id)
     local function get(k)
         keyname(k)
         assert(k~=key,"formula cannot read its own output")
         observed[k]=inputs.version(state,k)
         observed[definition(k)]=inputs.version(state,definition(k))
-        assert(M.current(state,k),"pending input: "..k)
+        observed[manual(k)]=inputs.version(state,manual(k))
+        assert(fresh(state,k),"pending input: "..k)
         inputs.observe(reads,state,k)
         return value(state.rows[k])
     end
@@ -105,7 +116,7 @@ function M.refresh(s)
         if state.room==0 then return end
         for _,k in ipairs(keys) do
             local g=s.grants[k]
-            if g.left>0 and not M.current(state,k) and changed(state,g.failed) then
+            if not g.manual and g.left>0 and not M.current(state,k) and changed(state,g.failed) then
                 g.reason,g.failed=nil,nil
                 local result,reads=evaluate(state,k,g)
                 if reads then
@@ -125,24 +136,29 @@ function api.formula(name,key)
     if not key then
         local names={}
         for k in pairs(state.rows) do
-            local target=k:match("^_fn%-(.+)$")
+            local target=k:match("^_fn%-(.+)$") or k:match("^_calc%-(.+)$")
             if target then names[#names+1]=target end
         end
         table.sort(names)
         return names
     end
-    local def=state.rows[definition(keyname(key))]
+    local def=state.rows[definition(keyname(key))] or M.manual(state,key)
     if not def then return nil end
     local g=s.grants and s.grants[key]
-    local status=M.current(state,key) and "current" or not g and "unfunded"
-        or g.left==0 and "exhausted" or state.room==0 and "full" or "failed"
-    return {source=source(def),status=status,last=value(state.rows[key]),
+    local mode=M.manual(state,key) and "manual" or "auto"
+    local status=g and g.reason and (g.left==0 and "exhausted" or "failed")
+        or fresh(state,key) and "current" or not g and "unfunded"
+        or g.left==0 and "exhausted" or state.room==0 and "full" or mode=="manual" and "ready" or "failed"
+    return {source=source(def),mode=mode,version=def.version,status=status,last=value(state.rows[key]),
             sponsor=g and g.sponsor,left=g and g.left or 0,spent=g and g.spent or 0,
             runs=g and g.runs or 0,reason=g and g.reason}
 end
-function api.define(name,key,text)
+function api.define(name,key,text,mode)
     local s=open(name)
-    local id=definition(keyname(key))
+    keyname(key)
+    assert(mode==nil or mode=="manual","use :manual or omit the mode")
+    local id=mode and manual(key) or definition(key)
+    assert(not s.state().rows[mode and definition(key) or manual(key)],"undefine before switching formula modes")
     assert(type(text)=="string" and #text>0 and #text<=120,"expected 1..120 bytes of Fennel source")
     compile(text) -- check compilation before replacing the previous definition
     local encoded=text:gsub(".",function(c) return ("%02x"):format(c:byte()) end)
@@ -152,23 +168,44 @@ function api.define(name,key,text)
 end
 function api.fund(name,key,sponsor,amount)
     local s=open(name)
-    local def=assert(s.state().rows[definition(keyname(key))],"define a formula first")
+    local state=s.state()
+    local def=assert(state.rows[definition(keyname(key))] or M.manual(state,key),"define a formula first")
     label(sponsor)
     assert(math.type(amount)=="integer" and amount>0,"expected a positive instruction grant")
     s.grants=s.grants or {}
     local g=s.grants[key]
     assert(not g or g.sponsor==sponsor,"another sponsor owns this grant")
     assert(amount<=1000000-(g and g.left or 0),"maximum balance is 1000000 instructions")
-    g=g or {sponsor=sponsor,left=0,spent=0,runs=0,chunk=compile(source(def))}
+    g=g or {sponsor=sponsor,left=0,spent=0,runs=0,chunk=compile(source(def)),
+            id=def.key,version=def.version,manual=def.key==manual(key)}
+    assert(g.version==def.version,"definition changed")
     g.left,g.failed,g.reason=g.left+amount,nil,nil
     s.grants[key]=g
-    M.refresh(s)
+    if not g.manual then M.refresh(s) end
     return api.formula(name,key)
+end
+function api.recompute(name,key)
+    local s=open(name)
+    local state=s.state()
+    local def=assert(M.manual(state,keyname(key)),"expected a manual formula")
+    local g=s.grants and s.grants[key]
+    assert(g and g.manual and g.version==def.version and g.left>0,"fund this formula in this Space first")
+    assert(state.room>0,"compact before recomputing")
+    g.reason,g.failed=nil,nil
+    local before=g.spent
+    local result,reads=evaluate(state,key,g)
+    if reads then
+        local ok,err=pcall(write,s,key,result,state.rows[key],nil,reads)
+        if ok then M.refresh(s) else g.reason=tostring(err) end
+    end
+    local report=api.formula(name,key)
+    report.charged=g.spent-before
+    return report
 end
 function api.undefine(name,key)
     local s=open(name)
-    local id=definition(keyname(key))
     local state=s.state()
+    local id=M.manual(state,keyname(key)) and manual(key) or definition(key)
     local def=assert(state.rows[id],"no formula")
     local row=state.rows[key]
     assert(state.room>=(row and 2 or 1),"compact before removing formula")

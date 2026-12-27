@@ -345,8 +345,8 @@ These are examples to look up individually. At the prompt, `c` and `cadet` are t
 | `(c.info :trial)` | Reports the current cursor, generation and fork point. |
 | `(c.snapshot :main)` | Read the rows and cursor together. Use `:outputs` for live guest computations. |
 | `(c.get :station :simulation)` | Read the current offer. Pass this record to `c.ask` to read the same execution's result. |
-| `(c.show :main)` | Returns the current values. Pending formula results are omitted. |
-| `(c.get :main :rate)` | Returns one value or `nil` for a missing name. Raises an error for a pending formula. |
+| `(c.show :main)` | Returns the current values. Pending automatic formula results are omitted. Manual results keep the last answer for review. |
+| `(c.get :main :rate)` | Returns one value or `nil` for a missing name. Raises an error for a pending automatic formula. |
 | `(c.put :main :rate 8)` | Immediately creates or replaces the value in the named Space. Explicit writes to the parent take effect without a merge. |
 | `(c.remove :main :note)` | Deletes an existing record and records the deletion cursor. |
 | `(c.fork :main :trial)` | Copies the current records into an independent named Space. The destination must be new. Forks can themselves be forked. |
@@ -379,9 +379,13 @@ Inside a job, `s.name` gives the bound Space name. `(s.get :rate)`, `(s.show)`, 
 | Expression | What it does |
 |---|---|
 | `(c.define :main :total "(fn [s] (* (s.get :units) (s.get :rate)))")` | Stores Fennel source and reserves the output name. Replacing the definition retires its grant and invalidates the previous value. |
-| `(c.fund :main :total :billing 5000)` | Grants or adds Lua instructions for this formula in this session. Runs pending work and returns a report. The same sponsor can top up to a balance of 1,000,000. |
+| `(c.define :prices :total "(fn [s] (* (s.get :units) (s.get :rate)))" :manual)` | Save a calculation for explicit execution. Fork the Space to try and publish results. Code stays with the Space. Funding stays in the session. |
+| `(c.recompute :trial :total)` | Run a funded manual calculation once. The report includes the cost of this run in `:charged`. A failed run retains the last answer. |
+| `(c.fund :main :total :billing 5000)` | Grants or adds Lua instructions for this formula in this session. Automatic formulas run pending work. Manual formulas wait for `c.recompute`. The same sponsor can top up to a balance of 1,000,000. |
 | `(c.formula :main :total)` | Reports source, status, last value, sponsor, runs, spent, left and any failure reason. Omit the key to list formula names. |
 | `(c.undefine :main :total)` | Deletes the calculation, its result and its grant. This frees the name for ordinary writes. |
+
+The version of the saved function appears in `c.reads` alongside the data it used. A manual result can publish after its inputs have reached the parent. A changed definition invalidates the old result. See [a worked example](../mac/README.md#save-your-own-calculation). Use trusted code only. These grants count invocation instructions on the Mac and are independent of `c.deposit` and native CPU time.
 
 ### Accounts and receipts
 

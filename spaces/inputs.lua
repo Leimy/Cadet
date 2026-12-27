@@ -53,6 +53,18 @@ function M.operation(name,row,removed)
     return origin.."-"..(row and row.version or ("del-"..removed))
 end
 
+-- A manual result is a candidate for publication, so its parent must
+-- already have each local input. An earlier selective merge has a new
+-- parent version but preserves the exact operation identity.
+function M.published(name,reads,f,p)
+    for dep in pairs(reads) do
+        local localrow,now=f.rows[dep],p.rows[dep]
+        if (localrow and localrow.version)~=(now and now.version) and
+           not (localrow and now and now.id==M.operation(name,localrow)) then return false end
+    end
+    return true
+end
+
 -- Compare with the fixed fork point. A fork-only input is allowed while
 -- the parent still has its original version (a what-if computation).
 -- Return versions in the parent's coordinate system for a nested merge.
@@ -95,6 +107,10 @@ function M.validate(name,output,reads,base,f,p)
             -- result. The old input version alone no longer proves freshness.
             local def="_fn-"..key
             if (p.rows[def] or f.rows[def]) and not reads[def] then same=false end
+            local calc="_calc-"..key
+            if (p.rows[calc] or f.rows[calc]) and not reads[calc] then same=false end
+            -- A draft cannot export a result under a different recipe.
+            if key:match("^_calc%-") and (not now or parentV~=observed) then same=false end
             if not same or observed=="mixed" or (key~=output and forkV~=observed) then
                 stale[key]={read=observed,parent=parentV,fork=forkV}
             end

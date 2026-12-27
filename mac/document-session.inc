@@ -36,10 +36,14 @@
         case 0:
             if (![total[@"status"] isEqual:@"stale"] || ![total[@"detail"] containsString:@"6 → 8"]) break;
             [doc savePreview];
+            if (!total[@"source"] || ![total[@"newFork"] boolValue]) break;
             [doc calculate:nil];
+            [doc.window endSheet:doc.window.attachedSheet returnCode:NSAlertFirstButtonReturn];
             return;
         case 1:
-            if (![total[@"draft"] isEqual:@"56"] || ![total[@"ready"] boolValue]) break;
+            if (![total[@"draft"] isEqual:@"56"] || ![total[@"ready"] boolValue] ||
+                ![total[@"sponsor"] isEqual:@"billing"] || [total[@"spent"] integerValue]<=0 ||
+                [total[@"left"] integerValue]+[total[@"spent"] integerValue]!=5000) break;
             [doc request:@"add" fields:@[@"private",@"draft"]];
             return;
         case 2:
@@ -58,7 +62,12 @@
             [doc request:@"put" fields:@[@"rate",@"10"]];
             return;
         case 6:
-            if (![state[@"calculation"] isEqual:@"7 × 10 = 70"]) break;
+            if (![total[@"status"] isEqual:@"stale"] || [total[@"newFork"] boolValue]) break;
+            [doc calculate:nil];
+            [doc.window endSheet:doc.window.attachedSheet returnCode:NSAlertFirstButtonReturn];
+            return;
+        case 7:
+            if (![total[@"draft"] isEqual:@"70"] || [total[@"ready"] boolValue]) break;
             puts("PASS AppKit document, stale reason, recompute, publish selected, fork and edit");
             [NSApp terminate:nil];
             return;

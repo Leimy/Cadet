@@ -305,7 +305,7 @@ end
 function api.clerk() return sample("clerk") end
 function api.router() return sample("router") end
 local function editable(s,key)
-    assert(not formulas.managed(s.state(),keyname(key)),"remove the formula with cadet.undefine first")
+    assert(not formulas.managed(s.state(),keyname(key)) and not formulas.manual(s.state(),key),"remove the formula with cadet.undefine first")
 end
 function api.put(name,key,v)
     assert(v~=nil,"use cadet.remove to delete a record")
@@ -402,6 +402,8 @@ local function plan(name)
             local status,stale,translated
             if s.actor and (grant(want) or grant(now)) then status="managed"
             elseif formulas.managed(p,key) or formulas.managed(f,key) then status="managed"
+            elseif (formulas.manual(p,key) or formulas.manual(f,key)) and
+                   (not want or not reads or not reads["_calc-"..key]) then status="managed"
             elseif now and want and now.id==op and now.value==want.value then status="already"
             elseif was and not now then status=want and "deleted" or "already"
             elseif was and now.version~=was.version then status="changed"
@@ -411,6 +413,9 @@ local function plan(name)
             else
                 stale,translated=inputs.validate(base.branch or name,key,reads or {},base,f,p)
                 status=stale and "stale" or "ready"
+                if not stale and formulas.manual(f,key) and not inputs.published(name,reads,f,p) then
+                    status="inputs"
+                end
             end
             changes[key]={status=status,base=binding(s,was),parent=binding(s,now),fork=binding(s,want),
                           action=not want and "delete" or was and "change" or "create",
@@ -569,8 +574,9 @@ local commands={
     {"compact-ledger"," :physics","Fold deposit and closed local grant receipts and advance the sponsor's epoch. Append the old epoch for a retry. Open local grants return busy."},
     {"udp",' 7001 "Hello, Keel!"',"Send up to 1472 bytes. Attach with --station HOST. Use --peer HOST --portable for a temporary guest. Omit both for the Mac test peer. Port 7000 echoes and 7001 uppercases ASCII. Space commands use 7002 internally. If a local actor is exhausted, refuel it. Call (cadet.udp) to collect a pending reply without resending."},
     {"disconnect","","Leave admitted native work running through settlement. Direct Fennel submissions lose their uncollected reply."},
-    {"define",' :main :total "(fn [s] (* (s.get :units) (s.get :rate)))"',"Save source. Each new definition starts unfunded."},
-    {"fund"," :main :total :billing 5000","Give this formula a session allowance of Lua instructions and run pending work."},
+    {"define",' :main :total "(fn [s] (* (s.get :units) (s.get :rate)))"',"Save Fennel source, initially unfunded. Append :manual for explicit Recompute and selective publication."},
+    {"fund"," :main :total :billing 5000","Grant hosted Lua instructions in this session. Automatic formulas run now. Manual ones wait for recompute."},
+    {"recompute"," :trial :total","Run a funded manual formula once. Inspect charged and left in hosted Lua instructions."},
     {"formula"," :main :total","Inspect source, last result, status and grant. Omit the key to list formulas."},
     {"undefine"," :main :total","Remove the formula, its cached result and its grant."},
     {"diff"," :trial","Preview changes and stale inputs relative to the parent."},
@@ -630,7 +636,7 @@ if os.getenv("CADET_STUDIO") or (os.getenv("CADET_LIVE") and os.getenv("CADET_IM
 end
 if os.getenv("CADET_VZ") then
     assert(loadfile("mac/profile.lua"))(commands,bridge,api)
-    assert(loadfile("mac/documents.lua"))(api,bridge,open,value,inputs,write,formulas,fixed,exists)
+    assert(loadfile("mac/documents.lua"))(api,bridge,open,value,inputs,formulas,fixed,exists,label)
 end
 cadet=assert(loadfile("spaces/discovery.lua"))(api,caller,bridge,actorOf,exists,commands)
 if arg[#arg]=="--repl" then

@@ -58,6 +58,12 @@ if [ "${2:-}" = --documents ]; then
 (assert (= 42 (c.get :sample-quote :total)))
 (assert (not (c.get :sample-prices :rate)))
 (assert (not (c.get :sample-prices :note)))
+(assert (= 16 (c.get :stock :remaining)))
+(assert (= 0 (. (c.formula :counts-revised :remaining) :left)))
+(assert (not (pcall c.recompute :counts-revised :remaining)))
+(c.fund :counts-revised :remaining :audit 5000)
+(assert (= 16 (. (c.recompute :counts-revised :remaining) :last)))
+(print "PASS saved Fennel ran after reboot with a new grant")
 (print "PASS independent drafts and selected edits survived reboot")
 END
     ../MacOS/live-repl "$CADET_HOME" "$tmp/reopen.fnl"
