@@ -244,21 +244,21 @@ The SQL guest can reserve up to 250 ms for one specific remote clerk request. Th
 
 ### Try the disconnect
 
-After [toolchain setup](README.md#reproduce-on-apple-silicon), from the Keel directory run the following. Use a trusted Apple Silicon Mac with Python 3 and existing SSH access. `--portable` includes the local QEMU binary and its Homebrew dependencies in the temporary test bundle.
+After [toolchain setup](README.md#reproduce-on-apple-silicon), from the Keel directory run the following. Use a trusted Apple Silicon Mac with existing SSH access. `--portable` includes the local QEMU binary and its Homebrew dependencies in the temporary test bundle.
 
 ```sh
 ./sql/build.sh
 ./spaces/repl.sh --build
-python3 -Bu net/lend.py stud1.local --portable --cpus 10 --peer-cpus 36
+./fnl net/lend.fnl stud1.local --portable --cpus 10 --peer-cpus 36
 ```
 
-For two guests on one Mac run `python3 -Bu net/lend.py --accel tcg` instead. Both tests use fresh collections. Neither reads your daily Spaces or sends the account database to the other machine.
+For two guests on one Mac run `./fnl net/lend.fnl --accel tcg` instead. Both tests use fresh collections. Neither reads your daily Spaces or sends the account database to the other machine.
 
 Add `--pause` to end the process after disconnect. To collect later, repeat the command with `--resume /path/printed/by/the/test` in place of `--pause`. Keep the original host argument. The receiver retains the test collection until confirmation. A resumed test leaves the home directory for inspection. For example, run `build/spaces/cadet /path/printed/by/the/test`, then `(cadet.sql.open :hvf)`, `(cadet.loan :compute :invoice)`, `(cadet.balance :compute)` and `(cadet.sql.close)`. Temporary directories can be purged by the OS. Keep both collections on durable storage for long-lived work.
 
 ### Follow the binding
 
-[The test bridge](net/lend.py) runs [the home console](net/lender.fnl) and [the receiving console](net/borrow.fnl). It uses SSH for handoff and reconnect. The [native UDP demo](net/PAIR.md) is separate. The following expressions show which side is authorized to perform each operation. `peer`, `grant` and `receipt` are values exchanged by the bridge.
+[The test bridge](net/lend.fnl) runs [the home console](net/lender.fnl) and [the receiving console](net/borrow.fnl). It uses SSH for handoff and reconnect. The [native UDP demo](net/PAIR.md) is separate. The following expressions show which side is authorized to perform each operation. `peer`, `grant` and `receipt` are values exchanged by the bridge.
 
 | Where | Operation | Meaning |
 |---|---|---|

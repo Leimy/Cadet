@@ -84,7 +84,7 @@ The Mac app defaults to **4 vCPUs** and accepts **4–16**. The networked deskto
 | Native clerks and network actors | `(cadet.connect :hvf :native 10)` |
 | Program disk or SQL | `(cadet.disk.open :hvf 10)` or `(cadet.sql.open :hvf 10)` |
 | Network peer | `CADET_CPUS=10 build/net/peer hvf sleep` |
-| [Two UDP guests](net/PAIR.md) | `python3 net/pair.py --cpus 10 --peer-cpus 6` |
+| [Two UDP guests](net/PAIR.md) | `./fnl net/duet.fnl --cpus 10 --peer-cpus 6` |
 
 `(cadet.cpus)` tells you the launch default. Read `:cpus` on the boot reply or `(cadet.display)` for the actual online count. Close a guest before resizing it. The program disk and SQL examples boot separate guests with the older clerk kernel.
 
@@ -142,12 +142,12 @@ Try [exhausting the shared dispatch allowance](BUDGETS.md#try-recovery-at-the-re
 
 ## Two guests over UDP
 
-After `./net/initial/build.sh`, run `python3 net/pair.py --initial --cpus 10 --peer-cpus 4 --drop` for two local guests on the SPARK kernel. Refueling the receiver completes a pending packet. Deliberately dropping a later packet leaves the caller waiting.
+After `./net/initial/build.sh`, run `./fnl net/duet.fnl --initial --cpus 10 --peer-cpus 4 --drop` for two local guests on the SPARK kernel. Refueling the receiver completes a pending packet. Deliberately dropping a later packet leaves the caller waiting.
 
-For the mixed guest, run `python3 net/pair.py --drop` after `./native/build.sh`. To include shared dispatch exhaustion on a second Apple Silicon Mac with existing SSH access, run
+For the mixed guest, run `./fnl net/duet.fnl --drop` after `./native/build.sh`. To include shared dispatch exhaustion on a second Apple Silicon Mac with existing SSH access, run
 
 ```sh
-python3 net/pair.py stud1.local --portable --cpus 10 --peer-cpus 36 --system --pause --drop
+./fnl net/duet.fnl stud1.local --portable --cpus 10 --peer-cpus 36 --system --pause --drop
 ```
 
 [Follow the two-guest experiment](net/PAIR.md). Both guests build and validate their own UDP packets. The receiver first exhausts shared dispatch credit. The REPL restores it before the automatic deadline. The application then runs out of its own credit. Press Return to refuel it, collect the original reply and compare that delay with a deliberate packet loss. The harness uses temporary collections and a direct UDP link on the test network.

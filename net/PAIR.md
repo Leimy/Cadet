@@ -76,7 +76,7 @@ For the [native Mac app](../mac/README.md#talk-to-a-station), run `/Applications
 
 To type your own requests while the clocks and simulation run, follow [Send UDP from Drawterm](../display/README.md#send-udp-from-drawterm). For a separate **temporary** receiver use `--peer stud1.local --peer-cpus 36 --portable` on the live desktop command. Use `--station stud1.local` to share the running one. The local desktop keeps its existing kernel, serial actor and scheduler group. The [launcher](station.py) starts a headless `:network` Station on the peer using the same kernel and a separate temporary collection. The [receiving owner](station.fnl) funds four EL0 actors, including the normal [service ELF](service.c) without the deliberate delay in the experiment below.
 
-**What crosses the LAN?** The [relays](pair.py) run on the Macs. Each sees a private QEMU socket and one connected UDP socket. They forward Ethernet frames between the guest NICs. The inner guest addresses remain `192.0.2.1` and `192.0.2.2`. The outer UDP packets use the Macs' LAN addresses and ephemeral ports. SSH carries deployment, endpoint setup, heartbeats and observations. All Space reads, proposals and receipts travel as guest UDP payloads. The host relays authenticate resident packets with HMAC-SHA256 using a per-attachment key delivered over SSH. This gives no confidentiality. Use a trusted network.
+**What crosses the LAN?** The [relays](relay.fnl) run on the Macs. Each sees a private QEMU socket and one connected UDP socket. They forward Ethernet frames between the guest NICs. The inner guest addresses remain `192.0.2.1` and `192.0.2.2`. The outer UDP packets use the Macs' LAN addresses and ephemeral ports. SSH carries deployment, endpoint setup, heartbeats and observations. All Space reads, proposals and receipts travel as guest UDP payloads. The host relays authenticate resident packets with HMAC-SHA256 using a per-attachment key delivered over SSH. This gives no confidentiality. Use a trusted network.
 
 A resident session authenticates the direction, sequence number, frame length, part index and bytes with a 32-byte tag. A disposable peer uses a 16-byte session identifier instead. A 1,514-byte frame would otherwise exceed a 1,500-byte path MTU once wrapped. We saw the return path stop delivering at 1,407 application bytes. Each packet now carries at most 1,200 bytes of frame data. One or two packets reconstruct one whole frame. The receiver retains at most one partial frame, accepts either order and discards repeated parts and earlier sequences. The temporary peer offers no sender authentication.
 
@@ -97,7 +97,7 @@ For two guests on the [desktop's SPARK kernel](STACK.md#run-the-stack-on-the-des
 
 ```sh
 ./net/initial/build.sh
-python3 -Bu net/pair.py --initial --cpus 10 --peer-cpus 4 --drop
+./fnl net/duet.fnl --initial --cpus 10 --peer-cpus 4 --drop
 ```
 
 The receiving application uses its last millisecond mid-request. Both REPLs check for unchanged actor credit and scheduler turn counts while waiting. A new grant lets the original reply arrive. The pair then checks a binary echo and deliberately drops a packet. Add `--pause` to hold the receiver at zero. Use `--accel tcg` for emulation. `--initial` skips the clerk exercise. Shared dispatch exhaustion (`--system`) and the Drawterm monitor (`--drawterm`) require the older mixed guest.
@@ -106,18 +106,18 @@ For the mixed guest and the measurements below, run
 
 ```sh
 ./native/build.sh
-python3 net/pair.py --drop
+./fnl net/duet.fnl --drop
 ```
 
-For two Apple Silicon Macs with Python 3 and an existing IPv4 SSH connection, put the receiving guest on the second machine.
+For two Apple Silicon Macs with an existing IPv4 SSH connection, put the receiving guest on the second machine.
 
 ```sh
-python3 net/pair.py stud1.local --portable --cpus 10 --peer-cpus 36 --drop \
+./fnl net/duet.fnl stud1.local --portable --cpus 10 --peer-cpus 36 --drop \
     --message 'Hello from 10 CPUs to 36!'
 ```
 
 * `--cpus` sets the sender size and `--peer-cpus` sets the receiver size. Both accept 4–36. Each guest boots the same image once. The Mac schedules the QEMU threads and can run other work on the same cores.
-* `--portable` includes a temporary copy of the local Homebrew QEMU, its device ROMs and libraries. Omit this flag when the remote Mac already has a suitable QEMU. The [bundle](pair_bundle.py) contains the test runtime, guest image, receiver programs and test scripts. Each session creates its own temporary Space collection and SQLite ledger. Saved Spaces stay on their original machines. The remote process removes its temporary directory on normal exit.
+* `--portable` includes a temporary copy of the local Homebrew QEMU, its device ROMs and libraries. Omit this flag when the remote Mac already has a suitable QEMU. The [bundle](bundle.fnl) contains the test runtime, guest image, receiver programs and test scripts. Each session creates its own temporary Space collection and SQLite ledger. Saved Spaces stay on their original machines. The remote process removes its temporary directory on normal exit.
 * `--system` also [exhausts dispatch credit](#exhaust-the-receivers-dispatch-credit) before the application gets the packet.
 * `--drawterm PATH` displays [both guests on the sending Mac](DRAWTERM.md) using a Cocoa Drawterm with `-D`.
 * `--pause` lets you decide when to renew the frozen application. Press Return after seeing both quiet readings. Add it to the command above to leave both guests sleeping while you decide.
@@ -129,7 +129,7 @@ The Macs need to be able to exchange unicast IPv4 UDP on ephemeral ports. Use a 
 ## Exhaust the receiver's dispatch credit
 
 ```sh
-python3 net/pair.py stud1.local --portable --cpus 10 --peer-cpus 36 --system --drop
+./fnl net/duet.fnl stud1.local --portable --cpus 10 --peer-cpus 36 --system --drop
 ```
 
 The receiving REPL starts the [system allowance](../BUDGETS.md) with a single tick. One dispatch lets the NIC receive the frame. IPv4 has to wait. The serial operator sees `:system-blocked` and requests an early refill. In a [two-Mac run](../build/net/system-drawterm.log), `waiting-mask 4096` meant CPU 12 was waiting. The recovery operation cost 114 ticks (4.75 µs at 24 MHz). Retrying the same refill returned `:duplicate`.
@@ -182,7 +182,7 @@ application ← UDP ← IPv4 ← VirtIO ←── Ethernet frame ──── Vi
 
 1. The sender’s serial issuer places an operation and the message in the driver's existing read-only command mapping. The [driver](client-nic.c) passes it up the actor chain. The [client application](client-service.c) records the expected answer in private memory and submits its request.
 2. The [UDP actor](client-udp.c) selects a source port and builds the segment and checksum. The [IPv4 actor](client-ipv4.c) supplies the Ethernet and IP headers. The driver submits a VirtIO transmit descriptor.
-3. Each [host relay](pair.py) moves whole Ethernet frames between a private QEMU socket and the point-to-point UDP link. It checks addresses, lengths, ports and checksums. It compares frame CRCs and counts across machines. The guest UDP payload is carried inside that frame.
+3. Each [host relay](relay.fnl) moves whole Ethernet frames between a private QEMU socket and the point-to-point UDP link. It checks addresses, lengths, ports and checksums. It compares frame CRCs and counts across machines. The guest UDP payload is carried inside that frame.
 4. The receiving [driver](nic.c), [IPv4](ipv4.c), [UDP](udp.c) and [application](service.c) handle the request and produce the reply. The sender's guest validates the return addresses, ports, checksum and application bytes before exposing the result through the serial issuer.
 
 Both sides boot the same image with different EL0 programs. Keel supplies notifications, saved continuations and CPU accounting. The [CPU startup and interrupt targeting](../kernel/README.md#how-many-cpus-can-boot) are generic. The issuer and scheduling policy run in EL0.

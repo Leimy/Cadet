@@ -8,7 +8,7 @@ The local Mac can show a receipt from **every CPU** while the receiving applicat
 
 ```sh
 ./native/build.sh
-python3 net/pair.py stud1.local --portable --cpus 10 --peer-cpus 36 \
+./fnl net/duet.fnl stud1.local --portable --cpus 10 --peer-cpus 36 \
   --system --pause --drop --drawterm "build/drawterm-cadet/drawterm"
 ```
 
@@ -23,11 +23,11 @@ For two local guests, omit `stud1.local --portable`. The display stays on this M
 
 ```text
 Keel guest  →  UART  →  Fennel receipts  ─┐
-                                          ├→  pair.py  →  local 9P  →  Drawterm
+                                          ├→  duet.fnl  →  local 9P  →  Drawterm
 Keel guest  →  UART  →  Fennel via SSH  ─┘
 ```
 
-This first client is a **hosted observer**. The Mac pays for graphics. No new guest timer, packet, kernel interface or CPU grant is needed. The existing [Fennel test](pair.fnl) supplies observations. The [monitor](monitor.m) uses Cocoa fonts and draws into offscreen pixels. The [9P client](drawterm.py) runs on the sending Mac and passes a private socket pair to Drawterm's standard input and output. It opens `/dev/draw/new` to learn the screen format and client number, then `/dev/draw/<number>/data`. It sends changed strips with the libdraw `y` command, flushes with `v` and reads back with `r`. A worker handles updates so a redraw cannot hold up the refill command. The guests never receive Drawterm's descriptors or namespace.
+This first client is a **hosted observer**. The Mac pays for graphics. No new guest timer, packet, kernel interface or CPU grant is needed. The existing [Fennel test](pair.fnl) supplies observations. The [monitor](monitor.m) uses Cocoa fonts and draws into offscreen pixels. The [9P client](screen.fnl) runs on the sending Mac and passes a private socket pair to Drawterm's standard input and output. It opens `/dev/draw/new` to learn the screen format and client number, then `/dev/draw/<number>/data`. It sends changed strips with the libdraw `y` command, flushes with `v` and reads back with `r`. A worker handles updates so a redraw cannot hold up the refill command. The guests never receive Drawterm's descriptors or namespace.
 
 ## What to reuse from the other systems
 

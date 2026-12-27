@@ -47,7 +47,7 @@ If a grant runs out during a request, refuel that actor using a fresh grant refe
 
 ```sh
 python3 -Bu net/initial/check.py tcg --cpus 4
-python3 -Bu net/pair.py --initial --cpus 10 --peer-cpus 4 --drop
+./fnl net/duet.fnl --initial --cpus 10 --peer-cpus 4 --drop
 ```
 
 The [headless server check](initial/check.py) sends an Ethernet frame **without sending any serial commands** until the reply arrives. Under TCG it checks for a quiet exception trace before and after the packet. It also exhausts each grant, renews it and reopens the ledger to check settlement. For clerks, replaceable scheduling policies and the shared dispatch allowance, use the following mixed profile.

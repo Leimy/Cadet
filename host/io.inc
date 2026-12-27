@@ -16,6 +16,13 @@ static int push_fd(lua_State *L,int fd) {
     luaL_setmetatable(L,"host.child");
     return 1;
 }
+static int inherited(lua_State *L) {
+    int fd=luaL_checkinteger(L,1), type;
+    socklen_t len=sizeof type;
+    luaL_argcheck(L,fd>=3 && !getsockopt(fd,SOL_SOCKET,SO_TYPE,&type,&len) &&
+                  type==SOCK_STREAM && !(fcntl(fd,F_GETFD)&FD_CLOEXEC),1,"expected inherited stream");
+    return push_fd(L,fd);
+}
 static int descriptor(lua_State *L) { lua_pushinteger(L,endpoint(L,1)); return 1; }
 static int pair(lua_State *L) {
     int fds[2];
@@ -150,6 +157,6 @@ static int sync_path(lua_State *L) {
 static int private_files(lua_State *L) { (void)L; umask(077); return 0; }
 static const luaL_Reg io_methods[]={
     {"info",info},{"sync",sync_path},{"private",private_files},
-    {"pair",pair},{"poll",select_inputs},{"udp",udp},{"socket",local_socket},
+    {"inherited",inherited},{"pair",pair},{"poll",select_inputs},{"udp",udp},{"socket",local_socket},
     {"lock",lock_file},{"hmac",sign_packet},{"crc",checksum32},{"key",random_key},{NULL,NULL}
 };

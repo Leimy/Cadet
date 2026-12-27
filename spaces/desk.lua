@@ -525,7 +525,7 @@ local commands={
     {"endpoint"," :worker","Receiver owner obtains the worker address for this native ledger. Use a trusted channel to send it home."},
     {"lend"," :compute 20 :invoice peer :worker","Home SQL owner reserves 20 ms for one job at the receiving endpoint. A retry returns the same ticket."},
     {"loan"," :compute :invoice","Inspect the home reservation or settled receipt, including its original ticket."},
-    {"accept"," grant","Receiving owner installs a trusted home grant as a spend-only ledger binding. See net/lend.py for the SSH handoff."},
+    {"accept"," grant","Receiving owner installs a trusted home grant as a spend-only ledger binding. See net/lend.fnl for the SSH handoff."},
     {"settle"," receipt","Home SQL owner submits a trusted receipt. Replaying it cannot charge twice."},
     {"delegate"," :supervisor :desk :worker [:quote :estimate]","Allow only worker/work redirects. Try (cadet.run :supervisor :desk (fn [n] (n.put :work :estimate)))"},
     {"router","","Install the sample supervisor ELF in the router program Space."},

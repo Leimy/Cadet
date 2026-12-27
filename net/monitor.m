@@ -1,4 +1,4 @@
-// Render a pair.py event snapshot to opaque BGRA for drawterm's ARGB32 screen.
+// Render a duet.fnl event snapshot to opaque BGRA for drawterm's ARGB32 screen.
 // Cocoa provides fonts and offscreen drawing. Only drawterm owns a window.
 #import <Cocoa/Cocoa.h>
 

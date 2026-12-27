@@ -40,6 +40,9 @@
   (when opts.resident
     (p.extend paths ["net/launch.fnl" "net/resident.fnl" "net/shared.fnl"])
     (each [_ name (ipairs [:station :space :book-entry :book])] (table.insert paths (.. actors name ".elf"))))
+  (when opts.loan (p.extend paths ["net/lend.fnl" "net/options.fnl" "net/borrow.fnl" "build/net/stack/service.elf"]))
+  (when (and (not opts.resident) (not opts.loan))
+    (p.extend paths ["net/options.fnl" "net/relay.fnl" "net/duet.fnl"]))
   (var data nil)
   (temp (fn [dir]
     (local args (p.extend ["env" "COPYFILE_DISABLE=1" "tar" "-czhf" "-"] paths))
@@ -62,4 +65,15 @@
   (local result (host.json (p.run (ssh name cmd) 180 nil bytes)))
   (assert (= result.status :running))
   result)
-{: package : ssh : bootstrap : start}
+(fn deploy [opts]
+  (assert (or (= opts.accel :hvf) (= opts.accel :tcg)))
+  (local entry (if opts.loan "net/lend.fnl" "net/duet.fnl"))
+  (local args [entry "--server" "--accel" opts.accel])
+  (if opts.host
+      (let [bytes (package opts)
+            cmd (bootstrap (length bytes) (table.concat args " "))
+            proc (host.spawn (ssh opts.host cmd))]
+        (proc:send bytes)
+        proc)
+      (host.spawn (p.extend ["env" "-u" "SSH_CONNECTION" "build/policy/host-fnl"] args))))
+{: package : ssh : bootstrap : start : deploy}

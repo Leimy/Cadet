@@ -1,0 +1,20 @@
+(fn options [spec]
+  (local cpus (or (os.getenv :CADET_CPUS) "4"))
+  (local opts {:accel :hvf : cpus :peer-cpus (or (os.getenv :CADET_PEER_CPUS) cpus)})
+  (var i 1)
+  (while (<= i (length arg))
+    (local word (. arg i))
+    (local key (word:match "^%-%-(.+)$"))
+    (if (not key)
+        (do (assert (and (not opts.host) (not (word:find "^%-")))) (set opts.host word))
+        (or (= key :server) (= key :portable) (= key :pause) (= true (. spec key))) (tset opts key true)
+        (do (assert (or (. opts key) (= :value (. spec key))) (.. "unknown option " word))
+            (set i (+ i 1)) (tset opts key (assert (. arg i) (.. "missing value for " word)))))
+    (set i (+ i 1)))
+  (each [_ k (ipairs [:cpus :peer-cpus])]
+    (local n (math.tointeger (. opts k)))
+    (assert (and n (<= 4 n 36)) "choose 4..36 CPUs per guest")
+    (tset opts k n))
+  (assert (or (= opts.accel :tcg) (= opts.accel :hvf)) "choose tcg or hvf")
+  opts)
+options
