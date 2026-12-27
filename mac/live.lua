@@ -1,12 +1,17 @@
 -- One reliable stream to the existing Cadet display worker. Guest tickets
 -- name a generation and a frame. A replacement never inherits old pixels.
+-- The checkout harness supplies an explicit transport. The app continues
+-- to use the controller's native callbacks and AppKit event loop.
+local adapter=...
+local receive,send,clock_ms=adapter and adapter.receive or receive,
+    adapter and adapter.send or send,adapter and adapter.clock_ms or clock_ms
 local pack,unpack=string.pack,string.unpack
 local function trim(s) return (s:gsub("%z+$","")) end
 local function words(n) return "<"..("I8"):rep(n) end
 local function fields(t) return table.concat(t," ") end
 local magic,hz,pid,cpus,id=unpack(words(5),receive(40))
-local online=os.getenv("CADET_STATION")
-assert(magic==(online and 0x434144455416 or 0x434144455415) and cpus==tonumber(os.getenv("CADET_CPUS")) and hz>0)
+local online=not adapter and os.getenv("CADET_STATION") or adapter and adapter.peer
+assert(magic==(online and 0x434144455416 or 0x434144455415) and cpus==(adapter and adapter.cpus or tonumber(os.getenv("CADET_CPUS"))) and hz>0)
 local boot=("b%024x"):format(id)
 local status={[0]="ok","funded","unfunded","active","duplicate","conflict","retired","restarted",
               "stale","busy","reserved","returned","consumed","compacted","full","rejected"}
@@ -19,6 +24,7 @@ for i=0,3 do
     local reason,kind,program,surface,image,name,ticks,attempt=unpack(words(2).."c48c48c16c48I8I8",receive(192))
     assert(reason<=13 and kind<=3 and (ticks==0)==(attempt==0))
     name=trim(name)
+    if adapter then adapter.startup[i]={reason,kind,trim(program),trim(surface),trim(image),name,ticks,attempt} end
     if reason~=0 then
         if reason~=1 then messages[#messages+1]=errors[reason] or "invalid boot entry" end
         name=({[0]="display","clock","simulation",""})[i]
@@ -26,6 +32,7 @@ for i=0,3 do
     actors[i]={name=name,kind=kind,surface=reason==0 and trim(surface) or "",gen=0,seq=0,core=0,
         owners={[0]=name},dead=reason~=0,left=ticks,
         sponsor=ticks>0 and ({[0]="desktop","time","physics","time"})[i] or "-"}
+    if adapter and not adapter.automatic then actors[i].surface="" end
     if name~="" then ports[name]=i end
 end
 local blocked,epoch,ticket,selection,answer=false,0,"-"
@@ -57,9 +64,11 @@ local function show()
     end
     present(out)
 end
-local function exchange(slot,n,payer,ref,op,seen,payload)
+local function exchange(slot,n,payer,ref,op,seen,payload,target)
     if slot==6 then payload=pack("c48c48c48",actors[1].surface,actors[2].surface,actors[3].surface) end
-    send(pack(command,slot,n or 0,payer or "",ref or "",actors[1].gen,actors[2].gen,actors[3].gen,op or 0,seen or 1)..(payload or ""))
+    local a,b,c=actors[1].gen,actors[2].gen,actors[3].gen
+    if target then a,b,c=table.unpack(target) end
+    send(pack(command,slot,n or 0,payer or "",ref or "",a,b,c,op or 0,seen or 1)..(payload or ""))
     local code,attempt,flags,d,x,y,serial,size,z,g,h,j,e,t=unpack(words(13).."c40",receive(144))
     if slot==6 then selection={unpack(words(2).."c48c48c16",receive(128))} end
     epoch,ticket=e,trim(t)
@@ -84,6 +93,7 @@ local function exchange(slot,n,payer,ref,op,seen,payload)
         else
             local m,c0,c1,c2,c3,version=unpack("<BBBBBc3",receive(8))
             assert(version=="\1DC" and m<8 and math.max(c0,c1,c2,c3)<cpus)
+            assert(size==8+584*((m&1)+(m>>1&1)+(m>>2&1)), "wrong update length")
             mask=m
             size=size-8
             actors[0].core,actors[1].core,actors[2].core,actors[3].core=c0,c1,c2,c3
@@ -103,6 +113,7 @@ local function exchange(slot,n,payer,ref,op,seen,payload)
         end
         if size==128 then answer=receive(128) else assert(size==0) end
     end
+    if adapter then adapter.answer,adapter.blocked,adapter.selection=answer,blocked,selection end
     return assert(status[code]),attempt
 end
 local function sample()
@@ -116,6 +127,7 @@ local function tick()
     for i=1,3 do
         local a=actors[i]
         if a.surface~="" then
+            assert(size==8+584*((m&1)+(m>>1&1)+(m>>2&1)), "wrong update length")
             mask=mask|(1<<(i-1))
             if a.left>0 then running=true; fast=fast or a.kind==0 or a.kind==2 end
         end
@@ -175,8 +187,10 @@ local function describe(slot,key)
 end
 local networkActors={"nic","ipv4","udp","application"}
 local function network(slot,value,payer,ref,op,seen,payload)
-    send(pack(command,slot,value or 0,payer or "",ref or "",0,0,0,op or 0,seen or 1)..(payload or ""))
-    local code,attempt,e,session,pending,frames,received,irqs,_,size,cutoffs,resumes=
+    local a,b,c=0,0,0
+    if adapter then a,b,c=actors[1].gen,actors[2].gen,actors[3].gen end
+    send(pack(command,slot,value or 0,payer or "",ref or "",a,b,c,op or 0,seen or 1)..(payload or ""))
+    local code,attempt,e,session,pending,frames,received,irqs,answered,size,cutoffs,resumes=
         unpack(words(12),receive(96))
     assert(session==id)
     local turns={unpack(words(cpus),receive(8*cpus))}
@@ -189,6 +203,16 @@ local function network(slot,value,payer,ref,op,seen,payload)
         if not stopped and left==0 then stopped=fields{state,actor,grant} end
         sponsor=trim(sponsor)
         rows[#rows+1]=fields{actor,state,sponsor=="" and "-" or sponsor,grant,ticks,left}
+    end
+    if adapter then
+        if online then answered=online.counts().tx[1] end
+        assert(frames<=answered and answered<=frames+1,"inconsistent network session")
+        if slot==9 then
+            rows[1]=fields{boot,pid,cpus,hz,pending,frames,received,irqs,answered,cutoffs,resumes}
+            if online then rows[#rows+1]=fields{"peer",online.host,online.boot,online.cpus,0,online.resident and 1 or 0} end
+            return table.concat(rows,"\n")
+        end
+        if online and size==-3 and slot==14 and pending>0 then return fields{"submitted",frames+1} end
     end
     if slot==9 then
         local f=assert(io.open(os.getenv("CADET_LIVE")..".station","r"))
@@ -257,7 +281,9 @@ local function request(line,bytes)
     if verb=="inspect" and slot and slot>0 then return describe(slot,p[3]) end
     local where=({grant=6,give=6,reserve=5,surrender=5,compact=3})[verb]
     local seen=1
-    if where and p[where] and p[where]:match("^e[1-9]%d*$") then seen=tonumber(table.remove(p,where))
+    if where and p[where] and p[where]:match("^e[1-9]%d*$") then
+        seen=math.tointeger(table.remove(p,where):sub(2))
+        if not seen then return "invalid" end
     elseif where and verb~="grant" then return "invalid" end
     epoch,ticket=0,"-"
     if verb=="status" then return report(exchange(8)) end
@@ -269,7 +295,7 @@ local function request(line,bytes)
         for i=1,3 do if actors[i].dead then slot=i;break end end
         if not slot then return report("full") end
     end
-    if online and (verb=="grant" or verb=="give") then
+    if (online or adapter) and (verb=="grant" or verb=="give") then
         for i,actor in ipairs(networkActors) do
             if name==actor then
                 if #p==7 and (p[6]~=boot or p[7]~="g1") then return report("stale") end
@@ -282,18 +308,25 @@ local function request(line,bytes)
     local a=actors[slot]
     if verb~="start" and name~=a.name then return report("stale") end
     local arity=({grant=5,give=5,kill=2,hide=2,present=3,restart=2})[verb]
+    if adapter and verb=="restart" and (#p==3 or #p==5) then arity=3 end
     if arity and #p==arity+2 then
         if p[arity+1]~=boot or p[arity+2]~="g"..(a.gen+1) then return report("stale") end
         p[arity+2],p[arity+1]=nil,nil
     end
+    if arity and #p~=arity then return "invalid" end
     local result,id="ok",0
     if (verb=="restart" or verb=="start") and slot>0 then
         if not a.dead then return report(a.name==name and "active" or "full") end
+        local override=adapter and verb=="restart" and p[3]
+        if override then
+            if adapter.automatic then return "invalid" end
+            for i=1,3 do if actors[i].surface==override then return "occupied" end end
+        end
         result,id=exchange(6,slot,name,verb=="start" and "1" or "0")
         local reason,source,program,surface,image=table.unpack(selection)
         if reason~=0 then return "launch-error "..(errors[reason] or "invalid launch") end
         if result=="restarted" then
-            a.name,a.surface,a.kind,a.dead,a.seq,a.core,a.frame,a.sponsor=name,trim(surface),source,false,0,0,nil,"-"
+            a.name,a.surface,a.kind,a.dead,a.seq,a.core,a.frame,a.sponsor=name,override or trim(surface),source,false,0,0,nil,"-"
             ports[name],a.owners[a.gen]=slot,name
             due=0
             if verb=="start" then return report(result,id).."\nloaded "..fields{trim(program),trim(image),sources[source]} end
@@ -311,6 +344,13 @@ local function request(line,bytes)
     else return "invalid" end
     due=0
     return report(result,id)
+end
+if adapter then
+    adapter.actors,adapter.ports,adapter.state=actors,ports,state
+    adapter.boot,adapter.id,adapter.pid,adapter.hz=boot,id,pid,hz
+    adapter.request,adapter.exchange,adapter.network=request,exchange,network
+    if adapter.automatic then exchange(8) end
+    return adapter
 end
 exchange(8)
 while true do

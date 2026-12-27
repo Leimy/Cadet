@@ -592,7 +592,7 @@ The [bookkeeper](desktop-book.c) runs SQLite in a separate guest address space. 
 
 **On first launch with an older desktop**, Cadet copies the old `sponsors.sqlite` and its journal, checks it and creates `sponsors.raw`. Close the old window first. The old file stays untouched as a historical backup. No live desktop writes go there. Only one guest can own a volume. Keep the whole collection together, including `sponsors.provisioned`. If the disk disappears, restore it from a closed desktop backup. Cadet refuses to recreate it from stale balances. The one-MiB disk splits space between the database and rollback journal. Oversized imports and mixed clerk databases are rejected. Compact settled accounts before the database fills. A storage error stops accounting.
 
-On a clean close, each final kernel receipt returns unused time. After a crash the next boot **forfeits each still-assigned hold in full once**. There is no reliable receipt for how much ran. A duplicate request cannot restart an actor. A reservation that never acquired a recipient survives. Recover it with the same `reserve` arguments, then use `give` or `surrender`. [Crash test](check-book.py).
+On a clean close, each final kernel receipt returns unused time. After a crash the next boot **forfeits each still-assigned hold in full once**. There is no reliable receipt for how much ran. A duplicate request cannot restart an actor. A reservation that never acquired a recipient survives. Recover it with the same `reserve` arguments, then use `give` or `surrender`. [Crash test](check-book.fnl).
 
 ### When every picture freezes
 
@@ -783,13 +783,13 @@ The launcher checks `CADET_DRAWTERM`, then `build/drawterm-cadet/drawterm`, then
 ./kernel/initial/prove.sh   # single-actor kernel and EL0 desktop services
 ./spaces/repl.sh --build
 ./storage/prove.sh          # shared SPARK grant policy
-python3 -Bu display/check-collection.py hvf 4  # interrupted uploads and stale journals
-python3 -Bu display/check-book.py hvf   # import, reserve, crash and reboot
+./fnl display/check-collection.fnl hvf 4  # interrupted uploads and stale journals
+./fnl display/check-book.fnl hvf   # import, reserve, crash and reboot
 python3 -B display/check-grants.py hvf  # or tcg
 python3 -B display/check-live.py hvf    # or tcg
 ./display/terminal.sh --check-live
-python3 -Bu display/check-trial.py hvf # fork, crash, fallback and selective merge
-python3 -Bu display/check-boot.py hvf  # automatic startup from the two disks without a shell
+./fnl display/check-trial.fnl hvf # fork, crash, fallback and selective merge
+./fnl display/check-boot.fnl hvf  # automatic startup from the two disks without a shell
 python3 -Bu display/check-reopen.py    # saved clock, compiler blocked, funding controls
 ./display/terminal.sh --check-live --program display/sketch.adb
 ./display/build.sh          # landscape board
