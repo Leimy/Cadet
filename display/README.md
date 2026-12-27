@@ -778,8 +778,8 @@ The launcher checks `CADET_DRAWTERM`, then `build/drawterm-cadet/drawterm`, then
 
 ```sh
 ./display/live-build.sh     # single-actor kernel, EL0 bootstrap, storage worker and three ELFs
-python3 -B display/check-initial.py  # headless TCG suite on 4 and 36 CPUs
-python3 -Bu display/check-initial.py --outage tcg --cpus 10  # just the scheduler race
+./fnl display/check-initial.fnl  # headless TCG suite on 4 and 36 CPUs
+./fnl display/check-initial.fnl --outage tcg --cpus 10  # just the scheduler race
 ./kernel/initial/prove.sh   # single-actor kernel and EL0 desktop services
 ./spaces/repl.sh --build
 ./storage/prove.sh          # shared SPARK grant policy

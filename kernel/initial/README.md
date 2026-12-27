@@ -60,7 +60,7 @@ If CPU 0's scheduler runs out of time, other CPUs can finish queued turns and ru
 After `./display/live-build.sh`, reproduce the [race](../../display/initial/outage.adb) without a window. Substitute `hvf` for `tcg` to use hardware virtualization.
 
 ```sh
-python3 -Bu display/check-initial.py --outage tcg --cpus 10
+./fnl display/check-initial.fnl --outage tcg --cpus 10
 ```
 
 This test throttles a scheduler. The [clerk checkpoint experiment](../../native/outage.sh) separately models a CPU disappearing during execution. In the desktop test CPU 1 parks after a yield. Two peers see the same entry while CPU 0 is throttled. The test checks one result, seven more turns, a rejected second collection and the refund. See [evidence and assumptions](../../VERIFICATION.md#desktop-work-stealing).
@@ -156,13 +156,13 @@ This profile supports 48 live contexts, up to three boot-supplied images and a s
 ./kernel/initial/prove.sh
 ./kernel/initial/check-rejection.sh
 ./net/initial/build.sh
-python3 display/check-initial.py
-python3 -Bu net/initial/check.py tcg --cpus 4
+./fnl display/check-initial.fnl
+./fnl net/initial/check.fnl tcg --cpus 4
 ./fnl native/initial/run.fnl tcg --check
 ./fnl native/initial/run.fnl hvf --check
 ./fnl native/initial/run.fnl tcg --parallel --cpus 36
 ```
 
-The [build guard](check-link.sh) checks the full privileged link map and the language and source recorded for each compilation unit before producing the boot image. The only inputs are Machine, Grants and Regions in SPARK, plus AArch64 entry and memory routines. `Convention => C` specifies a calling convention. The [negative test](check-rejection.sh) tries an additional C object and a C object under an allowed filename. The [desktop test](../../display/check-initial.py) compares the kernel bytes, checks tickless idle and placement on 4 and 36 TCG CPUs and forces replenishment with a 1 ms allowance every 20 ms. See the [renewal evidence](../../VERIFICATION.md#independent-service-budgets).
+The [build guard](check-link.sh) checks the full privileged link map and the language and source recorded for each compilation unit before producing the boot image. The only inputs are Machine, Grants and Regions in SPARK, plus AArch64 entry and memory routines. `Convention => C` specifies a calling convention. The [negative test](check-rejection.sh) tries an additional C object and a C object under an allowed filename. The [desktop test](../../display/check-initial.fnl) compares the kernel bytes, checks tickless idle and placement on 4 and 36 TCG CPUs and forces replenishment with a 1 ms allowance every 20 ms. See the [renewal evidence](../../VERIFICATION.md#independent-service-budgets).
 
 GNATprove checks the [transfer and delegation contracts](grants.ads), disjoint backing ranges, page descriptors, initialization and runtime checks. The [audit ELF](../../native/initial/audit.adb) also tests refusal, subtree reclamation and root preemption. The emulated test checks exception traces for the specific data and stack addresses used by the [isolation tests](../../native/initial/isolation.S). The trusted boot inputs, assembly, register transfers, linker addresses and hardware remain outside the proof. These checks do not establish end-to-end isolation or multicore correctness.

@@ -60,7 +60,7 @@ After [toolchain setup](#reproduce-on-apple-silicon), run this headless test. Us
 
 ```sh
 ./display/live-build.sh
-python3 -Bu display/check-initial.py --outage hvf --cpus 10
+./fnl display/check-initial.fnl --outage hvf --cpus 10
 ```
 
 The [test guest](display/initial/outage.adb) parks CPU 1 after a worker yields and exhausts the scheduler on CPU 0. Two other schedulers see the same queued continuation. Expect at least one losing claim, seven more worker turns, the result 42 and one refund. The winner can vary. [How stealing works](kernel/initial/README.md#can-work-continue-without-cpu-0) explains why queued work can continue while new desktop input and pictures wait for CPU 0.
@@ -73,7 +73,7 @@ The prompt acts as `:user`. Start with `(c.station)`. Here `c` is short for `cad
 
 ## Choose a CPU count
 
-The Mac app defaults to **4 vCPUs** and accepts **4–16**. The networked desktop and native REPL guests default to four and accept **4–36**. All counts are subject to host support. Set `CADET_CPUS=10` before a command to change its default. An explicit count wins. The standalone `native/initial/run.fnl` and `display/check-initial.py --outage` tests use `--cpus` and default to four independently of that variable. No kernel rebuild is needed.
+The Mac app defaults to **4 vCPUs** and accepts **4–16**. The networked desktop and native REPL guests default to four and accept **4–36**. All counts are subject to host support. Set `CADET_CPUS=10` before a command to change its default. An explicit count wins. The standalone `native/initial/run.fnl` and `display/check-initial.fnl --outage` tests use `--cpus` and default to four independently of that variable. No kernel rebuild is needed.
 
 | Session | Example |
 |---|---|

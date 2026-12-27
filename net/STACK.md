@@ -46,11 +46,11 @@ Expect `"HELLO, KEEL!"`. Port 7000 echoes bytes unchanged. Each actor starts wit
 If a grant runs out during a request, refuel that actor using a fresh grant reference. Call `(c.udp)` with no arguments to collect a pending reply. A disconnect discards pending packet state. The [two-guest test](PAIR.md) also compares a delayed response with a lost datagram.
 
 ```sh
-python3 -Bu net/initial/check.py tcg --cpus 4
+./fnl net/initial/check.fnl tcg --cpus 4
 ./fnl net/duet.fnl --initial --cpus 10 --peer-cpus 4 --drop
 ```
 
-The [headless server check](initial/check.py) sends an Ethernet frame **without sending any serial commands** until the reply arrives. Under TCG it checks for a quiet exception trace before and after the packet. It also exhausts each grant, renews it and reopens the ledger to check settlement. For clerks, replaceable scheduling policies and the shared dispatch allowance, use the following mixed profile.
+The [headless server check](initial/check.fnl) sends an Ethernet frame **without sending any serial commands** until the reply arrives. Under TCG it checks for a quiet exception trace before and after the packet. It also exhausts each grant, renews it and reopens the ledger to check settlement. For clerks, replaceable scheduling policies and the shared dispatch allowance, use the following mixed profile.
 
 ## Use the REPL and the NIC together
 
