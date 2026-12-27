@@ -25,7 +25,7 @@ GNATprove discharged 56 checks for each capacity. All three functional guests pa
 
 ## Timing
 
-Median nanoseconds per complete IPC round trip. The [runner](slots.py) rotates capacity order and alternates boot order across six pairs of two and one million calls. The timed guest uses one hot client grant. It excludes the transfer and refusal tests. The original eight-slot benchmark images stayed byte-for-byte identical.
+Median nanoseconds per complete IPC round trip. The [runner](slots.fnl) rotates capacity order and alternates boot order across six pairs of two and one million calls. The timed guest uses one hot client grant. It excludes the transfer and refusal tests. The original eight-slot benchmark images stayed byte-for-byte identical.
 
 | Engine and mapping | 8 slots | 4 slots | 2 slots |
 | --- | ---: | ---: | ---: |
@@ -42,9 +42,9 @@ From keel-spark with the [probe tools](../README.md#reproduce-on-apple-silicon) 
 
 ```sh
 for n in 8 4 2; do ./caps/prove.sh "$n" || exit 1; done
-python3 -B -m caps.slots tcg
-python3 -B -m caps.slots hvf --pairs 6
-python3 -B -m caps.slots vz --pairs 6
+./fnl caps/slots.fnl tcg
+./fnl caps/slots.fnl hvf --pairs 6
+./fnl caps/slots.fnl vz --pairs 6
 ```
 
 Use `./caps/build.sh` instead of `./caps/prove.sh` for builds alone. Omitting the capacity selects eight. Four and two use separate directories under build/caps.

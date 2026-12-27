@@ -1,0 +1,43 @@
+(local p (require :host.probe))
+(local s (require :host.suite))
+(local cases [:normal :cancel :overrun :deferred :deferred-overrun])
+(local opts (s.config))
+(fn trace [t cleanup deferred]
+  (local path [:client_a :mux :client_b :mux :worker_a])
+  (if (= cleanup 0) (p.extend path [:mux :client_a])
+      (do (p.extend path [:callback :callback :callback :client_a])
+          (when (not deferred) (table.insert path :cleaner))))
+  (p.extend path [:mux :worker_b :worker_b :mux :mux :client_b])
+  (when deferred (table.insert path :cleaner))
+  (local actors [])
+  (each [_ pc (ipairs t.pcs)]
+    (var best 0)
+    (var found nil)
+    (each [_ key (ipairs path)]
+      (local start (. t.addr key))
+      (when (<= best start pc) (set best start) (set found key)))
+    (table.insert actors (assert found)))
+  (p.same actors path)
+  (assert (= 1 (s.occurrences t.pcs t.addr.mux)))
+  (assert (= cleanup (length t.irq)))
+  (each [i pc (ipairs t.irq)]
+    (assert (s.loop-pc pc (if (= i 1) t.addr.busy t.addr.cleanup_busy) 4))))
+(each [_ mode (ipairs [:shared :split])]
+  (fn run [engine name]
+    (local (w t) (s.guest engine (.. "build/mux/" mode "/" name) {:timeout 4}))
+    (local [hz reserve raw paid refund before after parked final outcome cleanup held wake latency b-cleanup delayed] w)
+    (local deferred (= 1 (string.find name "^deferred")))
+    (assert (and (= outcome (if (= name :normal) 1 2))
+                 (= cleanup (if (= name :normal) 0 (string.find name "overrun$") 2 1))
+                 (= held 0) (= delayed (if deferred 1 0))
+                 (= b-cleanup (if (= cleanup 0) 0 deferred final wake))
+                 (> latency 0) (or deferred (>= latency raw))
+                 (= reserve (// hz 200)) (> reserve 0) (= paid (math.min raw reserve))
+                 (= (+ paid refund) reserve) (= after (+ before refund))
+                 (< 0 final wake 0x10000000000) (= wake parked)
+                 (if (= cleanup 0) (= raw 0) (= cleanup 1) (< 0 raw reserve) (>= raw reserve))) name)
+    (when t (trace t cleanup deferred))
+    (p.extend (icollect [_ n (ipairs [raw paid refund latency])] (/ (* n 1e6) hz)) [(- parked wake)]))
+  (print mode)
+  (s.samples opts cases run
+    (fn [name row] (p.printf "%-16s PASS us elapsed %.3f paid %.3f refund %.3f B latency %.3f B debit %g ticks" name (table.unpack row)))))

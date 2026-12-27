@@ -29,7 +29,7 @@ The [five actors](user.S) run in separate address spaces. A blocks in its call, 
 - **Cancel** runs the callback first. A wakes with cancellation. The compiler gets no further execution.
 - **Late** also cancels first, then deliberately schedules the compiler on separate test time. Its attempted late reply [fails before B resumes](../build/tail/late.log#L71).
 
-The guest also tries an invalid delegation target, a retained mux ticket, the compiler answering B, and the callback canceling B or using the wrong slot. Keel compares all 34 saved mux words before resumption. The mux checks B's private stack. The [host](check.py) verifies the partial sum using the interrupted instruction and remaining counter, the final value, balances and, under TCG, the entire exception return sequence.
+The guest also tries an invalid delegation target, a retained mux ticket, the compiler answering B, and the callback canceling B or using the wrong slot. Keel compares all 34 saved mux words before resumption. The mux checks B's private stack. The [host](check.fnl) verifies the partial sum using the interrupted instruction and remaining counter, the final value, balances and, under TCG, the entire exception return sequence.
 
 ## Measurements
 
@@ -58,8 +58,8 @@ From keel-spark with the [toolchain](../README.md#reproduce-on-apple-silicon) an
 ```sh
 ./tail/prove.sh
 ./tail/model/check.sh
-python3 tail/check.py tcg
-python3 tail/check.py hvf --runs 31
+./fnl tail/check.fnl tcg
+./fnl tail/check.fnl hvf --runs 31
 ```
 
 For images alone run `./tail/build.sh`. Read the generated [reply operation](../build/tail/late.dis#L746), [dispatcher](../build/tail/late.dis#L846) and [mux continuation](../build/tail/late.dis#L1344).

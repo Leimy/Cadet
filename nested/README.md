@@ -55,9 +55,9 @@ From keel-spark with the [probe tools](../README.md#reproduce-on-apple-silicon) 
 ```sh
 ./nested/prove.sh
 ./nested/model/check.sh
-python3 -B -m nested.bench tcg
-python3 -B -m nested.bench hvf --pairs 6
-python3 -B -m nested.bench vz --pairs 6
+./fnl nested/bench.fnl tcg
+./fnl nested/bench.fnl hvf --pairs 6
+./fnl nested/bench.fnl vz --pairs 6
 ```
 
 Use `./nested/build.sh` for builds alone. TCG checks each EL0 return address and the interrupt PC against the linked image. The model script also checks that both deliberate faults violate the intended invariants.

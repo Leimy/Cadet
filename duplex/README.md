@@ -27,7 +27,7 @@ The [client](user.S#L10) first tests activation, then issues a sequence of calls
 | 6 | CPU 1 commits and publishes the report before CPU 0 attempts cancellation |
 | 0, 3, 4, 7 | Both contenders race without a prescribed winner |
 
-The [port](entry.S#L75) checks one successful store per generation. The [dispatcher](duplex.adb) deliberately attempts collection with the previous generation and repeats the real report after settlement. The client independently checks each generation, outcome and payload. The [host checker](check.py) validates all counts, the account identity and the [eight-call exception trace](../build/duplex/trace.log).
+The [port](entry.S#L75) checks one successful store per generation. The [dispatcher](duplex.adb) deliberately attempts collection with the previous generation and repeats the real report after settlement. The client independently checks each generation, outcome and payload. The [host checker](check.fnl) validates all counts, the account identity and the [eight-call exception trace](../build/duplex/trace.log).
 
 ## Results
 
@@ -55,8 +55,8 @@ From keel-spark with the [toolchain](../README.md#reproduce-on-apple-silicon) an
 ```sh
 ./duplex/prove.sh
 ./duplex/model/check.sh
-python3 duplex/check.py tcg --runs 8
-python3 duplex/check.py hvf --runs 16
+./fnl duplex/check.fnl tcg --runs 8
+./fnl duplex/check.fnl hvf --runs 16
 ```
 
 For just the images, run `./duplex/build.sh`. Inspect the generated [atomic decision](../build/duplex/trace.dis#L697), [server dispatch](../build/duplex/trace.dis#L868), [server trap](../build/duplex/trace.dis#L915) and [account settlement](../build/duplex/trace.dis#L1323).

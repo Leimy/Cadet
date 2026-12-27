@@ -6,7 +6,7 @@ The [portable specification](SPEC.md) describes the state transitions independen
 
 ## Policy experiments
 
-The [checker](check.py) compares every byte of the seven boot images outside their single 4 KiB EL0 page. Those bytes match. Only the user page varies between experiments.
+The [checker](check.fnl) compares every byte of the seven boot images outside their single 4 KiB EL0 page. Those bytes match. Only the user page varies between experiments.
 
 | Image | Votes consumed in order | Controller decision |
 |---|---|---|
@@ -57,9 +57,9 @@ From keel-spark with the [toolchain](../README.md#reproduce-on-apple-silicon) an
 ```sh
 ./quorum/prove.sh
 ./quorum/model/check.sh
-python3 quorum/check.py tcg
-python3 quorum/check.py steps
-python3 quorum/check.py hvf --runs 31
+./fnl quorum/check.fnl tcg
+./fnl quorum/check.fnl steps
+./fnl quorum/check.fnl hvf --runs 31
 ```
 
 Use `./quorum/build.sh` for the images alone. Read the generated [controller](../build/quorum/smp.dis#L1775), [dispatcher](../build/quorum/smp.dis#L1418), [remote interrupt handler](../build/quorum/smp.dis#L857) and [settlement operation](../build/quorum/smp.dis#L1350).

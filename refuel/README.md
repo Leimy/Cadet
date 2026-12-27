@@ -10,7 +10,7 @@ A timer interrupts an EL0 child running on parent A's time. A recalls the grant.
 4. A and B both issued their first grant at **epoch 1**. A attempts to recall B's grant, run the child on B's time and displace B. All fail. B dispatches the child. The [dispatcher](dispatch.adb) compares every saved word against a diagnostic copy and selects the child's existing frame. Only the original frame is restored.
 5. The child finishes or a second IRQ interrupts it. B receives its own unused credit. A delayed funding offer for the previous parking event fails. A completed child cannot be funded again, even with the latest ticket.
 
-The [TCG trace](../build/refuel/finish.log#L23) records the IRQ's ELR. The [later ERET](../build/refuel/finish.log#L169) returns to that address in the [loop](../build/refuel/finish.dis#L1549). The [host check](check.py) independently verifies both PCs and that the entry point ran exactly once. The finite loop checks its stack, register values and returns 0xcafe. The loop counter must advance across both slices.
+The [TCG trace](../build/refuel/finish.log#L23) records the IRQ's ELR. The [later ERET](../build/refuel/finish.log#L169) returns to that address in the [loop](../build/refuel/finish.dis#L1549). The [host check](check.fnl) independently verifies both PCs and that the entry point ran exactly once. The finite loop checks its stack, register values and returns 0xcafe. The loop counter must advance across both slices.
 
 ## Authority and accounting
 
@@ -46,8 +46,8 @@ From keel-spark with the [toolchain](../README.md#reproduce-on-apple-silicon) an
 ```sh
 ./refuel/prove.sh
 ./refuel/model/check.sh
-python3 refuel/check.py tcg
-python3 refuel/check.py hvf --runs 11
+./fnl refuel/check.fnl tcg
+./fnl refuel/check.fnl hvf --runs 11
 ```
 
 Use ./refuel/build.sh for builds alone. See the [EL0 actors](user.S), [generated dispatcher](../build/refuel/finish.dis#L736), [generated funding logic](../build/refuel/finish.dis#L1114) and [shared frame assembly](../five.inc).

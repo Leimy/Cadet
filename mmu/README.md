@@ -15,7 +15,7 @@ All three images run the [same synchronous IPC](../ipc/README.md) with identical
 | Apple Virtualization via 9vz | 70.63 | 70.00 | 96.85 |
 | QEMU HVF | 70.70 | 70.43 | 95.70 |
 
-[Bench](bench.py) rotates the three modes and alternates the boot order of two and one million round trips. Each value is the median of six paired differences divided by 999,998. The median within-round split penalty was 26.77 ns on 9vz and 25.31 ns on HVF. See [9vz samples](../build/mmu/vz.log) and [HVF samples](../build/mmu/hvf.log).
+[Bench](bench.fnl) rotates the three modes and alternates the boot order of two and one million round trips. Each value is the median of six paired differences divided by 999,998. The median within-round split penalty was 26.77 ns on 9vz and 25.31 ns on HVF. See [9vz samples](../build/mmu/vz.log) and [HVF samples](../build/mmu/hvf.log).
 
 Treat off and shared as tied. Enabling translation also enables normal cacheable memory, so this measures the net change. Split adds root selection, two TTBR writes and barriers per round trip. This is a hot, tiny working set. We have no estimate here for cold table walks, revocation, many ASIDs, device DMA or multicore shootdowns. Boot subtraction also removes most table construction cost.
 
@@ -46,12 +46,12 @@ From keel-spark with the [probe toolchain](../README.md#reproduce-on-apple-silic
 ```sh
 ./mmu/prove.sh
 ./mmu/access.sh
-python3 -B -m mmu.check tcg
-python3 -B -m mmu.check hvf
-python3 -B -m mmu.check vz
-python3 -B -m mmu.bench tcg --pairs 1
-python3 -B -m mmu.bench hvf
-python3 -B -m mmu.bench vz
+./fnl mmu/check.fnl tcg
+./fnl mmu/check.fnl hvf
+./fnl mmu/check.fnl vz
+./fnl mmu/bench.fnl tcg --pairs 1
+./fnl mmu/bench.fnl hvf
+./fnl mmu/bench.fnl vz
 ```
 
 Use `./mmu/build.sh` in place of the first command to build without proof. TCG independently checks the short exception trace in all three modes. The VZ runs require the signed 9vz launcher.

@@ -17,7 +17,7 @@ The crucial boundary is the actor's **receive point**. When the timer interrupts
 
 ## What ran
 
-The [EL0 program](user.S) checks an ordered sequence number in a register and on the actor's stack, verifies each reply token and checks the result of summing integers. A offers 20 ms, B offers 40 ms. Each starts with 10 seconds available. The normal workload sums 1,024 terms for A and 2,048 for B. The swapped workload exchanges the work and leaves both grants alone. The [harness](check.py) checks that the five images are identical outside the EL0 code page.
+The [EL0 program](user.S) checks an ordered sequence number in a register and on the actor's stack, verifies each reply token and checks the result of summing integers. A offers 20 ms, B offers 40 ms. Each starts with 10 seconds available. The normal workload sums 1,024 terms for A and 2,048 for B. The swapped workload exchanges the work and leaves both grants alone. The [harness](check.fnl) checks that the five images are identical outside the EL0 code page.
 
 Stress results on this Mac, 18 December 2026. Each boot ran 2,048 pairs. A test gate targets a common counter tick. Each group of four forces A first once, B first once and leaves two orders open. First wins below count only the unforced half.
 
@@ -58,8 +58,8 @@ From keel-spark with the [toolchain](../README.md#reproduce-on-apple-silicon) an
 ```sh
 ./passive/prove.sh
 ./passive/model/check.sh
-python3 passive/check.py tcg --runs 4
-python3 passive/check.py hvf --runs 12
+./fnl passive/check.fnl tcg --runs 4
+./fnl passive/check.fnl hvf --runs 12
 ```
 
 For images alone run `./passive/build.sh`. Inspect the generated [claim](../build/passive/trace.dis#L906), [handoff](../build/passive/trace.dis#L1005), [settlement](../build/passive/trace.dis#L1599) and [actor](../build/passive/trace.dis#L1775).

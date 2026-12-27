@@ -30,7 +30,7 @@ The compiler sums 8,388,608 terms for the build. After the first 4,096 it yields
 
 ## Measurements · 18 December 2026
 
-The [checker](check.py) compares the images byte for byte outside three settings in the EL0 page. These are the inheritance flag, urgent mask and cancellation flag. Each digit below is a dispatch. Digits 1, 2 and 3 identify the client funding the compiler. Digit 4 is the medium job. The first two dispatches cover the prefix and timed portion of the build.
+The [checker](check.fnl) compares the images byte for byte outside three settings in the EL0 page. These are the inheritance flag, urgent mask and cancellation flag. Each digit below is a dispatch. Digits 1, 2 and 3 identify the client funding the compiler. Digit 4 is the medium job. The first two dispatches cover the prefix and timed portion of the build.
 
 | EL0 policy | Order | HVF response | HVF request charge | TCG response |
 |---|---|---:|---:|---:|
@@ -56,8 +56,8 @@ From keel-spark with the [cross tools](../README.md#reproduce-on-apple-silicon) 
 ```sh
 ./inversion/prove.sh
 ./inversion/model/check.sh
-python3 inversion/check.py tcg --runs 6
-python3 inversion/check.py hvf --runs 24
+./fnl inversion/check.fnl tcg --runs 6
+./fnl inversion/check.fnl hvf --runs 24
 ```
 
 For just the eight images run `./inversion/build.sh`.

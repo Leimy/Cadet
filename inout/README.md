@@ -25,6 +25,6 @@ Follow the [tool setup](../README.md) first. The build derives the alternate exe
 
 ```sh
 ./compare.sh --prove
-python3 -B time_steps.py hvf
-python3 -B time_steps.py vz
+./fnl time_steps.fnl hvf
+./fnl time_steps.fnl vz
 ```

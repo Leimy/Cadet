@@ -36,6 +36,6 @@ From the parent directory with the [tools configured](../README.md), run the fol
 
 ```sh
 ./inline/build.sh
-python3 -B inline/bench.py hvf
-python3 -B inline/bench.py vz
+./fnl inline/bench.fnl hvf
+./fnl inline/bench.fnl vz
 ```

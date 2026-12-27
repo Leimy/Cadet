@@ -39,7 +39,7 @@ Median intervals from [11 QEMU HVF boots per case](../build/relay/hvf.log). Comp
 | Initial grant exhausted | 12.395 | 5.000 | 7.393 | 0.625 | 0 / 0 |
 | Canceled after funding | 5.001 | 5.000 | 0 | 0.333 | 0 / 0 |
 
-The [host checks](check.py) require exact tick conservation for each compiler account, an unchanged mux balance while blocked, and the expected result or cancellation. The delay case bills the 25 ms to the test agent. The guest also checks that B's grant has spent zero before resumption. These checks passed on [TCG](../build/relay/tcg.log) too.
+The [host checks](check.fnl) require exact tick conservation for each compiler account, an unchanged mux balance while blocked, and the expected result or cancellation. The delay case bills the 25 ms to the test agent. The guest also checks that B's grant has spent zero before resumption. These checks passed on [TCG](../build/relay/tcg.log) too.
 
 A blocked actor retains its frame, stack, tickets and any reserved resources. Deadlines still advance. This fixture charges intervals between kernel entries, including dispatch work. Sponsor control code and the client's setup and final checks are outside the measured grants. Timer delivery may run late. The debit saturates at the available grant. This is a fixed single-call schedule with one change of sponsor. Only the compiler has enforced timer preemption. Exhausting B's grant or the mux reserve would halt this test. A production scheduler still needs a policy for those outcomes.
 
@@ -54,8 +54,8 @@ From keel-spark with the [toolchain](../README.md#reproduce-on-apple-silicon) an
 ```sh
 ./relay/prove.sh
 ./relay/model/check.sh
-python3 relay/check.py tcg
-python3 relay/check.py hvf --runs 11
+./fnl relay/check.fnl tcg
+./fnl relay/check.fnl hvf --runs 11
 ```
 
 For a build alone use ./relay/build.sh. Read the [Ada dispatcher](relay.adb), [generated dispatcher](../build/relay/fast.dis#L844) and [generated userspace code](../build/relay/fast.dis#L1660).

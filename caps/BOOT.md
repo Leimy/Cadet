@@ -56,9 +56,9 @@ Run from keel-spark using the local build cache or supply JAVA and TLA_JAR and a
 ./caps/prove.sh
 ./caps/model/check.sh
 build/caps/tools/lean/bin/lean caps/model/Delegation.lean
-python3 -B -m caps.bench tcg
-python3 -B -m caps.bench hvf
-python3 -B -m caps.bench vz
+./fnl caps/bench.fnl tcg
+./fnl caps/bench.fnl hvf
+./fnl caps/bench.fnl vz
 ```
 
 The [two-CPU activation probe](../duplex/ACTORS.md) exercises one step toward that bootstrap. An EL0 client consumes a one-shot grant to start a bound server from preallocated resources.

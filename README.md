@@ -46,7 +46,7 @@ For the download, follow [the Mac guide](mac/README.md). The commands below are 
 | [Hosted REPL](spaces/REPL.md) · `./spaces/repl.sh --demo` | Fennel and [Spaces](spaces/SPACES.md) run on the Mac. The demo creates a temporary `:trial` fork and a `:worker`. No VM starts. |
 | [Cadet for Mac](mac/README.md) · `open build/mac/Cadet.app` | AppKit and hosted Fennel. One four-CPU Keel guest by default, persistent guest Spaces and sponsor ledger, up to three drawings. Local vsock and optional UDP with `--station HOST`. The optional `--studio` painter still boots once per drawing. |
 | [Optional networked desktop](display/README.md) · `./display/terminal.sh --live` | The Mac hosts the shell and [compiler](spaces/compiler.lua). Separate guest actors own the [programs and namespaces](display/README.md#where-does-my-program-live) and [ledger](display/README.md#who-pays-the-bookkeeper). The guest reads `:desktop-boot` and [loads the installed programs](display/initial/space_loader.adb) before the prompt opens. The [initial SPARK actor](net/initial/network_start.adb) sets up the device, starts a scheduler per CPU and a serial actor, then waits. Network actors, drawing programs, the [compositor](display/live/compositor.adb) and the [work queues](display/initial/work_queues.ads) run in guest user mode. |
-| [Standalone Keel](kernel/initial/README.md) · `python3 native/initial/run.py hvf --schedule` | A small first program creates a scheduler and a worker. It delegates permission to run the worker without granting access to its private memory. Build with `./native/build.sh --initial`. |
+| [Standalone Keel](kernel/initial/README.md) · `./fnl native/initial/run.fnl hvf --schedule` | A small first program creates a scheduler and a worker. It delegates permission to run the worker without granting access to its private memory. Build with `./native/build.sh --initial`. |
 | [Guest formulas](formula/LIVE.md) · `(c.connect :hvf)` | A fixed four-CPU guest runs a Fennel computation on a snapshot of a hosted fork. |
 | [Standalone UDP](net/STACK.md#run-the-stack-on-the-desktop-kernel) · `(c.connect :hvf :network)` | From the plain REPL, start the same guest image with just the network services. Build with `./net/initial/build.sh`. |
 | [Clerks and UDP](LOADER.md) · `(c.connect :hvf :native)` | One guest runs [clerks](native/clerk.c), [supervisors](native/router.c) and [network actors](net/STACK.md) with the older [privileged C dispatcher](kernel/dispatch.c) and [user-mode scheduler](native/scheduler.c). |
@@ -73,7 +73,7 @@ The prompt acts as `:user`. Start with `(c.station)`. Here `c` is short for `cad
 
 ## Choose a CPU count
 
-The Mac app defaults to **4 vCPUs** and accepts **4–16**. The networked desktop and native REPL guests default to four and accept **4–36**. All counts are subject to host support. Set `CADET_CPUS=10` before a command to change its default. An explicit count wins. The standalone `native/initial/run.py` and `display/check-initial.py --outage` tests use `--cpus` and default to four independently of that variable. No kernel rebuild is needed.
+The Mac app defaults to **4 vCPUs** and accepts **4–16**. The networked desktop and native REPL guests default to four and accept **4–36**. All counts are subject to host support. Set `CADET_CPUS=10` before a command to change its default. An explicit count wins. The standalone `native/initial/run.fnl` and `display/check-initial.py --outage` tests use `--cpus` and default to four independently of that variable. No kernel rebuild is needed.
 
 | Session | Example |
 |---|---|

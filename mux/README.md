@@ -23,7 +23,7 @@ Median guest virtual-counter intervals in microseconds over 11 fresh boots per c
 | B first | 0.083 | 0.083 | 4999.917 | 0.542 |
 | B first, stuck cleanup | 5000.083 | 5000 | 0 | 0.583 |
 
-B spent zero ticks during A's work and cleanup in every run. The [harness](check.py) checks the original parked balance, the balance at resumption and a separate snapshot spanning cleanup, including when B has already returned. The guest emits its report after accounting ends.
+B spent zero ticks during A's work and cleanup in every run. The [harness](check.fnl) checks the original parked balance, the balance at resumption and a separate snapshot spanning cleanup, including when B has already returned. The guest emits its report after accounting ends.
 
 **The cap bounds the bill.** Interrupt delivery, dispatch and host scheduling can add elapsed time. [TCG](../build/mux/tcg.log) took about 7.55 ms to stop the 5 ms spin. Excess time is unbilled in this probe. A scheduler would have to allow for that overhead. The tiny cleanup just clears two words, so the short timings are sensitive to counter granularity. These are illustrative measurements.
 
@@ -42,8 +42,8 @@ From keel-spark with the [toolchain](../README.md#reproduce-on-apple-silicon) an
 ```sh
 ./mux/prove.sh
 ./mux/model/check.sh
-python3 mux/check.py tcg
-python3 mux/check.py hvf --runs 11
+./fnl mux/check.fnl tcg
+./fnl mux/check.fnl hvf --runs 11
 ```
 
 Use ./mux/build.sh for builds alone. The probe assumes QEMU virt GICv3 and PL011 addresses. TCG checks the [exception trace](../build/mux/split/deferred-overrun.log) against [generated code](../build/mux/split/deferred-overrun.dis#L755), including a single entry at the mux start address and both interrupted PCs.

@@ -56,5 +56,5 @@ sh net/link-actors.sh build/net/initial "$d/datagrams.o"
 "$cc" --RTS=build/rts -gnat2022 -mgeneral-regs-only -Os -fno-pie \
     -c net/space_guard.ads -o "$d/space_guard.o"
 ./sql/build.sh --station
-python3 -B display/initial/pack.py
+./fnl display/initial/pack.fnl
 touch build/display/live/initial.stamp

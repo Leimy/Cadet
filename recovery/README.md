@@ -45,8 +45,8 @@ From keel-spark with the [toolchain](../README.md#reproduce-on-apple-silicon) an
 ```sh
 ./recovery/prove.sh
 ./recovery/model/check.sh
-python3 recovery/check.py tcg
-python3 recovery/check.py hvf
+./fnl recovery/check.fnl tcg
+./fnl recovery/check.fnl hvf
 ```
 
 Use ./recovery/build.sh for builds alone. The QEMU virt guest reuses the mux page tables, virtual timer and UART setup. The harness checks the serial ledger and, on TCG, interrupt PCs, job counts and persistent entry points.

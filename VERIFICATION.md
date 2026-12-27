@@ -195,10 +195,10 @@ Run from the project root after toolchain setup.
 ```sh
 ./check-models.sh
 ./kernel/initial/prove.sh
-python3 native/initial/run.py tcg --parallel
+./fnl native/initial/run.fnl tcg --parallel
 ```
 
-The [coverage check](kernel/initial/check-coverage.py) examines GNATprove reports for Machine, Grants, Regions and Pages. It flags skipped proofs and missing SPARK coverage for reported kernel declarations. Three imports have specifications only. The assembly implements `Fresh_Memory`, `Seal_Image` and `Wake` in [entry.S](kernel/initial/entry.S).
+The [coverage check](kernel/initial/check-coverage.fnl) examines GNATprove reports for Machine, Grants, Regions and Pages. It flags skipped proofs and missing SPARK coverage for reported kernel declarations. Three imports have specifications only. The assembly implements `Fresh_Memory`, `Seal_Image` and `Wake` in [entry.S](kernel/initial/entry.S).
 
 ## Losing a CPU during a turn
 

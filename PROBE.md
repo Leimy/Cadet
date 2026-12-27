@@ -26,17 +26,17 @@ The proof assumes serialized transitions, a trusted CPU ID and decoded operation
 
 The [Alire GNAT FSF releases](https://github.com/alire-project/GNAT-FSF-builds/releases) supply GNAT and GNATprove 16.1.0 and GPRbuild 26. The bare-metal compiler needs a System declaration. This subset needs only the [Light profile's system.ads](https://github.com/AdaCore/bb-runtimes/blob/854b50ec30e7abb1874e56e0a1c5b32b76d40137/aarch64/__init__.py#L71-L76). Using additional Ada facilities may require more runtime units. [GCC's general-registers-only flag](https://gcc.gnu.org/onlinedocs/gcc/AArch64-Options.html) applies to compiler output. Inspect hand assembly separately.
 
-Run in this directory with Python 3, QEMU and optionally the signed 9vz launcher. The tool script checks SHA-256 digests and extracts to `.tools/` by default. Set `KEEL_TOOLS` to an absolute directory to use an external cache. The tests on this Mac used a temporary cache. No system toolchain installation is needed.
+Run in this directory with the [Fennel runner](host/README.md), QEMU and optionally the signed 9vz launcher. The tool script checks SHA-256 digests and extracts to `.tools/` by default. Set `KEEL_TOOLS` to an absolute directory to use an external cache. The tests on this Mac used a temporary cache. No system toolchain installation is needed.
 
 ```sh
 ./tools.sh
 ./prove.sh
-python3 run.py hvf
-python3 run.py tcg
-NINE_VZ="$HOME/srcs/9vz/9vz" python3 run.py vz
+./fnl run.fnl hvf
+./fnl run.fnl tcg
+NINE_VZ="$HOME/srcs/9vz/9vz" ./fnl run.fnl vz
 ```
 
-Use `./build.sh` for just the build. Inspect `build/probe.dis`, `build/probe.map` and `build/proof/gnatprove/gnatprove.out`. The bare image is `build/probe.img`. For a direct run use `9vz -kernel build/probe.img -cpus 1 -mem 1 -nonet`. Use the Python wrapper for a timeout and state check.
+Use `./build.sh` for just the build. Inspect `build/probe.dis`, `build/probe.map` and `build/proof/gnatprove/gnatprove.out`. The bare image is `build/probe.img`. For a direct run use `9vz -kernel build/probe.img -cpus 1 -mem 1 -nonet`. Use the Fennel wrapper for a timeout and state check.
 
 ## Timing on this Mac
 

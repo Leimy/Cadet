@@ -8,12 +8,12 @@ The [Mac app](../../mac/README.md) compiles these privileged sources for the App
 
 ## Try it
 
-From `keel-spark`, after [toolchain setup](../../README.md#reproduce-on-apple-silicon), build once. Subsequent runs require Python, QEMU and the build products. Use `tcg` in place of `hvf` for emulation.
+From `keel-spark`, after [toolchain setup](../../README.md#reproduce-on-apple-silicon), build once. Subsequent runs use QEMU and the checkout’s [Fennel runner](../../host/README.md). Use `tcg` in place of `hvf` for emulation.
 
 ```sh
 ./native/build.sh --initial
-python3 native/initial/run.py hvf --schedule
-python3 native/initial/run.py hvf --parallel --cpus 10
+./fnl native/initial/run.fnl hvf --schedule
+./fnl native/initial/run.fnl hvf --parallel --cpus 10
 ```
 
 For a disposable Drawterm desktop, use
@@ -38,7 +38,7 @@ Omit `--fresh` to reopen your usual collection. Choose 4–36 CPUs at launch. Th
 
 Both the live desktop and the headless `:network` profile use this sequence. The live desktop loads drawing clients alongside the network stack. The headless profile has no drawing actors. A persistent receiver uses one free scheduler slot for its bookkeeper.
 
-1. The [board record](../../display/initial/pack.py) selects endowment 3. It requires construction and console rights, a periodic budget and no extra boot images. The fixed DMA area occupies the physical window otherwise used for those images.
+1. The [board record](../../display/initial/pack.fnl) selects endowment 3. It requires construction and console rights, a periodic budget and no extra boot images. The fixed DMA area occupies the physical window otherwise used for those images.
 2. [Network_Start](../../net/initial/network_start.adb) is trusted user code. It verifies the VirtIO PCI layout, requires `ACCESS_PLATFORM` and sets up SMMUv3 translation for requester 8 to eight DMA pages before enabling bus mastering. It then calls Start. When init endows the service constructor, Keel removes init's setup mappings, including PCI, SMMU and translation tables.
 3. The [CPU 0 scheduler](../../net/initial/network.adb) admits four network ELFs from the installed program Spaces on the desktop or through the [serial loader](../../display/initial/receive_image.adb) on the headless profile. It links adjacent actors with data pages and notifications. Only the NIC receives the eight DMA pages and four device register pages. The grant is pinned to that execution until reset. Reusing a context gives the new actor no device rights.
 4. The driver arms the line. When CPU 0 takes the level interrupt, [entry.S](entry.S) masks it, advances an event counter and acknowledges it. The scheduler checks the counter across serial and queue waits, wakes the NIC and publishes work. The NIC clears the device status, rearms the line and drains both rings. A wake grants no CPU time. Further packet processing can wait for sponsorship.
@@ -79,7 +79,7 @@ The [parallel test](../../native/initial/parallel.adb) creates three children. E
 
 ## Who can run the worker?
 
-[The launcher](../../native/initial/run.py) supplies three trusted, separately linked AArch64 ELFs. All three use the same virtual entry address. Only [the initial actor](../../native/initial/director.adb) starts at boot. The names and responsibilities below are entirely in user space.
+[The launcher](../../native/initial/run.fnl) supplies three trusted, separately linked AArch64 ELFs. All three use the same virtual entry address. Only [the initial actor](../../native/initial/director.adb) starts at boot. The names and responsibilities below are entirely in user space.
 
 | Actor | What it receives in the default 100 ms example |
 |---|---|
@@ -131,9 +131,9 @@ The optional large image uses two 2 MiB blocks above the context pool. The first
 ## Recursive creation
 
 ```sh
-python3 native/initial/run.py hvf
-python3 native/initial/run.py hvf --no-create
-python3 native/initial/run.py hvf --spare 7 --ms 250
+./fnl native/initial/run.fnl hvf
+./fnl native/initial/run.fnl hvf --no-create
+./fnl native/initial/run.fnl hvf --spare 7 --ms 250
 ```
 
 [Chain](../../native/initial/chain.adb) uses [Launch](../../native/initial/actors.adb), a user-mode helper that creates, runs and collects a child using the original ELF. In the default run on a 24 MHz guest the first messages are
@@ -148,7 +148,7 @@ Each row draws from the previous row's grant. `rights=3` combines construction (
 
 ## Boundaries and evidence
 
-The [board grant](../../display/initial/pack.py) at `0x400a0000` has six 64-bit words for rights, spare contexts, milliseconds, extra boot images, the optional endowment and the period in milliseconds. The last two default to zero for the one-shot examples. [Entry](entry.S) and [Regions](regions.adb) establish the first mapping. Each new context has 32 KiB of private data initialized from its image and a cleared 16 KiB stack. The selected code is read-only. Only a console grant maps the UART.
+The [board grant](../../display/initial/pack.fnl) at `0x400a0000` has six 64-bit words for rights, spare contexts, milliseconds, extra boot images, the optional endowment and the period in milliseconds. The last two default to zero for the one-shot examples. [Entry](entry.S) and [Regions](regions.adb) establish the first mapping. Each new context has 32 KiB of private data initialized from its image and a cleared 16 KiB stack. The selected code is read-only. Only a console grant maps the UART.
 
 This profile supports 48 live contexts, up to three boot-supplied images and a set of named runners per target. Each target reserves 48 identity words, costing 18 KiB in total. Construction covers any supplied boot image. The desktop has three client channels. At 36 CPUs the full desktop uses all 48 contexts including init, the serial actor, 36 schedulers, the compositor, three clients, four network actors, the bookkeeper and the collection actor. A single lock serializes kernel state transitions, including page-table construction and image copying. The lock is released before any interrupt wait or return to user mode. Revocation takes effect between turns. An owner waiting for its scheduler must regain control first. The timer charges from dispatch through trap entry. Kernel work between those intervals is outside the grants. When the initial actor stops, the board powers off.
 
@@ -158,9 +158,9 @@ This profile supports 48 live contexts, up to three boot-supplied images and a s
 ./net/initial/build.sh
 python3 display/check-initial.py
 python3 -Bu net/initial/check.py tcg --cpus 4
-python3 native/initial/run.py tcg --check
-python3 native/initial/run.py hvf --check
-python3 native/initial/run.py tcg --parallel --cpus 36
+./fnl native/initial/run.fnl tcg --check
+./fnl native/initial/run.fnl hvf --check
+./fnl native/initial/run.fnl tcg --parallel --cpus 36
 ```
 
 The [build guard](check-link.sh) checks the full privileged link map and the language and source recorded for each compilation unit before producing the boot image. The only inputs are Machine, Grants and Regions in SPARK, plus AArch64 entry and memory routines. `Convention => C` specifies a calling convention. The [negative test](check-rejection.sh) tries an additional C object and a C object under an allowed filename. The [desktop test](../../display/check-initial.py) compares the kernel bytes, checks tickless idle and placement on 4 and 36 TCG CPUs and forces replenishment with a 1 ms allowance every 20 ms. See the [renewal evidence](../../VERIFICATION.md#independent-service-budgets).

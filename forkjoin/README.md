@@ -13,7 +13,7 @@ While active, two equations hold in the fixture.
     original grant = spent + returned to client + outstanding
     outstanding    = sum of unused shares of unfinished workers
 
-The [host checker](check.py) reconstructs both refunds from the individual charges at each boot. The [model](model/ForkJoin.tla) checks the outstanding balance at every transition.
+The [host checker](check.fnl) reconstructs both refunds from the individual charges at each boot. The [model](model/ForkJoin.tla) checks the outstanding balance at every transition.
 
 - **Charge** debits the running worker's slice and the aggregate outstanding balance, increasing spent once.
 - **Complete** consumes one worker's completion right. It stages one result, credits the client's root account immediately and removes that amount from outstanding. The final completion closes the group and publishes the result vector. The client combines it in worker order in EL0.
@@ -60,9 +60,9 @@ From keel-spark with the [toolchain](../README.md#reproduce-on-apple-silicon) an
 ```sh
 ./forkjoin/prove.sh
 ./forkjoin/model/check.sh
-python3 forkjoin/check.py tcg
-python3 forkjoin/check.py steps
-python3 forkjoin/check.py hvf --runs 31
+./fnl forkjoin/check.fnl tcg
+./fnl forkjoin/check.fnl steps
+./fnl forkjoin/check.fnl hvf --runs 31
 ```
 
 For images alone run `./forkjoin/build.sh`. Inspect the generated [completion](../build/forkjoin/half.dis#L851), [cancellation](../build/forkjoin/half.dis#L947) and [dispatcher](../build/forkjoin/half.dis#L1020).

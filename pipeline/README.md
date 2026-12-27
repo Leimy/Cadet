@@ -27,7 +27,7 @@ The [EL0 stubs](user.S) use five address spaces on one vCPU. Each adds a distinc
 | late | After the client observes cancellation, let the generator finish on separate diagnostic time. Charging and replying against the old call both fail. |
 | empty | Lend only 2 ms from the pool. Cancel at exhaustion with zero ticks to refund. |
 
-The [TCG checker](check.py) follows each exception return against the linked disassembly. The shared [boot code](../mux/entry.S) names the client, compiler, optimizer and generator frames client_a, client_b, worker_a and worker_b respectively. The unused cleaner frame points to a trap. Only the late diagnostic resumes the canceled generator.
+The [TCG checker](check.fnl) follows each exception return against the linked disassembly. The shared [boot code](../mux/entry.S) names the client, compiler, optimizer and generator frames client_a, client_b, worker_a and worker_b respectively. The unused cleaner frame points to a trap. Only the late diagnostic resumes the canceled generator.
 
 ## Instruction counts and timing
 
@@ -61,9 +61,9 @@ From keel-spark with the [toolchain](../README.md#reproduce-on-apple-silicon) an
 ```sh
 ./pipeline/prove.sh
 ./pipeline/model/check.sh
-python3 pipeline/check.py tcg
-python3 pipeline/check.py steps
-python3 pipeline/check.py hvf --runs 31
+./fnl pipeline/check.fnl tcg
+./fnl pipeline/check.fnl steps
+./fnl pipeline/check.fnl hvf --runs 31
 ```
 
 Use `./pipeline/build.sh` for images alone. The steps mode uses QEMU's one-insn-per-tb TCG option. The linked [dispatcher](../build/pipeline/generator.dis#L986) and [generated close operation](../build/pipeline/generator.dis#L887) are available alongside the images.

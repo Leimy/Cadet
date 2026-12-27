@@ -51,8 +51,8 @@ From keel-spark with the [probe tools](../README.md#reproduce-on-apple-silicon) 
 ```sh
 ./budget/prove.sh
 ./budget/model/check.sh
-python3 budget/check.py tcg
-python3 budget/check.py hvf --runs 11
+./fnl budget/check.fnl tcg
+./fnl budget/check.fnl hvf --runs 11
 ```
 
 Use ./budget/build.sh for builds alone. Read the [generated dispatcher](../build/budget/armed.dis#L713), [charge](../build/budget/armed.dis#L1312) and [revoke](../build/budget/armed.dis#L1345). The [entry shim](entry.S) uses the same [five-frame assembly](../five.inc) as the recovery probe. Both use QEMU virt with GICv3 and a PL011 console.

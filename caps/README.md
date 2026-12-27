@@ -57,9 +57,9 @@ Run from keel-spark with the [probe toolchain](../README.md#reproduce-on-apple-s
 
 ```sh
 ./caps/prove.sh
-python3 -B -m caps.bench tcg
-python3 -B -m caps.bench hvf --pairs 8
-python3 -B -m caps.bench vz --pairs 8
+./fnl caps/bench.fnl tcg
+./fnl caps/bench.fnl hvf --pairs 8
+./fnl caps/bench.fnl vz --pairs 8
 ```
 
 Use `./caps/build.sh` to build without proof. Without `--pairs` the runner checks the demo and both short IPC images. TCG also checks [the EL0 trace](../build/caps/split/demo.log) against the symbols of the linked image.

@@ -1,0 +1,36 @@
+(local p (require :host.probe))
+(local s (require :host.suite))
+(local forwarded {:nested 5 :leaf 1 :armed 5})
+(fn trace [scenario t]
+  (local a t.addr)
+  (local loop (if (. forwarded scenario) a.grandchild a.child_busy))
+  (local returns [(if (= scenario :armed) :revoked :paused)])
+  (when (= scenario :resume) (table.insert returns :resumed))
+  (local targets (icollect [ip (string.gmatch t.log "%[IRQ%][^%[]-with ELR 0x%x+[^%[]-return from AArch64 EL1 to AArch64 EL0 PC (0x%x+)")] (tonumber ip)))
+  (assert (= (length targets) (length returns) (length t.irq) (p.count t.log "[IRQ]")))
+  (each [i target (ipairs targets)]
+    (assert (and (s.loop-pc (. t.irq i) loop 4) (= target (- (. a (. returns i)) 4)))))
+  (each [_ key (ipairs [:child :sibling :replacement])] (assert (= 1 (s.occurrences t.pcs (. a key)))))
+  (when (= scenario :resume) (assert (= (. t.pcs (+ 1 (s.at t.pcs (. targets 1)))) (. t.irq 1))))
+  (for [i (s.at t.pcs (- a.revoked 4)) (length t.pcs)]
+    (local pc (. t.pcs i))
+    (assert (or (< pc a.child) (>= pc a.sibling)) "revoked branch resumed")))
+(fn run [engine scenario]
+  (local (words t) (s.guest engine (.. "build/budget/" scenario)))
+  (when t (trace scenario t))
+  (local [hz issued sent spent direct nested refund peer0 peer1 interrupts raw returned final-spent peer-left fresh root] words)
+  (local unit (// hz 200))
+  (local exhausted (= scenario :exhausted))
+  (assert (and (= issued (* unit (if exhausted 1 8))) (= sent (* unit (or (. forwarded scenario) 0)))
+               (= interrupts (if (= scenario :resume) 2 1)) (>= raw (* interrupts unit))
+               (> spent 0) (<= spent raw) (or (= raw spent) exhausted (= scenario :leaf))
+               (= (= refund 0) exhausted) (= (> nested 0) (or (= scenario :nested) (= scenario :armed)))
+               (<= nested sent) (<= direct (- issued sent)) (= issued (+ spent refund))
+               (= refund (+ direct nested)) (= peer0 peer1 (// hz 50)) (< 0 peer-left peer1)
+               (= returned (- (* 4 peer0) spent)) (= root (- returned (* 2 unit)))
+               (< 0 fresh (* 2 unit)) (> final-spent spent)
+               (= (+ root final-spent peer-left fresh) (* 5 peer0))) scenario)
+  (s.ms hz [raw spent direct nested refund peer1]))
+(s.samples (s.config) [:direct :nested :resume :exhausted :leaf :armed] run
+  (fn [scenario row] (p.printf "%-9s PASS ms raw %.6f charged %.6f child %.6f leaf %.6f refund %.6f sibling %.3f"
+                            scenario (table.unpack row))) true)

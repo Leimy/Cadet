@@ -47,7 +47,7 @@ Keel can enforce tickets, grants, generation checks and a single winning complet
 
 [GNATprove](../build/delivery/proof.log) discharged 130 checks across the project. The [SPARK contracts](delivery.ads) cover grant conservation, an unchanged compiler frame and ledger after the inner reply, no further compiler dispatch, preservation of the parked mux and zero new spending during its wait. [Close](delivery.adb) checks the actor, operation and live ticket independently of the original reserve. The assembly, preinstalled rights and device timing are outside the proof.
 
-The [host harness](check.py) checks the result, balances, timing and resumption PCs. In [TCG](../build/delivery/tcg.log) it also checks every ERET against the disassembly and each IRQ's saved PC. The guest exercises a forged reply, a wrong cancellation ticket, a wrong funding slot, an overdraw, a stale offer and reuse of the consumed inner ticket.
+The [host harness](check.fnl) checks the result, balances, timing and resumption PCs. In [TCG](../build/delivery/tcg.log) it also checks every ERET against the disassembly and each IRQ's saved PC. The guest exercises a forged reply, a wrong cancellation ticket, a wrong funding slot, an overdraw, a stale offer and reuse of the consumed inner ticket.
 
 The [TLA+ model](model/Delivery.tla) begins at mux exhaustion. It explores 33 distinct states with three units of work and four credits. It also allows cancellation just after funding, a race beyond the scripted guest. With weak fairness for runnable work and for funding or cancellation while continuously possible, the client eventually gets one outcome. With only runnable work guaranteed, [TLC leaves the mux parked forever](../build/delivery/model/Unsupervised.log) after two small grants. The checker also requires counterexamples when recomputation, a late second outcome or stale funding is enabled. The model is separate from the SPARK proof.
 
@@ -58,8 +58,8 @@ From keel-spark with the [toolchain](../README.md#reproduce-on-apple-silicon) an
 ```sh
 ./delivery/prove.sh
 ./delivery/model/check.sh
-python3 delivery/check.py tcg
-python3 delivery/check.py hvf --runs 11
+./fnl delivery/check.fnl tcg
+./fnl delivery/check.fnl hvf --runs 11
 ```
 
 Use `./delivery/build.sh` for the four images without running GNATprove.

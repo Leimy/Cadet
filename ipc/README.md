@@ -24,7 +24,7 @@ The [checked trace](../build/ipc/trace.log) for two calls visits the following E
 client → denied → server → received → resumed → stale → received
 ```
 
-The initial invalid slot returns to the client. During the second call the server tries the first ticket again. The server retains control until it supplies ticket 2. [The trace checker](check.py) compares return addresses with symbols from the linked guest.
+The initial invalid slot returns to the client. During the second call the server tries the first ticket again. The server retains control until it supplies ticket 2. [The trace checker](../host/probe.fnl) compares return addresses with symbols from the linked guest.
 
 ## Budget and proof
 
@@ -40,9 +40,9 @@ From keel-spark with the [toolchain](../README.md#reproduce-on-apple-silicon) av
 
 ```sh
 ./ipc/prove.sh
-python3 -B run.py tcg --ipc --bench
-python3 -B run.py hvf --ipc --bench
-python3 -B run.py vz --ipc --bench
+./fnl run.fnl tcg --ipc --bench
+./fnl run.fnl hvf --ipc --bench
+./fnl run.fnl vz --ipc --bench
 ```
 
 Use `./ipc/build.sh` to build without proof. Omit `--bench` for the short image. The TCG short run checks the exception trace. See [assembly entry](../build/ipc/probe.dis#L48), [Transfer](../build/ipc/probe.dis#L345), [Dispatch](../build/ipc/probe.dis#L425) and [Step](../build/ipc/probe.dis#L488).
