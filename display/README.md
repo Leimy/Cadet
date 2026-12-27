@@ -785,8 +785,8 @@ The launcher checks `CADET_DRAWTERM`, then `build/drawterm-cadet/drawterm`, then
 ./storage/prove.sh          # shared SPARK grant policy
 ./fnl display/check-collection.fnl hvf 4  # interrupted uploads and stale journals
 ./fnl display/check-book.fnl hvf   # import, reserve, crash and reboot
-python3 -B display/check-grants.py hvf  # or tcg
-python3 -B display/check-live.py hvf    # or tcg
+./fnl display/check-grants.fnl hvf  # or tcg
+./fnl display/check-live.fnl hvf    # or tcg
 ./display/terminal.sh --check-live
 ./fnl display/check-trial.fnl hvf # fork, crash, fallback and selective merge
 ./fnl display/check-boot.fnl hvf  # automatic startup from the two disks without a shell
@@ -800,6 +800,6 @@ python3 -B display/check.py
 
 The [scheduler race](initial/outage.adb) forces CPU 0 to run out of scheduler credit and CPU 1 to park. Look for a stolen continuation, at least one lost claim, seven more turns and one answer of 42. The winning CPU can vary. `--outage hvf` runs the same test under hardware virtualization. [Proof and test scope](../VERIFICATION.md#desktop-work-stealing) explains how this differs from losing a CPU mid-turn.
 
-[Guest checks](check-live.py) exhaust each startup actor, verify independent progress, compare the resumed simulation with an uninterrupted replay, restart both clients and check the SQLite receipts. The regression sends a stale kill, grant, Station query and four frame requests while the new client is funded. Its frame count and credit must stay unchanged until a correctly addressed request arrives. The [compiler and grant checks](check-grants.py) run the [Fennel build example](load.fnl) and drive both clocks through UTC midnight. `--check-live` compares the three displayed pictures with the guest drawings, saves a [local screenshot](../build/display/three-surfaces.png) and checks the lettering after a source edit.
+[Guest checks](check-live.fnl) exhaust each startup actor, verify independent progress, compare the resumed simulation with an uninterrupted replay, restart both clients and check the SQLite receipts. The regression sends a stale kill, grant, Station query and four frame requests while the new client is funded. Its frame count and credit must stay unchanged until a correctly addressed request arrives. The [compiler and grant checks](check-grants.fnl) run the [Fennel build example](load.fnl) and drive both clocks through UTC midnight. `--check-live` compares the three displayed pictures with the guest drawings, saves a [local screenshot](../build/display/three-surfaces.png) and checks the lettering after a source edit.
 
 The [landscape tests](check.py) exercise malformed frames, ELF layout, forked namespaces, compaction, removal and reopening. The window test submits actual Fennel forms, checks multiline Return, repaints one destination, compares both rectangles with the guest buffers and reads back the entire screen through `/dev/draw`. See [the last verified frame](../build/display/terminal.png) and [proof scope](../VERIFICATION.md#drawing-over-vsock).

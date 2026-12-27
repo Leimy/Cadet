@@ -54,7 +54,7 @@ CREATE TABLE IF NOT EXISTS items(name TEXT PRIMARY KEY,rev INTEGER NOT NULL,data
       (if (or (name:match "^%.elf%-%w%w%w%w%w%w$") (name:match "^%.txt%-%w%w%w%w%w%w$"))
           (do (assert (= (h.info path) :file) "invalid saved object")
               (table.insert rows (insert name (p.read path))))
-          (and (valid (string.gsub name "^ns_" "")) (not= (h.info path) :file) (h.info log))
+          (and (valid (string.gsub name "^ns_" "")) (or (= (h.info path) :dir) (= (h.info path) :link)) (h.info log))
           (do
             (assert (and (= (h.info path) :dir) (= (h.info log) :file) (or (not (h.info origin)) (= :file (h.info origin))))
                     "invalid saved Space")
