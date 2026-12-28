@@ -64,9 +64,16 @@
                             :pieces (icollect [i (pairs route.assembly.parts)] i)})
                 true))
         (and (= action :attach) (< (count links) limit))
-        (let [link (host.udp req.server)]
-          (link:connect req.client (number req.port))
+        (let [paired (and ?vz req.workerKey)
+              link (if paired (host.tcp req.client (. (require :linda.channel) :port)) (host.udp req.server))]
+          (when (not paired) (link:connect req.client (number req.port)))
           (local new (c.route link))
+          ;; Only the private Unix owner may pair this route with the
+          ;; authenticated worker session. No key is accepted over UDP.
+          (when paired
+            (set new.framed true)
+            (assert (= 64 (length req.workerKey)))
+            (set new.token (io-stream.unhex req.workerKey)))
           (tset links link conn) (tset consoles conn new)
           (set peak (math.max peak (count links)))
           (send conn {:result ready :port (link:port) :token (io-stream.hex new.token)})
@@ -96,7 +103,7 @@
             (when (and (not ok) (not (err:find "short child write"))) (error err)))
           (. links conn)
           (let [client (. links conn)
-                (ok frame) (pcall (fn [] (c.admit switch (. consoles client) (conn:recv 2048))))]
+                (ok frame) (pcall (fn [] (c.admit switch (. consoles client) (c.get conn (. consoles client :framed)))))]
             (if (not ok) (close client)
                 frame (do (stream:send (string.pack ">s4" frame))
                           (when ?vz (control :delivered)))))

@@ -92,9 +92,7 @@
                             "," name lane ",spixels_i" tile "_s"))
           (local r (split (io.query header i) " "))
           (check (or (and (= :stored (. r 1)) (> (natural (. r 2)) (. jobs.revs i)))
-                     (and peer (or (= :closed (. r 1)) (= :stale (. r 1))))))
-          ;; Pace the live demonstration without occupying a worker CPU.
-          (io.sleep_ms (if peer 45 100)))
+                     (and peer (or (= :closed (. r 1)) (= :stale (. r 1)))))))
         (publish-sums jobs first end-index)))
 
   ;; This closed workload has one producer and one recovery authority.
@@ -198,8 +196,8 @@
       (publish wave 1 16)
       (publish wave 17 32)
       (check false))
-    ;; A new wave reuses the pages. Commit the pixels before reuse.
-    (if image (publish wave 1 (length wave.tiles)) (set previous wave))
+    ;; Join snapshots the finished lanes before their pages are reused.
+    (set previous wave)
     (set wave pending))
   (when previous (publish previous 1 (length previous.tiles)))
   (when (and (not peer) (= total 40)) (recover))

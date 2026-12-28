@@ -25,6 +25,7 @@
     NSTask *farm;
     BOOL farmTest;
     BOOL imageTest,imageReopened,imagePreview;
+    unsigned traceWait;
     NSMutableDictionary<NSString *,SpaceWindow *> *documents;
     SpaceWindow *documentSource;
     NSMutableString *documentReply;

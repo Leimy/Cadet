@@ -24,8 +24,8 @@
     (local sample (read uart 16))
     (assert (and (= ticket (. sample 2)) (< 0 (. sample (+ i 4))))))
   hz)
-(fn network [uart wire link token]
-  (local r (relay wire link token {:role :client :station true :resident true}))
+(fn network [uart wire link token framed]
+  (local r (relay wire link token {: framed :role :client :station true :resident true}))
   (fn delay [n cut]
     ;; Hold the actual Ethernet frame in the private NIC socket. Close
     ;; only this worker guest, leaving the relay available.
@@ -147,7 +147,16 @@
           (local n (if (= op 4) (. (read uart 1) 1) 0))
           (assert (<= 0 n 240))
           (local reclaimed (if (> n 0) (read uart n) []))
-          {:state :done : tiles : waves : peak : requests :moves n : reclaimed
+          (local trace [])
+          (when (and cfg.image (= op 4) (> tiles 0))
+            (assert (<= tiles 240))
+            (each [_ v (ipairs (read uart tiles))]
+              (local lane (band 63 (rshift v 8)))
+              (local start (band 0x1ffffff (rshift v 14)))
+              (local finish (rshift v 39))
+              (assert (and (<= 1 lane cfg.width) (< start finish) (<= finish (+ 1 (* 10000 (/ span hz))))))
+              (table.insert trace [(band v 255) lane start finish])))
+          {:state :done : trace : tiles : waves : peak : requests :moves n : reclaimed
            :time (/ span hz) :waiting (/ waiting hz) :policy (/ policy hz)
            :charge (/ charge hz) :common (/ overlap hz) :first (/ first hz) :last (/ last hz)})))
   (fn sums []
@@ -175,9 +184,13 @@
   (with-open [conn wire pass inherited uart (h.spawn args inherited)]
     (pass:close)
     (local hz (boot uart cpus cfg.vz))
-    (local (request r crash) (network uart conn link token))
-    (local outcome (run request (fn [indices ?during] (wave uart hz indices ?during))
-                        (and cfg.resident (resident uart r hz cfg crash))))
+    ;; The resident peer parks here after boot, before accepting a Space.
+    (local route (if cfg.accept (cfg.accept (uart:pid)) token))
+    (local outcome
+      (when route
+        (local (request r crash) (network uart conn (or cfg.socket link) route cfg.framed))
+        (run request (fn [indices ?during] (wave uart hz indices ?during))
+             (and cfg.resident (resident uart r hz cfg crash)))))
     (when (not= :lost outcome)
       (uart:send (words 0 0 0 0 0))
       (read uart 40)

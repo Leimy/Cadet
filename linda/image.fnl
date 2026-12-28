@@ -13,6 +13,8 @@
 (local vz (= opts.accel :vz))
 (assert (and (or vz (= opts.accel :hvf)) (not (and opts.reopen opts.host))))
 (h.private)
+(when (and opts.host vz)
+  ((. (require :linda.channel) :connect) opts.host :status (fn [] true)))
 (local dir (or (os.getenv :CADET_IMAGE_DIR) ".cadet"))
 (p.run ["mkdir" "-p" dir])
 (local path (or opts.reopen (string.match (p.run ["mktemp" "-d" (.. dir "/m-XXXXXXXX")]) "^(.+)\n$")))
@@ -26,7 +28,7 @@
   (p.write (.. dest ".tmp") data)
   (assert (os.rename (.. dest ".tmp") dest)))
 (fn html [data] (replace index (string.gsub template "@state@" (fn [] data))))
-(fn message [proc] (h.json (s.line proc 8192 90000)))
+(fn message [proc] (if (= (type proc) :table) (proc.message) (h.json (s.line proc 16384 90000))))
 (fn status [] (client.manage cfg :status))
 (local app (or (os.getenv :CADET_IMAGE_APP) "build/mac/Cadet.app"))
 (when opts.open
@@ -66,6 +68,7 @@
     (when (not opts.reopen)
       (assert (< (tonumber (text:match "Closed native image after (%d+)"))
                  (tonumber (text:match "Reopened native image with (%d+)")) 240)))
+    (when (h.info (.. root "/Workers.json")) (assert (text:find "PASS worker timeline")))
     (assert (= data (p.read (.. preview ".tiles"))) "desktop disagrees with independent guest")
     (print "PASS native desktop matches independent observer, every owner, revision and pixel")))
 (fn observe [id ?stop]
@@ -133,7 +136,7 @@
   (local apple (and vz (bundle.apple)))
   (fn node [name host width use]
     (local bytes (or apple (bundle.package {:initial true :farm true :portable (and host opts.portable)})))
-    (worker root host bytes {:space id : name : width : total :resident true :image true : vz}
+    (worker root host bytes {:space id : name : width : total :resident true :image true : vz :direct vz}
       (fn [proc] (assert (= :ready (. (message proc) :state))) (use proc))))
   (fn start [a ?b]
     (assert (= 241 (. (status) :cursor)))
@@ -147,20 +150,26 @@
     (when opts.test
       (observe id 24)
       (local before (. (status) :cursor))
-      (h.poll [] 1200)
+      (h.poll [] 250)
       (local after (. (status) :cursor))
       (assert (> after before))
       (p.printf "Observer guest closed. Station advanced from %d to %d" before after))
     (local (counts cursor) (observe id))
+    (local reports {})
     (fn verify [proc key width]
       (local x (message proc))
       (assert (and (= x.state :done) (= x.tiles (. counts key))))
+      (tset reports key x)
       (when opts.test (assert (= x.peak width) "no full overlapping wave observed"))
       (p.printf "%s published %d rectangles, largest fully overlapping wave %d, %.3fs" key x.tiles x.peak x.time)
       x.moves)
     (local moves (verify a :local 8))
     (when ?b (assert (= 0 (verify ?b :peer 32))))
     (assert (= cursor (+ 721 moves) (. (status) :cursor)))
+    (local tiles (. (h.json (p.read (.. root "/pixels.json"))) :tiles))
+    (when (= moves 0)
+      (local timing ((require :linda.activity) id tiles reports))
+      (replace (.. root "/Workers.json") (report.json timing)))
     (p.printf "PASS 240 guest tiles, revision %d, %.3fs including observer" cursor (/ (- (h.now) t) 1e9)))
   (node :local nil 8 (fn [a] (if opts.host (node :peer opts.host 32 (fn [b] (start a b))) (start a)))))
 (fn run []

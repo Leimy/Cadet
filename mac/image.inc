@@ -12,6 +12,7 @@
 @interface ImageCanvas : NSView
 @property NSInteger selected;
 @property BOOL owners;
+@property(nonatomic,strong) NSDictionary *activity;
 @property NSUInteger position;
 @property (nonatomic,strong) NSMutableArray<NSDictionary *> *tiles;
 @property (nonatomic,copy) void (^inspect)(void);
@@ -21,9 +22,11 @@ static NSColor *hostColor(BOOL remote) {
     return remote?[NSColor colorWithSRGBRed:1 green:.71 blue:.39 alpha:1]:
                   [NSColor colorWithSRGBRed:.25 green:.87 blue:.81 alpha:1];
 }
+#include "activity.inc"
 @implementation ImageCanvas
 - (BOOL)isFlipped { return YES; }
 - (void)mouseDown:(NSEvent *)e {
+    if (self.activity) return;
     NSPoint p=[self convertPoint:e.locationInWindow fromView:nil];
     if (!NSPointInRect(p,self.bounds)) return;
     self.selected=(int)(p.x/32)+20*(int)(p.y/40);
@@ -32,6 +35,7 @@ static NSColor *hostColor(BOOL remote) {
 - (void)drawRect:(NSRect)rect {
     [[NSColor colorWithSRGBRed:.05 green:.09 blue:.15 alpha:1] setFill];
     NSRectFill(self.bounds);
+    if (self.activity) { drawActivity(self.activity); return; }
     [[NSColor colorWithSRGBRed:.10 green:.16 blue:.24 alpha:1] setFill];
     for (int i=0;i<240;i++) NSRectFill(NSMakeRect(i%20*32+1,i/20*40+1,30,38));
     for (NSUInteger i=0;i<self.position;i++) {
@@ -62,6 +66,7 @@ static NSColor *hostColor(BOOL remote) {
 @interface ImageWindow : NSWindowController <NSWindowDelegate>
 @property(nonatomic,readonly) ImageCanvas *canvas;
 @property(nonatomic,readonly) NSString *identity;
+@property(nonatomic,copy) NSString *activityPath;
 @property(nonatomic,copy) void (^advance)(NSUInteger count);
 - (instancetype)initWithPath:(NSString *)file identity:(NSString *)space;
 @end
@@ -73,7 +78,7 @@ static NSColor *hostColor(BOOL remote) {
     NSMutableData *tail;
     NSTimer *reader,*player;
     NSTextField *subtitle,*total,*local,*peer,*detail,*recent,*mode;
-    NSButton *play,*toggle;
+    NSButton *play,*toggle,*timeline;
     NSSlider *slider;
     NSProgressIndicator *bar;
     BOOL following,failed,offline;
@@ -92,6 +97,7 @@ static NSColor *hostColor(BOOL remote) {
     self=[super initWithWindow:w];
     if (!self) return nil;
     path=file;
+    _activityPath=[file.stringByDeletingLastPathComponent stringByAppendingPathComponent:@"Workers.json"];
     offline=space==nil;
     _identity=space;
     palette=[NSData dataWithContentsOfURL:[NSBundle.mainBundle URLForResource:@"ocean62" withExtension:@"rgb"]];
@@ -104,6 +110,8 @@ static NSColor *hostColor(BOOL remote) {
     [w center];
     NSView *v=w.contentView;
     label(v,NSMakeRect(22,570,370,36),@"Mandelbrot",[NSFont systemFontOfSize:26 weight:NSFontWeightSemibold]);
+    timeline=button(v,NSMakeRect(500,570,165,32),@"Worker timeline",self,@selector(chart:));
+    timeline.toolTip=@"Inspect worker start and finish times after all tiles arrive.";
     subtitle=[self field:@"Waiting for the Station…" frame:NSMakeRect(24,550,640,22) size:13];
     mode=[self field:@"" frame:NSMakeRect(683,566,205,27) size:15];
     mode.textColor=hostColor(NO);
@@ -244,6 +252,12 @@ static NSColor *hostColor(BOOL remote) {
     peer.stringValue=[NSString stringWithFormat:@"Remote     ·     %lu",there];
     slider.maxValue=MAX(1,count); slider.integerValue=n; slider.enabled=count>0;
     play.enabled=count>0;
+    timeline.enabled=count==240 && !failed;
+    if (_canvas.activity) {
+        slider.enabled=play.enabled=toggle.enabled=NO;
+        mode.stringValue=@"Worker timeline";
+        detail.stringValue=@"Bars show elapsed time inside tile routines, including preemption. Gaps include Station waits.";
+    }
     play.title=player?@"Pause":n==count?@"Replay":@"Play";
     _canvas.needsDisplay=YES;
 }
@@ -262,6 +276,20 @@ static NSColor *hostColor(BOOL remote) {
         [toggle performClick:nil];
     }
 }
+- (void)chart:(id)sender {
+    if (_canvas.activity) {
+        _canvas.activity=nil;
+        timeline.title=@"Worker timeline";
+        toggle.enabled=YES;
+    } else {
+        NSDictionary *data=workerTrace(_activityPath,_identity,_canvas.tiles);
+        if (!data) { subtitle.stringValue=@"Waiting for Workers.json. Older exports have no timing data."; return; }
+        [self latest:nil];
+        _canvas.activity=data;
+        timeline.title=@"Back to image";
+    }
+    [self refresh];
+}
 - (void)overlay:(NSButton *)b { _canvas.owners=(b.state==NSControlStateValueOn); [self refresh]; }
 - (void)scrub:(id)sender {
     [player invalidate]; player=nil; following=NO;
@@ -269,6 +297,7 @@ static NSColor *hostColor(BOOL remote) {
     [self refresh];
 }
 - (void)latest:(id)sender {
+    if (_canvas.activity) [self chart:nil];
     [player invalidate]; player=nil; following=YES;
     _canvas.position=_canvas.tiles.count; [self refresh];
 }

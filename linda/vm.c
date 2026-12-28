@@ -108,16 +108,20 @@ static int natural(lua_State *L) {
     lua_pushinteger(L,v);
     return 1;
 }
+// One joined wave in the coordinator's private memory. A later launch
+// can reuse the shared pages while these immutable copies are published.
+static Word snapshot[32][128], joined;
+static int painting;
 static int query(lua_State *L) {
     size_t n;
     const char *data=lua_tolstring(L,1,&n);
     if (!data || !n || n>1435) policy_fault(24);
-    // Fetch only a joined output lane. Pack directly into the datagram
-    // so Lua's fixed arena never accumulates copies of the image.
+    Word lane=0;
     int pixels=lua_gettop(L)==2;
     if (pixels) {
         if (!lua_isinteger(L,2) || n>1435-1280) policy_fault(30);
-        post(8,lua_tointeger(L,2));
+        lane=lua_tointeger(L,2);
+        if (!lane || lane>joined) policy_fault(32);
     }
     char *body=(char *)(out+3);
     memcpy(body,"CS1 ",4);
@@ -128,7 +132,7 @@ static int query(lua_State *L) {
     if (pixels) {
         static const char alphabet[]="0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz";
         for (int i=0;i<128;i++) {
-            Word v=in[3+i];
+            Word v=snapshot[lane-1][i];
             for (int j=0;j<10;j++,v>>=6) {
                 if ((v&63)>=sizeof alphabet-1) policy_fault(31);
                 body[37+n++]=alphabet[v&63];
@@ -161,6 +165,13 @@ static int join(lua_State *L) {
         lua_pushinteger(L,in[2+i]);
         lua_rawseti(L,-2,i);
     }
+    if (painting) {
+        joined=in[2];
+        for (Word i=0;i<joined;i++) {
+            post(8,i+1);
+            memcpy(snapshot[i],in+3,sizeof snapshot[i]);
+        }
+    }
     return 1;
 }
 static int sleep_ms(lua_State *L) {
@@ -186,6 +197,7 @@ void sql_main(const Startup *start) {
     METHOD(sleep_ms); METHOD(ready); METHOD(launch); METHOD(join); METHOD(done); METHOD(report);
     lua_pushlstring(L,(const char *)(in+3),32); lua_setfield(L,-2,"space");
     lua_pushinteger(L,start->ticket); lua_setfield(L,-2,"width");
+    painting=in[7]==3;
     lua_pushinteger(L,in[7]); lua_setfield(L,-2,"split_wave");
     lua_pushinteger(L,start->work); lua_setfield(L,-2,"total");
     lua_call(L,1,0);

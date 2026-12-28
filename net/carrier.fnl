@@ -25,6 +25,16 @@
 (fn verified [key direction packet]
   (local body (packet:sub 33))
   (when (host.hmac key (.. direction body) (packet:sub 1 32)) body))
+;; Paired workers use a second ordered stream. Preserve the authenticated
+;; packet boundaries and sequence checks used by the datagram carrier.
+(fn put [link framed packet]
+  (link:send (if framed (string.pack ">s2" packet) packet)))
+(fn get [link framed]
+  (if framed
+      (let [size (string.unpack ">I2" (link:read 2))]
+        (assert (<= 32 size 2048))
+        (link:read size))
+      (link:recv 2048)))
 (fn route [link] {: link :token (host.key) :assembly (assembly) :rx [0 0] :tx [0 0]})
 (fn switch [] {:serial 1 :waiting {} :pending 0 :peak 0 :late 0})
 (fn record [trace frame request]
@@ -35,7 +45,7 @@
 (fn admit [s r packet]
   (local body (verified r.token :request packet))
   (if (= body :hello)
-      (do (r.link:send (signed r.token :reply :ready)) (set r.verified true) nil)
+      (do (put r.link r.framed (signed r.token :reply :ready)) (set r.verified true) nil)
       (and r.verified (not r.pending) body)
       (let [frame (accept r.assembly body)]
         (when frame
@@ -59,5 +69,5 @@
             index (record r.tx frame false)]
         (detach s r)
         (each [_ packet (ipairs (pieces index frame))]
-          (r.link:send (signed r.token :reply packet))))))
-{: fmt : pieces : assembly : accept : signed : verified : route : switch : admit : detach : deliver : record}
+          (put r.link r.framed (signed r.token :reply packet))))))
+{: put : get : fmt : pieces : assembly : accept : signed : verified : route : switch : admit : detach : deliver : record}

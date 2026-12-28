@@ -15,6 +15,9 @@ procedure Farm (Role, Hz, CPUs, Grant, Period : Word) with SPARK_Mode is
    Paint_Page : constant Word := 16#400B_0000#;
    Image : Boolean := False;
    Joined : Word := 0;
+   --  One observation per image tile. Keep this in the owner's private
+   --  memory and drain only after timing ends. Timestamps are guest-local.
+   Trace : array (Word range 1 .. 240) of Word := (others => 0);
    Network_Group : constant Word := 2;
    Start_Wave : constant Word := 1;
    Join_Wave : constant Word := 2;
@@ -97,7 +100,7 @@ procedure Farm (Role, Hz, CPUs, Grant, Period : Word) with SPARK_Mode is
    --  new wave can reuse a child slot until all receipts are collected.
    procedure Join with Pre => Hz >= 10000 is
       R : Report;
-      Joining, Now, Base_Time, End_Time, Low, High : Word;
+      Joining, Now, Base_Time, End_Time, Low, High, Offset : Word;
       Latest : Word := 0;
       Earliest : Word := 32768;
       Unit : constant Word := Hz / 10000;
@@ -121,6 +124,14 @@ procedure Farm (Role, Hz, CPUs, Grant, Period : Word) with SPARK_Mode is
             Low := (R.Value / 2 ** 33 - Base_Time) mod 32768;
             High := (R.Value / 2 ** 48 - Base_Time) mod 32768;
             Require (Low < High);
+            if Image then
+               Offset := Start / Unit - Began / Unit;
+               if Offset >= 2 ** 25 - 32768 or Completed > 240 - I
+                 or R.Value mod 2 ** 27 >= 240 then Fail; end if;
+               --  Tile (8 bits), lane (6), start and end (25 each).
+               Trace (Completed + I) := R.Value mod 2 ** 27 + I * 2 ** 8
+                 + (Offset + Low) * 2 ** 14 + (Offset + High) * 2 ** 39;
+            end if;
             Latest := Word'Max (Latest, Low);
             Earliest := Word'Min (Earliest, High);
             Charge := Charge + Hz - R.Tag;
@@ -136,7 +147,7 @@ procedure Farm (Role, Hz, CPUs, Grant, Period : Word) with SPARK_Mode is
          Send (Port, Joining - Start);
       else
          End_Time := (Earliest - 1) * Unit;
-         if Earliest > Latest then Peak := Word'Max (Peak, Active); end if;
+         if Earliest > Latest + 1 then Peak := Word'Max (Peak, Active); end if;
          if Waves = 0 then
             First_Start := Start - Began + (Latest + 1) * Unit;
             First_End := Start - Began + End_Time;
@@ -280,6 +291,10 @@ procedure Farm (Role, Hz, CPUs, Grant, Period : Word) with SPARK_Mode is
             Tick := Load (Output + 16 + I * 8);
             Send (Port, Tick);
          end loop;
+         if Image then
+            if Completed > 240 then Fail; end if;
+            for I in Word range 1 .. Completed loop Send (Port, Trace (I)); end loop;
+         end if;
       end if;
       Flush (Port);
    end Drive;

@@ -44,7 +44,8 @@ static int send_bytes(lua_State *L) {
     int fd=endpoint(L,1);
     size_t n;
     const char *data=luaL_checklstring(L,2,&n);
-    if (!transfer(fd,(void *)data,n,1)) return luaL_error(L,"short child write");
+    errno=0;
+    if (!transfer(fd,(void *)data,n,1)) return luaL_error(L,"short child write: %s",errno?strerror(errno):"timeout");
     return 0;
 }
 static int finish_input(lua_State *L) {

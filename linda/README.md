@@ -193,12 +193,30 @@ In the halfway test, the laptop published five results and the peer published on
 
 This tests losing a worker while its Station remains reachable. Loss of the Station itself would stop new authoritative claims and commits until recovery.
 
-## Forty workers and 240 tiles
+## Pair a worker Station
 
-How much of the benefit of 32 more CPUs survives a trip through a durable tuple Space? Run the [benchmark](check-farm.fnl) from the same Apple silicon checkout. It defaults to Apple Virtualization and creates private guests. Any existing Station stays separate. See the [two-Mac requirements](../mac/README.md#watch-a-mandelbrot-space).
+The laptop owns a private image Space per job. A second Apple silicon Mac offers 32 workers. Both need macOS 15 or later and a trusted LAN. Apple Virtualization must allow a 10-vCPU guest here and a 34-vCPU guest there. The desktop and the two guests for storage and observation also need memory. A pre-existing general Station on the peer can keep running.
+
+Build on the laptop. Run the install command once for a new peer with noninteractive IPv4 SSH access. Use the same host name in the app. Installation stages the worker runtime over SSH and starts the service. **Status, ordinary guest benchmarks and desktop jobs use direct connections.** No automatic SSH fallback is available for them.
 
 ```sh
 ./mac/build.sh
+./fnl linda/workers.fnl install stud1.local
+./fnl linda/workers.fnl status stud1.local
+```
+
+A status reply identifies the Station session, the ready VM’s PID, 34 virtual CPUs and 32 worker slots. Open **Spaces → Paint Mandelbrot… → Both Macs**. The [service](work-station.fnl) accepts one job at a time. After each job it retires that VM and preboots a clean one. The Station identity stays the same. Another caller may time out while it is busy. Try status again after the job finishes.
+
+**What the pairing grants.** The [desktop and service](channel.fnl) authenticate control messages with a private pairing key, fresh challenges, message direction and sequence. The second TCP connection carries authenticated Ethernet fragments for this job. The desktop initiates both connections to port 49741 on the peer’s LAN address. Guest actors still send UDP. The paired desktop can request the preinstalled image or checksum computation. It cannot supply an executable, shell command, budget or arbitrary network destination through this interface. Keep both Macs trusted. Traffic is visible and a paired user can request another job after each completion. The host listener and VM helper are trusted parts of the experiment.
+
+The laptop keeps the pairing in `~/.cadet-workers/HOST.key`. The worker Mac keeps its private runtime under `~/.cadet-worker/`. The listener survives logout from the setup SSH session and closing Cadet. It does not start automatically after a Mac reboot. To stop it, run `touch ~/.cadet-worker/stop` **on the worker Mac**. It finishes any current job and exits. To update or restart it, rerun install after it stops. See `~/.cadet-worker/worker.log` on the worker Mac for diagnostics. Keep the pairing files private. This capability is separate from the general Station service.
+
+## Forty workers and 240 tiles
+
+How much of the benefit of 32 more CPUs survives a trip through a durable tuple Space? Run the [benchmark](check-farm.fnl) from the same Apple silicon checkout. It defaults to Apple Virtualization and uses the [paired worker Station](#pair-a-worker-station) for 40 workers. See the [two-Mac requirements](../mac/README.md#watch-a-mandelbrot-space).
+
+```sh
+./fnl linda/workers.fnl status stud1.local
 ./fnl linda/check-farm.fnl stud1.local --trials 3
 ```
 
@@ -232,14 +250,24 @@ A batch fits one UDP datagram, with at most 32 distinct numbered tuple keys and 
 
 ### Measurements
 
-Run just the distributed case and its hosted comparison. Each trial repeats the computation with six preassigned tiles per worker, using the same guests and no Station traffic.
+Three trials against the same resident Station produced the following wall times for the **checksum** workload. The clock starts after boot, seeding and snapshot validation. Every trial checked all 240 results.
+
+| Workers | Median shared | Speedup over one | Median preassigned |
+|---|---:|---:|---:|
+| 1 local | 15.948 s | 1× | 15.737 s |
+| 8 local | 3.148 s | 5.07× | 2.868 s |
+| 8 local + 32 remote | 0.650 s | 24.53× | 0.579 s |
+
+With 40 workers the shared run took about 12% longer than preassignment. The remote workers processed 192 stripes in each trial. The first-wave overlap lower bounds were 29.0, 18.6 and 3.0 ms. The image workload below spends considerably more time publishing results.
+
+Run just the distributed case and its hosted comparison. The hosted comparison, deliberate guest-loss tests and legacy QEMU modes use disposable SSH-staged peers. They have no permission to kill the resident service. Each trial repeats the computation with six preassigned tiles per worker, using the same guests and no Station traffic.
 
 ```sh
 ./fnl linda/check-farm.fnl stud1.local --only 40 --trials 3
 ./fnl linda/check-farm.fnl stud1.local --only 40 --trials 3 --hosted
 ```
 
-On Apple Virtualization, three runs of the guest coordinator on 8 + 32 workers took **0.622, 0.754 and 0.778 s** for all 240 sums. Preassigned work took **0.797, 0.775 and 0.690 s**. The two medians (0.754 s and 0.775 s) were close compared with the variation between trials. Each run verified all sums and revision 720. The estimated lower bounds on first-wave overlap were 60.1, 25.1 and 51.5 ms. These measurements exclude VM startup and use the unpaced checksum workload.
+Before the resident worker service, three Apple Virtualization runs of the guest coordinator on 8 + 32 workers took **0.622, 0.754 and 0.778 s** for all 240 sums. Preassigned work took **0.797, 0.775 and 0.690 s**. The two medians (0.754 s and 0.775 s) were close compared with the variation between trials. Each run verified all sums and revision 720. The estimated lower bounds on first-wave overlap were 60.1, 25.1 and 51.5 ms. These measurements exclude VM startup and use the unpaced checksum workload.
 
 #### Earlier QEMU/HVF measurements
 
@@ -285,7 +313,7 @@ Use `./fnl linda/check-coordinator.fnl` to exercise these races without VMs. The
 
 ## Live image Space
 
-Choose **Spaces → Paint Mandelbrot…** in the [native desktop](../mac/README.md#watch-a-mandelbrot-space). Pick **This Mac** to run eight workers, or **Both Macs** to add 32 over SSH. Desktop runs save to `~/Library/Application Support/Cadet/Images/m-XXXXXXXX/`. The commands below do the same thing from a checkout and save under `.cadet/`.
+Choose **Spaces → Paint Mandelbrot…** in the [native desktop](../mac/README.md#watch-a-mandelbrot-space). Pick **This Mac** to run eight workers, or **Both Macs** to add 32 on the [paired Station](#pair-a-worker-station). Desktop runs save to `~/Library/Application Support/Cadet/Images/m-XXXXXXXX/`. The commands below do the same thing from a checkout and save under `.cadet/`.
 
 ```sh
 ./mac/build.sh
@@ -293,7 +321,7 @@ Choose **Spaces → Paint Mandelbrot…** in the [native desktop](../mac/README.
 ./fnl linda/image.fnl stud1.local --open
 ```
 
-Choose one of the last two commands. The [native Cadet desktop](../mac/README.md#watch-a-mandelbrot-space) opens after the workers check their starting snapshot. The desk, 10-vCPU local worker guest, optional 34-vCPU remote worker guest, private four-vCPU Station and independent four-vCPU observer all run on Apple Virtualization. Each worker guest reserves two CPUs for support tasks. The [Mac helper](../mac/node.inc) bridges Ethernet frames, and vsock carries control messages. The [guest Station](../net/space-service.c) decides which claims and publications commit. Both workers and the Station use their own guest network actors. **Show workers** colors the tiles by host and labels the worker lanes. Select a tile for its ticket and revision. The slider lets you look back. **Latest** catches up. Publication is deliberately paced so you can see progress. Use the separate checksum benchmark for timings.
+Choose one of the last two commands. The [native Cadet desktop](../mac/README.md#watch-a-mandelbrot-space) opens after the workers check their starting snapshot. The desk, 10-vCPU local worker guest, optional 34-vCPU remote worker guest, private four-vCPU Station and independent four-vCPU observer all run on Apple Virtualization. Each worker guest reserves two CPUs for support tasks. The [Mac helper](../mac/node.inc) bridges Ethernet frames, and vsock carries control messages. The [guest Station](../net/space-service.c) decides which claims and publications commit. Both workers and the Station use their own guest network actors. **Show workers** colors the tiles by host and labels the worker lanes. Select a tile for its ticket and revision. The slider lets you look back. **Latest** catches up. Use **Replay** to slow down the display or **Worker timeline** to view the actual intervals.
 
 For a command-line run, leave the terminal running. Close the image window and reopen it from **Spaces → mandelbrot → Open**. Inspect `(c.info :mandelbrot)` at the temporary desktop prompt. After completion open `Mandelbrot.tiles` with **Spaces → Open saved image…** for offline replay. The same directory contains `image.png`, `replay.gif` and a standalone `index.html`. Replay uses evenly spaced frames. Use `--web` instead of `--open` for the optional browser viewer.
 
@@ -311,7 +339,11 @@ export CADET_IMAGE_DIR="$HOME/Library/Application Support/Cadet/Images"
 
 The native desktop reads the Space with its own network actors. An [independent observer](image.fnl) creates the exports through a separate Keel guest, even if you quit the app. It starts just before the layout revision and follows revisions, including any results that arrived during the read. This works because completed tickets in this Space are immutable. Neither observer participates in claiming or accepting work. The [Station](../net/space-service.c) serializes individual commits. The worker guests submit independently through their own network actors.
 
-The 640 × 480 image contains 240 tiles of 32 × 40 pixels. Each [SPARK worker](tiles.adb) averages an 8 × 8 sample grid per pixel. Guest Fennel starts with expensive central tiles, then distributes the rest across the canvas. It waits 45 ms per remote publication and 100 ms per local publication. The image is indexed so each tile fits one UDP request and the saved Space fits the existing volume.
+The 640 × 480 image contains 240 tiles of 32 × 40 pixels. Each [SPARK worker](tiles.adb) averages an 8 × 8 sample grid per pixel. Guest Fennel starts with expensive central tiles, then distributes the rest across the canvas. The coordinator snapshots the completed pixels into one private 32 KiB buffer. It starts the next calculation before publishing the preceding wave. There are no artificial waits between publications. The image is indexed so each tile fits one UDP request and the saved Space fits the existing volume.
+
+**Why does it look serial?** Each pixel tile needs its own durable Station exchange. A batch of checksums fits in one. A worker guest has one outstanding request at a time. The worker lanes also meet at a barrier before their shared output pages can be reused. In one 2.354 s image run, the remote guest spent 2.202 s in Station exchanges, including time overlapping computation. It had a peak of 32 overlapping worker lifetimes and averaged 1.88 across the job. The local peak was eight and its average was 2.08. These are elapsed intervals, including any preemption. The chart uses the two guests’ separate starting points. It cannot prove physical core occupancy or simultaneous execution across hosts.
+
+The [timing export](activity.fnl) cross-checks the 100 µs timestamps, ticket indices and lanes against the image owners. It counts only complete time bins for the reported overlap. `Workers.json` is optional, local metadata. Rebooting the image Station recovers the pixels without regenerating the original timing measurements.
 
 Add `--test` to the live command to shut down the export observer guest after 24 results, check progress while detached and reconnect from scratch. With `--open` the test also closes and reopens the native window, verifies the Fennel mount, compares the two projections byte for byte and quits the test desktop. To check every pixel independently after a run, generate the slower reference once, then pass the saved directory to the test.
 

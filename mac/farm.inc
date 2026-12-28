@@ -15,7 +15,9 @@
     } else if (!ok) {
         NSAlert *alert=[NSAlert new];
         alert.messageText=@"Couldn’t finish painting Mandelbrot";
-        alert.informativeText=output.length>1400?[output substringToIndex:1400]:output;
+        NSRange problem=[output rangeOfString:@"runtime error:" options:NSBackwardsSearch];
+        if (problem.location!=NSNotFound) output=[output substringFromIndex:problem.location];
+        alert.informativeText=output.length>1000?[output substringToIndex:1000]:output;
         [alert beginSheetModalForWindow:window completionHandler:nil];
     }
 }
@@ -34,7 +36,6 @@
     NSMutableDictionary *env=[@{@"PATH":@"/usr/bin:/bin:/usr/sbin:/sbin",
         @"TMPDIR":NSTemporaryDirectory(),@"HOME":NSHomeDirectory(),
         @"CADET_IMAGE_APP":app.bundlePath,@"CADET_IMAGE_DIR":folder.path} mutableCopy];
-    env[@"SSH_AUTH_SOCK"]=NSProcessInfo.processInfo.environment[@"SSH_AUTH_SOCK"];
     farm=[NSTask new];
     farm.executableURL=[app URLForAuxiliaryExecutable:@"host-fnl"];
     farm.arguments=args;
@@ -70,7 +71,7 @@
     if (farmTest) { [self startFarm:NSProcessInfo.processInfo.environment[@"CADET_TEST_PEER"]]; return; }
     NSAlert *panel=[NSAlert new];
     panel.messageText=@"Paint a Mandelbrot Space";
-    panel.informativeText=@"Watch eight workers on this Mac paint a new image. A temporary desktop opens and the image is saved automatically.\n\nFor 40 workers, enter a trusted Apple silicon Mac on your LAN. Cadet uses noninteractive SSH to start 32 more workers there.";
+    panel.informativeText=@"Watch eight workers on this Mac paint a new image. A temporary desktop opens and the image is saved automatically.\n\nFor 40 workers, enter a paired worker Station on your LAN. Cadet contacts it directly to use its 32 workers.";
     NSTextField *peer=[NSTextField textFieldWithString:@"stud1.local"];
     peer.frame=NSMakeRect(0,0,310,24);
     peer.accessibilityLabel=@"Remote worker host";

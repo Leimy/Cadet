@@ -3,7 +3,7 @@
 (local s (require :host.stream))
 (local bundle (require :net.bundle))
 (fn message [proc] (h.json (s.line proc)))
-(fn [root host bytes cfg run]
+(fn disposable [root host bytes cfg run]
   (local entry (bundle.bootstrap (length bytes) "linda/farm-node.fnl"))
   (local args (if host (bundle.ssh host (.. "export CADET_SHARED=1; " entry))
                   ["env" "-u" "SSH_CONNECTION" "CADET_SHARED=1" "sh" "-c" entry]))
@@ -22,3 +22,7 @@
     (s.stop proc)
     (s.send conn {:action :detach})
     (assert (= :detached (. (h.json (s.line conn)) :status)))))
+(fn [root host bytes cfg run]
+  (if (and host cfg.direct)
+      ((. (require :linda.channel) :work) root host cfg run)
+      (disposable root host bytes cfg run)))

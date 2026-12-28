@@ -20,9 +20,9 @@
           (local frame (wire:read n))
           (local index (record frame true))
           (each [_ packet (ipairs (if opts.station (c.pieces index frame) [frame]))]
-            (link:send (if opts.resident (c.signed token :request packet) (.. token packet)))))))
+            (c.put link opts.framed (if opts.resident (c.signed token :request packet) (.. token packet)))))))
   (fn receive []
-    (local packet (link:recv))
+    (local packet (c.get link opts.framed))
     (local bytes (if opts.resident (c.verified token :reply packet)
                      (= token (packet:sub 1 (length token))) (packet:sub (+ 1 (length token)))))
     (local frame (and bytes (if opts.station (c.accept incoming bytes) bytes)))

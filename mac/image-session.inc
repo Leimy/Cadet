@@ -19,6 +19,7 @@
     if (!painting) {
         NSString *file=[session URLByAppendingPathComponent:@"ctl.tiles"].path;
         painting=[[ImageWindow alloc] initWithPath:file identity:imageID];
+        painting.activityPath=[imageRoot stringByAppendingPathComponent:@"Workers.json"];
         if (imageTest) {
             __weak Studio *weak=self;
             painting.advance=^(NSUInteger count){ [weak checkPainting:count path:file]; };
@@ -31,7 +32,7 @@
         imageReopened=YES;
         printf("Closed native image after %lu tiles\n",count);
         [painting close];
-        dispatch_after(dispatch_time(DISPATCH_TIME_NOW,NSEC_PER_SEC),dispatch_get_main_queue(),^{
+        dispatch_after(dispatch_time(DISPATCH_TIME_NOW,NSEC_PER_SEC/4),dispatch_get_main_queue(),^{
             NSMenu *menu=[self spaceMenu:@"[\"mandelbrot\"]"];
             [self openSpace:[menu itemWithTitle:@"mandelbrot"].submenu.itemArray.firstObject];
             printf("Reopened native image with %lu tiles\n",self->painting.canvas.position);
@@ -43,6 +44,19 @@
         [painting capture:[output stringByAppendingString:@".live.png"] withWorkers:YES];
     }
     if (count!=240) return;
+    if (output && ![NSFileManager.defaultManager fileExistsAtPath:painting.activityPath] && traceWait++<50) {
+        dispatch_after(dispatch_time(DISPATCH_TIME_NOW,NSEC_PER_SEC/10),dispatch_get_main_queue(),^{
+            [self checkPainting:count path:path];
+        });
+        return;
+    }
+    if (output && [NSFileManager.defaultManager fileExistsAtPath:painting.activityPath]) {
+        [painting chart:nil];
+        if (!painting.canvas.activity) return;
+        [painting capture:[output stringByAppendingString:@".timeline.png"] withWorkers:NO];
+        [painting chart:nil];
+        puts("PASS worker timeline");
+    }
     if (output) {
         [painting capture:output withWorkers:NO];
         ImageWindow *saved=[[ImageWindow alloc] initWithPath:path identity:nil];

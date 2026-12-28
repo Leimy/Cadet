@@ -1,6 +1,8 @@
 // Unix descriptors for trusted Fennel harnesses. No protocol policy here.
 #include <arpa/inet.h>
 #include <sys/un.h>
+#include <netdb.h>
+#include <netinet/tcp.h>
 #include <sys/file.h>
 #include <sys/stat.h>
 #include <CommonCrypto/CommonHMAC.h>
@@ -67,6 +69,46 @@ static int udp(lua_State *L) {
     push_fd(L,socket(AF_INET,SOCK_DGRAM,0));
     if (bind(endpoint(L,-1),(struct sockaddr *)&addr,sizeof addr)) return luaL_error(L,"bind: %s",strerror(errno));
     return 1;
+}
+// Control and framed transport for paired worker Stations.
+static int tcp(lua_State *L) {
+    const char *name=luaL_checkstring(L,1);
+    int port=luaL_checkinteger(L,2),server=lua_toboolean(L,3);
+    luaL_argcheck(L,port>0 && port<=65535,2,"invalid port");
+    struct addrinfo hints={.ai_flags=server?AI_NUMERICHOST:0,.ai_family=AF_INET,.ai_socktype=SOCK_STREAM}, *list;
+    int error=getaddrinfo(name,NULL,&hints,&list);
+    if (error) return luaL_error(L,"worker address: %s",gai_strerror(error));
+    struct sockaddr_in addr=*(struct sockaddr_in *)list->ai_addr;
+    freeaddrinfo(list);
+    addr.sin_port=htons(port);
+    push_fd(L,socket(AF_INET,SOCK_STREAM,0));
+    int fd=endpoint(L,-1), yes=1;
+    setsockopt(fd,IPPROTO_TCP,TCP_NODELAY,&yes,sizeof yes);
+    if (server) {
+        setsockopt(fd,SOL_SOCKET,SO_REUSEADDR,&yes,sizeof yes);
+        if (bind(fd,(struct sockaddr *)&addr,sizeof addr) || listen(fd,4))
+            return luaL_error(L,"listen: %s",strerror(errno));
+    } else {
+        struct timeval timeout={4,0};
+        if (setsockopt(fd,IPPROTO_TCP,TCP_CONNECTIONTIMEOUT,&(int){5},sizeof(int)) ||
+            setsockopt(fd,SOL_SOCKET,SO_SNDTIMEO,&timeout,sizeof timeout) ||
+            connect(fd,(struct sockaddr *)&addr,sizeof addr))
+            return luaL_error(L,"worker Station: %s",strerror(errno));
+    }
+    return 1;
+}
+static int addresses(lua_State *L) {
+    int fd=endpoint(L,1);
+    for (int i=0;i<2;i++) {
+        char buf[INET_ADDRSTRLEN];
+        struct sockaddr_in addr={0};
+        socklen_t n=sizeof addr;
+        if ((i?getpeername(fd,(struct sockaddr *)&addr,&n):getsockname(fd,(struct sockaddr *)&addr,&n)) ||
+            addr.sin_family!=AF_INET || !inet_ntop(AF_INET,&addr.sin_addr,buf,sizeof buf))
+            return luaL_error(L,"missing TCP endpoint");
+        lua_pushstring(L,buf);
+    }
+    return 2;
 }
 static int local_socket(lua_State *L) {
     struct sockaddr_un a={.sun_len=sizeof a,.sun_family=AF_UNIX};
@@ -157,6 +199,6 @@ static int sync_path(lua_State *L) {
 static int private_files(lua_State *L) { (void)L; umask(077); return 0; }
 static const luaL_Reg io_methods[]={
     {"info",info},{"sync",sync_path},{"private",private_files},
-    {"inherited",inherited},{"pair",pair},{"poll",select_inputs},{"udp",udp},{"socket",local_socket},
+    {"tcp",tcp},{"addresses",addresses},{"inherited",inherited},{"pair",pair},{"poll",select_inputs},{"udp",udp},{"socket",local_socket},
     {"lock",lock_file},{"hmac",sign_packet},{"crc",checksum32},{"key",random_key},{NULL,NULL}
 };

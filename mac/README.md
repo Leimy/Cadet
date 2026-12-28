@@ -79,13 +79,15 @@ The [AppKit window](document.inc) uses a [session adapter](document-session.inc)
 Use the [current build](../linda/README.md#live-image-space). The published Preview 4 predates this feature. In the regular desktop choose **Spaces → Paint Mandelbrot…**.
 
 - **This Mac** starts eight SPARK workers. No network setup is needed.
-- **Both Macs** adds 32 workers on the named Apple silicon Mac. Change `stud1.local` to your own trusted host. Check that `ssh -4 -o BatchMode=yes stud1.local true` works first. Both hosts need macOS 15 or later, support for the requested VM sizes and a trusted LAN with direct UDP. Frame contents are visible on the LAN.
+- **Both Macs** adds 32 workers on a [paired worker Station](../linda/README.md#pair-a-worker-station). Use its paired name, for example `stud1.local`. The app uses direct TCP on a trusted LAN. The carrier authenticates the traffic and leaves its contents visible.
 
-A temporary Cadet desktop opens beside yours. Each run gets a private SQLite Station on this Mac. Apple Virtualization runs every guest. The app includes the Fennel launcher, VM helper and guest images. It sends a disposable worker bundle over SSH. The remote Mac needs no checkout, compiler or running Station. The private Station stays here and any existing Station on the peer is left alone.
+A temporary Cadet desktop opens beside yours. Each run gets a private SQLite Station on this Mac. Apple Virtualization runs every guest. The remote worker Station already has its program and a ready guest. The desktop supplies the image Space ID and an authenticated return route. It needs no SSH access to start work.
 
 The window fills in automatically. Choose **Show workers** to see the worker number on each rectangle. Teal marks local results and orange marks the second Mac. Click a tile to see its ticket and revision. Drag the slider back, then choose **Latest**. Closing just the image window leaves the desktop subscribed. Reopen it from **Spaces → mandelbrot → Open**.
 
-Try these while it runs.
+After completion, choose **Worker timeline**. Each bar covers one worker’s tile calculation. Compare the peaks with the average across the whole job. Blank stretches include waits for reservations, other workers and individual durable writes. Each guest uses its own elapsed clock. **Replay** shows publication order at a fixed pace. Keep `Workers.json` beside `Mandelbrot.tiles` for the timeline in saved documents.
+
+Try these at the temporary prompt.
 
 ```fennel
 (c.info :mandelbrot)

@@ -31,8 +31,10 @@
 (local expected (icollect [v (string.gmatch (p.read "linda/farm-sums.txt") "%d+")] (tonumber v)))
 (assert (= 240 (length expected)))
 (local here (if vz (bundle.apple) (bundle.package {:initial true :farm true})))
+;; Hosted policy and fault injection require an explicitly disposable peer.
+(local direct (and vz resident (not failure)))
 (local there (and opts.host (if vz here (bundle.package {:initial true :farm true :portable opts.portable}))))
-(fn message [proc] (h.json (s.line proc 8192 90000)))
+(fn message [proc] (if (= (type proc) :table) (proc.message) (h.json (s.line proc 8192 90000))))
 (fn station [root action]
   (with-open [conn (h.socket (.. root "/control"))]
     (s.send conn {: action})
@@ -53,7 +55,7 @@
   (local host (and (= name :peer) opts.host))
   (local bytes (if host there here))
   (link root host bytes
-        {:space sid : vz : name : width : total : resident : pipeline :scalar opts.scalar
+        {:space sid : direct : vz : name : width : total : resident : pipeline :scalar opts.scalar
          :loss (and failure (or (not resident) (= name :peer))) :disconnect (and opts.disconnect (= name :peer))}
         (fn [proc] (expect root proc :ready) (run proc))))
 (fn describe [name x]

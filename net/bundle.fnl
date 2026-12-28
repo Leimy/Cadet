@@ -25,17 +25,20 @@
   (p.write (.. dir "/bin/qemu-system-aarch64")
            "#!/bin/sh\ndir=$(cd \"$(dirname \"$0\")\"/.. && pwd)\nexport DYLD_LIBRARY_PATH=\"$dir/lib\"\nexec \"$dir/qemu-system-aarch64\" -L \"$dir/share\" \"$@\"\n")
   (p.run ["chmod" "755" (.. dir "/bin/qemu-system-aarch64")]))
-(fn apple []
+(fn apple [?pairing]
   ;; Only the worker boot image, its sealed entries and Fennel transport
   ;; travel to the other Mac. The Station volumes remain with their owner.
-  (p.run ["env" "COPYFILE_DISABLE=1" "tar" "-czhf" "-"
+  (local files ["env" "COPYFILE_DISABLE=1" "tar" "-czhf" "-"
           "build/policy/host-fnl" "build/policy/fennel"
           "host/probe.fnl" "host/stream.fnl" "host/report.fnl"
           "net/relay.fnl" "net/carrier.fnl" "net/frame.fnl"
           "spaces/inputs.lua" "spaces/records.lua" "spaces/shared.lua" "linda/tuples.fnl"
           "linda/farm-guest.fnl" "linda/farm-node.fnl" "build/vz/machine" "build/vz/farm.img"
           "build/vz/client-nic.elf" "build/vz/client-ipv4.elf" "build/vz/client-udp.elf"
-          "build/vz/client-service.elf" "build/vz/policy-entry.elf"] 30))
+          "build/vz/client-service.elf" "build/vz/policy-entry.elf"])
+  (when ?pairing
+    (p.extend files ["linda/channel.fnl" "linda/work-station.fnl" "linda/work-install.fnl" "-C" ?pairing "pair"]))
+  (p.run files 30))
 (fn package [opts]
   (local paths ["build/policy/host-fnl" "build/policy/fennel" "build/spaces/cadet" "build/storage/store"
                 "host/probe.fnl" "host/temporary.fnl" "host/stream.fnl" "host/report.fnl"
@@ -79,6 +82,7 @@
     (set data (p.run args 120))))
   data)
 (fn ssh [name command]
+  (assert (not (os.getenv :CADET_IMAGE_APP)) "the desktop requires a paired worker Station")
   (assert (and (name:match "^[%w_.@][%w_.@%-]*$") (<= (length name) 253)) "invalid SSH host")
   ["ssh" "-4" "-T" "-o" "BatchMode=yes" "-o" "ConnectTimeout=8" "--" name command])
 ;; A private, disposable LAN fixture has its own disks and control socket.
