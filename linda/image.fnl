@@ -23,10 +23,12 @@
 (assert (not (or (and opts.scene opts.view) (and (or opts.scene opts.view) opts.reopen)))
         "choose a scene, a viewport or a saved image")
 (viewport layout-name)
+(local (manifest pages) (geometry.pages layout-name))
+(local seed (+ 241 (length pages)))
 (h.private)
 (when (and opts.host vz)
   ((. (require :linda.channel) :connect) opts.host :status (fn [_ _ hello]
-    (when opts.scene (assert (= hello.rays 2) "Update the paired worker Station for raytracing"))
+    (when opts.scene (assert (= hello.rays 3) "Update the paired worker Station for raytracing"))
     (assert (= hello.paintVersion 2) "Update the paired worker Station for batched painting"))))
 (local dir (or (os.getenv :CADET_IMAGE_DIR) ".cadet"))
 (p.run ["mkdir" "-p" dir])
@@ -98,6 +100,7 @@
   (local counts {:local 0 :peer 0})
   (var cursor 240)
   (var layout nil)
+  (local assemble (geometry.reader))
   (var exported 0)
   (local deadline (+ (h.now) 90000000000))
   (fn snapshot []
@@ -121,11 +124,13 @@
         (local rev (assert (tonumber r)))
         (assert (< cursor rev (+ 1 (tonumber head))))
         (set cursor rev)
-        (if (= key :image)
-            (do (assert (and (= rev 241) (= op :layout) (or opts.reopen (= value layout-name))))
-                (set orbit (. (viewport value) :stage))
-                (set layout value)
-                (when opts.reopen (show)))
+        (if (not layout)
+            (let [snapshot (assemble rev key op value)]
+              (when snapshot
+                (assert (or opts.reopen (= snapshot layout-name)))
+                (set orbit (. (viewport snapshot) :stage))
+                (set layout snapshot)
+                (when opts.reopen (show))))
             (op:match "^ticket%-finish%-")
             (let [(number pixels) (value:match "^spixels_i(%d+)_s(%w+)$")
                   i (assert (tonumber number))
@@ -158,11 +163,14 @@
   (local apple (and vz (bundle.apple)))
   (fn node [name host width use]
     (local bytes (or apple (bundle.package {:initial true :farm true :portable (and host opts.portable)})))
-    (worker root host bytes {:space id :layout layout-name : name : width : total :resident true :image true : vz :direct vz}
+    (worker root host bytes {:space id :layout (and (not host) manifest) :pages (and (not host) pages) : name : width : total :resident true :image true : vz :direct vz}
       (fn [proc] (assert (= :ready (. (message proc) :state))) (use proc))))
   (fn start [a ?b]
-    (assert (= 241 (. (status) :cursor)))
-    (local blank (report.json {: id :tiles [] :cursor 241}))
+    (assert (= seed (. (status) :cursor)))
+    (when opts.scene
+      (p.printf "Guest scene ready at revision %d, %d records, %d + %d spheres" seed (length pages)
+                (length pair.parent.objects) (length pair.fork.objects)))
+    (local blank (report.json {: id :tiles [] :cursor seed}))
     (replace (.. root "/tiles.js") (.. "accept(" blank ")"))
     (html blank)
     (show)
@@ -187,7 +195,7 @@
       x.moves)
     (local moves (verify a :local 8))
     (when ?b (assert (= 0 (verify ?b :peer 32))))
-    (assert (= cursor (+ 721 moves) (. (status) :cursor)))
+    (assert (= cursor (+ seed 480 moves) (. (status) :cursor)))
     (local tiles (. (h.json (p.read (.. root "/pixels.json"))) :tiles))
     (when (= moves 0)
       (local timing ((require :linda.activity) id tiles reports))

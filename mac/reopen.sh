@@ -74,6 +74,11 @@ if [ "${2:-}" = --documents ]; then
 (assert (string.match (. (c.document :orbit :empty) :scene) "^2_8_2_8_3_0_"))
 (print "PASS persistent Orbit fork and light after desktop reboot")
 (print "PASS persistent fourth sphere, material edit and empty scene")
+(assert (= :ice (c.get (c.get :orrery :object-001) :material)))
+(assert (= :brass (c.get (c.get :rings :object-001) :material)))
+(assert (= 399 (c.get (c.get :orrery :object-217) :radius)))
+(assert (string.match (. (c.document :orbit :orrery) :scene) "^2_8_10_8_217_217_"))
+(print "PASS guest recovered 217 named objects and forked core")
 END
     ../MacOS/live-repl "$CADET_HOME" "$tmp/reopen.fnl"
     finish

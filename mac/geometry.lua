@@ -1,6 +1,6 @@
--- A complete pair must fit one 240-byte Station value. Keep the encoding
--- integral from the desktop to Rays.Decode. A double loses low bits.
-local G={}
+-- The desktop and archive use a single string. The Station stores the
+-- manifest and ordered pages separately. Never round codes through doubles.
+local G={limit=256}
 local hues={"ice","brass","lagoon"}
 local tint={ice=0,brass=1,lagoon=2}
 -- Preview 5's scene, also used to interpret its archived image headers.
@@ -33,7 +33,7 @@ end
 function G.check(panel,name)
     field(panel.light,0,12,name.." light")
     field(panel.camera,7,12,name.." camera")
-    field(#panel.objects,0,5,name.." sphere count")
+    field(#panel.objects,0,G.limit,name.." sphere count")
     return panel
 end
 function G.encode(a,b)
@@ -57,7 +57,7 @@ function G.decode(scene)
         local items={}
         if #v==4 then items={table.unpack(G.starter)}
         else
-            for j=1,field(v[4+i],0,5,"sphere count") do
+            for j=1,field(v[4+i],0,G.limit,"sphere count") do
                 k=k+1
                 items[j]=unpackBall(v[k])
             end
@@ -68,5 +68,43 @@ function G.decode(scene)
     local b=panel(2)
     assert(#v==4 or k==#v,"extra Orbit objects")
     return {stage="orbit",parent=a,fork=b}
+end
+-- 13 decimal codes of at most 17 digits plus separators fit 240 bytes.
+function G.pages(layout)
+    local head,codes=layout:match("^(rays_640_480_32_40_row_orbit62_%d+_%d+_%d+_%d+_%d+_%d+)(.*)$")
+    if not head then return layout,{} end
+    local pages,chunk={},{}
+    for code in codes:gmatch("_(%d+)") do
+        chunk[#chunk+1]=code
+        if #chunk==13 then pages[#pages+1]=table.concat(chunk,"_"); chunk={} end
+    end
+    if #chunk>0 then pages[#pages+1]=table.concat(chunk,"_") end
+    return head.."_pages",pages
+end
+
+-- Observers publish a header only after the entire snapshot is present.
+-- Older single-record archives still pass through unchanged.
+function G.reader()
+    local head,remaining,index
+    return function(rev,key,op,value)
+        if rev==241 then
+            assert(key=="image" and op=="layout")
+            if not value:match("_pages$") then return value end
+            head=value:sub(1,-7)
+            local a,b=head:match("^rays_640_480_32_40_row_orbit62_%d+_%d+_%d+_%d+_(%d+)_(%d+)$")
+            remaining=field(tonumber(a),0,G.limit,"left count")+field(tonumber(b),0,G.limit,"right count")
+            index=0
+        else
+            assert(remaining and remaining>0)
+            index=index+1
+            assert(rev==241+index and key=="objects-"..index and op=="part-"..index)
+            local _,sep=value:gsub("_","")
+            local n=math.min(remaining,13)
+            assert(#value<=240 and sep+1==n)
+            head=head.."_"..value
+            remaining=remaining-n
+        end
+        if remaining==0 then return head end
+    end
 end
 return G

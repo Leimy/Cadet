@@ -113,11 +113,22 @@ Enter `extra` in **Scene fork** and render. Try `(c.put :moon :x 5000)` and rend
 | radius | 1 through 4096 |
 | material | `:brass`, `:lagoon` or the more reflective `:ice` |
 
-Use integers and up to five object links per scene. The floor and sky are built in. Colors, reflections and shadows are computed in the guest. For lighting, try `(c.put :relit :light 6)` after creating `relit`. Light positions run from 0 (left) to 12 (right). Camera distances run from 7 (near) to 12 (far).
+Use integers and up to **256 object links per scene**. The floor and sky are built in. Colors, reflections and shadows are computed in the guest. For lighting, try `(c.put :relit :light 6)` after creating `relit`. Light positions run from 0 (left) to 12 (right). Camera distances run from 7 (near) to 12 (far).
 
 The first time an older Orbit scene is rendered, the desktop fills in the missing starter slots, preserves any added links and marks the scene `:objects :linked`. Keep the marker when removing all the links to leave the stage empty. If you create a scene by hand, set `:stage :orbit`, `:light`, `:camera` and `:objects :linked` before forking.
 
-Each run copies both sets of settings into a fresh image Space. Later edits cannot change an in-flight render. Try `(c.get :render :image)` on the **temporary** desktop to see its frozen settings. Reopen **Spaces → render → Open** to catch up. Choose **Open saved image…** and select `Orbit.tiles` in the run directory for offline playback. Keep `Workers.json` with it for the timeline. The desktop saves each run under `~/Library/Application Support/Cadet/Images`.
+For a larger example, enter **orrery**. On first use the desktop saves 217 ordinary sphere Spaces in three rings around a central sphere. It names the parent `rings` if available, forks it as `orrery`, forks the center sphere, switches that copy to ice and moves the light. Find individual objects in **Spaces → Orbit beads**. The first run takes longer while the desktop saves the objects. Use the original desktop to inspect or edit them.
+
+```fennel
+(c.get :orrery :object-001)
+(c.show (c.get :orrery :object-001))
+(c.put (c.get :orrery :object-001) :radius 2300)
+(c.diff :orrery)
+```
+
+Render `orrery` again. Only the fork's center shrinks. The other 216 links are shared. To experiment with a new scene, try `(c.fork :orrery :experiment)`. A desktop Space has an eight-event journal tail. If a series of edits fills it, run `(c.compact :experiment)` on the Space you're editing and retry the edit.
+
+Each run copies both sets of settings into a fresh image Space. The worker guests read the same snapshot over UDP. Rendering uses 256 samples per pixel for 0–5 spheres, 64 for 6–20 and 16 above 20. At higher counts you may see rougher shadow edges. Later edits cannot change an in-flight render. Try `(c.get :render :image)` on the **temporary** desktop to see its frozen settings. Reopen **Spaces → render → Open** to catch up. Choose **Open saved image…** and select `Orbit.tiles` in the run directory for offline playback. Keep `Workers.json` with it for the timeline. The desktop saves each run under `~/Library/Application Support/Cadet/Images`.
 
 [Rendering, results and test commands](../linda/README.md#orbit)
 

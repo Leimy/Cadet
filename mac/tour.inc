@@ -84,12 +84,36 @@
     NSMenu *menu=[[NSMenu alloc] initWithTitle:@"Spaces"];
     NSRegularExpression *labels=[NSRegularExpression regularExpressionWithPattern:
         @"\"((?:ns_)?[a-z][a-z0-9-]{0,39})\"" options:0 error:nil];
-    for (NSTextCheckingResult *match in [labels matchesInString:answer options:0 range:NSMakeRange(0,answer.length)]) {
+    // Keep individual objects reachable without burying the rest of the
+    // desktop under hundreds of names. Preserve the actual menu targets.
+    NSMutableDictionary<NSNumber *,NSMenu *> *groups=[NSMutableDictionary dictionary];
+    NSMenu *beads=nil;
+    NSArray *matches=[labels matchesInString:answer options:0 range:NSMakeRange(0,answer.length)];
+    for (NSTextCheckingResult *match in matches) {
         NSString *name=[answer substringWithRange:[match rangeAtIndex:1]];
         BOOL ns=[name hasPrefix:@"ns_"];
         BOOL liveView=(imageID && ([name isEqual:@"render"] || [name isEqual:@"mandelbrot"])) || [name isEqual:@"station"] || [name isEqual:@"outputs"];
         NSString *symbol=ns?@"person.crop.square":liveView?@"waveform":@"square.stack";
-        NSMenuItem *item=[menu addItemWithTitle:name action:nil keyEquivalent:@""];
+        NSMenu *target=menu;
+        if (matches.count>40 && [name hasPrefix:@"bead-"]) {
+            NSInteger n=[name substringFromIndex:5].integerValue;
+            if (n>=1 && n<=256) {
+                if (!beads) {
+                    beads=[[NSMenu alloc] initWithTitle:@"Orbit beads"];
+                    [menu addItemWithTitle:beads.title action:nil keyEquivalent:@""].submenu=beads;
+                }
+                NSInteger start=((n-1)/24)*24+1;
+                if (!groups[@(start)]) {
+                    NSString *range=[NSString stringWithFormat:@"%ld–%ld",(long)start,(long)MIN(start+23,256)];
+                    groups[@(start)]=[[NSMenu alloc] initWithTitle:range];
+                    NSInteger index=0;
+                    for (NSNumber *key in groups) if (key.integerValue<start) index++;
+                    [beads insertItemWithTitle:range action:nil keyEquivalent:@"" atIndex:index].submenu=groups[@(start)];
+                }
+                target=groups[@(start)];
+            }
+        }
+        NSMenuItem *item=[target addItemWithTitle:name action:nil keyEquivalent:@""];
         item.image=[NSImage imageWithSystemSymbolName:symbol accessibilityDescription:
                     ns?@"Actor bindings":liveView?@"Live view":@"Saved Space"];
         NSMenu *actions=[[NSMenu alloc] initWithTitle:name];

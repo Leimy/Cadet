@@ -34,6 +34,8 @@ end
 
 function M.follow(network,clock)
     local output=assert(io.open(path,"w"))
+    local assemble=dofile("mac/geometry.lua").reader()
+    local layout
     local cursor,count,serial=240,0,0
     local pending,expires,blocked
     local seen={}
@@ -51,10 +53,12 @@ function M.follow(network,clock)
             local r,key,op,value=line:match("^(%d+) ([%w-]+) ([%w-]+) ([%w_-]+)$")
             r=assert(tonumber(r))
             assert(cursor<r and r<=head)
-            if cursor==240 then
-                assert(r==241 and key=="image" and op=="layout")
-                viewport(value)
-                append(header..value)
+            if not layout then
+                layout=assemble(r,key,op,value)
+                if layout then
+                    viewport(layout)
+                    append(header..layout)
+                end
             elseif op:match("^ticket%-finish%-") then
                 local i,p=value:match("^spixels_i(%d+)_s(%w+)$")
                 i=assert(tonumber(i))

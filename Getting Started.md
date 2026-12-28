@@ -40,6 +40,17 @@ With the [source build](README.md#build-the-mac-app) after Preview 5, try this o
 
 Choose **Raytrace Orbit…**, enter `extra` and click **This Mac**. Look for the little teal sphere reflected in the brass one. Now try `(c.put :moon :x 5000)` and render `extra` again. The scene still points at the same object. [Fork an object too](mac/README.md#raytrace-orbit) if you want to change just one copy.
 
+### Try a much larger scene
+
+In the same source build, enter `orrery` in **Raytrace Orbit…**. The first run saves 217 separate sphere Spaces and forks the center sphere. The right panel has a silver center. You can turn it teal without touching the original.
+
+```fennel
+(c.get :orrery :object-001)
+(c.put (c.get :orrery :object-001) :material :lagoon)
+```
+
+Render `orrery` again. The old image keeps its silver center when you replay it. The [desktop guide](mac/README.md#raytrace-orbit) explains which objects the scenes share.
+
 ### Prefer a document window?
 
 Choose **Spaces → New quote example** to open a [document window](mac/README.md#edit-a-space-in-a-document-window). Select **total** to see what changed. Click **Recompute in new fork…**. Review the saved Fennel, leave `billing` and 5,000 instructions in place, then click **Run once**. Check the total and click **Publish selected**. Open the parent to verify your result. Try [saving your own function](mac/README.md#save-your-own-calculation) to see how changing the code makes a result stale.

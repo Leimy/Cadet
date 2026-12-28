@@ -15,12 +15,11 @@ procedure Farm (Role, Hz, CPUs, Grant, Period : Word) with SPARK_Mode is
    Paint_Base : constant Word := 512;
    Paint_Page : constant Word := 16#400B_0000#;
    Image : Boolean := False;
-   --  A zero camera selects the original fractal renderer.
-   type Panel is record
-      Light, Camera, Count : Word := 0;
-      Codes : Rays.Object_List := (others => 0);
-   end record;
-   Scenes : array (Word range 0 .. 1) of Panel := (others => <>);
+   --  Keep each panel in a separate page of the existing endowment.
+   --  Only the owner writes, before Phase 1. Tile actors get one RO map.
+   Scene_Base : constant Word := Shared + 20 * 4096;
+   Scene_Page : constant Word := Paint_Page + 4096;
+   Panels : Word := 0;
    View : Tiles.Viewport := (0, 0, Tiles.Grid);
    Collected, Released : array (Word range 1 .. 32) of Boolean := (others => False);
    Latest, Earliest : Word := 0;
@@ -65,16 +64,16 @@ procedure Farm (Role, Hz, CPUs, Grant, Period : Word) with SPARK_Mode is
          if X > Tiles.Grid or Y > Tiles.Grid or Span > Tiles.Grid then Fail; end if;
          View := (Natural (X), Natural (Y), Natural (Span));
          if not Tiles.Valid (View) then Fail; end if;
-         Light := Load (Address + 24);
-         Camera := Load (Address + 32);
+         Light := Load (Scene_Page);
+         Camera := Load (Scene_Page + 8);
          if Camera = 0 then
             Tiles.Paint (Natural ((Role - Paint_Base) mod 240), View, Pixels);
          elsif Camera in 7 .. 12 and Light <= 12 then
-            Count := Load (Address + 40);
+            Count := Load (Scene_Page + 16);
             if Count > Rays.Max_Objects then Fail; end if;
             for J in Codes'Range loop
                exit when Word (J) > Count;
-               V := Load (Address + 40 + 8 * Word (J));
+               V := Load (Scene_Page + 16 + 8 * Word (J));
                if V > Word (Rays.Code'Last) then Fail; end if;
                Codes (J) := Rays.Code (V);
             end loop;
@@ -121,18 +120,7 @@ procedure Farm (Role, Hz, CPUs, Grant, Period : Word) with SPARK_Mode is
             Store (Shared + (I - 1) * 1024, Word (View.Left));
             Store (Shared + (I - 1) * 1024 + 8, Word (View.Top));
             Store (Shared + (I - 1) * 1024 + 16, Word (View.Span));
-            declare
-               S : constant Panel := Scenes ((Tile mod 20) / 10);
-               A : constant Word := Shared + (I - 1) * 1024;
-            begin
-               Store (A + 24, S.Light);
-               Store (A + 32, S.Camera);
-               Store (A + 40, S.Count);
-               for J in S.Codes'Range loop
-                  exit when Word (J) > S.Count;
-                  Store (A + 40 + 8 * Word (J), Word (S.Codes (J)));
-               end loop;
-            end;
+            Call (9, R.Value, 20 + (Tile mod 20) / 10, Scene_Page, 0);
          end if;
       end loop;
       Start := Stamp;
@@ -339,27 +327,24 @@ procedure Farm (Role, Hz, CPUs, Grant, Period : Word) with SPARK_Mode is
                   Store (Input + 24 + I * 8, Tick);
                end loop;
             when 10 =>
-               if not Image or Phase /= 0 or N not in 6 .. 6 + 2 * Rays.Max_Objects then Fail; end if;
+               if not Image or Phase /= 0 or Panels >= 2
+                 or N not in 2 .. 2 + Rays.Max_Objects then Fail; end if;
                declare
-                  K : Word := 6;
+                  A : constant Word := Scene_Base + 4096 * Panels;
+                  Light : constant Word := Load (Output + 24);
+                  Camera : constant Word := Load (Output + 32);
                   Code : Word;
                begin
-                  for I in Scenes'Range loop
-                     Scenes (I).Light := Load (Output + 24 + 16 * I);
-                     Scenes (I).Camera := Load (Output + 32 + 16 * I);
-                     Scenes (I).Count := Load (Output + 56 + 8 * I);
-                     if Scenes (I).Light > 12 or Scenes (I).Camera not in 7 .. 12
-                       or Scenes (I).Count > Rays.Max_Objects then Fail; end if;
-                     for J in Scenes (I).Codes'Range loop
-                        exit when Word (J) > Scenes (I).Count;
-                        if K >= N then Fail; end if;
-                        Code := Load (Output + 24 + K * 8);
-                        if Code > Word (Rays.Code'Last) then Fail; end if;
-                        Scenes (I).Codes (J) := Rays.Code (Code);
-                        K := K + 1;
-                     end loop;
+                  if Light > 12 or Camera not in 7 .. 12 then Fail; end if;
+                  Store (A, Light);
+                  Store (A + 8, Camera);
+                  Store (A + 16, N - 2);
+                  for J in Word range 1 .. N - 2 loop
+                     Code := Load (Output + 32 + J * 8);
+                     if Code > Word (Rays.Code'Last) then Fail; end if;
+                     Store (A + 16 + J * 8, Code);
                   end loop;
-                  if K /= N then Fail; end if;
+                  Panels := Panels + 1;
                end;
             when 9 =>
                if not Image or Phase /= 0 or N /= 3 then Fail; end if;
@@ -382,6 +367,7 @@ procedure Farm (Role, Hz, CPUs, Grant, Period : Word) with SPARK_Mode is
                   Tick := Stamp;
                end loop;
             when 1 | 5 | 6 =>
+               if Panels = 1 then Fail; end if;
                Require (Active = 0 and (if Phase = 0 then Op = 1 else Op = Phase + 4));
                exit;
             when others => Fail;
@@ -437,6 +423,11 @@ begin
          end loop;
          Send (Port, CPUs);
          Send (Port, Hz);
+         --  Camera zero selects Mandelbrot when the policy sends no panels.
+         for I in Word range 0 .. 1 loop
+            Store (Scene_Base + I * 4096, 0);
+            Store (Scene_Base + I * 4096 + 8, 0);
+         end loop;
          Network.Open (Port, Hz, Network_Group, False, False);
          loop
             Network.Read_Command (Port, Msg);

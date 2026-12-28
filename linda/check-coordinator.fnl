@@ -60,3 +60,39 @@
                             :natural tonumber :check assert :split_wave 0}))
 (assert (and (not ok) (= why stop) done) why)
 (print "PASS progress resets timeout, snapshot retry, mixed move receipts and exact finish revision")
+
+;; Run the actual image reader to its ready boundary. A chunk spanning
+;; panels must split exactly, even at the last slot of the second page.
+(fn snapshot [fault]
+  (local cut 281)
+  (local images [])
+  (fn read [body]
+    (local (revision cursor) (body:match "^read (%d+) (%d+)$"))
+    (local after (tonumber cursor))
+    (assert (= (tonumber revision) (if (= after 0) 0 cut)))
+    (local changed (and (= fault :changed) (> after 241)))
+    (local result [(.. space " " (if changed (+ cut 1) cut))])
+    (for [i (+ 1 after) (math.min (+ 3 after) cut)]
+      (if (<= i 240) (table.insert result (.. i " tuple-" i " seed-" i " srect_i" (- i 1)))
+          (= i 241) (table.insert result "241 image layout rays_640_480_32_40_row_orbit62_2_8_10_8_256_256_pages")
+          (let [index (- i 241)
+                first (+ (* 13 (- index 1)) 1)
+                last (math.min (if (= fault :short) 511 512) (+ first 12))
+                codes (fcollect [n first last] n)]
+            (table.insert result (.. i " objects-" (if (= fault :wrong) 1 index)
+                                     " part-" index " " (table.concat codes "_"))))))
+    (table.concat result ";"))
+  (local (finished reason) (pcall run {:width 32 :total 40 : space : split :query read
+                                      :scene (fn [panel] (table.insert images panel))
+                                      :ready (fn [] (error stop)) :natural tonumber :check assert :split_wave 3}))
+  (assert (not finished))
+  (if fault (assert (and (not= reason stop) (= 0 (length images))))
+      (do (assert (and (= reason stop) (= 2 (length images))) reason)
+          (each [i panel (ipairs images)]
+            (assert (and (= 258 (length panel)) (= (. panel 1) (if (= i 1) 2 10)) (= (. panel 2) 8)))
+            (for [j 1 256] (assert (= (. panel (+ 2 j)) (+ (* (- i 1) 256) j))))))))
+(snapshot false)
+(snapshot :changed)
+(snapshot :wrong)
+(snapshot :short)
+(print "PASS pinned scene read, cross-panel chunk, changed cut, wrong key and missing last object")

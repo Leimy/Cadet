@@ -36,7 +36,12 @@
       (set root.n i))
     (when cfg.image
       (assert (= "stored 241" (parent.commit root root :image
-        {:fork cfg.layout :id :layout})))))
+        {:fork cfg.layout :id :layout})))
+      (set root.n 241)
+      (each [i data (ipairs (or cfg.pages []))]
+        (assert (= (.. "stored " (+ 241 i))
+                   (parent.commit root root (.. "objects-" i) {:fork data :id (.. "part-" i)})))
+        (set root.n (+ 241 i)))))
   (fn reduce []
     (when (not peer)
       (command :reduce)

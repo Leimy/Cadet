@@ -36,7 +36,7 @@ cp build/vz/store "$bin/store"
 cc -O2 -Wall -Werror -fobjc-arc -framework Foundation -framework Virtualization mac/machine.m -o "$bin/machine"
 cc -O2 -Wall -Werror -fobjc-arc -framework Cocoa -framework QuartzCore mac/main.m -o "$bin/Cadet"
 cc -O2 -Wall -Werror -fobjc-arc -framework Foundation -framework Virtualization mac/vz.m -o "$bin/paint"
-for f in mac/documents.lua mac/profile.lua mac/live.lua mac/image.lua mac/viewport.lua mac/geometry.lua mac/Desktop.txt mac/Tour.fnl mac/quote.fnl mac/orbit.fnl spaces/collection.lua display/funding.lua \
+for f in mac/documents.lua mac/profile.lua mac/live.lua mac/image.lua mac/viewport.lua mac/geometry.lua mac/Desktop.txt mac/Tour.fnl mac/quote.fnl mac/orbit.fnl mac/orrery.fnl spaces/collection.lua display/funding.lua \
     host/probe.fnl host/report.fnl host/stream.fnl host/temporary.fnl mac/station.fnl \
     net/client.fnl net/bundle.fnl net/frame.fnl net/carrier.fnl net/relay.fnl net/options.fnl \
     net/owner.fnl net/resident.fnl net/shared.fnl linda/image.fnl linda/image.html linda/pixels.fnl \

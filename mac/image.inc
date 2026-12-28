@@ -244,10 +244,10 @@ static NSColor *hostColor(BOOL remote) {
         NSString *prefix=@"rays_640_480_32_40_row_orbit62_";
         if ([parts[2] hasPrefix:prefix]) {
             NSArray<NSString *> *v=[[parts[2] substringFromIndex:prefix.length] componentsSeparatedByString:@"_"];
-            if (v.count!=4 && (v.count<6 || v.count>16)) return NO;
+            if (v.count!=4 && (v.count<6 || v.count>518)) return NO;
             for (NSUInteger i=4;i<v.count;i++) {
                 NSInteger n=v[i].integerValue;
-                if (n<0 || n>(i<6?5:3*(1LL<<54)-1) || ![v[i] isEqual:@(n).stringValue]) return NO;
+                if (n<0 || n>(i<6?256:3*(1LL<<54)-1) || ![v[i] isEqual:@(n).stringValue]) return NO;
             }
             if (v.count>=6 && v.count!=6+(NSUInteger)(v[4].integerValue+v[5].integerValue)) return NO;
             for (NSUInteger i=0;i<4;i++) {
@@ -267,7 +267,7 @@ static NSColor *hostColor(BOOL remote) {
                         count==1?@"sphere":@"spheres",v[2*i]];
             };
             timeline.frame=NSMakeRect(522,570,143,32);
-            heading.font=[NSFont systemFontOfSize:14 weight:NSFontWeightSemibold];
+            heading.font=[NSFont systemFontOfSize:13 weight:NSFontWeightSemibold];
             heading.stringValue=caption(@"Parent",0);
             second=label(self.window.contentView,NSMakeRect(348,573,174,27),caption(@"Fork",1),heading.font);
         } else if (!parseView(parts[2],&view)) return NO;
@@ -317,12 +317,12 @@ static NSColor *hostColor(BOOL remote) {
         NSRange range=[tail rangeOfData:nl options:0 range:NSMakeRange(start,tail.length-start)];
         if (range.location==NSNotFound) break;
         NSUInteger len=range.location-start;
-        if (len>1320 || ![self accept:[[NSString alloc] initWithBytes:(const char *)tail.bytes+start
+        if (len>(last?1320:9400) || ![self accept:[[NSString alloc] initWithBytes:(const char *)tail.bytes+start
               length:len encoding:NSASCIIStringEncoding]]) failed=YES;
         start=range.location+1;
     }
     [tail replaceBytesInRange:NSMakeRange(0,start) withBytes:NULL length:0];
-    if (tail.length>1320 || (offline && (_canvas.tiles.count!=240 || tail.length))) failed=YES;
+    if (tail.length>(last?1320:9400) || (offline && (_canvas.tiles.count!=240 || tail.length))) failed=YES;
     if (_canvas.tiles.count==240 || failed) {
         [reader invalidate]; reader=nil;
         [stream closeFile]; stream=nil;

@@ -105,12 +105,14 @@
     if (farm || documentReply) { NSBeep(); return; }
     if (orbitTest) {
         scenePeer=NSProcessInfo.processInfo.environment[@"CADET_TEST_PEER"] ?: @"";
-        [self requestSpace:@[@"orbit",[NSProcessInfo.processInfo.arguments containsObject:@"--fourth"]?@"fourth":@"relit"] from:nil];
+        NSArray *args=NSProcessInfo.processInfo.arguments;
+        [self requestSpace:@[@"orbit",[args containsObject:@"--orrery"]?@"orrery":
+                                     [args containsObject:@"--fourth"]?@"fourth":@"relit"] from:nil];
         return;
     }
     NSAlert *panel=[NSAlert new];
     panel.messageText=@"Raytrace Orbit";
-    panel.informativeText=@"Compare a scene with a saved fork. Try fourth to add a sphere or relit to move the light. Each example is created once. Edit its object Spaces in the REPL and render again.";
+    panel.informativeText=@"Compare a scene with a saved fork. Try orrery for 217 editable spheres, fourth to add one sphere or relit to move the light. The first orrery run creates the object Spaces on disk and may take a moment.";
     NSView *form=[[NSView alloc] initWithFrame:NSMakeRect(0,0,320,70)];
     NSTextField *draft=[NSTextField textFieldWithString:@"fourth"];
     NSTextField *peer=[NSTextField textFieldWithString:@"stud1.local"];
@@ -130,6 +132,7 @@
             [self finishFarm:NO output:@"Enter a paired worker host."]; return;
         }
         self->scenePeer=choice==NSAlertFirstButtonReturn?@"":host;
+        self->window.subtitle=@"Preparing scene and object Spaces…";
         [self requestSpace:@[@"orbit",draft.stringValue] from:nil];
     }];
 }

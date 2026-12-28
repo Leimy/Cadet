@@ -151,7 +151,7 @@
 (c.put :extra :object-5 :moon)
 (assert (string.match (frozen :extra) "^2_8_2_8_3_5_"))
 (c.put :extra :object-6 :moon)
-(assert (not (pcall frozen :extra)))
+(assert (string.match (frozen :extra) "^2_8_2_8_3_6_"))
 (c.remove :extra :object-6)
 (c.remove :extra :object-5)
 (c.put :moon :x 8192)
@@ -160,7 +160,7 @@
 (c.fork :scene :empty)
 (for [i 1 3] (c.remove :empty (.. "object-" i)))
 (assert (string.match (frozen :empty) "^2_8_2_8_3_0_"))
-(print "PASS named sphere, shallow links, forked material, invalid references, empty and full scenes")
+(print "PASS named sphere, shallow links, forked material, invalid references, empty and extended scenes")
 
 ;; Preview 5 stored only the light and camera. A fork made before the
 ;; first menu visit can already contain an additional object.
@@ -176,3 +176,11 @@
 (assert (= :moon (c.get :augmented :object-moon)))
 (assert (= four (frozen :augmented)))
 (print "PASS old scene fork with an extra link before first render")
+
+(local big (frozen :orrery))
+(assert (big:match "^2_8_10_8_217_217_"))
+(local bead (c.get :orrery :object-217))
+(assert (= bead (c.get :rings :object-217)))
+(c.put bead :radius 399)
+(assert (not= big (frozen :orrery)))
+(print "PASS last shared object survives compaction and edits change the next snapshot")

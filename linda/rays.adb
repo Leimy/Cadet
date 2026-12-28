@@ -10,7 +10,14 @@ package body Rays with SPARK_Mode is
    type Vec is record X, Y, Z : Coord; end record;
    type Hue is (Ice, Brass, Lagoon);
    type Colour is record Tint : Hue; Power : Level; end record;
-   type Ball is record Centre : Vec; Radius : Level range 1 .. Q; Tint : Hue; end record;
+   --  Keep the decoded panel within the tile actor's 16 KiB stack.
+   type Axis is range -8192 .. 16383 with Size => 16;
+   type Ball is record
+      X, Y, Z : Axis;
+      Radius : Axis range 1 .. 4096;
+      Tint : Hue;
+   end record;
+   function Centre (S : Ball) return Vec is (Int (S.X), Int (S.Y), Int (S.Z));
    type Stage is array (1 .. Max_Objects) of Ball;
    Floor_Id : constant := Max_Objects + 1;
    subtype Surface is Natural range 0 .. Floor_Id;
@@ -19,8 +26,8 @@ package body Rays with SPARK_Mode is
       S : constant Int := V / 3;
       P : constant Int := S / Q;
    begin
-      return ((P / 2 ** 28 - 8192, (P / 2 ** 14) mod 16384,
-               P mod 16384 - 8192), S mod Q + 1, Hue'Val (V mod 3));
+      return (Axis (P / 2 ** 28 - 8192), Axis ((P / 2 ** 14) mod 16384),
+              Axis (P mod 16384 - 8192), Axis (S mod Q + 1), Hue'Val (V mod 3));
    end Decode;
 
    function Clip (N : Int) return Coord is
@@ -55,14 +62,14 @@ package body Rays with SPARK_Mode is
    end Unit;
 
    function Intersection (O, D : Vec; S : Ball) return Length is
-      V : constant Vec := Minus (S.Centre, O);
+      V : constant Vec := Minus (Centre (S), O);
       T : constant Int := Dot (V, D) / Q;
       Off : Vec;
       Delta_Squared : Int;
    begin
       if T <= 0 or T > Far + Q then return Far; end if;
       Off := Along (V, D, -T);
-      Delta_Squared := S.Radius * S.Radius - Dot (Off, Off);
+      Delta_Squared := Int (S.Radius) * Int (S.Radius) - Dot (Off, Off);
       if Delta_Squared <= 0 then return Far; end if;
       declare
          Hit : constant Int := T - Root (Delta_Squared);
@@ -109,7 +116,7 @@ package body Rays with SPARK_Mode is
          if Hit = Floor_Id then
             N := (0, Q, 0);
          else
-            N := Unit (Minus (P, Objects (Hit).Centre));
+            N := Unit (Minus (P, Centre (Objects (Hit))));
             if Bounce = 0 or (Bounce = 1 and Gain > Q / 3) then
                Tint := Objects (Hit).Tint;
             end if;
@@ -126,6 +133,7 @@ package body Rays with SPARK_Mode is
                if Dist < Far and then Dist * Dist < Dot (To_Light, To_Light) then
                   Diffuse := 0;
                   Shine := 0;
+                  exit;
                end if;
             end if;
          end loop;
@@ -156,12 +164,14 @@ package body Rays with SPARK_Mode is
       return (Tint, Total);
    end Sample;
 
-   Samples : constant := 16;
    function Pixel (X, Y : Natural; Light : Light_Position; Camera : Camera_Distance;
                    Objects : Stage; Count : Object_Count)
                    return Tiles.Word
      with Pre => X < 320 and Y < 480, Post => Tiles.Word'Pos (Pixel'Result) <= 61
    is
+      --  Bound work per tile as the linear intersection list grows.
+      Side : constant Positive := (if Count <= 5 then 16 elsif Count <= 20 then 8 else 4);
+      Step : constant Int := 16 / Int (Side);
       Eye : constant Vec := (0, 11000, (-Int (Camera)) * Q);
       C : Colour;
       Total : Int := 0;
@@ -171,11 +181,11 @@ package body Rays with SPARK_Mode is
       Ray, Lamp : Vec;
    begin
       --  Stratified camera and area-light samples. No mutable RNG state.
-      for I in 0 .. Samples * Samples - 1 loop
+      for I in 0 .. Side * Side - 1 loop
          pragma Loop_Invariant (Total in 0 .. Int (I) * Q);
          pragma Loop_Invariant (for all H in Hue => Votes (H) <= I);
-         Dx := (Int (X) - 160) * Samples + Int (I mod Samples);
-         Dy := (240 - Int (Y)) * Samples - Int (I / Samples);
+         Dx := (Int (X) - 160) * 16 + Int (I mod Side) * Step + Step / 2;
+         Dy := (240 - Int (Y)) * 16 - Int (I / Side) * Step - Step / 2;
          Ray := Unit ((Dx, Dy - 1360, 8600 + Dy * 680 / 4300));
          Lamp := ((Int (Light) - 6) * Q + (Int ((I * 103) mod 256) - 128) * 26,
                   6 * Q, (-3 * Q) + (Int ((I * 47) mod 256) - 128) * 26);
@@ -188,7 +198,7 @@ package body Rays with SPARK_Mode is
       end loop;
       declare
          --  Ordered dithering makes smooth gradients with 62 indexed colours.
-         Value : constant Level := Total / (Samples * Samples);
+         Value : constant Level := Total / Int (Side * Side);
          Seed : constant Int := (Int (X) * 4398 + Int (Y) * 383) mod 65536;
          Bias : constant Int := ((Seed * 54254) / 16384) mod Q;
          Base : constant Int := (case Tint is when Ice => 0, when Brass => 22, when Lagoon => 42);

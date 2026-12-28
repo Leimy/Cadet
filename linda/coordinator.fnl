@@ -6,7 +6,7 @@
   (local name (if peer "peer" "local"))
   (local count 240)
   (local image (= io.split_wave 3))
-  (local seed (if image 241 count))
+  (var seed count)
   (local input (if image "srect_i" "stile_i"))
   ;; Give each CPU substantial work on the first wave. Later claims
   ;; scatter across the canvas. Keys always encode row-major positions.
@@ -34,6 +34,9 @@
   (var last 0)
   (while (< last count)
     (local rows (split (io.query (.. "read " (if (= last 0) 0 seed) " " last)) ";"))
+    (when (and image (= last 0))
+      (set seed (natural (. (split (. rows 1) " ") 2)))
+      (check (<= 241 seed 281)))
     (check (and (> (length rows) 1) (= (. rows 1) (.. space " " seed))))
     (for [i 2 (length rows)]
       (local row (split (. rows i) " "))
@@ -44,16 +47,46 @@
                   (= (. row 4) (.. input (- last 1)))))))
   (check (= last count))
   (when image
-    (local layout (split (io.query "read 241 240") "_"))
-    (set rays (= (. layout 1) (.. space " 241;241 image layout rays")))
-    (check (and (or rays (= (. layout 1) (.. space " 241;241 image layout mandelbrot")))
+    ;; The first 240 rows are tickets. Freeze the manifest and its ordered
+    ;; sphere records at the same cut, before either guest starts claiming.
+    (fn page [after]
+      (local rows (split (io.query (.. "read " seed " " after)) ";"))
+      (check (and (> (length rows) 1) (= (. rows 1) (.. space " " seed))))
+      rows)
+    (var rows (page count))
+    (local layout (split (. rows 2) "_"))
+    (set rays (= (. layout 1) "241 image layout rays"))
+    (check (and (or rays (= (. layout 1) "241 image layout mandelbrot"))
                 (= (. layout 2) "640") (= (. layout 3) "480") (= (. layout 4) "32")
                 (= (. layout 5) "40") (= (. layout 6) :row)
-                (if rays (and (= (. layout 7) :orbit62) (<= 13 (length layout) 23))
-                    (and (= (. layout 7) :ocean62) (or (= (length layout) 7) (= (length layout) 10))))))
-    (if rays (let [scene []]
-               (for [i 8 (length layout)] (tset scene (- i 7) (natural (. layout i))))
-               (io.scene scene))
+                (if rays (and (= (. layout 7) :orbit62) (= (length layout) 14) (= (. layout 14) :pages))
+                    (and (= seed 241) (= (. layout 7) :ocean62)
+                         (or (= (length layout) 7) (= (length layout) 10))))))
+    (if rays
+        (let [a (natural (. layout 12)) b (natural (. layout 13))
+              left [(natural (. layout 8)) (natural (. layout 9))]
+              right [(natural (. layout 10)) (natural (. layout 11))]]
+          (check (and (<= a 256) (<= b 256) (= seed (+ 241 (// (+ a b 12) 13)))))
+          (var n 0)
+          (var after 241)
+          (var start 3)
+          (while (< after seed)
+            (for [i start (length rows)]
+              (local row (split (. rows i) " "))
+              (set after (+ after 1))
+              (local part (- after 241))
+              (check (and (= (length row) 4) (= (. row 1) (.. "" after))
+                          (= (. row 2) (.. "objects-" part)) (= (. row 3) (.. "part-" part))))
+              (local codes (split (. row 4) "_"))
+              (check (= (length codes) (if (< after seed) 13 (- (+ a b) n))))
+              (for [j 1 (length codes)]
+                (local panel (if (< n a) left right))
+                (tset panel (+ 1 (length panel)) (natural (. codes j)))
+                (set n (+ n 1))))
+            (when (< after seed) (set start 2) (set rows (page after))))
+          (check (and (= after seed) (= n (+ a b))))
+          (io.scene left)
+          (io.scene right))
         (= (length layout) 10)
         (io.viewport [(natural (. layout 8)) (natural (. layout 9)) (natural (. layout 10))])))
 
@@ -171,7 +204,7 @@
                     (set after rev)
                     (set seen (+ seen 1))
                     (local op (split (. row 3) "-"))
-                    (when (and (not= (. row 2) :image) (not= (. op 2) :finish))
+                    (when (and (> rev seed) (not= (. op 2) :finish))
                       (local key (natural (. (split (. row 2) "-") 2)))
                       (check (and (= (. op 2) :take) (<= 1 key count)
                                   (= (. row 4) (.. "sworking_" input (- key 1)))))

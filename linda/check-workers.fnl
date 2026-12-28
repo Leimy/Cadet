@@ -78,6 +78,26 @@
 (assert (and (= 0 (length smallest.parent.objects)) (= s.x s.z -8192)
              (= s.y 0) (= s.radius 1) (= s.material :ice)))
 (each [_ suffix (ipairs ["0_0_1" "0_6" "1_0" "-1_0" "1_0_00" "1_0_54043195528445952"
-                          "1_0_2.5" "1_0_-1" "1__0_1" "0_1_1_" "6_0_1_2_3_4_5_6"])]
+                          "1_0_2.5" "1_0_-1" "1__0_1" "0_1_1_" "6_0_1_2_3_4_5"])]
   (assert (not (pcall viewport (.. rays "2_8_10_8_" suffix)))))
-(print "PASS archived Orbit, exact 56-bit sphere codes, empty/full scenes and malformed snapshot rejection")
+(print "PASS archived Orbit, exact 56-bit sphere codes, small scenes and malformed snapshot rejection")
+
+;; The Station and both observers must agree on canonical cuts and ordering.
+(local max-pair (.. "12_12_12_12_256_256" (string.rep "_54043195528445951" 512)))
+(local full (viewport (.. rays max-pair)))
+(assert (= max-pair (geometry.encode full.parent full.fork)))
+(local (manifest chunks) (geometry.pages (.. rays max-pair)))
+(assert (= 40 (length chunks)))
+(local assemble (geometry.reader))
+(assert (not (assemble 241 :image :layout manifest)))
+(each [i chunk (ipairs chunks)]
+  (assert (<= (length chunk) 240))
+  (local result (assemble (+ 241 i) (.. :objects- i) (.. :part- i) chunk))
+  (if (= i 40) (assert (= result (.. rays max-pair))) (assert (not result))))
+(local bad (geometry.reader))
+(bad 241 :image :layout manifest)
+(assert (not (pcall bad 243 :objects-2 :part-2 (. chunks 2))))
+(assert (not (pcall viewport (.. rays "2_8_10_8_257_0" (string.rep "_1" 257)))))
+(local empty (.. rays "0_7_0_7_0_0"))
+(assert (= empty ((geometry.reader) 241 :image :layout (geometry.pages empty))))
+(print "PASS 512 exact codes in 40 records, no partial header, reordered and oversized scenes rejected")
