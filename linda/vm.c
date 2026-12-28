@@ -110,8 +110,9 @@ static int natural(lua_State *L) {
 }
 // The policy owns private encodings of released lanes. Copy before
 // dispatch reuses their pages. Runs are _ + two base62 digits + colour.
-static char snapshot[32][1280];
-static size_t sizes[32];
+extern void paint_pack(const char *,char *,Word *);
+static char snapshot[64][1280];
+static size_t sizes[64];
 static int painting;
 static void encode(Word lane) {
     static const char alphabet[]="0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz";
@@ -134,6 +135,12 @@ static void encode(Word lane) {
         } else while (i<k) p[n++]=raw[i++];
         i=k;
     }
+    // Keep the smaller of the ordinary run encoding and the SPARK
+    // palette delta stream. Uncompressible tiles always fit one request.
+    char delta[1280];
+    Word length;
+    paint_pack(raw,delta,&length);
+    if (length && length<n) { memcpy(p,delta,length); n=length; }
     sizes[lane-1]=n;
 }
 static int query(lua_State *L) {
@@ -159,7 +166,7 @@ static int query(lua_State *L) {
             size_t m;
             const char *row=lua_tolstring(L,-2,&m);
             Word lane=lua_tointeger(L,-1);
-            if (!row || !lane || lane>32 || !sizes[lane-1]) policy_fault(32);
+            if (!row || !lane || lane>64 || !sizes[lane-1]) policy_fault(32);
             size_t z=sizes[lane-1];
             if (n+(count!=0)+m+z>1435) { lua_pop(L,3); break; }
             if (count++) body[37+n++]=';';
@@ -169,7 +176,7 @@ static int query(lua_State *L) {
         }
         if (!count) policy_fault(30);
     }
-    post(2,n+37);
+    post(count && lua_toboolean(L,4) ? 11 : 2,n+37);
     if (in[2]<=37 || in[2]>1472 || memcmp(body,in+3,37)) policy_fault(25);
     lua_pushlstring(L,(const char *)(in+3)+37,in[2]-37);
     if (count) { lua_pushinteger(L,count); return 2; }
@@ -191,9 +198,12 @@ static int scene(lua_State *L) { post(10,vector(L,258)); return 0; }
 static int viewport(lua_State *L) { post(9,vector(L,3)); return 0; }
 static int launch(lua_State *L) { post(3,vector(L,32)); return 0; }
 static int join(lua_State *L) {
-    post(4,0);
+    Word bank=painting ? lua_tointeger(L,1) : 0;
+    if (bank && bank!=32) policy_fault(32);
+    int poll=painting && lua_toboolean(L,2);
+    post(4,poll);
     Word count=in[2], rows[32];
-    if (!count || count>32) policy_fault(28);
+    if ((!poll && !count) || count>32) policy_fault(28);
     lua_createtable(L,count,0);
     for (Word i=0;i<count;i++) {
         Word v=in[3+i];
@@ -212,7 +222,7 @@ static int join(lua_State *L) {
             Word lane=(rows[i]>>8)&63;
             if (!lane || lane>32) policy_fault(32);
             post(8,lane);
-            encode(lane);
+            encode(bank+lane);
             lua_pushinteger(L,rows[i]&16383);
             lua_rawseti(L,-2,i+1);
         }

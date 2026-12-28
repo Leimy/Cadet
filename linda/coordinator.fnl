@@ -134,32 +134,37 @@
                       (> (natural (. r 2)) (. jobs.revs (+ first i -1))))
                  (and peer (or (= :closed (. r 1)) (= :stale (. r 1))))))))
 
-  ;; Join returns the newly released lanes in finish order. Publish pages
-  ;; while slower pages are still computing. Pipeline the final group with
-  ;; the next launch, before any of the private encodings are overwritten.
+  ;; A row names a private snapshot slot, never a live worker page.
+  ;; Advance the queue only after checking every receipt in the packet.
   (var batches 0)
-  (fn publish-pixels [jobs]
-    (local rows jobs.rows)
-    (var first 1)
-    (while (<= first (length rows))
-      (local (raw n) (io.query (.. "batch " space " paint ") rows first))
-      (set batches (+ batches 1))
-      (local reply (split raw ";"))
-      (check (and (> n 0) (= n (length reply))))
-      (for [i 1 n]
-        (local r (split (. reply i) " "))
-        (local base (. rows (+ first i -1) 3))
-        (check (or (and (= :stored (. r 1)) (> (natural (. r 2)) base))
-                   (and peer (or (= :closed (. r 1)) (= :stale (. r 1)))))))
-      (set first (+ first n))))
-  (fn harvest [jobs]
+  (fn queued [jobs] (and jobs (<= jobs.first (length jobs.rows))))
+  (fn packet [jobs older]
+    (local first jobs.first)
+    (local (raw n) (io.query (.. "batch " space " paint ") jobs.rows first older))
+    (set batches (+ batches 1))
+    (local reply (split raw ";"))
+    (check (and (> n 0) (= n (length reply)) (<= (+ first n -1) (length jobs.rows))))
+    (for [i 1 n]
+      (local r (split (. reply i) " "))
+      (local base (. jobs.rows (+ first i -1) 3))
+      (check (or (and (= :stored (. r 1)) (> (natural (. r 2)) base))
+                 (and peer (or (= :closed (. r 1)) (= :stale (. r 1)))))))
+    (set jobs.first (+ first n)))
+  (fn drain [jobs older]
+    (while (queued jobs) (packet jobs older)))
+  (fn harvest [jobs previous bank]
     (if (not image)
         (set jobs.sums (io.join))
         (let [seen {}]
+          (set jobs.rows [])
+          (set jobs.first 1)
           (var left (length jobs.tiles))
           (while (> left 0)
-            (local ready (io.join))
-            (set jobs.rows [])
+            ;; If there is work for the wire, poll the workers once.
+            ;; Otherwise sleep in the dispatcher until a page is ready.
+            (local busy (or (queued previous) (queued jobs)))
+            (local ready (io.join bank busy))
+            (check (and (<= (length ready) left) (or busy (> (length ready) 0))))
             (for [i 1 (length ready)]
               (local v (. ready i))
               (local lane (// v 256))
@@ -168,11 +173,15 @@
               (tset seen lane true)
               (local who (if jobs.lanes (. jobs.lanes lane) lane))
               (local base (. jobs.revs lane))
-              (tset jobs.rows i [(.. (+ tile 1) "," base "," name who ",") lane base]))
+              (tset jobs.rows (+ 1 (length jobs.rows))
+                    [(.. (+ tile 1) "," base "," name who ",") (+ bank lane) base]))
             (set left (- left (length ready)))
-            (when (> left 0) (publish-pixels jobs))))))
+            ;; One exchange, then check for completion again. As soon as
+            ;; the wave finishes we can launch more work with a backlog.
+            (when (> left 0)
+              (if (queued previous) (packet previous true) (packet jobs false)))))))
   (fn publish [jobs first end-index]
-    (if image (publish-pixels jobs) (publish-sums jobs first end-index)))
+    (if image (drain jobs false) (publish-sums jobs first end-index)))
 
   ;; This closed workload has one producer and one recovery authority.
   ;; After the searches meet, every key has been taken. With no moves
@@ -237,7 +246,7 @@
             (check (= :closed (. r 1)))))
       (when (> (length jobs.tiles) 0)
         (io.launch jobs.tiles)
-        (harvest jobs)
+        (harvest jobs nil 0)
         (publish jobs 1 (length jobs.tiles)))))
 
   (fn recover []
@@ -261,22 +270,28 @@
   (io.ready)
   (var wave (take))
   (var previous nil)
+  (var retiring nil)
   (var number 0)
   (while (> (length wave.tiles) 0)
     (set number (+ number 1))
     (io.launch wave.tiles)
-    (when previous (publish previous 1 (length previous.tiles)))
+    ;; Two private banks plus the active shared pages. Before the first
+    ;; join into a bank, finish any receipts from its previous use.
+    (if image (drain retiring true)
+        previous (publish previous 1 (length previous.tiles)))
     ;; Only the fault-injected peer splits wave two. Its last datagram
     ;; will be held by the relay before the test destroys that guest.
     (local fault (and (not image) peer (> io.split_wave 0) (= number 2)))
     (local pending (if (and fault (= io.split_wave 1)) {:tiles []} (take)))
-    (harvest wave)
+    (harvest wave previous (* 32 (% (- number 1) 2)))
     (when fault
       (publish wave 1 16)
       (publish wave 17 32)
       (check false))
+    (set retiring previous)
     (set previous wave)
     (set wave pending))
+  (when image (drain retiring false))
   (when previous (publish previous 1 (length previous.tiles)))
   (when (and (not peer) (= total 40)) (recover))
   (io.done moved batches)

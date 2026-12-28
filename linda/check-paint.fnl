@@ -1,0 +1,47 @@
+;; Disposable VZ Station and a guest submitting real paint transactions.
+(local h (require :host))
+(local s (require :host.stream))
+(local client (require :net.client))
+(local carrier (require :net.carrier))
+(local guest (require :linda.farm-guest))
+(local temporary (require :host.temporary))
+(fn test [root]
+  (local cfg {: root :accel :vz :farm true})
+  (local (server state) (client.start cfg))
+  (local id state.space)
+  (local batch (.. "batch " id " "))
+  (fn exercise [request]
+    (fn rpc [body]
+      (local tag (.. "CS1 " (s.hex (h.key)) " "))
+      (local reply (request (.. tag body)))
+      (assert (= tag (reply:sub 1 37)))
+      (reply:sub 38))
+    (assert (= "stored 1" (rpc (.. "commit " id " 0 0 tuple-1 0-0 seed1 srect_i0"))))
+    (assert (= "stored 2" (rpc (.. "commit " id " 1 1 tuple-2 0-0 seed2 srect_i1"))))
+    (assert (= "stored 3;stored 4" (rpc (.. batch "take 1,1,local1;2,2,peer1"))))
+    ;; The first row is ordinary RLE. The second uses 1,280 zero bits,
+    ;; including just two bits of the final digit. Reject nonzero padding.
+    (local paint (.. batch "paint 1,3,local1,_KeZ;2,4,peer1,"))
+    (local zero (.. "-" (string.rep "0" 214)))
+    (each [_ bad (ipairs ["-" (zero:sub 1 -2) (.. zero "0") (.. (zero:sub 1 -2) "4")
+                          (.. "-3" zero) (.. "-__" zero) (.. zero (string.rep "0" 1066))])]
+      (assert (= :invalid (rpc (.. paint bad)))))
+    (assert (= 4 (. (client.manage cfg :status) :cursor)))
+    (assert (= "stored 5;stored 6" (rpc (.. paint zero))))
+    (assert (= "duplicate 5;duplicate 6" (rpc (.. paint "_Ke0"))))
+    (assert (= "duplicate 5;conflict" (rpc (.. paint "_Ke1"))))
+    (assert (= 6 (. (client.manage cfg :status) :cursor))))
+  (with-open [conn (h.socket (.. root "/control")) link (h.udp "127.0.0.1")]
+    (s.send conn {:action :attach :server "127.0.0.1" :client "127.0.0.1" :port (link:port)})
+    (local route (h.json (s.line conn)))
+    (local token (s.unhex route.token))
+    (link:connect "127.0.0.1" route.port)
+    (link:send (carrier.signed token :request :hello))
+    (assert (and (link:ready 3000) (= :ready (carrier.verified token :reply (link:recv)))))
+    (local (ok err) (xpcall guest debug.traceback {:width 1 :vz true} link token exercise))
+    (s.send conn {:action :detach})
+    (assert (= :detached (. (h.json (s.line conn)) :status)))
+    (client.finish cfg server)
+    (assert ok err)))
+(temporary test)
+(print "PASS mixed paint rollback, length and padding, canonical retry and changed pixels")

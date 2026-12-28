@@ -91,6 +91,8 @@ if [ "$mode" = --station ]; then
             -fno-tree-loop-distribute-patterns -Idisk -c "disk/$unit.adb" -o "$out/$unit.o"
     done
     aarch64-elf-gcc $board -c disk/registers.S -o "$out/registers.o"
+    aarch64-elf-gcc --RTS=build/rts -gnat2022 -mgeneral-regs-only -Os -fno-pie \
+        -ffunction-sections -fno-tree-loop-distribute-patterns -Inet -c net/paint_codec.adb -o "$out/paint_codec.o"
     sources="sql/vfs sql/libc net/service net/space-service net/station-book"
     for src in $sources; do
         clang "$@" -Wall -Wextra -Werror -DSTATION_SPACE -c "$src.c" -o "$out/${src##*/}.o"
@@ -98,7 +100,7 @@ if [ "$mode" = --station ]; then
     guard=build/display/initial/space_guard.o
     if [ -n "$board" ]; then guard=build/vz/space_guard.o; fi
     aarch64-elf-ld -z max-page-size=4096 --gc-sections --defsym=station_image=1 -T sql/engine.ld \
-        "$out/service.o" "$out/space-service.o" $escrow "$out/vfs.o" "$out/libc.o" \
+        "$out/service.o" "$out/space-service.o" "$out/paint_codec.o" $escrow "$out/vfs.o" "$out/libc.o" \
         "$out/virtblk.o" "$out/local_block.o" "$out/registers.o" "$guard" \
         "$d/sqlite3.o" $objects build/native/libcadet.a -o "$out/space.elf"
     id=$(shasum -a 256 "$out/space.elf" | cut -d ' ' -f1)

@@ -148,6 +148,7 @@
           (assert (<= 0 n 240))
           (local reclaimed (if (> n 0) (read uart n) []))
           (local trace [])
+          (local spans [])
           (local batches (if (and cfg.image (= op 4)) (. (read uart 1) 1) 0))
           (assert (<= 0 batches tiles))
           (when (and cfg.image (= op 4) (> tiles 0))
@@ -158,7 +159,13 @@
               (local finish (rshift v 39))
               (assert (and (<= 1 lane cfg.width) (<= start finish) (<= finish (+ 1 (* 10000 (/ span hz))))))
               (table.insert trace [(band v 255) lane start finish])))
-          {:state :done : batches : trace : tiles : waves : peak : requests :moves n : reclaimed
+          (when (and cfg.image (= op 4))
+            (local m (. (read uart 1) 1))
+            (assert (<= 0 m batches))
+            (when (> m 0)
+              (each [_ v (ipairs (read uart m))]
+                (table.insert spans [(rshift v 50) (band 0x1ffffff v) (band 0x1ffffff (rshift v 25))]))))
+          {:state :done : spans : batches : trace : tiles : waves : peak : requests :moves n : reclaimed
            :time (/ span hz) :waiting (/ waiting hz) :policy (/ policy hz)
            :charge (/ charge hz) :common (/ overlap hz) :first (/ first hz) :last (/ last hz)})))
   (fn sums []

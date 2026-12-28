@@ -333,11 +333,22 @@ static const char *change(char **f,sqlite3_int64 cut,sqlite3_int64 base,char *ou
 
 // Wire compression is private to paint batches. Expand into the ordinary
 // canonical ticket value before comparing identities or touching SQLite.
+extern void paint_unpack(const char *,Word,char *,Word *);
 static int expand_pixels(char *out,sqlite3_int64 key,const char *p) {
     const char *alphabet="0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz";
     if (key<1 || key>240) return 0;
     sqlite3_snprintf(32,out,"spixels_i%lld_s",key-1);
     out+=strlen(out);
+    if (*p=='-') {
+        char block[1280]={0};
+        size_t size=strlen(p);
+        if (size>sizeof block) return 0;
+        memcpy(block,p,size);
+        Word valid;
+        paint_unpack(block,size,out,&valid);
+        out[1280]=0;
+        return valid==1;
+    }
     unsigned used=0;
     while (*p) {
         unsigned run=1;

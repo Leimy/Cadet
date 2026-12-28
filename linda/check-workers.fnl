@@ -52,6 +52,17 @@
 (tset rows 1 3 "peer1")
 (assert (not (pcall activity "example" rows stats)))
 (print "PASS 100 us overlap bins and trace ownership")
+;; Count overlapping lanes only once. Exclude partial end bins and a
+;; request issued after workers have already returned.
+(local example {:tiles 3 :peak 2 :time 0.002 :waiting 0.0012 :charge 0.002
+                :trace [[0 1 0 3] [1 1 4 10] [2 2 6 12]]
+                :batches 3 :spans [[1 3 13] [1 14 16]]})
+(local owners [[0 1 "local1"] [1 2 "local1"] [2 3 "local2"]])
+(local observed (. (activity "overlap" owners {:local example}) :local))
+(assert (and (= observed.hidden 0.0007) (= observed.packets 1)))
+(tset example.spans 2 [1 11 16])
+(assert (not (pcall activity "overlap" owners {:local example})))
+(print "PASS older publication overlap, conservative union and serial exchange bounds")
 (local viewport (dofile "mac/viewport.lua"))
 (local base "mandelbrot_640_480_32_40_row_ocean62")
 (local original (viewport base))

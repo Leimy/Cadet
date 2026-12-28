@@ -141,7 +141,7 @@ procedure Farm (Role, Hz, CPUs, Grant, Period : Word) with SPARK_Mode is
 
    --  Between Dispatch and Join the owner can serve the network. No
    --  new wave can reuse a child slot until all receipts are collected.
-   procedure Join with Pre => Hz >= 10000 is
+   procedure Join (Poll : Boolean := False) with Pre => Hz >= 10000 is
       R : Report;
       Joining, Now, Base_Time, End_Time, Low, High, Offset : Word;
       Ready, Finished : Boolean;
@@ -209,7 +209,7 @@ procedure Farm (Role, Hz, CPUs, Grant, Period : Word) with SPARK_Mode is
                end if;
             end loop;
             Store (Input + 16, Count);
-            if not Finished and Count > 0 then return; end if;
+            if not Finished and (Count > 0 or Poll) then return; end if;
          end if;
          exit when Finished;
          Call (14, Now + Hz / 10000);
@@ -273,7 +273,13 @@ procedure Farm (Role, Hz, CPUs, Grant, Period : Word) with SPARK_Mode is
    procedure Drive (Expected : Word) with Pre => Hz >= 10000 is
       R : Report;
       Op, N, Tick, Prior, Window : Word;
+      pragma No_Inline (Drive);
       Data : Network.Packet := (others => 0);
+      --  After the timer stops, report older paint exchanges against
+      --  the actual next-wave worker timestamps in the same 100 us bins.
+      Spans : array (Word range 1 .. 240) of Word := (others => 0);
+      Stored : Word range 0 .. 240 := 0;
+      Unit : constant Word := Hz / 10000;
    begin
       if Policy = 0 or Expected /= Phase + 3 then Fail; end if;
       Began := Stamp;
@@ -301,7 +307,7 @@ procedure Farm (Role, Hz, CPUs, Grant, Period : Word) with SPARK_Mode is
          Op := Load (Output + 8);
          N := Load (Output + 16);
          case Op is
-            when 2 =>
+            when 2 | 11 =>
                if Phase > 1 or N not in 38 .. 1472 then Fail; end if;
                Tick := Stamp;
                for I in 1 .. Natural ((N + 7) / 8) loop
@@ -315,10 +321,18 @@ procedure Farm (Role, Hz, CPUs, Grant, Period : Word) with SPARK_Mode is
                Window := Stamp;
                Waiting := Waiting + Window - Tick;
                Requests := Requests + 1;
+               if Op = 11 then
+                  if not Image or Phase /= 1 or Active = 0 or Stored >= 240
+                    or Completed >= 240 or Window / Unit - Began / Unit >= 2 ** 25
+                  then Fail; end if;
+                  Stored := Stored + 1;
+                  Spans (Stored) := Tick / Unit - Began / Unit
+                    + (Window / Unit - Began / Unit) * 2 ** 25 + Completed * 2 ** 50;
+               end if;
             when 3 =>
                Require (Phase in 1 .. 2 and N <= Width);
                Dispatch (N);
-            when 4 => Join;
+            when 4 => Join (Image and N = 1);
             when 8 =>
                if not Image or else Phase /= 1 or else N not in 1 .. 32
                  or else not Released (N) then Fail; end if;
@@ -400,6 +414,8 @@ procedure Farm (Role, Hz, CPUs, Grant, Period : Word) with SPARK_Mode is
             Tick := Load (Output + 243 * 8);
             Send (Port, Tick);
             for I in Word range 1 .. Completed loop Send (Port, Trace (I)); end loop;
+            Send (Port, Stored);
+            for I in Word range 1 .. Stored loop Send (Port, Spans (I)); end loop;
          end if;
       end if;
       Flush (Port);

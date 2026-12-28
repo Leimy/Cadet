@@ -29,7 +29,7 @@
 (when (and opts.host vz)
   ((. (require :linda.channel) :connect) opts.host :status (fn [_ _ hello]
     (when opts.scene (assert (= hello.rays 4) "Update the paired worker Station for raytracing"))
-    (assert (= hello.paintVersion 2) "Update the paired worker Station for batched painting"))))
+    (assert (= hello.paintVersion 3) "Update the paired worker Station for batched painting"))))
 (local dir (or (os.getenv :CADET_IMAGE_DIR) ".cadet"))
 (p.run ["mkdir" "-p" dir])
 (local path (or opts.reopen (string.match (p.run ["mktemp" "-d" (.. dir "/m-XXXXXXXX")]) "^(.+)\n$")))
