@@ -68,7 +68,7 @@
   (fn t.rd [p] (probe p false true))
   (fn t.in [p] (probe p true true))
 
-  ;; A fork is only a proposal. Return the ticket to the worker after a
+  ;; One-shot removal. Use reserve for crash recovery. Return the ticket after a
   ;; fresh removal at the parent. "already" can mean somebody else won.
   (fn t.claim [pattern]
     (local info (c.info name))
@@ -78,6 +78,42 @@
       (c.remove name key)
       (local result (. (c.merge name [key]) key))
       (values (and (result:match "^stored %d+$") tuple) result)))
+  ;; Recoverable Station jobs. The supervisor moves a specific observed
+  ;; ticket. The old holder never refreshes its revision on a retry.
+  (fn tickets []
+    (assert c.ticket-view "open the desktop with a Station connection")
+    (c.ticket-view name))
+  (fn unpack-job [job]
+    (local fields (decode job.value))
+    (when (= job.phase :held) (assert (= :working (table.remove fields 1))))
+    (set job.tuple fields)
+    (set job.value nil)
+    job)
+  (fn t.jobs []
+    (collect [key job (pairs (tickets))] key (unpack-job job)))
+  (fn t.inspect [key]
+    (local job (. (tickets) key))
+    (and job (unpack-job job)))
+  (fn update [op job worker ?result]
+    (local (status rev) (c.ticket-step name op job worker (if ?result (encode ?result) "-")))
+    (if rev
+        (values {:space job.space :key job.key :revision rev : worker
+                 :phase (if ?result :done :held) :tuple (or ?result job.tuple)} status)
+        (values nil status)))
+  (fn t.reserve [pattern worker]
+    (check pattern true)
+    (var found nil)
+    (each [_ job (pairs (tickets)) &until found]
+      (when (and (= :ready job.phase) (matches pattern (. (unpack-job job) :tuple)))
+        (set found job)))
+    (if found (update :take found worker) (values nil :missing)))
+  (fn t.handoff [job worker]
+    (assert (= :held job.phase))
+    (update :move job worker))
+  (fn t.finish [job result]
+    (assert (and (= :held job.phase) result))
+    (update :finish job job.worker result))
+
   (fn dispatch [jobs]
     (each [_ job (ipairs jobs)] (table.insert ready (coroutine.create job)))
     (while (> (length ready) 0)

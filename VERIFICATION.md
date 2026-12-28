@@ -11,6 +11,25 @@ mkdir -p build/verification
 
 In the last full run, all **52 TLA+ models** completed their configured runs. The suites also observed **194 expected counterexamples** in intentionally broken variants. All 21 Lean files checked. Of the 54 results queried with `#print axioms`, 46 reported no dependencies. The finite affinity, first future period boundary, LAN packet size, two return address, bounded startup and two sponsor accounting results reported propositional extensionality (`propext`). See the [run summary](build/verification/current-models.log). The models have different scopes and assumptions. A passing earlier model remains a statement about that particular design.
 
+## Recoverable pick tickets
+
+**A ticket can publish at most one final result. Only the current holder at the exact current revision can finish it.** The [Station's user-mode SQLite adapter](net/space-service.c) reads the row, calls [Space_Guard.Ticket](net/space_guard.ads), and commits the new value, receipt and revision in a single transaction. The same key holds the input while assigned and the result after completion. Ordinary merges cannot replace a managed row. A replay reads the last receipt without writing.
+
+- GNATprove discharged the SPARK guard's postcondition. A fresh transition must be legal for the current phase and observed revision, and the next revision must increase without overflowing SQLite's signed range. Accepting a duplicate requires a matching request and payload.
+- [Lean](linda/model/Tickets.lean) checks that a newer revision fences an earlier attempt even after the worker name returns, a different holder cannot finish and completion is terminal. All three results reported no axiom dependencies.
+- [TLA+](linda/model/Tickets.tla) explored 41 states for one ticket, two workers, up to four assignments and two results. Losing an acknowledgement leaves committed state intact. Allowing an old finish, stale handoff, wrong worker, reopening, double publication or changed receipt each produced a counterexample.
+
+The [integration test](linda/check-recovery.fnl) kills the first desktop guest, reopens its saved attempt, drops the second worker's completion reply, reboots the disposable Station twice and races a finish against a handoff. See [how to run it](linda/README.md#recover-a-pick-ticket). Run `./net/build.sh` once to generate the network target description. With the model tools above, run the focused checks from this directory.
+
+```sh
+. ./env.sh
+gnatprove -Pnet/net.gpr -j2 --mode=all --checks-as-errors=on --report=all --level=2 -u space_guard.ads
+build/caps/tools/lean/bin/lean linda/model/Tickets.lean
+./linda/model/check.sh
+```
+
+These checks assume a serialized Station with durable, monotone revisions and trusted owner clients. They do not verify SQLite, the C adapter's parsing or comparisons, the Fennel code, delivery, identity or failure detection. An operator decides when to transfer work. The guarantee applies to the named ticket, not physical delivery or writes to unrelated keys.
+
 ## Offline warehouse
 
 **Station sales already booked plus outstanding allocations must fit in stock. Every offline sale must fit within its allocation.** A sealed wallet can no longer sell. Closing it replaces the hold with exactly its sold quantity and advances the generation. [Run the guest experiment](warehouse/README.md).

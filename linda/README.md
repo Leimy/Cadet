@@ -57,7 +57,51 @@ Both desktops fork the Station at the same revision and see the same 35-widget t
 
 The check submits A's removal first, then B's deliberately stale proposal. A sees `stored 2`, packs the order and publishes the result. B sees `already` and gets no ticket. That status only says the parent already reflects the removal. It doesn't establish who did it. After a Station reboot, a fresh connection sees the result and no pick ticket.
 
-A claim is one attempt per fresh fork. A caller with an uncertain reply cannot assume it won. A crash between taking a ticket and publishing a result can strand the job. Recovery would require durable tracking of the claim and its completion. For offline decisions, [allocate rights before disconnecting](../warehouse/README.md).
+Use `claim` for a one-shot removal. It can strand work if the caller dies. **Choose `reserve` before work begins when another worker may need to take over.** An earlier deletion cannot be recovered by switching APIs later.
+
+## Recover a pick ticket
+
+Rebuild the Station and client from this checkout using the commands above. Run the [crash and handoff test](check-recovery.fnl) with temporary local guests.
+
+```sh
+./fnl linda/check-recovery.fnl
+```
+
+One ticket changes in place. Its revision identifies the worker's attempt.
+
+| Revision in the test | What happened | What the Station remembers |
+|---|---|---|
+| 1 | An order arrives | Pick 35 for the east depot |
+| 2 | Sol reserves it and the desktop guest dies | Sol holds the original order |
+| 3 | After a Station restart, the supervisor gives the job to Nia | Nia holds the same order. Sol's revision 2 is stale. |
+| 4 | Nia publishes four cartons. The UDP reply is lost. | The result and its receipt survive a second Station reboot. |
+
+Here are the calls from the example, starting with one pick ticket on a connected Station. Use the same Space handle for these steps. In the test, separate Fennel sessions open it on each desktop.
+
+```fennel
+(global linda (require :linda.tuples))
+(global s (linda.open c :shared))
+(global sol (s.reserve [:pick s.any s.int] :sol))
+(s.jobs)
+```
+
+The supervisor can find the key and current holder with `jobs` even if Sol's guest is gone. For the first ticket on the test Station, the key is `:tuple-1`. The supervisor explicitly moves the observed revision. There is no timeout.
+
+```fennel
+(global observed (s.inspect :tuple-1))
+(global nia (s.handoff observed :nia))
+(s.finish sol [:packed :east 35 9])
+(s.finish nia [:packed :east 35 4])
+(s.inspect :tuple-1)
+```
+
+Keep the original handle with each computation. Sol gets `nil` and `stale`. If Sol finishes before the handoff, the handoff gets `closed` and Sol's result stands. The Station also refuses an ordinary merge over a managed ticket. Even handing the job back to Sol gives it a new revision.
+
+A successful operation returns a handle and `stored`. A retry of the same request while its receipt is current returns `duplicate` and the original revision. A different result on the same completed attempt returns `conflict`. After losing a completion reply, reconnect and retry with the **original** handle and result. After an uncertain reservation, inspect the existing jobs before requesting another. A new wildcard search could pick a different order.
+
+Worker names use 1–24 lowercase letters or digits, excluding `none`. The `:working` tag leaves 231 encoded characters for the original order. Completion replaces that order with the result. The finished record remains readable and cannot be reclaimed or edited by this protocol.
+
+**One accepted publication per ticket.** Both workers may do the calculation. These trusted owner sessions simulate the supervisor and workers. Names label attempts and do not authenticate independent principals. A disconnected worker may continue packing physical boxes. A real shipping service would also have to check the ticket and reject duplicate dispatch. For offline sales, [allocate rights before disconnecting](../warehouse/README.md). See [verification](../VERIFICATION.md#recoverable-pick-tickets).
 
 ## Scope and checks
 

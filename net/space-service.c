@@ -99,41 +99,93 @@ static const char *page(sqlite3_int64 cut,sqlite3_int64 after,char *out) {
     return rc==SQLITE_DONE ? out : "offline";
 }
 
-static const char *change(char **f,sqlite3_int64 cut,sqlite3_int64 base,char *out) {
-    sqlite3_int64 version,rev=0;
+// A managed tuple uses the same tip row and revision sequence as every
+// other Space value. Its operation field is also the last request receipt.
+// ticket SPACE take|move|finish EXPECTED KEY PREVIOUS WORKER VALUE
+extern Word ticket_decide(Word,Word,Word,Word,Word,Word,Word,Word,Word);
+static int worker(const char *name) {
+    size_t n=strlen(name);
+    return n && n<=24 && strspn(name,"abcdefghijklmnopqrstuvwxyz0123456789")==n;
+}
+
+static const char *change(char **f,sqlite3_int64 cut,sqlite3_int64 base,char *out,int ticket) {
+    sqlite3_int64 version=0,rev=0;
     int present=0,remove=!strcmp(f[7],"!");
+    const char *op=f[6],*value=f[7];
+    char receipt[97],held[241];
+    unsigned action=0;
     if (strcmp(f[1],identity)) return "wrong-space";
-    if (strlen(f[4])>64 || strlen(f[6])>96 || strlen(f[7])>240 ||
-        (f[5][0]!='0' && f[5][0]!='1') || f[5][1]!='-' || !number(f[5]+2,&version))
+    if (strlen(f[4])>64 || strlen(f[7])>240) return "invalid";
+    if (ticket) {
+        action=!strcmp(f[2],"take") ? 1 : !strcmp(f[2],"move") ? 2 : !strcmp(f[2],"finish") ? 3 : 0;
+        if (!action || !base || strncmp(f[4],"tuple-",6) || !number(f[4]+6,&version) ||
+            !worker(f[5]) || !worker(f[6]) || !strcmp(f[6],"none") ||
+            (action==1)!=(!strcmp(f[5],"none")) || remove ||
+            (action!=3 && strcmp(value,"-"))) return "invalid";
+        sqlite3_snprintf(sizeof receipt,receipt,"ticket-%s-%lld-%s-%s",f[2],base,f[5],f[6]);
+        op=receipt;
+    } else if (strlen(op)>96 || !strncmp(op,"ticket-",7) ||
+               (f[5][0]!='0' && f[5][0]!='1') || f[5][1]!='-' || !number(f[5]+2,&version))
         return "invalid";
     if (execute("BEGIN IMMEDIATE")) return "offline";
     const char *result="offline";
     sqlite3_stmt *s=prepare("SELECT rev,operation,value FROM tip WHERE key=?1");
     if (!s || sqlite3_bind_text(s,1,f[4],-1,SQLITE_STATIC)) goto done;
     int rc=sqlite3_step(s);
+    if (rc!=SQLITE_ROW && rc!=SQLITE_DONE) goto done;
+    const char *prior="",*old=NULL;
     if (rc==SQLITE_ROW) {
         rev=sqlite3_column_int64(s,0);
         present=sqlite3_column_type(s,2)!=SQLITE_NULL;
-        if (!strcmp((const char *)sqlite3_column_text(s,1),f[6])) {
-            result=(present ? !strcmp((const char *)sqlite3_column_text(s,2),f[7]) : remove)
-                ? "already" : "conflict";
+        prior=(const char *)sqlite3_column_text(s,1);
+        old=(const char *)sqlite3_column_text(s,2);
+        if (!prior || (present && !old)) goto done;
+    }
+    int managed=!strncmp(prior,"ticket-",7);
+    if (ticket) {
+        if (!present) { result="stale"; goto done; }
+        unsigned state=!managed ? 0 : !strncmp(prior,"ticket-finish-",14) ? 2 : 1;
+        const char *owner=managed ? strrchr(prior,'-')+1 : "";
+        Word decision=ticket_decide(state,action,rev,base,head,!strcmp(owner,f[5]),
+                                    !strcmp(f[5],f[6]),!strcmp(prior,op),action!=3 || !strcmp(old,value));
+        if (decision==1) {
+            sqlite3_snprintf(1400,out,"duplicate %lld",rev);
+            result=out;
             goto done;
         }
-    } else if (rc!=SQLITE_DONE) goto done;
-    if (cut!=head) { result="retry"; goto done; }
-    if (base>head || head==INT64_MAX) { result="invalid"; goto done; }
-    switch (space_decide(f[5][0]=='1',present,remove,version,base,rev)) {
-    case 0: break;
-    case 1: result="deleted"; goto done;
-    case 2: result="changed"; goto done;
-    case 3: result="occupied"; goto done;
-    default: result="invalid"; goto done;
+        if (decision) {
+            result=decision==2 ? "stale" : decision==3 ? "closed" : "conflict";
+            goto done;
+        }
+        // Preserve the input until finish replaces it with the result.
+        // Copy before finalizing the SQLite statement that owns old.
+        if (action!=3) {
+            const char *prefix=action==1 ? "sworking_" : "";
+            if (strlen(prefix)+strlen(old)>240) { result="invalid"; goto done; }
+            sqlite3_snprintf(sizeof held,held,"%s%s",prefix,old);
+            value=held;
+        }
+    } else {
+        if (managed) { result="managed"; goto done; }
+        if (!strcmp(prior,op)) {
+            result=(present ? !strcmp(old,value) : remove) ? "already" : "conflict";
+            goto done;
+        }
+        if (cut!=head) { result="retry"; goto done; }
+        if (base>head || head==INT64_MAX) { result="invalid"; goto done; }
+        switch (space_decide(f[5][0]=='1',present,remove,version,base,rev)) {
+        case 0: break;
+        case 1: result="deleted"; goto done;
+        case 2: result="changed"; goto done;
+        case 3: result="occupied"; goto done;
+        default: result="invalid"; goto done;
+        }
     }
     sqlite3_finalize(s);
     s=prepare("INSERT OR REPLACE INTO tip(key,rev,operation,value) VALUES(?1,?2,?3,?4)");
     if (!s || sqlite3_bind_text(s,1,f[4],-1,SQLITE_STATIC) ||
-        sqlite3_bind_int64(s,2,head+1) || sqlite3_bind_text(s,3,f[6],-1,SQLITE_STATIC) ||
-        (!remove && sqlite3_bind_text(s,4,f[7],-1,SQLITE_STATIC)) || sqlite3_step(s)!=SQLITE_DONE)
+        sqlite3_bind_int64(s,2,head+1) || sqlite3_bind_text(s,3,op,-1,SQLITE_STATIC) ||
+        (!remove && sqlite3_bind_text(s,4,value,-1,SQLITE_STATIC)) || sqlite3_step(s)!=SQLITE_DONE)
         goto done;
     sqlite3_finalize(s);
     s=NULL;
@@ -196,7 +248,9 @@ unsigned reconcile(unsigned char *body,unsigned n) {
     if (count==3 && !strcmp(f[0],"read") && number(f[1],&cut) && number(f[2],&base))
         result=page(cut,base,out);
     if (count==8 && !strcmp(f[0],"commit") && number(f[2],&cut) && number(f[3],&base))
-        result=change(f,cut,base,out);
+        result=change(f,cut,base,out,0);
+    if (count==8 && !strcmp(f[0],"ticket") && number(f[3],&base))
+        result=change(f,0,base,out,1);
 done:
     report(0);
     n=strlen(result);

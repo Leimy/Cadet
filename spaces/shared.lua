@@ -68,6 +68,35 @@ end
 
 if os.getenv("CADET_SHARED") then
     M.mount=M.name
+    -- Read the tuple and its exact Station revision in a single snapshot.
+    -- Never substitute the latest revision when sending a delayed completion.
+    api["ticket-view"]=function(name)
+        assert(name==M.mount,"select the Station Space")
+        local p,view=M.load(),{}
+        for key,row in pairs(p.rows) do
+            if key:match("^tuple%-%d+$") then
+                local op,worker=row.id:match("^ticket%-(%a+)%-%d+%-%w+%-(%w+)$")
+                view[key]={space=p.id,key=key,revision=row.n,worker=worker or "none",
+                           phase=op=="finish" and "done" or op and "held" or "ready",
+                           value=row.value}
+            end
+        end
+        return view
+    end
+    api["ticket-step"]=function(name,op,ticket,worker,data)
+        assert(name==M.mount and (op=="take" or op=="move" or op=="finish"))
+        assert(ticket.space:match("^%x+$") and #ticket.space==32 and ticket.key:match("^tuple%-%d+$"))
+        assert(math.type(ticket.revision)=="integer" and ticket.revision>0)
+        for _,who in ipairs({ticket.worker,worker}) do
+            assert(#who<=24 and who:match("^[a-z0-9]+$"),"use a lowercase worker name or number")
+        end
+        assert(#data<=240 and data:match("^[%w_-]+$"))
+        local reply=query(table.concat({"ticket",ticket.space,op,ticket.revision,
+                                         ticket.key,ticket.worker,worker,data}," "))
+        local status,rev=reply:match("^(%a+) (%d+)$")
+        if rev then return status,assert(math.tointeger(rev)) end
+        return reply
+    end
     local spaces=api.spaces
     function api.spaces()
         local list=spaces()

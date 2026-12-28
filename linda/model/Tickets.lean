@@ -1,0 +1,38 @@
+import Init
+namespace Tickets
+
+structure Attempt where
+  revision : Nat
+  worker : Nat
+
+inductive Ticket where
+  | held (current : Attempt)
+  | done (winner : Attempt) (result : Nat)
+
+-- Authorization for a fresh publication, excluding read-only receipts.
+def mayFinish (ticket : Ticket) (request : Attempt) : Prop :=
+  match ticket with
+  | .held current => current.revision = request.revision ∧ current.worker = request.worker
+  | .done _ _ => False
+
+-- tip.rev is assigned from the Station head + 1. Later handoffs can
+-- return to the very same worker, but cannot revive its old revision.
+theorem fenced (old : Attempt) (head later worker : Nat)
+    (seen : old.revision ≤ head) (advanced : head + 1 ≤ later) :
+    ¬ mayFinish (.held ⟨later, worker⟩) old := by
+  intro ok
+  exact Nat.ne_of_lt (Nat.lt_of_le_of_lt seen advanced) ok.1.symm
+
+theorem wrongWorker (current other : Attempt)
+    (different : current.worker ≠ other.worker) :
+    ¬ mayFinish (.held current) other :=
+  fun ok => different ok.2
+
+theorem terminal (winner request : Attempt) (result : Nat) :
+    ¬ mayFinish (.done winner result) request :=
+  fun impossible => impossible
+
+#print axioms fenced
+#print axioms wrongWorker
+#print axioms terminal
+end Tickets
