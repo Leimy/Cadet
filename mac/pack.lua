@@ -39,6 +39,10 @@ local function boot(name,program,mask,actors)
     end
     assert(image:close())
 end
+if arg[1]=="--trial" then
+    boot("trial","trial",7,{})
+    return
+end
 boot("desktop","desktop",3,{{entry="desktop-entry",path=dir.."sql/desktop-book.elf"},
                             {entry="collection-entry",path=dir.."sql/collection.elf"}})
 boot("station","desktop",7,{{path=dir.."sql/space.elf"},{path=dir.."sql/book.elf"}})

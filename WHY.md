@@ -52,7 +52,7 @@ The price clerk is a **hosted Fennel function**. In the tour the clerk writes th
 ### What evidence supports the safety claims?
 
 - [Build check](kernel/initial/check-link.sh) inspects the privileged link and rejects unexpected code. The Mac guest kernel links three SPARK units and two AArch64 assembly units. Some unprivileged actors use C.
-- [GNATprove](mac/prove.sh) discharged 831 checks in the selected Apple units, including bounds on the vsock driver's accesses. The model assumes the underlying assembly primitives and device behave as specified.
+- [GNATprove](mac/prove.sh) discharged 903 checks in the selected Apple units, including bounds on the vsock driver's accesses. The model assumes the underlying assembly primitives and device behave as specified.
 - [TLA+](kernel/model/Device.tla) explores a bounded model of device delegation and interrupt delivery. Removing the boot grant check allows a device on an offline boot and violates the model's invariant. [Lean](kernel/model/Device.lean) proves a fresh identity cannot inherit rearm authority in the modeled transitions.
 - [Verification notes](VERIFICATION.md) distinguish these proofs from guest experiments. They do not establish correctness of the entire system, a hardware DMA sandbox, or the safety of arbitrary replacement drivers. There is no guest IOMMU in this configuration. In particular the C NIC driver remains trusted.
 

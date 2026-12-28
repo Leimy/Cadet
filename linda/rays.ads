@@ -13,7 +13,8 @@ package Rays with Pure, SPARK_Mode is
    type Object_List is array (1 .. Max_Objects) of Code;
    procedure Paint (Index : Tiles.Stripe; Light : Light_Position;
                     Camera : Camera_Distance; Codes : Object_List;
-                    Count : Object_Count; Pixels : out Tiles.Rectangle)
+                    Count : Object_Count; Pixels : out Tiles.Rectangle;
+                    Linear : Boolean := False)
      with Global => null,
           Post => (for all I in Pixels'Range => Tiles.Word'Pos (Pixels (I)) < 2 ** 60);
 end Rays;

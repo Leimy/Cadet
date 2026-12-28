@@ -78,27 +78,189 @@ package body Rays with SPARK_Mode is
       end;
    end Intersection;
 
+   --  Balanced median splits. At depth six even a full panel has only
+   --  four balls per leaf. Escape is the next subtree after a miss.
+   subtype Slot is Positive range 1 .. Max_Objects;
+   subtype Link is Natural range 0 .. 127;
+   type Bound is range -16384 .. 24576 with Size => 16;
+   type Point is record X, Y, Z : Bound; end record;
+   type Node is record
+      Lo, Hi : Point;
+      First, Last : Slot;
+      Escape : Link;
+   end record;
+   type Tree is array (1 .. Link'Last) of Node;
+   type Order is array (Slot) of Slot;
+   type Index_Data is record
+      Nodes : Tree;
+      Ids : Order;
+   end record;
+
+   function Key (B : Ball; Dimension : Positive) return Axis is
+     (case Dimension is when 1 => B.X, when 2 => B.Y, when others => B.Z);
+
+   procedure Build (Objects : Stage; Count : Object_Count; Data : out Index_Data) is
+      Empty : constant Node := ((others => Bound'Last), (others => Bound'First), 1, 1, 0);
+      procedure Expand (Low, High : in out Bound; C, R : Axis) with
+        Pre => R in 1 .. 4096
+      is
+      begin
+         Low := Bound'Min (Low, Bound (C) - Bound (R) - 2);
+         High := Bound'Max (High, Bound (C) + Bound (R) + 2);
+      end Expand;
+   begin
+      Data.Nodes := (others => Empty);
+      for I in Slot loop Data.Ids (I) := I; end loop;
+      if Count = 0 then return; end if;
+      Data.Nodes (1).Last := Count;
+      for K in Tree'Range loop
+         declare
+            N : Node := Data.Nodes (K);
+            Mid : constant Slot := (N.First + N.Last) / 2;
+            Dimension : Positive := 1;
+            X, Y, Z : Integer;
+            P, Id : Slot;
+         begin
+            --  Only ranges with five or more objects split, so every
+            --  populated child has at least two entries. Last = 1 marks
+            --  an unused child, even if the first object is in this half.
+            if K = 1 or else N.Last > 1 then
+               for I in N.First .. N.Last loop
+                  declare
+                     B : constant Ball := Objects (Data.Ids (I));
+                  begin
+                     Expand (N.Lo.X, N.Hi.X, B.X, B.Radius);
+                     Expand (N.Lo.Y, N.Hi.Y, B.Y, B.Radius);
+                     Expand (N.Lo.Z, N.Hi.Z, B.Z, B.Radius);
+                  end;
+               end loop;
+               Data.Nodes (K) := N;
+               if K <= 63 and then N.First + 3 < N.Last then
+                  X := Integer (N.Hi.X) - Integer (N.Lo.X);
+                  Y := Integer (N.Hi.Y) - Integer (N.Lo.Y);
+                  Z := Integer (N.Hi.Z) - Integer (N.Lo.Z);
+                  if Y > X then Dimension := 2; end if;
+                  if Z > Integer'Max (X, Y) then Dimension := 3; end if;
+                  for I in N.First + 1 .. N.Last loop
+                     Id := Data.Ids (I);
+                     P := I;
+                     while P > N.First and then Key (Objects (Data.Ids (P - 1)), Dimension)
+                       > Key (Objects (Id), Dimension)
+                     loop
+                        pragma Loop_Variant (Decreases => P);
+                        Data.Ids (P) := Data.Ids (P - 1);
+                        P := P - 1;
+                     end loop;
+                     Data.Ids (P) := Id;
+                  end loop;
+                  Data.Nodes (2 * K) := (Empty.Lo, Empty.Hi, N.First, Mid, 2 * K + 1);
+                  Data.Nodes (2 * K + 1) := (Empty.Lo, Empty.Hi, Mid + 1, N.Last, N.Escape);
+               end if;
+            end if;
+         end;
+      end loop;
+   end Build;
+
+   --  Slab distances are scaled by Scale / Q. Over [0, Far + Q] the
+   --  truncated reciprocal moves an endpoint by less than one tick in
+   --  world coordinates. Two ticks of padding also cover Along's division.
+   Scale : constant := 2 ** 30;
+   subtype Inverse is Int range -Scale .. Scale;
+   type Slopes is record X, Y, Z : Inverse; end record;
+   function Reciprocal (D : Coord) return Inverse is (if D = 0 then 0 else Scale / D);
+   function Crosses (N : Node; O : Vec; Inv : Slopes) return Boolean is
+      Near : Int := 0;
+      Last : Int := 25 * Scale;
+      procedure Slab (Low, High : Bound; Origin : Coord; R : Inverse) is
+      begin
+         if R = 0 then
+            if Origin < Int (Low) or Origin > Int (High) then Last := -1; end if;
+         else
+            Near := Int'Max (Near, (Int (if R > 0 then Low else High) - Origin) * R);
+            Last := Int'Min (Last, (Int (if R > 0 then High else Low) - Origin) * R);
+         end if;
+      end Slab;
+   begin
+      Slab (N.Lo.X, N.Hi.X, O.X, Inv.X);
+      if Last < Near then return False; end if;
+      Slab (N.Lo.Y, N.Hi.Y, O.Y, Inv.Y);
+      if Last < Near then return False; end if;
+      Slab (N.Lo.Z, N.Hi.Z, O.Z, Inv.Z);
+      return Last >= Near;
+   end Crosses;
+
+   --  A shadow query skips the struck surface and stops at any blocker
+   --  before the lamp. Closest-hit ties retain the original slot order.
+   procedure Trace (O, D : Vec; Objects : Stage; Count : Object_Count; Data : Index_Data;
+                    Skip : Surface; Light_Squared : Int; Hit : out Surface; T : out Length)
+     with Post => Hit <= Max_Objects
+   is
+      K : Link := 1;
+      Inv : constant Slopes := (Reciprocal (D.X), Reciprocal (D.Y), Reciprocal (D.Z));
+      J : Slot;
+      Dist : Length;
+   begin
+      T := Far;
+      Hit := 0;
+      if Count = 0 then return; end if;
+      for Visit in Tree'Range loop
+         pragma Loop_Invariant (Hit <= Max_Objects);
+         exit when K = 0;
+         declare
+            N : constant Node := Data.Nodes (K);
+         begin
+            if not Crosses (N, O, Inv) then
+               K := N.Escape;
+            elsif K <= 63 and then N.First + 3 < N.Last then
+               K := K * 2;
+            else
+               for I in N.First .. N.Last loop
+                  pragma Loop_Invariant (Hit <= Max_Objects);
+                  J := Data.Ids (I);
+                  if J /= Skip then
+                     Dist := Intersection (O, D, Objects (J));
+                     if Skip /= 0 then
+                        if Dist < Far and then Dist * Dist < Light_Squared then
+                           Hit := J;
+                           return;
+                        end if;
+                     elsif Dist < T or else (Dist = T and then J < Hit) then
+                        T := Dist;
+                        Hit := J;
+                     end if;
+                  end if;
+               end loop;
+               K := N.Escape;
+            end if;
+         end;
+      end loop;
+   end Trace;
+
    function Sample (Eye, Direction, Lamp : Vec; Objects : Stage;
-                    Count : Object_Count) return Colour is
+                    Count : Object_Count; Data : Index_Data; Scan : Boolean) return Colour is
       O : Vec := Eye;
       D : Vec := Direction;
       Tint : Hue := Ice;
       Gain : Level := Q;
       Total : Level := 0;
       T, Dist : Length;
-      Hit : Surface;
+      Hit, Blocker : Surface;
       P, N, L, R, To_Light : Vec;
       Diffuse, Shine, Power, Mirror, Glint : Level;
       Floor_Distance : Int;
    begin
       for Bounce in 0 .. 2 loop
          pragma Loop_Invariant (Total <= Q and Gain <= Q);
-         T := Far;
-         Hit := 0;
-         for I in 1 .. Count loop
-            Dist := Intersection (O, D, Objects (I));
-            if Dist < T then Hit := I; T := Dist; end if;
-         end loop;
+         if Scan then
+            T := Far;
+            Hit := 0;
+            for I in 1 .. Count loop
+               Dist := Intersection (O, D, Objects (I));
+               if Dist < T then Hit := I; T := Dist; end if;
+            end loop;
+         else
+            Trace (O, D, Objects, Count, Data, 0, 0, Hit, T);
+         end if;
          if D.Y < 0 then
             Floor_Distance := O.Y * Q / (-D.Y);
             if Floor_Distance in 8 .. T - 1 then
@@ -127,16 +289,21 @@ package body Rays with SPARK_Mode is
          L := Unit (To_Light);
          Diffuse := Lit (Dot (L, N) / Q);
          Shine := Lit (Dot (L, R) / Q);
-         for I in 1 .. Count loop
-            if Hit /= I then
-               Dist := Intersection (O, L, Objects (I));
-               if Dist < Far and then Dist * Dist < Dot (To_Light, To_Light) then
-                  Diffuse := 0;
-                  Shine := 0;
-                  exit;
+         if Scan then
+            for I in 1 .. Count loop
+               if Hit /= I then
+                  Dist := Intersection (O, L, Objects (I));
+                  if Dist < Far and then Dist * Dist < Dot (To_Light, To_Light) then
+                     Diffuse := 0;
+                     Shine := 0;
+                     exit;
+                  end if;
                end if;
-            end if;
-         end loop;
+            end loop;
+         else
+            Trace (O, L, Objects, Count, Data, Hit, Dot (To_Light, To_Light), Blocker, Dist);
+            if Blocker /= 0 then Diffuse := 0; Shine := 0; end if;
+         end if;
          Glint := Shine;
          for I in 1 .. 6 loop
             pragma Loop_Invariant (Glint <= Q);
@@ -165,13 +332,11 @@ package body Rays with SPARK_Mode is
    end Sample;
 
    function Pixel (X, Y : Natural; Light : Light_Position; Camera : Camera_Distance;
-                   Objects : Stage; Count : Object_Count)
+                   Objects : Stage; Count : Object_Count; Data : Index_Data; Scan : Boolean)
                    return Tiles.Word
      with Pre => X < 320 and Y < 480, Post => Tiles.Word'Pos (Pixel'Result) <= 61
    is
-      --  Bound work per tile as the linear intersection list grows.
-      Side : constant Positive := (if Count <= 5 then 16 elsif Count <= 20 then 8 else 4);
-      Step : constant Int := 16 / Int (Side);
+      Side : constant := 16;
       Eye : constant Vec := (0, 11000, (-Int (Camera)) * Q);
       C : Colour;
       Total : Int := 0;
@@ -184,12 +349,12 @@ package body Rays with SPARK_Mode is
       for I in 0 .. Side * Side - 1 loop
          pragma Loop_Invariant (Total in 0 .. Int (I) * Q);
          pragma Loop_Invariant (for all H in Hue => Votes (H) <= I);
-         Dx := (Int (X) - 160) * 16 + Int (I mod Side) * Step + Step / 2;
-         Dy := (240 - Int (Y)) * 16 - Int (I / Side) * Step - Step / 2;
+         Dx := (Int (X) - 160) * 16 + Int (I mod Side);
+         Dy := (240 - Int (Y)) * 16 - Int (I / Side);
          Ray := Unit ((Dx, Dy - 1360, 8600 + Dy * 680 / 4300));
          Lamp := ((Int (Light) - 6) * Q + (Int ((I * 103) mod 256) - 128) * 26,
                   6 * Q, (-3 * Q) + (Int ((I * 47) mod 256) - 128) * 26);
-         C := Sample (Eye, Ray, Lamp, Objects, Count);
+         C := Sample (Eye, Ray, Lamp, Objects, Count, Data, Scan);
          Total := Total + C.Power;
          Votes (C.Tint) := Votes (C.Tint) + 1;
       end loop;
@@ -210,23 +375,27 @@ package body Rays with SPARK_Mode is
 
    procedure Paint (Index : Tiles.Stripe; Light : Light_Position;
                     Camera : Camera_Distance; Codes : Object_List;
-                    Count : Object_Count; Pixels : out Tiles.Rectangle)
+                    Count : Object_Count; Pixels : out Tiles.Rectangle;
+                    Linear : Boolean := False)
    is
       use type Tiles.Word;
       V : Tiles.Word;
       P : Natural;
       Objects : Stage;
+      Data : Index_Data;
+      Scan : constant Boolean := Linear or Count <= 4;
    begin
       for I in Objects'Range loop
          Objects (I) := Decode (Codes (I));
       end loop;
+      Build (Objects, (if Scan then 0 else Count), Data);
       Pixels := (others => 0);
       for K in Pixels'Range loop
          V := 0;
          for J in reverse 0 .. 9 loop
             P := 10 * K + J;
             V := V * 64 + Pixel ((Index mod 10) * 32 + P mod 32,
-                                 (Index / 20) * 40 + P / 32, Light, Camera, Objects, Count);
+                                 (Index / 20) * 40 + P / 32, Light, Camera, Objects, Count, Data, Scan);
          end loop;
          Pixels (K) := V;
          pragma Loop_Invariant (for all I in Pixels'First .. K => Pixels (I) < 2 ** 60);

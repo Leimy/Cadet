@@ -205,7 +205,7 @@ cd /Applications/Cadet.app/Contents/Resources
 ../MacOS/host-fnl linda/workers.fnl status stud1.local
 ```
 
-Replace `stud1.local` with your worker hostname. For upgrades, stop the old worker first as described below. Look for `rays` equal to 1 and `paintVersion` equal to 2. Use the same host name in the app. Installation stages the worker runtime over SSH and starts the service. **Status, ordinary guest benchmarks and desktop jobs use direct connections.** No automatic SSH fallback is available for them.
+Replace `stud1.local` with your worker hostname. For upgrades, stop the old worker first as described below. For this checkout, look for `rays` equal to 4 and `paintVersion` equal to 2. Use the same host name in the app. Installation stages the worker runtime over SSH and starts the service. **Status, ordinary guest benchmarks and desktop jobs use direct connections.** No automatic SSH fallback is available for them.
 
 Alternatively, from a source checkout build and install the same worker.
 
@@ -327,11 +327,25 @@ Use `./fnl linda/check-coordinator.fnl` to exercise these races without VMs. The
 
 The first 240 revisions create tickets. Revision 241 holds both lights, cameras and object counts. The [codec](../mac/geometry.lua) packs three 14-bit coordinates, a 12-bit radius minus one and a base-three material digit into each integer. Each `objects-N` record holds up to 13 decimal codes within the existing 240-byte value limit. At most 40 records follow the manifest. Both [guest coordinators](coordinator.fnl) read the same revision over UDP, verify the Space ID, revision, page order and counts, then signal readiness. A changed revision or incomplete scene stops the reader before any tile can launch. Normal completion adds 480 ticket transitions to that initial revision. Reassignment adds one more per move.
 
-[Farm](farm.adb) checks each panel and writes its header and codes to existing shared pages 20 and 21 during setup. A tile actor receives a read-only mapping for its panel and a separate writable output lane shared with three other trusted renderers. Each guest reads the geometry once per job. Workers check the mapped count and numeric bounds before decoding. The desktop still reads old four-field exports and single-record archives. Paired Orbit jobs require worker protocol `rays=3`. [Update the worker](#pair-a-worker-station) when switching builds.
+[Farm](farm.adb) checks each panel and writes its header and codes to existing shared pages 20 and 21 during setup. A tile actor receives a read-only mapping for its panel and a separate writable output lane shared with three other trusted renderers. Each guest reads the geometry once per job. Workers check the mapped count and numeric bounds before decoding. The desktop still reads old four-field exports and single-record archives. Paired Orbit jobs require worker protocol `rays=4`. [Update the worker](#pair-a-worker-station) when switching builds.
 
-The two 320 × 480 panels share a 640 × 480 image Space. Each pair of tickets addresses the same 32 × 40 area on opposite panels. The Fennel policy permutes 120 pairs and alternates which side a lane computes. [SPARK](rays.adb) uses 16 × 16 samples per pixel for up to five spheres, 8 × 8 for six through twenty and 4 × 4 thereafter. The linear intersection scan trades shadow smoothness for bounded tile work. It uses integer arithmetic with 12 fractional bits, sphere and plane intersections, area-light shadow rays and up to two reflections. A deterministic dither maps the result to a 62-colour palette. Dithering limits run-length compression. In one run 240 results needed 239 packets. Every finish still receives an independent revision.
+The two 320 × 480 panels share a 640 × 480 image Space. Each pair of tickets addresses the same 32 × 40 area on opposite panels. The Fennel policy permutes 120 pairs and alternates which side a lane computes. [SPARK](rays.adb) uses 16 × 16 samples per pixel for every panel, with integer arithmetic, 12 fractional bits, an area light, up to two reflections and a 62-colour palette. Every finish receives an independent revision.
 
-In the 217-sphere [orrery](../mac/orrery.fnl) run, 34 object records made the starting revision 275 and the final revision 755. Eight workers finished in 5.251 seconds. With 32 more on stud1.local the render took 3.155 seconds, about 1.66× faster. The laptop published 96 tiles and the peer 144. The peer spent 2.973 seconds in Station exchanges, some concurrent with rendering. All 40 workers contributed to both panels. The two images matched at every pixel. These are single observations from the start signal through observer disconnect and catch-up. They exclude first-use desktop writes, VM startup and the scene read.
+For five or more spheres, the tile actor builds a **bounding volume hierarchy** in its private memory. It sorts object indices along the widest axis of each box and splits at the median. At most 127 boxes hold up to 256 spheres in leaves of four or fewer. A missed box skips its whole subtree using a stored next index. This keeps traversal iterative on the 16 KiB actor stack. Two ticks of padding accommodate fixed-point rounding. Equal distances prefer the original slot, shadow rays stop at the first blocker and the floor is handled separately. Small panels still use a linear scan. A dense cluster of overlapping boxes can still cost a full scan plus traversal. Tile grants remain finite.
+
+### How much faster?
+
+The [orrery](../mac/orrery.fnl) has 217 spheres on each side. The fork changes the central material and light. Both renderers traced 78,643,200 primary samples per image. In three matched 40-worker trials the median render time fell from **10.014 s to 1.527 s** (6.56× ratio of medians). The packed pixels matched each other and the live image in all three runs.
+
+| Trial | Linear | Hierarchy | Speedup |
+| --- | ---: | ---: | ---: |
+| 1 | 9.792 s | 1.510 s | 6.49× |
+| 2 | 10.019 s | 1.557 s | 6.44× |
+| 3 | 10.014 s | 1.527 s | 6.56× |
+
+The full linear scan can exceed the normal one-second tile grant. The [comparison actor](ray_trial.adb) gives each worker the same finite recurring grant for both algorithms in two disposable Keel guests. It uses the same renderer object as the farm. Six waves of 40 tiles keep each assignment on the same vCPU and alternate which algorithm runs first. The [test](ray-trial.fnl) adds the slower guest duration per wave, from dispatch through publication in shared memory. This includes rebuilding each tile's tree. It excludes moving the scene and pixels between machines, Station operations and the display. No synchronized clocks are required.
+
+**On the desktop**, eight local workers took 7.443 s. Adding 32 on stud1.local brought that to 3.260 s (2.28×). The laptop published 80 tiles and the peer 160. All 40 workers contributed on both sides. The observer disconnected, the Station advanced from revision 413 to 475 and the observer caught up through 755. The peer spent 3.037 s in Station exchanges, overlapping some computation. These are single runs from the start signal through observer catch-up, excluding VM startup, scene creation and scene reads. Another 40-worker run took 3.594 s. The earlier 3.155 s desktop run used only 16 samples per pixel, one sixteenth as many.
 
 To reproduce from a built checkout, run the commands below and pass the three printed image directories in order. The command line supplies the frozen values directly. The desktop menu additionally exercises scene creation and fork selection.
 
@@ -345,6 +359,17 @@ To reproduce from a built checkout, run the commands below and pass the three pr
 For the object comparison, `mac/check.sh` runs the packaged app with `--farm-test --orbit` and again with `--fourth` appended. To check a paired run too, repeat the latter with `CADET_TEST_PEER=stud1.local`. Run `./fnl linda/check-orbit.fnl RELIT8 --objects FOURTH8 FOURTH40` with the printed directories. An optional final directory compares a saved eight-worker Preview 5 lighting render.
 
 To compare large scenes use `--farm-test --orbit --orrery` locally and with `CADET_TEST_PEER=stud1.local`, then `./fnl linda/check-orbit.fnl --orrery LOCAL PAIRED` with the corresponding directories.
+
+After `./mac/build.sh`, use a completed image directory to repeat the comparison. Only this developer benchmark uses SSH to stage a temporary second guest. It leaves the paired worker running. Omit the hostname to check the laptop's 48 assigned tiles alone.
+
+```sh
+./linda/ray-trial.sh
+./fnl linda/ray-trial.fnl .cadet/m-PAIRED stud1.local
+./fnl linda/image.fnl --scene "$(./fnl linda/bvh-edges.fnl)"
+./fnl linda/ray-trial.fnl .cadet/m-EDGE stud1.local
+```
+
+Use the directory printed by the third command for `m-EDGE`. That scene exercises the first split, a full 256-object tree, tangent and near-tangent rays, coincident surfaces and the limits of the coordinate encoding.
 
 The same `--reopen` command below recovers either kind of image using only the private Station disk.
 
