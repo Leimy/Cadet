@@ -146,7 +146,15 @@ static int join(lua_State *L) {
     }
     return 1;
 }
-static int done(lua_State *L) { (void)L; post(5,0); return 0; }
+static int sleep_ms(lua_State *L) {
+    if (!lua_isinteger(L,1)) policy_fault(29);
+    post(7,lua_tointeger(L,1));
+    return 0;
+}
+static int done(lua_State *L) {
+    post(5,lua_rawlen(L,1) ? vector(L,240) : 0);
+    return 0;
+}
 static int report(lua_State *L) { post(6,vector(L,240)); return 0; }
 
 __attribute__((section(".text.main_entry"),noreturn))
@@ -158,9 +166,10 @@ void sql_main(const Startup *start) {
     lua_newtable(L);
 #define METHOD(x) lua_pushcfunction(L,x); lua_setfield(L,-2,#x)
     METHOD(query); METHOD(check); METHOD(split); METHOD(natural);
-    METHOD(ready); METHOD(launch); METHOD(join); METHOD(done); METHOD(report);
+    METHOD(sleep_ms); METHOD(ready); METHOD(launch); METHOD(join); METHOD(done); METHOD(report);
     lua_pushlstring(L,(const char *)(in+3),32); lua_setfield(L,-2,"space");
     lua_pushinteger(L,start->ticket); lua_setfield(L,-2,"width");
+    lua_pushinteger(L,in[7]); lua_setfield(L,-2,"split_wave");
     lua_pushinteger(L,start->work); lua_setfield(L,-2,"total");
     lua_call(L,1,0);
     policy_fault(2);

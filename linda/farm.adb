@@ -149,6 +149,9 @@ procedure Farm (Role, Hz, CPUs, Grant, Period : Word) with SPARK_Mode is
          end loop;
          Store (Input + 24 + I * 8, Packed);
       end loop;
+      --  Only the remote test actor can be asked to split a publication.
+      Require (Msg (4) = 0 or (Width = 32 and Msg (4) in 1 .. 2));
+      Store (Input + 56, Msg (4));
       Startup := (1, 48, Width, 0, Hz, Msg (2), others => 0);
       Control (8, PC, 36, 0, 0, R);
       Require (R.Status = 0);
@@ -209,6 +212,15 @@ procedure Farm (Role, Hz, CPUs, Grant, Period : Word) with SPARK_Mode is
                Require (Phase in 1 .. 2 and N <= Width);
                Dispatch (N);
             when 4 => Join;
+            when 7 =>
+               --  Sleep until the requested deadline, even on early IRQs.
+               if Phase /= 1 or Active /= 0 or N not in 1 .. 1000 then Fail; end if;
+               Tick := Stamp;
+               Window := Tick + (Hz * N + 999) / 1000;
+               while Tick < Window loop
+                  Call (14, Window);
+                  Tick := Stamp;
+               end loop;
             when 1 | 5 | 6 =>
                Require (Active = 0 and (if Phase = 0 then Op = 1 else Op = Phase + 4));
                exit;
@@ -229,6 +241,15 @@ procedure Farm (Role, Hz, CPUs, Grant, Period : Word) with SPARK_Mode is
       Send (Port, Overlap);
       Send (Port, First_Start);
       Send (Port, First_End);
+      if Op = 5 then
+         --  Reclaimed keys are observations, never instructions from UART.
+         if N > 240 then Fail; end if;
+         Send (Port, N);
+         for I in Word range 1 .. N loop
+            Tick := Load (Output + 16 + I * 8);
+            Send (Port, Tick);
+         end loop;
+      end if;
       Flush (Port);
    end Drive;
 
@@ -274,7 +295,7 @@ begin
                end loop;
                Flush (Port);
             else
-               Require ((Policy = 0 or Phase = 3) and Msg (0) = Network.Ticket);
+               Require ((Policy = 0 or Phase in 2 .. 3) and Msg (0) = Network.Ticket);
                Network.Execute (Port, Msg);
             end if;
          end loop;

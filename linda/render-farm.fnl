@@ -1,0 +1,56 @@
+;; Offline, after timing. Read the oracle's pixels and the Station's
+;; verified completion trace. Keep all 24 rows belonging to each key.
+(local p (require :host.probe))
+(local h (require :host))
+(local report (require :host.report))
+(local dir "build/linda/farm/")
+(local mode (or (. arg 1) :loss))
+(assert (or (= mode :loss) (= mode :disconnect)))
+(local trace (h.json (p.read (.. dir mode ".json"))))
+(assert (= 240 (length trace.sums) (length trace.revisions)))
+(local w 7680)
+(local height 5760)
+(local sums (fcollect [k 1 240] 0))
+(local stops [[0 5 11 29] [2 11 26 60] [4 23 62 120] [7 24 128 167]
+              [12 88 211 210] [18 238 242 184] [28 255 170 91]
+              [45 232 91 85] [70 114 64 135] [110 35 38 86] [180 55 160 191]
+              [280 252 220 141] [400 197 82 98] [599 31 35 77] [600 4 9 22]])
+(fn color [v]
+  (var j 2)
+  (while (> v (. stops j 1)) (set j (+ 1 j)))
+  (local a (. stops (- j 1)))
+  (local b (. stops j))
+  (local t (/ (- v (. a 1)) (- (. b 1) (. a 1))))
+  (fn channel [i] (math.floor (+ 0.5 (* (- 1 t) (. a i)) (* t (. b i)))))
+  (string.char (channel 4) (channel 3) (channel 2)))
+(local colors (fcollect [i 0 600] (color i)))
+(local bmp (.. dir "mandelbrot.bmp"))
+(local png (.. dir "mandelbrot.png"))
+(local small (.. dir "preview.png"))
+(with-open [input (assert (io.open (.. dir "escape.u16") :rb))
+            output (assert (io.open bmp :wb))]
+  ;; Top-down BGR, with row lengths already aligned to four bytes.
+  (assert (output:write "BM" (string.pack "<I4I4I4I4i4i4I2I2" (+ 54 (* w height 3))
+                                        0 54 40 w (- height) 1 24) (string.rep "\0" 24)))
+  (local line [])
+  (for [row 0 (- height 1)]
+    (local data (assert (input:read (* 2 w))))
+    (var sum 0)
+    (for [i 1 w]
+      (local v (string.unpack "<I2" data (- (* 2 i) 1)))
+      (set sum (+ sum v))
+      (tset line i (. colors (+ 1 v))))
+    (local k (+ 1 (% row 240)))
+    (tset sums k (+ (. sums k) sum))
+    (assert (output:write (table.concat line))))
+  (assert (not (input:read 1))))
+(p.same sums trace.sums)
+(p.run ["sips" "-s" "format" "png" bmp "--out" png] 45)
+(assert (os.remove bmp))
+(p.run ["sips" "-Z" "1920" png "--out" small] 30)
+(local encoded (p.run ["base64" "-i" small]))
+(local template (p.read "linda/mandelbrot.html"))
+(local vars {:image encoded :trace (report.json trace)})
+(p.write (.. dir mode ".html")
+         (string.gsub template "@(%a+)@" (fn [key] (assert (. vars key)))))
+(p.printf "PASS all 240 stripes match. Open %s%s.html or %s" dir mode png)

@@ -4,6 +4,12 @@
 (local limit (* 4 scale scale))
 (assert (or (not (. arg 1)) (= (. arg 1) "--farm")))
 (local farm (= (. arg 1) "--farm"))
+;; Optional source for the visualizer. Preserve exact counts so it can
+;; verify every interleaved stripe before applying a colour palette.
+(local raster (and farm (= (. arg 2) "--raster")
+                   (assert (io.open "build/linda/farm/escape.u16" :wb))))
+(local pixels [])
+(local codes (fcollect [i 0 600] (string.pack "<I2" i)))
 (local height (if farm 5760 1440))
 (local half (// height 2))
 (local tiles (if farm 240 6))
@@ -20,7 +26,10 @@
       (set x (+ cx (// (if (< u 0) (+ u 67108863) u) scale)))
       (set y (+ cy (// (if (< v 0) (+ v 67108863) v) scale)))
       (set count (+ count 1)))
+    (when raster (tset pixels (+ col 1) (. codes (+ 1 count))))
     (set sum (+ sum count)))
+  (when raster (assert (raster:write (table.concat pixels))))
   (local k (+ (% row tiles) 1))
   (tset sums k (+ (. sums k) sum)))
+(when raster (assert (raster:close)))
 (print (table.concat sums " "))

@@ -40,6 +40,7 @@
       (local results (pool.jobs))
       (local sums [])
       (local totals {:local 0 :peer 0})
+      (local log [])
       (for [i 1 count]
         (local job (. results (.. "tuple-" i)))
         (local [kind index sum] job.tuple)
@@ -47,8 +48,9 @@
                      (= :integer (math.type sum)) (= job.space cfg.space)))
         (local node (assert (job.worker:match "^(%a+)%d+$")))
         (tset totals node (+ 1 (. totals node)))
+        (table.insert log (if (= node :peer) (- job.revision) job.revision))
         (table.insert sums sum))
-      (s.output {:state :checked : sums : totals})))
+      (s.output {:state :checked : sums : totals : log})))
   (fn hosted []
     (local jobs (pool.jobs))
     (for [i 1 count]
@@ -190,13 +192,17 @@
         (policy.run 3)
         (s.output {:state :ready})
         (command :go)
-        (s.output (policy.run 4))
-        (command :control)
-        (policy.run 5)
-        (s.output {:state :computed})
-        (command :report)
-        (s.output {:state :control :sums (policy.sums)})
-        (reduce))
+        (local report (policy.run 4))
+        (if (= :lost report) :lost
+            (do
+              (s.output report)
+              (when (= report.moves 0)
+                (command :control)
+                (policy.run 5)
+                (s.output {:state :computed})
+                (command :report)
+                (s.output {:state :control :sums (policy.sums)}))
+              (reduce))))
       (hosted)))
 (local [server client] (s.addresses))
 (with-open [link (h.udp client)]

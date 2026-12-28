@@ -107,6 +107,9 @@ package body Network with SPARK_Mode is
    Boot : constant Word := 1;
    Renew : constant Word := 2;
    Retire : constant Word := 3;
+   --  Only the private benchmark boot profile authorizes automatic
+   --  renewal. Each transaction still goes through the guest ledger.
+   Allowance : Natural range 0 .. 16 := 0;
    Quantum : constant Word := 250_000_000;
    Second : constant Word := 1_000_000_000;
 
@@ -208,6 +211,10 @@ package body Network with SPARK_Mode is
          Seen := R.Value;
          Call (17, Actors (0).Id);
          Settle;
+         while Volume and Empty and Allowance > 0 loop
+            Allowance := Allowance - 1;
+            Account (Renew);
+         end loop;
       end loop;
    end Events;
 
@@ -316,7 +323,8 @@ package body Network with SPARK_Mode is
          Receive_Image (Port, Size, PC);
          Open_Book (PC);
          Read (Size);
-         if Size > 1 or Hz = 0 then Fail; end if;
+         if Size > 2 or Hz = 0 then Fail; end if;
+         Allowance := (if Size = 2 then 16 else 0);
          --  The starvation fixture starts each actor with a single tick.
          Account (Boot, (if Size = 1 then (Second + Hz - 1) / Hz else Quantum));
       end if;

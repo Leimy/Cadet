@@ -212,7 +212,9 @@ The Mac [compiles Fennel to Lua bytecode](vm.sh) at build time. Each worker gues
 
 A [SPARK dispatcher](farm.adb) in each worker guest accepts requests to exchange a Station datagram through the network actors, start a wave or collect its results. It creates one child in its own address space per claimed tile. Each gets a one-second grant from the dispatcher's finite allowance, zero delegated rights and no child slots. Keel dispatches them on distinct vCPUs and returns unused time on collection. The Station accounts for its own actors separately.
 
-The Macs still boot the VMs, seed the Space, relay Ethernet frames, top up the Station, time the run and check the answers. During the timed run each worker guest receives one 40-byte serial start command and returns one 96-byte summary. No reservation, tile assignment or result goes through the serial console.
+The Macs boot the VMs, seed the Space, relay Ethernet frames, time the run and check the answers. Each worker guest receives a 40-byte serial start command. A surviving guest returns a 104-byte summary plus eight bytes per reclaimed ticket. No reservation, tile assignment or result goes through the serial console during computation.
+
+The disposable Station's [guest owner](../net/initial/network.adb) can renew exhausted actor grants through its own bookkeeper for at most 16 transactions after boot. Each selected actor gets 250 ms per renewal. Ordinary Stations keep their existing funding policy. The benchmark stops making progress if the Station or its finite funding becomes unavailable.
 
 ### What overlaps
 
@@ -237,6 +239,8 @@ Run just the distributed case and its hosted comparison. Each trial repeats the 
 ./fnl linda/check-farm.fnl stud1.local --portable --only 40 --trials 3 --hosted
 ```
 
+These six guest measurements predate the final progress check and guest-managed Station renewals. With both enabled, a healthy control run took 0.648 s shared and 0.651 s preassigned, with zero takeovers. One run cannot establish a speed advantage.
+
 | 8 local + 32 on stud1.local | Shared Space trials (s) | Median (s) | Preassigned trials (s) | Control median (s) |
 |---|---|---:|---|---:|
 | Guest Fennel | 0.574, 0.574, 0.569 | 0.574 | 0.545, 0.553, 0.548 | 0.548 |
@@ -249,7 +253,7 @@ Five guest trials took six waves, with 48 tiles here and 192 on the peer, 26 Sta
 
 For historical context, an earlier hosted comparison measured 7.628 s with individual tickets (`--scalar`), 1.186 s with batches (`--batch-only`) and 0.823 s with overlap (`--hosted`). Those are medians from a separate set of three trials per mode.
 
-Timing starts after boot, seeding and the initial read. A laptop clock measures through the last completion report. The [harness](farm-guest.fnl) and dispatcher check vCPU identities and bound overlap using guest elapsed times, host send and receive times and a 100 µs margin. All 40 workers' first-wave lifetimes overlapped by at least 19 ms in each guest trial assuming the guest counters track elapsed time. This does not measure simultaneous physical core residency.
+Timing starts after boot, seeding and the initial read. A laptop clock measures through the last completion report. The [harness](farm-guest.fnl) and dispatcher check vCPU identities and bound overlap using guest elapsed times, host send and receive times and a 100 µs margin. In the six earlier guest trials this bound showed at least 19 ms of common first-wave lifetimes assuming the guest counters track elapsed time. In the new healthy run it was inconclusive (0 ms), although both guests reported full waves on distinct vCPUs. This does not measure simultaneous physical core residency.
 
 Each trial checks every sum against the [independent reference](reference.fnl) outside the timer. Regenerate the fixture with `./fnl linda/reference.fnl --farm`. The sum is **7,800,780,404** and the healthy final revision is 720 for 240 creations, 240 reservations and 240 results.
 
@@ -261,12 +265,32 @@ Each trial checks every sum against the [independent reference](reference.fnl) o
 ./fnl linda/check-batches.fnl
 ```
 
-These fault tests still use the hosted coordinator. The guest coordinator currently assumes a responsive peer and Station. The fault tests split publication of a reserved 32-tile wave into two 16-row transactions. The first commits. The harness kills the remote QEMU guest after the second packet reaches its virtual NIC. The laptop finishes the available work, reads the Station and transfers only still-held revisions. No list of lost jobs comes from the peer.
+The remote guest on `stud1.local` commits its first 32 results, then publishes the next wave in halves. The test relay kills just that QEMU child when the second half reaches the virtual NIC. The laptop guest knows nothing about the fault setting. From start through completion it receives no host recovery command, lost-ticket list or refuel.
 
-- With `--loss` the relay delays the second packet until all 16 abandoned tickets have moved. All 16 old completions returned `stale` at revision 720. The laptop recomputed them and reached revision 736.
-- With `--disconnect` the remote relay exits too. The controller sees EOF. An extra prefetched wave leaves 48 held tickets in all. The laptop recovered them in two transfers and reached revision 768 in 3.338 s including the recovery scan.
+| Guest experiment | Remote results kept | Reclaimed by laptop | Final revision | Wall time |
+|---|---:|---:|---:|---:|
+| `--loss` | 48 | 16 | 736 | 3.776 s |
+| `--disconnect` | 48 | 48 | 768 | 3.377 s |
 
-Both runs retained the peer's 48 committed results and verified all 240 tiles. Execution may repeat. Only the current holder can publish. These are controlled worker failures with the Station available. The harness uses an explicit test barrier or control-stream closure to detect loss. It does not implement general network partition detection. See the [proof scope](../VERIFICATION.md#batched-tickets).
+These are individual runs. Both checked all 240 sums and the exact keys moved. In the first test the relay delivers the actual delayed frame after recovery. All 16 proposals return `closed` without another write. In the second, the relay exits with the guest and 32 extra prefetched tickets need new owners.
+
+**What makes takeover safe?** Once the searches meet, every ticket in this isolated benchmark has been taken. Before any moves, 240 creations, 240 claims and up to 240 completions give a maximum revision of 720. The [laptop coordinator](coordinator.fnl) checks that revision. If it falls short, the guest sleeps between observations. Progress resets the 750 ms timeout. After a quiet interval it reads a fresh snapshot, restarting if the Space changes during pagination.
+
+The timeout only triggers a proposal. The Station checks each observed holder and revision in a transaction. If the original holder wins the race, the laptop skips the finished ticket. If the move wins, the replacement must publish using the new revision. A slow worker can waste CPU, but it cannot overwrite the accepted result. This assumes one recovery coordinator and a reachable Station. It does not address loss of the Station or arbitrary network partitions. See [proof scope](../VERIFICATION.md#batched-tickets).
+
+Use `./fnl linda/check-coordinator.fnl` to exercise these races without VMs. Add `--hosted` to the two fault commands to try the older host-directed recovery path.
+
+### See the Mandelbrot
+
+After either guest fault run, render the picture and replay the completed tickets in order. The first command computes the 44 million pixels once on the Mac and writes an 84 MiB cache in the build directory.
+
+```sh
+./fnl linda/reference.fnl --farm --raster
+./fnl linda/render-farm.fnl loss
+open build/linda/farm/loss.html
+```
+
+For the other experiment, substitute `disconnect` for `loss` in the last two commands. The HTML is self-contained. Pick **Before takeover** to see the missing rows, then **Replay**. Select a square to highlight that ticket's 24 interleaved rows. The replay uses actual completion revisions with evenly spaced playback. The Space stores stripe sums, so the [renderer](render-farm.fnl) checks every reconstructed stripe against its guest sum before writing `build/linda/farm/mandelbrot.png`. Neither rendering nor verification is timed.
 
 ## Scope and checks
 

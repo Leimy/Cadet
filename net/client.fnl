@@ -11,7 +11,7 @@
                   (bundle.ssh opts.host (.. "cd \"$HOME/.cadet-station/runtime\" && build/policy/host-fnl net/resident.fnl " action))))
   (h.json (p.run args 35)))
 (fn start [opts ?starved]
-  (local args (if ?starved ["env" "CADET_TEST_STARVE=1"] []))
+  (local args (if ?starved ["env" "CADET_TEST_STARVE=1"] opts.farm ["env" "CADET_TEST_FARM=1"] []))
   (p.extend args (local-command opts.root :serve))
   (local proc (h.spawn (p.extend args ["--accel" opts.accel])))
   (values proc (h.json (s.line proc))))

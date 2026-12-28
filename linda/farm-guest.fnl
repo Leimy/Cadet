@@ -4,6 +4,7 @@
 (local p (require :host.probe))
 (local relay (require :net.relay))
 (local carrier (require :net.carrier))
+(local stream (require :host.stream))
 (local ticket -9)
 (fn words [...] (string.pack (.. "<" (string.rep "I8" (select "#" ...))) ...))
 (fn read [uart n]
@@ -69,7 +70,26 @@
     (assert (= (. sample 13) n))
     (for [i 5 8] (assert (> (. sample i) 0) "network budget exhausted"))
     (if ?cut (delay n ?cut) (receive n start data)))
-  (values request r))
+  (fn crash [prefetch]
+    ;; The peer sends two takes, a finish, optionally another take,
+    ;; then its first half. Let the guest receive all five/four replies.
+    (local target (+ (. r.tx 1) (if prefetch 5 4)))
+    (while (< (. r.rx 1) target)
+      (local inputs (h.poll [wire link] 10000))
+      (assert (> (length inputs) 0) "peer did not reach split publication")
+      (each [_ fd (ipairs inputs)] (r.pump fd)))
+    (assert (= target (. r.tx 1)))
+    (local reply (delay target (fn []
+      (when prefetch (os.exit 0))
+      (stream.output {:state :lost})
+      (assert (= "deliver" (io.read :l))))))
+    (var rows 0)
+    (each [status (string.gmatch (reply:sub 38) "[^;]+")]
+      (assert (= status :closed) status)
+      (set rows (+ rows 1)))
+    (assert (= 16 rows))
+    (stream.output {:state :fenced : rows}))
+  (values request r crash))
 
 (fn wave [uart hz indices ?during]
   (local n (length indices))
@@ -108,25 +128,32 @@
   (values result (/ elapsed hz) (/ charged hz) latest earliest (math.max 0 (- right left))))
 ;; One start and one report per timed run. The Mac pumps Ethernet frames
 ;; without interpreting the ticket payload or sending any wave commands.
-(fn resident [uart r hz cfg]
+(fn resident [uart r hz cfg crash]
+  (local fault (if (and cfg.loss (= cfg.name :peer)) (if cfg.disconnect 2 1) 0))
   (fn run [op]
     (local old (. r.tx 1))
     (if (= op 3)
         (let [elf (p.read "build/linda/farm/policy-entry.elf")]
-          (uart:send (.. (words 3 cfg.width cfg.total (length elf) 0) (compress elf) cfg.space)))
+          (uart:send (.. (words 3 cfg.width cfg.total (length elf) fault) (compress elf) cfg.space)))
         (uart:send (words op 0 0 0 0)))
-    (r.await uart 60000)
-    (local [status] (read uart 1))
-    (when (= status -1) (error (.. "policy actor stopped " (. (read uart 1) 1))))
-    (assert (= status (if (= op 3) 1 (+ op 1))) (.. "bad phase " status))
-    (local [span requests waiting policy tiles waves peak charge overlap first last] (read uart 11))
-    (assert (= (+ old requests) (. r.tx 1) (. r.rx 1)))
-    (when (> op 3)
-      (assert (and (= peak cfg.width) (< 0 first last span) (<= waiting span)))
-      (assert (if (= op 5) (= requests 0) (> requests 0))))
-    {:state :done : tiles : waves : peak : requests :moves 0
-     :time (/ span hz) :waiting (/ waiting hz) :policy (/ policy hz)
-     :charge (/ charge hz) :common (/ overlap hz) :first (/ first hz) :last (/ last hz)})
+    (if (and (= op 4) (> fault 0))
+        (do (crash cfg.disconnect) :lost)
+        (do
+          (r.await uart 60000)
+          (local [status] (read uart 1))
+          (when (= status -1) (error (.. "policy actor stopped " (. (read uart 1) 1))))
+          (assert (= status (if (= op 3) 1 (+ op 1))) (.. "bad phase " status))
+          (local [span requests waiting policy tiles waves peak charge overlap first last] (read uart 11))
+          (assert (= (+ old requests) (. r.tx 1) (. r.rx 1)))
+          (when (> op 3)
+            (assert (and (= peak cfg.width) (< 0 first last span) (<= waiting span)))
+            (assert (if (= op 5) (= requests 0) (> requests 0))))
+          (local n (if (= op 4) (. (read uart 1) 1) 0))
+          (assert (<= 0 n 240))
+          (local reclaimed (if (> n 0) (read uart n) []))
+          {:state :done : tiles : waves : peak : requests :moves n : reclaimed
+           :time (/ span hz) :waiting (/ waiting hz) :policy (/ policy hz)
+           :charge (/ charge hz) :common (/ overlap hz) :first (/ first hz) :last (/ last hz)})))
   (fn sums []
     (uart:send (words 6 0 0 0 0))
     (local [n] (read uart 1))
@@ -147,9 +174,9 @@
   (with-open [conn wire pass inherited uart (h.spawn args inherited)]
     (pass:close)
     (local hz (boot uart cpus))
-    (local (request r) (network uart conn link token))
+    (local (request r crash) (network uart conn link token))
     (local outcome (run request (fn [indices ?during] (wave uart hz indices ?during))
-                        (and cfg.resident (resident uart r hz cfg))))
+                        (and cfg.resident (resident uart r hz cfg crash))))
     (when (not= :lost outcome)
       (uart:send (words 0 0 0 0 0))
       (read uart 40)

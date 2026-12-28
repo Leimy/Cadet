@@ -262,9 +262,9 @@ static void start_actors(void) {
         word size=fread(entry,1,sizeof entry,f);
         if (!size || fgetc(f)!=EOF || ferror(f)) die("invalid bookkeeper entry");
         fclose(f);
-        word starve=getenv("CADET_TEST_STARVE")!=NULL;
+        word profile=getenv("CADET_TEST_STARVE") ? 1 : getenv("CADET_TEST_FARM") ? 2 : 0;
         if (!transfer(guest_fd,&size,8,1) || !send_image(entry,size) ||
-            !transfer(guest_fd,&starve,8,1)) die("bookkeeper load failed");
+            !transfer(guest_fd,&profile,8,1)) die("bookkeeper load failed");
     }
     group=&primary;
     if (!transfer(guest_fd,&ack,8,0) || ack!=STACK_READY) die("network startup failed");
