@@ -35,8 +35,13 @@
                   (= (. row 4) (.. input (- last 1)))))))
   (check (= last count))
   (when image
-    (check (= (io.query "read 241 240")
-              (.. space " 241;241 image layout mandelbrot_640_480_32_40_row_ocean62"))))
+    (local layout (split (io.query "read 241 240") "_"))
+    (check (and (= (. layout 1) (.. space " 241;241 image layout mandelbrot"))
+                (= (. layout 2) "640") (= (. layout 3) "480") (= (. layout 4) "32")
+                (= (. layout 5) "40") (= (. layout 6) :row) (= (. layout 7) :ocean62)
+                (or (= (length layout) 7) (= (length layout) 10))))
+    (when (= (length layout) 10)
+      (io.viewport [(natural (. layout 8)) (natural (. layout 9)) (natural (. layout 10))])))
 
   (fn batch [op rows]
     (var body (.. "batch " space " " op " "))
@@ -82,18 +87,45 @@
                       (> (natural (. r 2)) (. jobs.revs (+ first i -1))))
                  (and peer (or (= :closed (. r 1)) (= :stale (. r 1))))))))
 
+  ;; Join returns the newly released lanes in finish order. Publish pages
+  ;; while slower pages are still computing. Pipeline the final group with
+  ;; the next launch, before any of the private encodings are overwritten.
+  (var batches 0)
+  (fn publish-pixels [jobs]
+    (local rows jobs.rows)
+    (var first 1)
+    (while (<= first (length rows))
+      (local (raw n) (io.query (.. "batch " space " paint ") rows first))
+      (set batches (+ batches 1))
+      (local reply (split raw ";"))
+      (check (and (> n 0) (= n (length reply))))
+      (for [i 1 n]
+        (local r (split (. reply i) " "))
+        (local base (. rows (+ first i -1) 3))
+        (check (or (and (= :stored (. r 1)) (> (natural (. r 2)) base))
+                   (and peer (or (= :closed (. r 1)) (= :stale (. r 1)))))))
+      (set first (+ first n))))
+  (fn harvest [jobs]
+    (if (not image)
+        (set jobs.sums (io.join))
+        (let [seen {}]
+          (var left (length jobs.tiles))
+          (while (> left 0)
+            (local ready (io.join))
+            (set jobs.rows [])
+            (for [i 1 (length ready)]
+              (local v (. ready i))
+              (local lane (// v 256))
+              (local tile (% v 256))
+              (check (and (not (. seen lane)) (= tile (. jobs.tiles lane))))
+              (tset seen lane true)
+              (local who (if jobs.lanes (. jobs.lanes lane) lane))
+              (local base (. jobs.revs lane))
+              (tset jobs.rows i [(.. (+ tile 1) "," base "," name who ",") lane base]))
+            (set left (- left (length ready)))
+            (when (> left 0) (publish-pixels jobs))))))
   (fn publish [jobs first end-index]
-    (if image
-        (for [i first end-index]
-          (local tile (. jobs.tiles i))
-          (local lane (if jobs.lanes (. jobs.lanes i) i))
-          (check (= tile (. jobs.sums i)))
-          (local header (.. "batch " space " finish " (+ tile 1) "," (. jobs.revs i)
-                            "," name lane ",spixels_i" tile "_s"))
-          (local r (split (io.query header i) " "))
-          (check (or (and (= :stored (. r 1)) (> (natural (. r 2)) (. jobs.revs i)))
-                     (and peer (or (= :closed (. r 1)) (= :stale (. r 1)))))))
-        (publish-sums jobs first end-index)))
+    (if image (publish-pixels jobs) (publish-sums jobs first end-index)))
 
   ;; This closed workload has one producer and one recovery authority.
   ;; After the searches meet, every key has been taken. With no moves
@@ -158,7 +190,7 @@
             (check (= :closed (. r 1)))))
       (when (> (length jobs.tiles) 0)
         (io.launch jobs.tiles)
-        (set jobs.sums (io.join))
+        (harvest jobs)
         (publish jobs 1 (length jobs.tiles)))))
 
   (fn recover []
@@ -191,17 +223,16 @@
     ;; will be held by the relay before the test destroys that guest.
     (local fault (and (not image) peer (> io.split_wave 0) (= number 2)))
     (local pending (if (and fault (= io.split_wave 1)) {:tiles []} (take)))
-    (set wave.sums (io.join))
+    (harvest wave)
     (when fault
       (publish wave 1 16)
       (publish wave 17 32)
       (check false))
-    ;; Join snapshots the finished lanes before their pages are reused.
     (set previous wave)
     (set wave pending))
   (when previous (publish previous 1 (length previous.tiles)))
   (when (and (not peer) (= total 40)) (recover))
-  (io.done moved)
+  (io.done moved batches)
 
   ;; Matched fixed-assignment control. Keep the results in this actor
   ;; until the timer has stopped, then return them for independent checks.

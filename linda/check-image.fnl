@@ -6,7 +6,7 @@
 (local state (h.json (p.read (.. path "/pixels.json"))))
 (assert (= state.id (p.read (.. path "/space"))))
 (local raster (pixels.raster state.tiles))
-(local oracle (p.read "build/linda/farm/image-oracle"))
+(local oracle (p.read (or (. arg 2) "build/linda/farm/image-oracle")))
 (assert (= (length raster) (length oracle) 307200))
 (assert (= raster oracle) "different guest pixels")
 (print "PASS all 307,200 pixel indices match the independent integer oracle")

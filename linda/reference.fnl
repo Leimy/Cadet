@@ -5,6 +5,12 @@
 (local image (= (. arg 1) "--image"))
 (assert (or image (not (. arg 1)) (= (. arg 1) "--farm")))
 (local farm (= (. arg 1) "--farm"))
+(local crop (when image
+  ((dofile "mac/viewport.lua") (.. "mandelbrot_640_480_32_40_row_ocean62"
+                                 (if (. arg 2) (.. "_" (. arg 2)) "")))))
+(fn coordinate [i extent origin]
+  (if crop (// (* scale (+ (* origin extent) (* i crop.span))) (* 1920 crop.grid))
+      (// (* i scale) (// extent 2))))
 ;; Optional source for the visualizer. Preserve exact counts so it can
 ;; verify every interleaved stripe before applying a colour palette.
 (local raster (and farm (= (. arg 2) "--raster")
@@ -18,10 +24,10 @@
 (local tiles (if farm 240 6))
 (local sums (fcollect [i 1 tiles] 0))
 (for [row 0 (- height 1)]
-  (local cy (- (// (* row scale) half) scale))
+  (local cy (- (coordinate row height (and crop crop.top)) scale))
   (var sum 0)
   (for [col 0 (- (if image 5120 farm 7680 1920) 1)]
-    (local cx (- (// (* col scale) half) (* 2 scale)))
+    (local cx (- (if image (coordinate col 5120 crop.left) (// (* col scale) half)) (* 2 scale)))
     (var (x y count) (values 0 0 0))
     (while (and (< count 600) (<= (+ (* x x) (* y y)) limit))
       (local u (- (* x x) (* y y)))

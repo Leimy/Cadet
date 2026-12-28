@@ -9,7 +9,29 @@
 }
 @end
 
+static const NSInteger viewGrid=1<<24;
+typedef struct { NSInteger x,y,span; } ImageView;
+
+static BOOL parseView(NSString *layout,ImageView *view) {
+    NSString *base=@"mandelbrot_640_480_32_40_row_ocean62";
+    *view=(ImageView){0,0,viewGrid};
+    if ([layout isEqual:base]) return YES;
+    if (![layout hasPrefix:[base stringByAppendingString:@"_"]]) return NO;
+    NSArray<NSString *> *v=[[layout substringFromIndex:base.length+1] componentsSeparatedByString:@"_"];
+    if (v.count!=3) return NO;
+    for (NSString *s in v) {
+        if (s.length>8 || ![s isEqual:@(s.integerValue).stringValue] || s.integerValue<0) return NO;
+    }
+    *view=(ImageView){v[0].integerValue,v[1].integerValue,v[2].integerValue};
+    return view->span>=viewGrid/1024 && view->x+view->span<=viewGrid && view->y+view->span<=viewGrid;
+}
+
 @interface ImageCanvas : NSView
+@property ImageView view;
+@property NSPoint anchor;
+@property NSRect crop;
+@property BOOL trackingCrop;
+@property(nonatomic,copy) void (^zoom)(NSString *view, NSWindow *source);
 @property NSInteger selected;
 @property BOOL owners;
 @property(nonatomic,strong) NSDictionary *activity;
@@ -27,10 +49,42 @@ static NSColor *hostColor(BOOL remote) {
 - (BOOL)isFlipped { return YES; }
 - (void)mouseDown:(NSEvent *)e {
     if (self.activity) return;
+    self.anchor=[self convertPoint:e.locationInWindow fromView:nil];
+    self.trackingCrop=NSPointInRect(self.anchor,self.bounds);
+    self.crop=NSZeroRect;
+}
+- (void)mouseDragged:(NSEvent *)e {
+    if (!self.trackingCrop || !self.zoom || !self.view.span || self.activity) return;
     NSPoint p=[self convertPoint:e.locationInWindow fromView:nil];
-    if (!NSPointInRect(p,self.bounds)) return;
-    self.selected=(int)(p.x/32)+20*(int)(p.y/40);
-    self.inspect();
+    CGFloat dx=p.x-self.anchor.x,dy=p.y-self.anchor.y;
+    CGFloat scale=MAX(fabs(dx)/640,fabs(dy)/480);
+    self.crop=NSZeroRect;
+    if (scale>=.015 && self.view.span>viewGrid/1024) {
+        scale=MIN(1,MAX(scale,viewGrid/(1024.0*self.view.span)));
+        CGFloat w=640*scale,h=480*scale;
+        CGFloat x=MIN(640-w,MAX(0,self.anchor.x-(dx<0?w:0)));
+        CGFloat y=MIN(480-h,MAX(0,self.anchor.y-(dy<0?h:0)));
+        self.crop=NSMakeRect(x,y,w,h);
+    }
+    self.needsDisplay=YES;
+}
+- (void)mouseUp:(NSEvent *)e {
+    if (!self.trackingCrop) return;
+    self.trackingCrop=NO;
+    NSRect r=self.crop;
+    self.crop=NSZeroRect;
+    self.needsDisplay=YES;
+    if (self.activity) return;
+    if (NSIsEmptyRect(r)) {
+        self.selected=(int)(self.anchor.x/32)+20*(int)(self.anchor.y/40);
+        self.inspect();
+    } else if (self.zoom && r.size.width<640) {
+        ImageView v=self.view;
+        NSInteger span=lround(v.span*r.size.width/640);
+        NSInteger x=v.x+MIN(v.span-span,lround(v.span*r.origin.x/640));
+        NSInteger y=v.y+MIN(v.span-span,lround(v.span*r.origin.y/480));
+        self.zoom([NSString stringWithFormat:@"%ld_%ld_%ld",x,y,span],self.window);
+    }
 }
 - (void)drawRect:(NSRect)rect {
     [[NSColor colorWithSRGBRed:.05 green:.09 blue:.15 alpha:1] setFill];
@@ -54,6 +108,19 @@ static NSColor *hostColor(BOOL remote) {
         [lane drawAtPoint:NSMakePoint(r.origin.x+(lane.length==1?12:9),r.origin.y+13)
             withAttributes:@{NSFontAttributeName:[NSFont monospacedDigitSystemFontOfSize:11 weight:NSFontWeightBold],
                              NSForegroundColorAttributeName:ink}];
+    }
+    if (!NSIsEmptyRect(self.crop)) {
+        NSBezierPath *shade=[NSBezierPath bezierPathWithRect:self.bounds];
+        [shade appendBezierPathWithRect:self.crop];
+        shade.windingRule=NSWindingRuleEvenOdd;
+        [[NSColor colorWithWhite:0 alpha:.5] setFill]; [shade fill];
+        [NSColor.whiteColor set]; NSFrameRectWithWidth(self.crop,2);
+        NSString *factor=[NSString stringWithFormat:@"  %.2f×  ",640.0*viewGrid/(self.crop.size.width*self.view.span)];
+        [factor drawAtPoint:NSMakePoint(MIN(550,self.crop.origin.x),MAX(0,self.crop.origin.y-22))
+             withAttributes:@{NSFontAttributeName:[NSFont monospacedDigitSystemFontOfSize:14 weight:NSFontWeightBold],
+                              NSBackgroundColorAttributeName:NSColor.blackColor,
+                              NSForegroundColorAttributeName:hostColor(NO)}];
+        return;
     }
     NSInteger k=self.selected;
     if (k>=0) {
@@ -118,6 +185,7 @@ static NSColor *hostColor(BOOL remote) {
     _canvas=[[ImageCanvas alloc] initWithFrame:NSMakeRect(24,64,640,480)];
     _canvas.tiles=[NSMutableArray array];
     _canvas.selected=-1;
+    _canvas.toolTip=@"Click to inspect a tile. Drag a rectangle to render a new Space.";
     __weak ImageWindow *weak=self;
     _canvas.inspect=^{ [weak refresh]; };
     [v addSubview:_canvas];
@@ -139,6 +207,7 @@ static NSColor *hostColor(BOOL remote) {
     detail=[self field:@"" frame:NSMakeRect(684,54,202,88) size:14];
     detail.textColor=NSColor.labelColor;
     play=button(v,NSMakeRect(19,14,94,38),@"Replay",self,@selector(replay:));
+    play.toolTip=@"Show saved tiles in revision order without running the workers.";
     slider=[NSSlider sliderWithValue:0 minValue:0 maxValue:1 target:self action:@selector(scrub:)];
     slider.frame=NSMakeRect(121,21,429,25); [v addSubview:slider];
     button(v,NSMakeRect(562,14,107,38),@"Latest",self,@selector(latest:));
@@ -156,18 +225,20 @@ static NSColor *hostColor(BOOL remote) {
     [super showWindow:sender];
     if (!reader && !failed && _canvas.tiles.count<240) {
         __weak ImageWindow *weak=self;
-        reader=[NSTimer scheduledTimerWithTimeInterval:.08 repeats:YES block:^(NSTimer *t){ [weak readTiles]; }];
+        reader=[NSTimer scheduledTimerWithTimeInterval:1.0/60 repeats:YES block:^(NSTimer *t){ [weak readTiles]; }];
         [self readTiles];
     }
 }
 - (BOOL)accept:(NSString *)line {
     NSArray<NSString *> *parts=[line componentsSeparatedByString:@" "];
     if (!last) {
+        ImageView view;
         if (parts.count!=3 || ![parts[0] isEqual:@"CadetImage1"] ||
-            ![parts[2] isEqual:@"mandelbrot_640_480_32_40_row_ocean62"] ||
+            !parseView(parts[2],&view) ||
             parts[1].length!=32 || [parts[1] rangeOfCharacterFromSet:
             [NSCharacterSet characterSetWithCharactersInString:@"0123456789abcdef"].invertedSet].location!=NSNotFound ||
             (_identity && ![_identity isEqual:parts[1]])) return NO;
+        _canvas.view=view;
         _identity=parts[1];
         last=241;
         return YES;
@@ -229,7 +300,8 @@ static NSColor *hostColor(BOOL remote) {
 }
 - (void)refresh {
     NSUInteger n=_canvas.position,count=_canvas.tiles.count,there=0;
-    NSString *selection=@"Click a tile to see its ticket, worker and revision.";
+    NSString *selection=@"Click a tile to inspect it.\nDrag to zoom into a new Space.";
+    if (_canvas.view.span==viewGrid/1024) selection=@"Maximum zoom. Click a tile to inspect it.";
     NSMutableString *lines=[NSMutableString string];
     for (NSUInteger i=0;i<n;i++) {
         NSDictionary *t=_canvas.tiles[i];
@@ -242,7 +314,8 @@ static NSColor *hostColor(BOOL remote) {
     }
     detail.stringValue=selection;
     recent.stringValue=lines;
-    if (_identity) subtitle.stringValue=[NSString stringWithFormat:@"Space   %@     ·     Revision %lu",_identity,
+    if (_identity) subtitle.stringValue=[NSString stringWithFormat:@"%.2f×    ·    Space   %@     ·     Revision %lu",
+        (double)viewGrid/_canvas.view.span,_identity,
         n?[_canvas.tiles[n-1][@"rev"] unsignedIntegerValue]:241UL];
     if (failed) subtitle.stringValue=offline?@"Choose a complete Mandelbrot.tiles export.":@"The link stopped. Reopen this Space from the Station volume.";
     mode.stringValue=failed?@"Stream stopped":player?@"Replay":!following?@"Paused":count==240?@"Complete":@"Live";

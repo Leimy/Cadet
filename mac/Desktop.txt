@@ -15,6 +15,7 @@ Spaces → Open shows a document. Use Fork… in its window to start editing.
 Double-click an editable field. Edits save to the fork. Only checked fields publish.
 Spaces → Paint Mandelbrot… starts 8 workers here. Choose Both Macs for 32 more on a paired worker Station.
 The image opens on a temporary desktop. Choose Show workers to see who painted each tile.
+Drag on the image to render a closer view in a new Space. Replay only reads stored tiles.
 After it finishes, click Worker timeline for the actual intervals. Keep Workers.json beside Mandelbrot.tiles.
 Spaces → Open saved image… replays a Mandelbrot.tiles export offline.
 In a temporary image desktop try (c.info :mandelbrot) or (c.get :mandelbrot :image).

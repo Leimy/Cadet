@@ -52,3 +52,13 @@
 (tset rows 1 3 "peer1")
 (assert (not (pcall activity "example" rows stats)))
 (print "PASS 100 us overlap bins and trace ownership")
+(local viewport (dofile "mac/viewport.lua"))
+(local base "mandelbrot_640_480_32_40_row_ocean62")
+(local original (viewport base))
+(assert (= 16777216 original.grid original.span))
+(local corner (viewport (.. base "_16760832_16760832_16384")))
+(assert (= corner.grid (+ corner.left corner.span) (+ corner.top corner.span)))
+(each [_ suffix (ipairs ["_1_1" "_0_0_0" "_0_0_16383" "_0_0_16777217" "_16760833_0_16384"
+                          "_0_16760833_16384" "_0_-1_16384" "_0_0_016384" "_0_0_16384_more"])]
+  (assert (not (pcall viewport (.. base suffix)))))
+(print "PASS legacy layout, maximum zoom and invalid viewport rejection")

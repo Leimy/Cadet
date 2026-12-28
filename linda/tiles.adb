@@ -58,9 +58,22 @@ package body Tiles with SPARK_Mode is
       return Total;
    end Render;
 
+   --  Scale / Grid = 4. Round only once, after applying the viewport.
+   function Coordinate (Origin, Span : Fraction; Sample, Extent : Natural)
+                        return Number
+     with Pre => Extent in 3840 | 5120 and Sample < Extent and Origin + Span <= Grid,
+          Post => Coordinate'Result in 0 .. Number (Extent) * Scale / 1920
+   is
+      Numerator : constant Number :=
+        Number (Origin) * Number (Extent) + Number (Span) * Number (Sample);
+   begin
+      pragma Assert (Numerator <= Number (Origin + Span) * Number (Extent));
+      return Numerator * 4 / 1920;
+   end Coordinate;
+
    --  64 samples per pixel. Zero denotes an interior pixel.
-   function Colour (X, Y : Natural) return Word
-     with Pre => X < 640 and Y < 480, Post => Colour'Result <= 61
+   function Colour (X, Y : Natural; View : Viewport) return Word
+     with Pre => X < 640 and Y < 480 and Valid (View), Post => Colour'Result <= 61
    is
       Total : Natural := 0;
       Mean : Natural;
@@ -68,10 +81,10 @@ package body Tiles with SPARK_Mode is
    begin
       for J in 0 .. 7 loop
          pragma Loop_Invariant (Total <= J * 8 * Step'Last);
-         B := Number (8 * Y + J) * Scale / 1920 - Scale;
+         B := Coordinate (View.Top, View.Span, 8 * Y + J, 3840) - Scale;
          for I in 0 .. 7 loop
             pragma Loop_Invariant (Total <= (J * 8 + I) * Step'Last);
-            A := Number (8 * X + I) * Scale / 1920 - 2 * Scale;
+            A := Coordinate (View.Left, View.Span, 8 * X + I, 5120) - 2 * Scale;
             Total := Total + Escape (A, B);
          end loop;
       end loop;
@@ -81,7 +94,7 @@ package body Tiles with SPARK_Mode is
               else 41 + Word ((Mean - 41) / 27));
    end Colour;
 
-   procedure Paint (Index : Stripe; Pixels : out Rectangle) is
+   procedure Paint (Index : Stripe; View : Viewport; Pixels : out Rectangle) is
       Position : constant Natural := Index;
       X : constant Natural := (Position mod 20) * 32;
       Y : constant Natural := (Position / 20) * 40;
@@ -93,7 +106,7 @@ package body Tiles with SPARK_Mode is
          V := 0;
          for J in reverse 0 .. 9 loop
             P := 10 * K + J;
-            V := V * 64 + Colour (X + P mod 32, Y + P / 32);
+            V := V * 64 + Colour (X + P mod 32, Y + P / 32, View);
          end loop;
          Pixels (K) := V;
          pragma Loop_Invariant

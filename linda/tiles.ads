@@ -9,8 +9,18 @@ package Tiles with Pure, SPARK_Mode is
 
    --  Ten 6-bit palette indices per word. One tile fits one 1 KiB lane.
    type Rectangle is array (0 .. 127) of Word;
-   procedure Paint (Index : Stripe; Pixels : out Rectangle)
+   --  Fraction of the original canvas, identical on both axes.
+   Grid : constant := 2 ** 24;
+   subtype Fraction is Natural range 0 .. Grid;
+   type Viewport is record
+      Left, Top, Span : Fraction;
+   end record;
+   function Valid (View : Viewport) return Boolean is
+     (View.Span >= Grid / 1024 and View.Left + View.Span <= Grid
+      and View.Top + View.Span <= Grid);
+   procedure Paint (Index : Stripe; View : Viewport; Pixels : out Rectangle)
      with Global => null,
+          Pre => Valid (View),
           Post => (for all I in Pixels'Range => Pixels (I) < 2 ** 60);
 
    procedure Complete (Data : in out Packet; Length : Word; Used : out Word)

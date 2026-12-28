@@ -331,6 +331,32 @@ static const char *change(char **f,sqlite3_int64 cut,sqlite3_int64 base,char *ou
     return out;
 }
 
+// Wire compression is private to paint batches. Expand into the ordinary
+// canonical ticket value before comparing identities or touching SQLite.
+static int expand_pixels(char *out,sqlite3_int64 key,const char *p) {
+    const char *alphabet="0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz";
+    if (key<1 || key>240) return 0;
+    sqlite3_snprintf(32,out,"spixels_i%lld_s",key-1);
+    out+=strlen(out);
+    unsigned used=0;
+    while (*p) {
+        unsigned run=1;
+        if (*p=='_') {
+            if (!p[1] || !p[2] || !p[3]) return 0;
+            const char *a=strchr(alphabet,p[1]), *b=strchr(alphabet,p[2]);
+            if (!a || !b) return 0;
+            run=(unsigned)(a-alphabet)*62+(unsigned)(b-alphabet);
+            if (run<=4) return 0;
+            p+=3;
+        }
+        if (!strchr(alphabet,*p) || run>1280-used) return 0;
+        memset(out+used,*p++,run);
+        used+=run;
+    }
+    out[used]=0;
+    return used==1280;
+}
+
 // batch SPACE ACTION number,revision,worker[,target or value];...
 // A single commit publishes all winners. Each rejected proposal has its
 // own status. A malformed row or storage error cancels the entire packet.
@@ -342,6 +368,8 @@ static const char *tickets(char *space,char *out) {
     if (!row) return "invalid";
     *row++=0;
     int take=!strcmp(action,"take"),move=!strcmp(action,"move");
+    int paint=!strcmp(action,"paint");
+    if (paint) action="finish";
     if (!take && !move && strcmp(action,"finish")) return "invalid";
     if (strcmp(space,identity)) return "wrong-space";
     sqlite3_int64 ids[32],cursor=head;
@@ -367,6 +395,11 @@ static const char *tickets(char *space,char *out) {
         for (unsigned i=0;i<count;i++) if (ids[i]==ids[count]) return rollback("invalid");
         char key[32];
         sqlite3_snprintf(sizeof key,key,"tuple-%lld",ids[count++]);
+        static char expanded[1312];
+        if (paint) {
+            if (!expand_pixels(expanded,ids[count-1],extra)) return rollback("invalid");
+            extra=expanded;
+        }
         char *f[]={"ticket",space,action,rev,key,take?"none":who,move?extra:who,
                    take||move?"-":extra};
         // Only duplicate receipts write to scratch. No carrier or warehouse

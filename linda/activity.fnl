@@ -13,7 +13,7 @@
     (assert (= (length x.trace) x.tiles))
     (each [_ [index lane low high] (ipairs x.trace)]
       (assert (and (= (. owners index) (.. name lane)) (<= (or (. lanes lane) 0) low)
-                   (< low high) (<= high (+ 1 (* 10000 x.time)))))
+                   (<= low high) (<= high (+ 1 (* 10000 x.time)))))
       (tset owners index nil)
       (tset lanes lane high)
       (local begin (+ 1 low))

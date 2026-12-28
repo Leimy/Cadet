@@ -9,12 +9,18 @@
 (local bundle (require :net.bundle))
 (local worker (require :linda.farm-link))
 (local pixels (require :linda.pixels))
-(local opts ((require :net.options) {:accel :vz :reopen :value :open true :web true :test true}))
+(local opts ((require :net.options) {:accel :vz :reopen :value :view :value :open true :web true :test true}))
 (local vz (= opts.accel :vz))
 (assert (and (or vz (= opts.accel :hvf)) (not (and opts.reopen opts.host))))
+(local viewport (dofile "mac/viewport.lua"))
+(local suffix (if opts.view (.. "_" opts.view) ""))
+(local layout-name (.. "mandelbrot_640_480_32_40_row_ocean62" suffix))
+(assert (not (and opts.view opts.reopen)) "use the saved viewport when reopening")
+(viewport layout-name)
 (h.private)
 (when (and opts.host vz)
-  ((. (require :linda.channel) :connect) opts.host :status (fn [] true)))
+  ((. (require :linda.channel) :connect) opts.host :status (fn [_ _ hello]
+    (assert (= hello.paintVersion 2) "Update the paired worker Station for batched painting"))))
 (local dir (or (os.getenv :CADET_IMAGE_DIR) ".cadet"))
 (p.run ["mkdir" "-p" dir])
 (local path (or opts.reopen (string.match (p.run ["mktemp" "-d" (.. dir "/m-XXXXXXXX")]) "^(.+)\n$")))
@@ -49,8 +55,8 @@
       (h.poll [] 150))
     (when (>= (h.now) deadline)
       (print "Desktop did not attach in time. The export observer will still save Mandelbrot.tiles."))))
-(fn archive [id tiles]
-  (local lines [(.. "CadetImage1 " id " mandelbrot_640_480_32_40_row_ocean62\n")])
+(fn archive [id tiles layout]
+  (local lines [(.. "CadetImage1 " id " " layout "\n")])
   (each [_ row (ipairs tiles)] (table.insert lines (.. (table.concat row " ") "\n")))
   (local data (table.concat lines))
   (replace (.. root "/Mandelbrot.tiles") data)
@@ -77,11 +83,11 @@
   (local seen {})
   (local counts {:local 0 :peer 0})
   (var cursor 240)
-  (var layout false)
+  (var layout nil)
   (var exported 0)
   (local deadline (+ (h.now) 90000000000))
   (fn snapshot []
-    (local data (report.json {: id : tiles : cursor}))
+    (local data (report.json {: id : tiles : cursor : layout}))
     (replace (.. root "/tiles.js") (.. "accept(" data ")"))
     (when (= 240 (length tiles))
       (html data)
@@ -102,8 +108,9 @@
         (assert (< cursor rev (+ 1 (tonumber head))))
         (set cursor rev)
         (if (= key :image)
-            (do (assert (and (= rev 241) (= op :layout) (= value "mandelbrot_640_480_32_40_row_ocean62")))
-                (set layout true))
+            (do (assert (and (= rev 241) (= op :layout) (or opts.reopen (= value layout-name))))
+                (viewport value)
+                (set layout value))
             (op:match "^ticket%-finish%-")
             (let [(number pixels) (value:match "^spixels_i(%d+)_s(%w+)$")
                   i (assert (tonumber number))
@@ -136,7 +143,7 @@
   (local apple (and vz (bundle.apple)))
   (fn node [name host width use]
     (local bytes (or apple (bundle.package {:initial true :farm true :portable (and host opts.portable)})))
-    (worker root host bytes {:space id : name : width : total :resident true :image true : vz :direct vz}
+    (worker root host bytes {:space id :view suffix : name : width : total :resident true :image true : vz :direct vz}
       (fn [proc] (assert (= :ready (. (message proc) :state))) (use proc))))
   (fn start [a ?b]
     (assert (= 241 (. (status) :cursor)))
@@ -160,8 +167,8 @@
       (local x (message proc))
       (assert (and (= x.state :done) (= x.tiles (. counts key))))
       (tset reports key x)
-      (when opts.test (assert (= x.peak width) "no full overlapping wave observed"))
-      (p.printf "%s published %d rectangles, largest fully overlapping wave %d, %.3fs" key x.tiles x.peak x.time)
+      (when (and opts.test (not opts.view)) (assert (= x.peak width) "no full overlapping wave observed"))
+      (p.printf "%s published %d rectangles in %d packets, largest fully overlapping wave %d, %.3fs" key x.tiles x.batches x.peak x.time)
       x.moves)
     (local moves (verify a :local 8))
     (when ?b (assert (= 0 (verify ?b :peer 32))))
@@ -186,7 +193,7 @@
             (when opts.web (p.run ["open" index])))
         (do (p.write saved initial.space) (render initial.space)))) debug.traceback))
   (local (verified reason) (pcall (fn []
-    (when ok (archive initial.space (. (h.json (p.read (.. root "/pixels.json"))) :tiles))))))
+    (when ok (let [saved (h.json (p.read (.. root "/pixels.json")))] (archive initial.space saved.tiles saved.layout))))))
   (when opts.open
     (local limit (+ (h.now) 15000000000))
     (while (and (< (h.now) limit) (> (. (status) :clients) 0)) (h.poll [] 150)))

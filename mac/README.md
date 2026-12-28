@@ -85,7 +85,9 @@ A temporary Cadet desktop opens beside yours. Each run gets a private SQLite Sta
 
 The window fills in automatically. Choose **Show workers** to see the worker number on each rectangle. Teal marks local results and orange marks the second Mac. Click a tile to see its ticket and revision. Drag the slider back, then choose **Latest**. Closing just the image window leaves the desktop subscribed. Reopen it from **Spaces → mandelbrot → Open**.
 
-After completion, choose **Worker timeline**. Each bar covers one worker’s tile calculation. Compare the peaks with the average across the whole job. Blank stretches include waits for reservations, other workers and individual durable writes. Each guest uses its own elapsed clock. **Replay** shows publication order at a fixed pace. Keep `Workers.json` beside `Mandelbrot.tiles` for the timeline in saved documents.
+**Drag across the image to zoom.** The rectangle keeps the canvas proportions. Release, then choose **This Mac** or **Both Macs**. The workers sample that part of the fractal again at 640 × 480. The result gets its own Space and window. Try another drag in the new image, up to 1,024× overall. This also works on a saved image. The earlier picture stays intact.
+
+After completion, choose **Worker timeline**. Each bar covers one worker’s tile calculation. Compare the peaks with the average across the whole job. Blank stretches include waits for reservations, other workers and durable batches. Each guest uses its own elapsed clock. **Replay** displays stored tiles in revision order at a fixed pace, with no computation or worker grant. A few tiles can become visible together during a live run. Each remains individually inspectable. Keep `Workers.json` beside `Mandelbrot.tiles` for the timeline in saved documents.
 
 Try these at the temporary prompt.
 
@@ -96,7 +98,7 @@ Try these at the temporary prompt.
 (c.network)
 ```
 
-`:completed` counts published tiles. `:image` describes the canvas. `:tuple-1` is the top left rectangle. It reads as `nil` until published, then contains the worker, revision, index and 1,280 palette indices. This read-only view omits pending claims. The same boot ID in `(c.display)` and `(c.network)` identifies the observing guest. The startup form deposits 800 ms into the temporary guest’s `:viewer` account and gives 200 ms each to `:nic`, `:ipv4`, `:udp` and `:application`. This desktop reserves its single outstanding UDP request for following the Space. Your regular sponsor ledger is untouched.
+`:completed` counts published tiles. `:image` describes the canvas. Its `:view` holds `:left`, `:top` and `:span` as fractions of `:grid`. The magnification is grid divided by span. `:tuple-1` is the top left rectangle. It reads as `nil` until published, then contains the worker, revision, index and 1,280 palette indices. This read-only view omits pending claims. The same boot ID in `(c.display)` and `(c.network)` identifies the observing guest. The startup form deposits 800 ms into the temporary guest’s `:viewer` account and gives 200 ms each to `:nic`, `:ipv4`, `:udp` and `:application`. This desktop reserves its single outstanding UDP request for following the Space. Your regular sponsor ledger is untouched.
 
 The [controller](image.lua) issues read requests on port 7002 through the guest NIC. It pins the Space ID and records the layout and accepted results in revision order in a private session file. AppKit and Fennel both read that file. The [native window](image.inc) maps the indices to colors. No rendering or network policy lives in Keel. A stopped stream preserves the tiles already seen. Reopen the guest volume after the worker command finishes to read the final image.
 

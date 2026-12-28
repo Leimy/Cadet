@@ -12,6 +12,7 @@
         }
         [self->archive close];
         self->archive=[[ImageWindow alloc] initWithPath:url.path identity:nil];
+        [self enableZoom:self->archive];
         [self->archive showWindow:nil];
     }];
 }
@@ -19,6 +20,7 @@
     if (!painting) {
         NSString *file=[session URLByAppendingPathComponent:@"ctl.tiles"].path;
         painting=[[ImageWindow alloc] initWithPath:file identity:imageID];
+        [self enableZoom:painting];
         painting.activityPath=[imageRoot stringByAppendingPathComponent:@"Workers.json"];
         if (imageTest) {
             __weak Studio *weak=self;
@@ -67,6 +69,24 @@
         [saved latest:nil];
         if (saved.canvas.position!=240) return;
         puts("PASS saved document, replay and latest");
+        if (saved.canvas.view.span==viewGrid) {
+            __block NSString *crop=nil;
+            saved.canvas.zoom=^(NSString *view,NSWindow *source) { crop=view; };
+            NSPoint points[]={{340,240},{260,180},{260,180}};
+            NSEventType types[]={NSEventTypeLeftMouseDown,NSEventTypeLeftMouseDragged,NSEventTypeLeftMouseUp};
+            for (int i=0;i<3;i++) {
+                NSEvent *event=[NSEvent mouseEventWithType:types[i]
+                    location:[saved.canvas convertPoint:points[i] toView:nil] modifierFlags:0
+                    timestamp:0 windowNumber:saved.window.windowNumber context:nil eventNumber:i clickCount:1 pressure:1];
+                if (!i) [saved.canvas mouseDown:event];
+                else if (i==1) {
+                    [saved.canvas mouseDragged:event];
+                    [saved capture:[output stringByAppendingString:@".selection.png"] withWorkers:NO];
+                } else [saved.canvas mouseUp:event];
+            }
+            if (![crop isEqual:@"6815744_6291456_2097152"]) return;
+            puts("PASS drag to 8x viewport");
+        }
         [[NSData dataWithContentsOfFile:path] writeToFile:[output stringByAppendingString:@".tiles"] atomically:YES];
     }
     [self run:@"(let [s (c.info :mandelbrot) n (c.network)] (assert (and (accumulate [seen false _ name (ipairs (c.spaces))] (or seen (= name :mandelbrot))) (= s.completed 240) (= n.boot (. (c.display) :boot)) (> n.nic_irqs 0) (> n.frames 239) (= 1280 (length (. (c.get :mandelbrot :tuple-1) :pixels))) (not (pcall c.put :mandelbrot :x 9)))) (print (.. :native- :passed) n.frames n.nic_irqs))"];

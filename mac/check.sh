@@ -105,5 +105,7 @@ env -u CADET_TEST_PEER CADET_IMAGE_DIR="$tmp" PATH=/usr/bin:/bin:/usr/sbin:/sbin
     ../MacOS/Cadet --farm-test >"$tmp/farm.log" || { cat "$tmp/farm.log"; exit 1; }
 grep 'Station, workers and export observer use Apple Virtualization' "$tmp/farm.log"
 grep 'PASS worker timeline' "$tmp/farm.log"
+grep 'PASS drag to 8x viewport' "$tmp/farm.log"
+awk '/^local published 240 rectangles in / && $6 > 0 && $6 < 240 { ok=1 } END { exit !ok }' "$tmp/farm.log"
 grep 'PASS native desktop matches independent observer' "$tmp/farm.log"
 grep 'PASS Cadet desktop farm launcher' "$tmp/farm.log" || { cat "$tmp/farm.log"; exit 1; }

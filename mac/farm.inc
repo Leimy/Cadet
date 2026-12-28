@@ -21,7 +21,7 @@
         [alert beginSheetModalForWindow:window completionHandler:nil];
     }
 }
-- (void)startFarm:(NSString *)peer {
+- (void)startFarm:(NSString *)peer view:(NSString *)view {
     if (farm) return;
     NSBundle *app=NSBundle.mainBundle;
     NSURL *folder=[self imagesDirectory];
@@ -32,6 +32,7 @@
     }
     NSMutableArray *args=[@[@"linda/image.fnl",@"--accel",@"vz",@"--open"] mutableCopy];
     if (peer.length) [args addObject:peer];
+    if (view) [args addObjectsFromArray:@[@"--view",view]];
     if (farmTest) [args addObject:@"--test"];
     NSMutableDictionary *env=[@{@"PATH":@"/usr/bin:/bin:/usr/sbin:/sbin",
         @"TMPDIR":NSTemporaryDirectory(),@"HOME":NSHomeDirectory(),
@@ -66,12 +67,23 @@
         });
     });
 }
-- (void)paintMandelbrot:(id)sender {
-    if (farm) { NSBeep(); return; }
-    if (farmTest) { [self startFarm:NSProcessInfo.processInfo.environment[@"CADET_TEST_PEER"]]; return; }
+- (void)chooseFarm:(NSString *)view source:(NSWindow *)source {
+    if (farm) {
+        NSAlert *busy=[NSAlert new];
+        busy.messageText=@"A render is still running";
+        busy.informativeText=@"Try again when the current Space has been saved.";
+        [busy beginSheetModalForWindow:source completionHandler:nil];
+        return;
+    }
+    if (farmTest) {
+        [self startFarm:NSProcessInfo.processInfo.environment[@"CADET_TEST_PEER"]
+                   view:NSProcessInfo.processInfo.environment[@"CADET_TEST_VIEW"]];
+        return;
+    }
     NSAlert *panel=[NSAlert new];
-    panel.messageText=@"Paint a Mandelbrot Space";
-    panel.informativeText=@"Watch eight workers on this Mac paint a new image. A temporary desktop opens and the image is saved automatically.\n\nFor 40 workers, enter a paired worker Station on your LAN. Cadet contacts it directly to use its 32 workers.";
+    panel.messageText=view?@"Paint this region in a new Space?":@"Paint a Mandelbrot Space";
+    panel.informativeText=view?
+        @"The workers will compute a new 640 × 480 image. This Space stays open and unchanged. Choose eight local workers or include 32 from a paired Station.":@"Watch eight workers on this Mac paint a new image. A temporary desktop opens and the image is saved automatically.\n\nFor 40 workers, enter a paired worker Station on your LAN. Cadet contacts it directly to use its 32 workers.";
     NSTextField *peer=[NSTextField textFieldWithString:@"stud1.local"];
     peer.frame=NSMakeRect(0,0,310,24);
     peer.accessibilityLabel=@"Remote worker host";
@@ -79,12 +91,19 @@
     [panel addButtonWithTitle:@"This Mac"];
     [panel addButtonWithTitle:@"Both Macs"];
     [panel addButtonWithTitle:@"Cancel"];
-    [panel beginSheetModalForWindow:window completionHandler:^(NSModalResponse choice){
-        if (choice==NSAlertFirstButtonReturn) [self startFarm:nil];
+    [panel beginSheetModalForWindow:source completionHandler:^(NSModalResponse choice){
+        if (choice==NSAlertFirstButtonReturn) [self startFarm:nil view:view];
         if (choice==NSAlertSecondButtonReturn) {
             NSString *name=[peer.stringValue stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceAndNewlineCharacterSet];
-            if (name.length && ![name hasPrefix:@"-"]) [self startFarm:name];
+            if (name.length && ![name hasPrefix:@"-"]) [self startFarm:name view:view];
             else [self finishFarm:NO output:@"Enter a host name for the second Mac."];
         }
     }];
+}
+- (void)paintMandelbrot:(id)sender { [self chooseFarm:nil source:window]; }
+- (void)enableZoom:(ImageWindow *)image {
+    __weak Studio *weak=self;
+    image.canvas.zoom=^(NSString *view, NSWindow *source) {
+        [weak chooseFarm:view source:source];
+    };
 }

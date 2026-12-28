@@ -2,8 +2,8 @@
 -- owns the guest request slot. Readers consume complete lines in order.
 local id=assert(os.getenv("CADET_IMAGE_ID"))
 local path=os.getenv("CADET_LIVE")..".tiles"
-local layout="mandelbrot_640_480_32_40_row_ocean62"
-local header="CadetImage1 "..id.." "..layout
+local viewport=dofile("mac/viewport.lua")
+local header="CadetImage1 "..id.." "
 local M={}
 function M.snapshot()
     local rows,events={},{}
@@ -15,13 +15,14 @@ function M.snapshot()
     local first=lines()
     if not first then return s end
     if first=="Stopped" then s.error=first; return s end
-    assert(first==header)
+    assert(first:sub(1,#header)==header)
+    local view=viewport(first:sub(#header+1))
     local function add(key,rev,value)
         s.cursor=rev
         rows[key]=value
         events[#events+1]={key=key,cursor=rev,version=id.."-"..rev,action="Create",value=value}
     end
-    add("image",241,{width=640,height=480,tileWidth=32,tileHeight=40,palette="ocean62"})
+    add("image",241,{width=640,height=480,tileWidth=32,tileHeight=40,palette="ocean62",view=view})
     for line in lines do
         local i,r,w,p=line:match("^(%d+) (%d+) (%w+) (%w+)$")
         if not i then s.error=line; break end
@@ -51,8 +52,9 @@ function M.follow(network,clock)
             r=assert(tonumber(r))
             assert(cursor<r and r<=head)
             if cursor==240 then
-                assert(r==241 and key=="image" and op=="layout" and value==layout)
-                append(header)
+                assert(r==241 and key=="image" and op=="layout")
+                viewport(value)
+                append(header..value)
             elseif op:match("^ticket%-finish%-") then
                 local i,p=value:match("^spixels_i(%d+)_s(%w+)$")
                 i=assert(tonumber(i))

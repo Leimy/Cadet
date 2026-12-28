@@ -108,40 +108,71 @@ static int natural(lua_State *L) {
     lua_pushinteger(L,v);
     return 1;
 }
-// One joined wave in the coordinator's private memory. A later launch
-// can reuse the shared pages while these immutable copies are published.
-static Word snapshot[32][128], joined;
+// The policy owns private encodings of released lanes. Copy before
+// dispatch reuses their pages. Runs are _ + two base62 digits + colour.
+static char snapshot[32][1280];
+static size_t sizes[32];
 static int painting;
+static void encode(Word lane) {
+    static const char alphabet[]="0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz";
+    char raw[1280];
+    for (int i=0;i<128;i++) {
+        Word v=in[3+i];
+        for (int j=0;j<10;j++,v>>=6) {
+            if ((v&63)>=sizeof alphabet-1) policy_fault(31);
+            raw[i*10+j]=alphabet[v&63];
+        }
+    }
+    char *p=snapshot[lane-1];
+    size_t n=0;
+    for (size_t i=0;i<sizeof raw;) {
+        size_t k=i+1;
+        while (k<sizeof raw && raw[k]==raw[i]) k++;
+        size_t run=k-i;
+        if (run>4) {
+            p[n++]='_'; p[n++]=alphabet[run/62]; p[n++]=alphabet[run%62]; p[n++]=raw[i];
+        } else while (i<k) p[n++]=raw[i++];
+        i=k;
+    }
+    sizes[lane-1]=n;
+}
 static int query(lua_State *L) {
     size_t n;
     const char *data=lua_tolstring(L,1,&n);
     if (!data || !n || n>1435) policy_fault(24);
-    Word lane=0;
-    int pixels=lua_gettop(L)==2;
-    if (pixels) {
-        if (!lua_isinteger(L,2) || n>1435-1280) policy_fault(30);
-        lane=lua_tointeger(L,2);
-        if (!lane || lane>joined) policy_fault(32);
-    }
     char *body=(char *)(out+3);
     memcpy(body,"CS1 ",4);
     Word id=serial+1;
     for (int i=35;i>=4;i--,id>>=4) body[i]="0123456789abcdef"[id&15];
     body[36]=' ';
     memcpy(body+37,data,n);
-    if (pixels) {
-        static const char alphabet[]="0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz";
-        for (int i=0;i<128;i++) {
-            Word v=snapshot[lane-1][i];
-            for (int j=0;j<10;j++,v>>=6) {
-                if ((v&63)>=sizeof alphabet-1) policy_fault(31);
-                body[37+n++]=alphabet[v&63];
-            }
+    size_t count=0;
+    if (lua_gettop(L)>1) {
+        // Append only entire rows. Fennel checks exactly these receipts.
+        if (!painting || !lua_istable(L,2) || !lua_isinteger(L,3)) policy_fault(30);
+        Word first=lua_tointeger(L,3), last=lua_rawlen(L,2);
+        if (!first || first>last || last>32) policy_fault(30);
+        for (Word i=first;i<=last;i++) {
+            lua_rawgeti(L,2,i);
+            lua_rawgeti(L,-1,1);
+            lua_rawgeti(L,-2,2);
+            size_t m;
+            const char *row=lua_tolstring(L,-2,&m);
+            Word lane=lua_tointeger(L,-1);
+            if (!row || !lane || lane>32 || !sizes[lane-1]) policy_fault(32);
+            size_t z=sizes[lane-1];
+            if (n+(count!=0)+m+z>1435) { lua_pop(L,3); break; }
+            if (count++) body[37+n++]=';';
+            memcpy(body+37+n,row,m); n+=m;
+            memcpy(body+37+n,snapshot[lane-1],z); n+=z;
+            lua_pop(L,3);
         }
+        if (!count) policy_fault(30);
     }
     post(2,n+37);
     if (in[2]<=37 || in[2]>1472 || memcmp(body,in+3,37)) policy_fault(25);
     lua_pushlstring(L,(const char *)(in+3)+37,in[2]-37);
+    if (count) { lua_pushinteger(L,count); return 2; }
     return 1;
 }
 static size_t vector(lua_State *L,size_t max) {
@@ -156,20 +187,33 @@ static size_t vector(lua_State *L,size_t max) {
     return n;
 }
 static int ready(lua_State *L) { (void)L; post(1,0); return 0; }
+static int viewport(lua_State *L) { post(9,vector(L,3)); return 0; }
 static int launch(lua_State *L) { post(3,vector(L,32)); return 0; }
 static int join(lua_State *L) {
     post(4,0);
-    if (in[2]>32) policy_fault(28);
-    lua_createtable(L,in[2],0);
-    for (Word i=1;i<=in[2];i++) {
-        lua_pushinteger(L,in[2+i]);
-        lua_rawseti(L,-2,i);
+    Word count=in[2], rows[32];
+    if (!count || count>32) policy_fault(28);
+    lua_createtable(L,count,0);
+    for (Word i=0;i<count;i++) {
+        Word v=in[3+i];
+        if (!painting) {
+            lua_pushinteger(L,v);
+            lua_rawseti(L,-2,i+1);
+        } else {
+            // Trace high bits are the guest-local completion timestamp.
+            Word j=i;
+            while (j && rows[j-1]>v) { rows[j]=rows[j-1]; j--; }
+            rows[j]=v;
+        }
     }
     if (painting) {
-        joined=in[2];
-        for (Word i=0;i<joined;i++) {
-            post(8,i+1);
-            memcpy(snapshot[i],in+3,sizeof snapshot[i]);
+        for (Word i=0;i<count;i++) {
+            Word lane=(rows[i]>>8)&63;
+            if (!lane || lane>32) policy_fault(32);
+            post(8,lane);
+            encode(lane);
+            lua_pushinteger(L,rows[i]&16383);
+            lua_rawseti(L,-2,i+1);
         }
     }
     return 1;
@@ -180,6 +224,7 @@ static int sleep_ms(lua_State *L) {
     return 0;
 }
 static int done(lua_State *L) {
+    if (painting) out[243]=lua_tointeger(L,2);
     post(5,lua_rawlen(L,1) ? vector(L,240) : 0);
     return 0;
 }
@@ -193,7 +238,7 @@ void sql_main(const Startup *start) {
     lua_call(L,0,1);
     lua_newtable(L);
 #define METHOD(x) lua_pushcfunction(L,x); lua_setfield(L,-2,#x)
-    METHOD(query); METHOD(check); METHOD(split); METHOD(natural);
+    METHOD(viewport); METHOD(query); METHOD(check); METHOD(split); METHOD(natural);
     METHOD(sleep_ms); METHOD(ready); METHOD(launch); METHOD(join); METHOD(done); METHOD(report);
     lua_pushlstring(L,(const char *)(in+3),32); lua_setfield(L,-2,"space");
     lua_pushinteger(L,start->ticket); lua_setfield(L,-2,"width");

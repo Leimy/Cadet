@@ -25,7 +25,7 @@ static NSDictionary *workerTrace(NSString *path,NSString *space,NSArray *tiles) 
             if (![row isKindOfClass:NSArray.class] || row.count!=4) return nil;
             for (id n in row) if (![n isKindOfClass:NSNumber.class]) return nil;
             int lane=[row[1] intValue],a=[row[2] intValue],b=[row[3] intValue];
-            if (lane<1 || lane>width || a<0 || b<=a || b>seconds*10000+1 ||
+            if (lane<1 || lane>width || a<0 || b<a || b>seconds*10000+1 ||
                 ![owners[row[0]] isEqual:[name stringByAppendingString:@(lane).stringValue]]) return nil;
             [owners removeObjectForKey:row[0]];
         }

@@ -146,7 +146,7 @@ The last line gives the new actor 50 milliseconds of CPU time from `:time`. Watc
 
 ## Pick your next experiment
 
-- [Watch a Mandelbrot Space fill in](mac/README.md#watch-a-mandelbrot-space) in the current build. Choose **Spaces → Paint Mandelbrot… → This Mac** for eight workers or **Both Macs** for 40 with a [paired Station](linda/README.md#pair-a-worker-station). Click **Show workers** to see who painted each tile. When it finishes, **Worker timeline** shows when the calculations overlapped. Preview 4 predates this experiment.
+- [Watch a Mandelbrot Space fill in](mac/README.md#watch-a-mandelbrot-space) in the current build. Choose **Spaces → Paint Mandelbrot… → This Mac** for eight workers or **Both Macs** for 40 with a [paired Station](linda/README.md#pair-a-worker-station). Click **Show workers** to see who painted each tile. Drag a rectangle on the picture to compute that region in a new Space. **Replay** reads the existing tiles without starting workers. **Worker timeline** shows when the calculations overlapped. Preview 4 predates this experiment.
 - [Give two packers a shared pile of work with Linda](linda/README.md) (source checkout)
 - [Make the total recalculate when the rate changes](spaces/SPACES.md#make-the-total-follow-the-rate)
 - [Build a UTC clock alongside the original](mac/README.md#keep-an-edited-clock-across-boots)

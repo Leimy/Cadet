@@ -207,7 +207,7 @@ Build on the laptop. Run the install command once for a new peer with noninterac
 
 A status reply identifies the Station session, the ready VM’s PID, 34 virtual CPUs and 32 worker slots. Open **Spaces → Paint Mandelbrot… → Both Macs**. The [service](work-station.fnl) accepts one job at a time. After each job it retires that VM and preboots a clean one. The Station identity stays the same. Another caller may time out while it is busy. Try status again after the job finishes.
 
-**What the pairing grants.** The [desktop and service](channel.fnl) authenticate control messages with a private pairing key, fresh challenges, message direction and sequence. The second TCP connection carries authenticated Ethernet fragments for this job. The desktop initiates both connections to port 49741 on the peer’s LAN address. Guest actors still send UDP. The paired desktop can request the preinstalled image or checksum computation. It cannot supply an executable, shell command, budget or arbitrary network destination through this interface. Keep both Macs trusted. Traffic is visible and a paired user can request another job after each completion. The host listener and VM helper are trusted parts of the experiment.
+**What the pairing grants.** Batched images require a Station reporting `paintVersion` 2. Update an older installation using the stop and install steps below. The [desktop and service](channel.fnl) authenticate control messages with a private pairing key, fresh challenges, message direction and sequence. The second TCP connection carries authenticated Ethernet fragments for this job. The desktop initiates both connections to port 49741 on the peer’s LAN address. Guest actors still send UDP. The paired desktop can request the preinstalled image or checksum computation. It cannot supply an executable, shell command, budget or arbitrary network destination through this interface. Keep both Macs trusted. Traffic is visible and a paired user can request another job after each completion. The host listener and VM helper are trusted parts of the experiment.
 
 The laptop keeps the pairing in `~/.cadet-workers/HOST.key`. The worker Mac keeps its private runtime under `~/.cadet-worker/`. The listener survives logout from the setup SSH session and closing Cadet. It does not start automatically after a Mac reboot. To stop it, run `touch ~/.cadet-worker/stop` **on the worker Mac**. It finishes any current job and exits. To update or restart it, rerun install after it stops. See `~/.cadet-worker/worker.log` on the worker Mac for diagnostics. Keep the pairing files private. This capability is separate from the general Station service.
 
@@ -323,9 +323,9 @@ Choose **Spaces → Paint Mandelbrot…** in the [native desktop](../mac/README.
 
 Choose one of the last two commands. The [native Cadet desktop](../mac/README.md#watch-a-mandelbrot-space) opens after the workers check their starting snapshot. The desk, 10-vCPU local worker guest, optional 34-vCPU remote worker guest, private four-vCPU Station and independent four-vCPU observer all run on Apple Virtualization. Each worker guest reserves two CPUs for support tasks. The [Mac helper](../mac/node.inc) bridges Ethernet frames, and vsock carries control messages. The [guest Station](../net/space-service.c) decides which claims and publications commit. Both workers and the Station use their own guest network actors. **Show workers** colors the tiles by host and labels the worker lanes. Select a tile for its ticket and revision. The slider lets you look back. **Latest** catches up. Use **Replay** to slow down the display or **Worker timeline** to view the actual intervals.
 
-For a command-line run, leave the terminal running. Close the image window and reopen it from **Spaces → mandelbrot → Open**. Inspect `(c.info :mandelbrot)` at the temporary desktop prompt. After completion open `Mandelbrot.tiles` with **Spaces → Open saved image…** for offline replay. The same directory contains `image.png`, `replay.gif` and a standalone `index.html`. Replay uses evenly spaced frames. Use `--web` instead of `--open` for the optional browser viewer.
+For a command-line run, leave the terminal running. Close the image window and reopen it from **Spaces → mandelbrot → Open**. Inspect `(c.info :mandelbrot)` at the temporary desktop prompt. After completion open `Mandelbrot.tiles` with **Spaces → Open saved image…** for offline replay. The same directory contains `image.png`, `replay.gif` and a standalone `index.html`. Replay uses evenly spaced frames from saved data and starts no workers. Drag a rectangle in a live or saved native window, then choose **This Mac** or **Both Macs** to render that region into a new Space. Its `image` key carries a viewport. Each axis uses 2²⁴ units for the full field. The minimum span is 2¹⁴ units (1,024×). An older document without coordinates covers the original field. Both Fennel coordinators read the same layout from revision 241 and supply it to the SPARK painters. Reopening from the volume uses those saved coordinates. Use `--web` instead of `--open` for the optional browser viewer.
 
-**Where is the Space?** The guest SQLite actor owns the Space on `shared.raw` inside the run directory. `sponsors.raw` holds the private guest ledger. Keep the directory together. The `image` key describes the canvas, tile size, layout and palette. Each `tuple-N` starts as a rectangle request, becomes a claim and ends as a Linda tuple `[:pixels index data]` containing 1,280 palette indices. The index starts at zero in the top left. A successful finish stores the pixels and the worker receipt in one transaction. The Mac applies the palette.
+**Where is the Space?** The guest SQLite actor owns the Space on `shared.raw` inside the run directory. `sponsors.raw` holds the private guest ledger. Keep the directory together. The `image` key describes the canvas, tile size, layout and palette. Each `tuple-N` starts as a rectangle request, becomes a claim and ends as a Linda tuple `[:pixels index data]` containing 1,280 palette indices. The index starts at zero in the top left. Each accepted tile gets its own revision and receipt. A single SQLite transaction commits the winners in one packet. The Mac applies the palette.
 
 After the command exits, use the printed path in place of the example below. This boots the saved Station and a fresh observer without any workers. It regenerates the viewer from the Space and works without the second Mac.
 
@@ -339,9 +339,23 @@ export CADET_IMAGE_DIR="$HOME/Library/Application Support/Cadet/Images"
 
 The native desktop reads the Space with its own network actors. An [independent observer](image.fnl) creates the exports through a separate Keel guest, even if you quit the app. It starts just before the layout revision and follows revisions, including any results that arrived during the read. This works because completed tickets in this Space are immutable. Neither observer participates in claiming or accepting work. The [Station](../net/space-service.c) serializes individual commits. The worker guests submit independently through their own network actors.
 
-The 640 × 480 image contains 240 tiles of 32 × 40 pixels. Each [SPARK worker](tiles.adb) averages an 8 × 8 sample grid per pixel. Guest Fennel starts with expensive central tiles, then distributes the rest across the canvas. The coordinator snapshots the completed pixels into one private 32 KiB buffer. It starts the next calculation before publishing the preceding wave. There are no artificial waits between publications. The image is indexed so each tile fits one UDP request and the saved Space fits the existing volume.
+The 640 × 480 image contains 240 tiles of 32 × 40 pixels. Each [SPARK worker](tiles.adb) averages an 8 × 8 sample grid per pixel. Guest Fennel starts with expensive central tiles, then distributes the rest across the canvas. The dispatcher releases each four-lane page as soon as all its writers have exited and the coordinator collects it. Other pages can still be busy. A private buffer holds lossless run-length encodings. A run of five or more equal pixels takes four characters. Even incompressible data fits in one request. The coordinator packs whole tiles in completion order within each group, up to 32 rows and 1,435 bytes of request body. It overlaps the final group with the next wave. The Station expands each row before checking the ticket. Both observers still read individual uncompressed tiles in revision order. Several can appear in one screen refresh.
 
-**Why does it look serial?** Each pixel tile needs its own durable Station exchange. A batch of checksums fits in one. A worker guest has one outstanding request at a time. The worker lanes also meet at a barrier before their shared output pages can be reused. In one 2.354 s image run, the remote guest spent 2.202 s in Station exchanges, including time overlapping computation. It had a peak of 32 overlapping worker lifetimes and averaged 1.88 across the job. The local peak was eight and its average was 2.08. These are elapsed intervals, including any preemption. The chart uses the two guests’ separate starting points. It cannot prove physical core occupancy or simultaneous execution across hosts.
+**Where does the time go?** Each worker guest still has one outstanding Station exchange and waits for the slowest worker before reusing the wave. The 240 results cost less arithmetic than the checksum benchmark. A detailed region can keep more workers busy.
+
+Three runs per version of `./fnl linda/image.fnl stud1.local --open --test` gave these medians on the same two Macs. This measures from the start signal through the independent observer, including its deliberate disconnect and reboot. Guest boot and seeding precede the timer. The change includes compression, batching, earlier page release and a faster display refresh.
+
+| Full image, 240 tiles | Before | Batched |
+| --- | ---: | ---: |
+| Pixel publication packets | 240 | 85 |
+| End to end | 2.309 s | 1.717 s |
+| Mean local overlap | 2.31 | 2.87 |
+| Mean remote overlap | 2.03 | 3.06 |
+| Remote time in Station exchanges | 2.094 s | 1.435 s |
+
+Both versions reached peaks of eight here and 32 on the peer. A separate 8× render in the app averaged 5.59 here and 15.77 on the peer. It needed 50 pixel publication packets. This is a different workload, so compare the two full images to measure the improvement.
+
+Overlap counts elapsed worker intervals, including any preemption. The chart uses the two guests’ separate starting points. It cannot prove physical core occupancy or simultaneous execution across hosts.
 
 The [timing export](activity.fnl) cross-checks the 100 µs timestamps, ticket indices and lanes against the image owners. It counts only complete time bins for the reported overlap. `Workers.json` is optional, local metadata. Rebooting the image Station recovers the pixels without regenerating the original timing measurements.
 
@@ -350,6 +364,11 @@ Add `--test` to the live command to shut down the export observer guest after 24
 ```sh
 ./fnl linda/reference.fnl --image > build/linda/farm/image-oracle
 ./fnl linda/check-image.fnl .cadet/m-XXXXXXXX
+
+# Same 8× view as a drag from (260,180) to (340,240)
+./fnl linda/image.fnl stud1.local --view 6815744_6291456_2097152 --open
+./fnl linda/reference.fnl --image 6815744_6291456_2097152 > build/linda/farm/zoom-oracle
+./fnl linda/check-image.fnl .cadet/m-XXXXXXXX build/linda/farm/zoom-oracle
 ```
 
 The reference plays no part in the live display. See [verification and isolation limits](../VERIFICATION.md#live-image-space).

@@ -14,7 +14,9 @@ procedure Farm (Role, Hz, CPUs, Grant, Period : Word) with SPARK_Mode is
    Paint_Base : constant Word := 512;
    Paint_Page : constant Word := 16#400B_0000#;
    Image : Boolean := False;
-   Joined : Word := 0;
+   View : Tiles.Viewport := (0, 0, Tiles.Grid);
+   Collected, Released : array (Word range 1 .. 32) of Boolean := (others => False);
+   Latest, Earliest : Word := 0;
    --  One observation per image tile. Keep this in the owner's private
    --  memory and drain only after timing ends. Timestamps are guest-local.
    Trace : array (Word range 1 .. 240) of Word := (others => 0);
@@ -39,7 +41,7 @@ procedure Farm (Role, Hz, CPUs, Grant, Period : Word) with SPARK_Mode is
      Pre => Hz >= 10000 and then
        Role in Base .. Base + Word (Tiles.Stripe'Last) | Paint_Base .. Paint_Base + 959
    is
-      First, Last, CPU, Result, Lane : Word;
+      First, Last, CPU, Result, Lane, Address, X, Y, Span : Word;
       Pixels : Tiles.Rectangle;
       R : Report;
    begin
@@ -47,7 +49,14 @@ procedure Farm (Role, Hz, CPUs, Grant, Period : Word) with SPARK_Mode is
       First := Stamp;
       if Role >= Paint_Base then
          Lane := (Role - Paint_Base) / 240;
-         Tiles.Paint (Natural ((Role - Paint_Base) mod 240), Pixels);
+         Address := Paint_Page + Lane * 1024;
+         X := Load (Address);
+         Y := Load (Address + 8);
+         Span := Load (Address + 16);
+         if X > Tiles.Grid or Y > Tiles.Grid or Span > Tiles.Grid then Fail; end if;
+         View := (Natural (X), Natural (Y), Natural (Span));
+         if not Tiles.Valid (View) then Fail; end if;
+         Tiles.Paint (Natural ((Role - Paint_Base) mod 240), View, Pixels);
          for K in Pixels'Range loop
             Store (Paint_Page + Lane * 1024 + Word (K) * 8, Word (Pixels (K)));
          end loop;
@@ -81,13 +90,21 @@ procedure Farm (Role, Hz, CPUs, Grant, Period : Word) with SPARK_Mode is
          Require (R.Status = 0);
          Ids (I) := R.Value;
          --  Four trusted renderers share one output page in image mode.
-         if Image then Call (9, R.Value, (I - 1) / 4, Paint_Page, 1); end if;
+         if Image then
+            Call (9, R.Value, (I - 1) / 4, Paint_Page, 1);
+            Store (Shared + (I - 1) * 1024, Word (View.Left));
+            Store (Shared + (I - 1) * 1024 + 8, Word (View.Top));
+            Store (Shared + (I - 1) * 1024 + 16, Word (View.Span));
+         end if;
       end loop;
       Start := Stamp;
       for I in Word range 1 .. Count loop
          Call (7, Ids (I), I + 1, Hz);
       end loop;
-      Joined := 0;
+      Collected := (others => False);
+      Released := (others => False);
+      Latest := 0;
+      Earliest := 32768;
       Active := Count;
       Dispatched := Stamp;
       if Policy = 0 then
@@ -101,52 +118,83 @@ procedure Farm (Role, Hz, CPUs, Grant, Period : Word) with SPARK_Mode is
    procedure Join with Pre => Hz >= 10000 is
       R : Report;
       Joining, Now, Base_Time, End_Time, Low, High, Offset : Word;
-      Latest : Word := 0;
-      Earliest : Word := 32768;
+      Ready, Finished : Boolean;
+      Count : Word := 0;
       Unit : constant Word := Hz / 10000;
    begin
       if Active not in 1 .. 32 then Fail; end if;
       Joining := Stamp;
       Base_Time := (Start / Unit) mod 32768;
-      for I in Word range 1 .. Active loop
-         loop
-            Control (5, Ids (I), 0, 0, 0, R);
-            exit when R.Status /= 7;
-            Now := Stamp;
-            Call (14, Now + Hz / 10000);
-         end loop;
-         Require (R.Status = 0 and R.Tag in 1 .. Hz);
-         if Policy = 0 then
-            Send (Port, R.Value);
-            Send (Port, Hz - R.Tag);
-         else
-            Require ((R.Value / 2 ** 27) mod 64 = I + 1);
-            Low := (R.Value / 2 ** 33 - Base_Time) mod 32768;
-            High := (R.Value / 2 ** 48 - Base_Time) mod 32768;
-            Require (Low < High);
-            if Image then
-               Offset := Start / Unit - Began / Unit;
-               if Offset >= 2 ** 25 - 32768 or Completed > 240 - I
-                 or R.Value mod 2 ** 27 >= 240 then Fail; end if;
-               --  Tile (8 bits), lane (6), start and end (25 each).
-               Trace (Completed + I) := R.Value mod 2 ** 27 + I * 2 ** 8
-                 + (Offset + Low) * 2 ** 14 + (Offset + High) * 2 ** 39;
+      loop
+         Finished := True;
+         for I in Word range 1 .. Active loop
+            if not Collected (I) then
+               Control (5, Ids (I), 0, 0, 0, R);
+               if R.Status = 7 then
+                  Finished := False;
+                  --  The original serial wire expects replies in lane order.
+                  exit when Policy = 0;
+               else
+                  Require (R.Status = 0 and R.Tag in 1 .. Hz);
+                  Collected (I) := True;
+                  if Policy = 0 then
+                     Send (Port, R.Value);
+                     Send (Port, Hz - R.Tag);
+                  else
+                     Require ((R.Value / 2 ** 27) mod 64 = I + 1);
+                     Low := (R.Value / 2 ** 33 - Base_Time) mod 32768;
+                     High := (R.Value / 2 ** 48 - Base_Time) mod 32768;
+                     Require (Low < High or (Image and Low = High));
+                     if Image then
+                        Offset := Start / Unit - Began / Unit;
+                        if Offset >= 2 ** 25 - 32768 or Completed > 240 - I
+                          or R.Value mod 2 ** 27 >= 240 then Fail; end if;
+                        Trace (Completed + I) := R.Value mod 2 ** 27 + I * 2 ** 8
+                          + (Offset + Low) * 2 ** 14 + (Offset + High) * 2 ** 39;
+                     else
+                        Store (Input + 16 + 8 * I, R.Value mod 2 ** 27);
+                     end if;
+                     Latest := Word'Max (Latest, Low);
+                     Earliest := Word'Min (Earliest, High);
+                     Charge := Charge + Hz - R.Tag;
+                  end if;
+               end if;
             end if;
-            Latest := Word'Max (Latest, Low);
-            Earliest := Word'Min (Earliest, High);
-            Charge := Charge + Hz - R.Tag;
-            Store (Input + 16 + 8 * I, R.Value mod 2 ** 27);
+         end loop;
+         Now := Stamp;
+         Require (Now - Start < 3 * Hz);
+         if Image then
+            --  Release a page as soon as all its writers have exited.
+            --  Other pages can still be changing. Return each lane once.
+            for I in Word range 1 .. Active loop
+               if not Released (I) then
+                  Ready := True;
+                  for K in Word range 1 .. Active loop
+                     if (I - 1) / 4 = (K - 1) / 4 and not Collected (K) then
+                        Ready := False;
+                     end if;
+                  end loop;
+                  if Ready then
+                     if Completed > 240 - I then Fail; end if;
+                     Released (I) := True;
+                     Count := Count + 1;
+                     Store (Input + 16 + Count * 8, Trace (Completed + I));
+                  end if;
+               end if;
+            end loop;
+            Store (Input + 16, Count);
+            if not Finished and Count > 0 then return; end if;
          end if;
+         exit when Finished;
+         Call (14, Now + Hz / 10000);
       end loop;
-      Now := Stamp;
-      Require (Now - Start < 3 * Hz);
       if Policy = 0 then
          Send (Port, Base_Time);
          Send (Port, Now - Start);
          Send (Port, Dispatched - Start);
          Send (Port, Joining - Start);
       else
-         End_Time := (Earliest - 1) * Unit;
+         End_Time := (Word'Max (1, Earliest) - 1) * Unit;
          if Earliest > Latest + 1 then Peak := Word'Max (Peak, Active); end if;
          if Waves = 0 then
             First_Start := Start - Began + (Latest + 1) * Unit;
@@ -157,8 +205,7 @@ procedure Farm (Role, Hz, CPUs, Grant, Period : Word) with SPARK_Mode is
          if High > Low then Overlap := Overlap + High - Low; end if;
          Waves := Waves + 1;
          Completed := Completed + Active;
-         Joined := Active;
-         Store (Input + 16, Active);
+         if not Image then Store (Input + 16, Active); end if;
       end if;
       Active := 0;
    end Join;
@@ -247,13 +294,23 @@ procedure Farm (Role, Hz, CPUs, Grant, Period : Word) with SPARK_Mode is
                Dispatch (N);
             when 4 => Join;
             when 8 =>
-               if not Image or Phase /= 1 or Active /= 0 or N not in 1 .. Joined
-               then Fail; end if;
-               --  Only expose a complete lane after every writer has exited.
+               if not Image or else Phase /= 1 or else N not in 1 .. 32
+                 or else not Released (N) then Fail; end if;
                for I in Word range 0 .. 127 loop
                   Tick := Load (Shared + (N - 1) * 1024 + I * 8);
                   Store (Input + 24 + I * 8, Tick);
                end loop;
+            when 9 =>
+               if not Image or Phase /= 0 or N /= 3 then Fail; end if;
+               declare
+                  X : constant Word := Load (Output + 24);
+                  Y : constant Word := Load (Output + 32);
+                  Span : constant Word := Load (Output + 40);
+               begin
+                  if X > Tiles.Grid or Y > Tiles.Grid or Span > Tiles.Grid then Fail; end if;
+                  View := (Natural (X), Natural (Y), Natural (Span));
+                  if not Tiles.Valid (View) then Fail; end if;
+               end;
             when 7 =>
                --  Sleep until the requested deadline, even on early IRQs.
                if Phase /= 1 or Active /= 0 or N not in 1 .. 1000 then Fail; end if;
@@ -293,6 +350,8 @@ procedure Farm (Role, Hz, CPUs, Grant, Period : Word) with SPARK_Mode is
          end loop;
          if Image then
             if Completed > 240 then Fail; end if;
+            Tick := Load (Output + 243 * 8);
+            Send (Port, Tick);
             for I in Word range 1 .. Completed loop Send (Port, Trace (I)); end loop;
          end if;
       end if;
