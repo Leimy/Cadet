@@ -113,6 +113,22 @@
       (when (and (= :ready job.phase) (matches pattern (. (unpack-job job) :tuple)))
         (set found job)))
     (if found (t.try-reserve found worker) (values nil :missing)))
+  ;; Each pair contains the observed job and either the target worker
+  ;; (take/move) or the result tuple (finish). Never refresh a revision.
+  (fn t.batch [op proposals]
+    (local items
+      (icollect [_ [job target] (ipairs proposals)]
+        (do (assert (= job.phase (if (= op :take) :ready :held)))
+            (if (= op :finish) {: job :worker job.worker :data (encode target)}
+                {: job :worker target}))))
+    (local replies (c.ticket-batch name op items))
+    (each [i receipt (ipairs replies)]
+      (when receipt.revision
+        (local {: job : worker} (. items i))
+        (set receipt.job {:space job.space :key job.key :revision receipt.revision : worker
+                          :phase (if (= op :finish) :done :held)
+                          :tuple (if (= op :finish) (. proposals i 2) job.tuple)})))
+    replies)
   (fn t.handoff [job worker]
     (assert (= :held job.phase))
     (update :move job worker))

@@ -104,6 +104,46 @@ if os.getenv("CADET_SHARED") then
         if rev then return status,assert(math.tointeger(rev)) end
         return reply
     end
+    -- One bounded datagram, one receipt per proposal in request order.
+    api["ticket-batch"]=function(name,op,items)
+        assert(name==M.mount and (op=="take" or op=="move" or op=="finish"))
+        assert(#items>=1 and #items<=32)
+        local id=items[1].job.space
+        assert(#id==32 and id:match("^%x+$"))
+        local rows,seen={},{}
+        for i,item in ipairs(items) do
+            local j=item.job
+            local k=assert(j.key:match("^tuple%-([1-9]%d*)$"))
+            assert(not seen[k] and j.space==id and math.type(j.revision)=="integer" and j.revision>0)
+            seen[k]=true
+            local fields={k,j.revision}
+            local function add(w)
+                assert(#w<=24 and w:match("^[a-z0-9]+$") and w~="none")
+                fields[#fields+1]=w
+            end
+            if op~="take" then add(j.worker) end
+            if op=="finish" then
+                assert(#item.data<=240 and item.data:match("^[%w_-]+$"))
+                fields[#fields+1]=item.data
+            else add(item.worker) end
+            rows[i]=table.concat(fields,",")
+        end
+        local text=table.concat({"batch",id,op,table.concat(rows,";")}," ")
+        assert(#text<=1435,"reduce batch size to fit one UDP packet")
+        local replies={}
+        for row in query(text):gmatch("[^;]+") do
+            local status,rev=row:match("^(%a+) (%d+)$")
+            if status then
+                assert(status=="stored" or status=="duplicate")
+                replies[#replies+1]={status=status,revision=assert(math.tointeger(rev))}
+            else
+                assert(row=="stale" or row=="closed" or row=="conflict",row)
+                replies[#replies+1]={status=row}
+            end
+        end
+        assert(#replies==#items,"incomplete batch receipt")
+        return replies
+    end
     local spaces=api.spaces
     function api.spaces()
         local list=spaces()

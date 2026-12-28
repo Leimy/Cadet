@@ -11,7 +11,11 @@ with Tiles;
 procedure Farm (Role, Hz, CPUs, Grant, Period : Word) with SPARK_Mode is
    Base : constant Word := 64;
    Network_Group : constant Word := 2;
-   Run_Wave : constant Word := 1;
+   Start_Wave : constant Word := 1;
+   Join_Wave : constant Word := 2;
+   Ids : array (Word range 1 .. 32) of Word := (others => 0);
+   Active : Word := 0;
+   Start, Dispatched : Word := 0;
    Port : Link := (others => 0);
    Msg : Network.Message;
    V : Word;
@@ -32,12 +36,11 @@ procedure Farm (Role, Hz, CPUs, Grant, Period : Word) with SPARK_Mode is
       Fail;
    end Work;
 
-   procedure Wave (Count : Word) is
-      Ids : array (Word range 1 .. 32) of Word := (others => 0);
+   procedure Dispatch (Count : Word) is
       R : Report;
-      Tile, Start, Now : Word;
+      Tile : Word;
    begin
-      if Count not in 1 .. 32 or else Count + Network_Group > CPUs then Fail; end if;
+      if Active /= 0 or else Count not in 1 .. 32 or else Count + Network_Group > CPUs then Fail; end if;
       for I in Word range 1 .. Count loop
          Receive (Port, Tile);
          if Tile > Word (Tiles.Stripe'Last) then Fail; end if;
@@ -49,7 +52,21 @@ procedure Farm (Role, Hz, CPUs, Grant, Period : Word) with SPARK_Mode is
       for I in Word range 1 .. Count loop
          Call (7, Ids (I), I + 1, Hz);
       end loop;
-      for I in Word range 1 .. Count loop
+      Active := Count;
+      Dispatched := Stamp;
+      Send (Port, Count);
+      Flush (Port);
+   end Dispatch;
+
+   --  Between Dispatch and Join the owner can serve the network. No
+   --  new wave can reuse a child slot until all receipts are collected.
+   procedure Join is
+      R : Report;
+      Joining, Now : Word;
+   begin
+      if Active not in 1 .. 32 then Fail; end if;
+      Joining := Stamp;
+      for I in Word range 1 .. Active loop
          loop
             Control (5, Ids (I), 0, 0, 0, R);
             exit when R.Status /= 7;
@@ -64,7 +81,10 @@ procedure Farm (Role, Hz, CPUs, Grant, Period : Word) with SPARK_Mode is
       Require (Now - Start < 3 * Hz);
       Send (Port, (Start / (Hz / 10000)) mod 32768);
       Send (Port, Now - Start);
-   end Wave;
+      Send (Port, Dispatched - Start);
+      Send (Port, Joining - Start);
+      Active := 0;
+   end Join;
 
 begin
    if Hz not in 10000 .. 100_000_000 or CPUs not in 4 .. 36 then Fail; end if;
@@ -88,13 +108,16 @@ begin
          loop
             Network.Read_Command (Port, Msg);
             exit when Msg (0) = 0;
-            if Msg (0) = Run_Wave then
-               Wave (Msg (1));
+            if Msg (0) = Start_Wave then
+               Dispatch (Msg (1));
+            elsif Msg (0) = Join_Wave then
+               Join;
             else
                Require (Msg (0) = Network.Ticket);
                Network.Execute (Port, Msg);
             end if;
          end loop;
+         Require (Active = 0);
          Network.Close (Port);
          Flush (Port);
       when others => Fail;

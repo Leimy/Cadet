@@ -5,7 +5,7 @@ out=$PWD/build/linda/model
 java=${JAVA:-$PWD/build/caps/tools/jre/Contents/Home/bin/java}
 jar=${TLA_JAR:-$PWD/build/caps/tools/tla2tools.jar}
 mkdir -p "$out"
-cp linda/model/Tickets.* linda/model/Shipments.* "$out/"
+cp linda/model/Batches.* linda/model/Tickets.* linda/model/Shipments.* "$out/"
 cd "$out"
 model=Tickets
 run_model() {
@@ -35,6 +35,12 @@ run_model WrongWorker 'Invariant Current is violated'
 run_model Reopen 'Invariant Terminal is violated'
 run_model DuplicateWrite 'Invariant Once is violated'
 run_model LooseReceipt 'Invariant Exact is violated'
+
+model=Batches
+run_model Batches
+run_model SplitWrite 'Invariant Atomic is violated'
+run_model TrustPacket 'Invariant Fenced is violated'
+run_model RepeatWrite 'Invariant Once is violated'
 
 model=Shipments
 run_model Shipments

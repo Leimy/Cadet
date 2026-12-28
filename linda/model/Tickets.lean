@@ -32,6 +32,31 @@ theorem terminal (winner request : Attempt) (result : Nat) :
     ¬ mayFinish (.done winner result) request :=
   fun impossible => impossible
 
+-- A delayed completion packet contains one proposal for each distinct
+-- key. Every row still carries its original attempt, even after handoff.
+def noFreshWrites : List (Ticket × Attempt) → Prop
+  | [] => True
+  | (row, old) :: tail => ¬ mayFinish row old ∧ noFreshWrites tail
+
+def displaced (row : Ticket × Attempt) : Prop :=
+  match row.1 with
+  | .held current => row.2.revision < current.revision
+  | .done _ _ => True
+
+theorem delayedBatch (rows : List (Ticket × Attempt))
+    (obsolete : ∀ pair ∈ rows, displaced pair) : noFreshWrites rows := by
+  induction rows with
+  | nil => exact True.intro
+  | cons pair rest ih =>
+    obtain ⟨row, old⟩ := pair
+    have gone := obsolete (row, old) List.mem_cons_self
+    constructor
+    · cases row with
+      | done winner value => exact terminal winner old value
+      | held current => exact fun ok => Nat.ne_of_lt gone ok.1.symm
+    · exact ih (fun pair h => obsolete pair (List.mem_cons_of_mem _ h))
+
+#print axioms delayedBatch
 #print axioms fenced
 #print axioms wrongWorker
 #print axioms terminal

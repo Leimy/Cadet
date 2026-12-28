@@ -3,6 +3,7 @@
 (local h (require :host))
 (local p (require :host.probe))
 (local relay (require :net.relay))
+(local carrier (require :net.carrier))
 (local ticket -9)
 (fn words [...] (string.pack (.. "<" (string.rep "I8" (select "#" ...))) ...))
 (fn read [uart n]
@@ -26,13 +27,20 @@
   hz)
 (fn network [uart wire link token]
   (local r (relay wire link token {:role :client :station true :resident true}))
-  (fn request [data]
-    (local start (h.now))
-    (local n (. r.tx 1))
-    (uart:send (.. (words ticket n 0 0 (+ 131073 (length data))) data))
-    (local sample (read uart 16))
-    (assert (= (. sample 13) n))
-    (for [i 5 8] (assert (> (. sample i) 0) "network budget exhausted"))
+  (fn delay [n cut]
+    ;; Hold the actual Ethernet frame in the private NIC socket. Close
+    ;; only this spawned QEMU child, leaving the relay available.
+    (assert (wire:ready 5000))
+    (uart:close)
+    (cut)
+    (r.pump wire)
+    (assert (link:ready 5000))
+    (local packet (assert (carrier.verified token :reply (link:recv 2048))))
+    (local frame (assert (carrier.accept {:index n :parts {}} packet)))
+    (carrier.record r.rx frame false)
+    (local size (string.unpack ">I2" frame 39))
+    (values (frame:sub 43 (+ 34 size)) 0 0 0))
+  (fn receive [n start data]
     (local deadline (+ (h.now) 8000000000))
     (var sent nil)
     (while (= (. r.rx 1) n)
@@ -50,13 +58,31 @@
         (assert (<= 38 size 1472))
         (set reply (string.sub (uart:read (* 8 (// (+ size 7) 8))) 1 size))))
     (values reply (- sent start) (- received sent) (- (h.now) received)))
+  (fn request [data ?cut]
+    (local start (h.now))
+    (local n (. r.tx 1))
+    (uart:send (.. (words ticket n 0 0 (+ 131073 (length data))) data))
+    (local sample (read uart 16))
+    (assert (= (. sample 13) n))
+    (for [i 5 8] (assert (> (. sample i) 0) "network budget exhausted"))
+    (if ?cut (delay n ?cut) (receive n start data)))
   request)
 
-(fn wave [uart hz indices]
+(fn wave [uart hz indices ?during]
   (local n (length indices))
+  (local begin (h.now))
   (uart:send (.. (words 1 n 0 0 0) (string.char (table.unpack indices))))
-  (local row (read uart (+ 2 (* n 2))))
+  (p.same (read uart 1) [n])
+  (local from (h.now))
+  (when ?during (?during))
+  (local to (h.now))
+  (uart:send (words 2 0 0 0 0))
+  (local row (read uart (+ 4 (* n 2))))
+  (local received (h.now))
+  (local joining (table.remove row))
+  (local dispatched (table.remove row))
   (local elapsed (table.remove row))
+  (assert (<= 0 dispatched joining elapsed))
   (local base (table.remove row))
   (local result [])
   (var (latest earliest charged) (values 0 32768 0))
@@ -72,7 +98,11 @@
     (set charged (+ charged ticks))
     (table.insert result (band v 0x7ffffff)))
   (assert (and (= 0 (% hz 10000)) (<= earliest (+ 1 (/ elapsed (/ hz 10000))))))
-  (values result (/ elapsed hz) (/ charged hz) latest earliest))
+  ;; Intersect the host's communication window with the conservative
+  ;; interval in which all children were inside their numerical routines.
+  (local left (math.max from (+ (- received (* 1e9 (/ elapsed hz))) (* 1e5 (+ latest 1)))))
+  (local right (math.min to (+ begin (* 1e5 (- earliest 1)))))
+  (values result (/ elapsed hz) (/ charged hz) latest earliest (math.max 0 (- right left))))
 (fn guest [width link token run]
   (local cpus (math.max 4 (+ width 2)))
   (local (wire inherited) (h.pair))
@@ -86,8 +116,9 @@
   (with-open [conn wire pass inherited uart (h.spawn args inherited)]
     (pass:close)
     (local hz (boot uart cpus))
-    (run (network uart conn link token) (fn [indices] (wave uart hz indices)))
-    (uart:send (words 0 0 0 0 0))
-    (read uart 40)
-    (assert (= 0 (uart:wait 10)))))
+    (local outcome (run (network uart conn link token) (fn [indices ?during] (wave uart hz indices ?during))))
+    (when (not= :lost outcome)
+      (uart:send (words 0 0 0 0 0))
+      (read uart 40)
+      (assert (= 0 (uart:wait 10))))))
 guest

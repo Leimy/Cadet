@@ -25,9 +25,9 @@ In the last full run, all **52 TLA+ models** completed their configured runs. Th
 
 **Each tile has one accepted result even when two machines compute it.** The [two-host run](linda/README.md#native-workers-on-two-macs) uses the same Station guard, Lean fencing and terminal-state theorems, and TLA+ ticket model described below. A local timeout proposes a move of one observed revision. The serialized Station determines the winner. The test retains the emitted UDP frame across a real worker guest kill and delivers it after recomputation. It checks the final cursor as well as all six results.
 
-The [240-tile benchmark](linda/README.md#forty-workers-and-240-tiles) proposes claims from a cached snapshot. A cached candidate carries no execution authority. The same ticket guard checks each revision at the Station. The test checks 240 distinct results against an independent reference and the exact final revision of 720. The [recovery test](linda/check-recovery.fnl) also checks a stale competitor and an exact replay from one cached candidate.
+The [240-tile benchmark](linda/README.md#forty-workers-and-240-tiles) proposes claims from a cached snapshot. A cached candidate carries no execution authority. The same ticket guard checks each revision at the Station. The healthy test checks 240 distinct results against an independent reference and the exact final revision of 720. Every successful transfer adds one more revision. The [recovery test](linda/check-recovery.fnl) also checks a stale competitor and an exact replay from one cached candidate.
 
-GNATprove discharged 83 checks for [Tiles](linda/tiles.ads), including runtime bounds for both rasters, termination and preservation of the existing request prefix when extending a packet. A separate focused run discharged 47 checks for the [farm dispatcher](linda/farm.adb) and [shared EL0 launch routine](display/initial/launch.adb), including initialization, array bounds and division checks. The dispatcher relies on the kernel call and timer interfaces. Overlap, correct CPU assignment and the timing measurements are experimental observations. The [user-mode adapter](net/client-service.c) enforces the input length precondition. Reproduce after `./linda/build.sh` with the following commands.
+GNATprove discharged 83 checks for [Tiles](linda/tiles.ads), including runtime bounds for both rasters, termination and preservation of the existing request prefix when extending a packet. A separate focused run discharged 49 checks for the [farm dispatcher](linda/farm.adb) and [shared EL0 launch routine](display/initial/launch.adb), including initialization, array bounds and division checks. The dispatcher relies on the kernel call and timer interfaces. Overlap, correct CPU assignment and the timing measurements are experimental observations. The [user-mode adapter](net/client-service.c) enforces the input length precondition. Reproduce after `./linda/build.sh` with the following commands.
 
 ```sh
 . ./env.sh
@@ -39,12 +39,23 @@ gnatprove -Plinda/farm.gpr -j2 --mode=all --checks-as-errors=on --report=all --l
 
 The [serial reference](linda/reference.fnl) checks the fixed workload experimentally. The proof does not establish numerical equivalence, the C ABI, progress under network loss, peer honesty or a timing bound.
 
+### Batched tickets
+
+**Each row still requires its own current revision and holder. No decision on a neighboring row authorizes a write.** The [Station adapter](net/space-service.c) stages distinct keys serially, calls the same SPARK guard for each proposal and advances a private cursor only for a fresh write. One SQLite commit makes the accepted set durable. Parsing failures and database errors cancel the transaction. Rejected and duplicate rows consume no revisions.
+
+- [GNATprove](net/space_guard.ads) checks the authorization condition for each transition. A successful write requires a strictly newer revision. The adapter, its transaction boundaries and packet parsing remain trusted user-mode C.
+- [Lean](linda/model/Tickets.lean) proves `delayedBatch` for a list of any length. If every proposal is already completed or has been superseded by a newer revision, none can publish a fresh result. The four ticket theorems reported no axiom dependencies.
+- [TLA+](linda/model/Batches.tla) explored six states for four reserved tickets, two result groups, retries, takeover and a delayed group. Splitting the first commit, accepting old holders and charging a revision for each replay all produced counterexamples. This abstracts transactional storage and assumes the Station survives.
+- [Guest tests](linda/check-batches.fnl) check rollback, mixed decisions and receipts across reboot. The [40-worker loss tests](linda/README.md#losing-a-batch) check the real guest and relay. These are bounded scenarios. They do not establish failure detection, timely recovery or exactly-once execution.
+
+Run `./fnl linda/check-batches.fnl` after `./linda/build.sh`. The focused ticket commands below include the batch model and theorem.
+
 ## Recoverable pick tickets
 
 **A ticket can publish at most one final result. Only the current holder at the exact current revision can finish it.** The [Station's user-mode SQLite adapter](net/space-service.c) reads the row, calls [Space_Guard.Ticket](net/space_guard.ads), and commits the new value, receipt and revision in a single transaction. The same key holds the input while assigned and the result after completion. Ordinary merges cannot replace a managed row. A replay reads the last receipt without writing.
 
 - GNATprove discharged the SPARK guard's postcondition. A fresh transition must be legal for the current phase and observed revision, and the next revision must increase without overflowing SQLite's signed range. Accepting a duplicate requires a matching request and payload.
-- [Lean](linda/model/Tickets.lean) checks that a newer revision fences an earlier attempt even after the worker name returns, a different holder cannot finish and completion is terminal. All three results reported no axiom dependencies.
+- [Lean](linda/model/Tickets.lean) checks that a newer revision fences an earlier attempt even after the worker name returns, a different holder cannot finish and completion is terminal. Those three results reported no axiom dependencies.
 - [TLA+](linda/model/Tickets.tla) explored 41 states for one ticket, two workers, up to four assignments and two results. Losing an acknowledgement leaves committed state intact. Allowing an old finish, stale handoff, wrong worker, reopening, double publication or changed receipt each produced a counterexample.
 
 The [integration test](linda/check-recovery.fnl) kills the first desktop guest, reopens its saved attempt, drops the second worker's completion reply, reboots the disposable Station twice and races a finish against a handoff. See [how to run it](linda/README.md#recover-a-pick-ticket). Run `./net/build.sh` once to generate the network target description. With the model tools above, run the focused checks from this directory.

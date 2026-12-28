@@ -1,4 +1,4 @@
-// The Station application's private database. Only scalar proposals and
+// The Station application's private database. Only bounded proposals and
 // paginated reads cross UDP. All statements and transactions originate here.
 #include <string.h>
 #include "../sql/channel.h"
@@ -172,7 +172,7 @@ static int order_key(const char *key) {
     return 0;
 }
 
-static const char *change(char **f,sqlite3_int64 cut,sqlite3_int64 base,char *out,int ticket) {
+static const char *stage(char **f,sqlite3_int64 cursor,sqlite3_int64 cut,sqlite3_int64 base,char *out,int ticket) {
     sqlite3_int64 version=0,rev=0;
     int present=0,remove=!strcmp(f[7],"!");
     const char *op=f[6],*value=f[7];
@@ -200,7 +200,6 @@ static const char *change(char **f,sqlite3_int64 cut,sqlite3_int64 base,char *ou
     else if (strlen(op)>96 || !strncmp(op,"ticket-",7) || !strncmp(op,"dispatch-",9) ||
                (f[5][0]!='0' && f[5][0]!='1') || f[5][1]!='-' || !number(f[5]+2,&version))
         return "invalid";
-    if (execute("BEGIN IMMEDIATE")) return "offline";
     const char *result="offline";
     sqlite3_stmt *s=prepare("SELECT rev,operation,value FROM tip WHERE key=?1");
     if (!s || sqlite3_bind_text(s,1,f[4],-1,SQLITE_STATIC)) goto done;
@@ -225,7 +224,7 @@ static const char *change(char **f,sqlite3_int64 cut,sqlite3_int64 base,char *ou
             if (result) goto done;
             result="offline";
         } else {
-            Word decision=ticket_decide(state,action,rev,base,head,!strcmp(owner,f[5]),
+            Word decision=ticket_decide(state,action,rev,base,cursor,!strcmp(owner,f[5]),
                                         !strcmp(f[5],f[6]),!strcmp(prior,op),action!=3 || !strcmp(old,value));
             if (decision==1) {
                 sqlite3_snprintf(1400,out,"duplicate %lld",rev);
@@ -259,8 +258,8 @@ static const char *change(char **f,sqlite3_int64 cut,sqlite3_int64 base,char *ou
             result=(present ? !strcmp(old,value) : remove) ? "already" : "conflict";
             goto done;
         }
-        if (cut!=head) { result="retry"; goto done; }
-        if (base>head || head==INT64_MAX) { result="invalid"; goto done; }
+        if (cut!=cursor) { result="retry"; goto done; }
+        if (base>cursor || cursor==INT64_MAX) { result="invalid"; goto done; }
         switch (space_decide(f[5][0]=='1',present,remove,version,base,rev)) {
         case 0: break;
         case 1: result="deleted"; goto done;
@@ -273,27 +272,94 @@ static const char *change(char **f,sqlite3_int64 cut,sqlite3_int64 base,char *ou
     s=prepare(shipping ? "INSERT INTO tip(key,rev,operation,value) VALUES(?1,?2,?3,?4)" :
                          "INSERT OR REPLACE INTO tip(key,rev,operation,value) VALUES(?1,?2,?3,?4)");
     if (!s || sqlite3_bind_text(s,1,key,-1,SQLITE_STATIC) ||
-        sqlite3_bind_int64(s,2,head+1) || sqlite3_bind_text(s,3,op,-1,SQLITE_STATIC) ||
+        sqlite3_bind_int64(s,2,cursor+1) || sqlite3_bind_text(s,3,op,-1,SQLITE_STATIC) ||
         (!remove && sqlite3_bind_text(s,4,value,-1,SQLITE_STATIC)) || sqlite3_step(s)!=SQLITE_DONE)
         goto done;
     sqlite3_finalize(s);
     s=NULL;
-    if (!execute("COMMIT")) {
-        head++;
-#ifdef CADET_ORDER_CUT
-        if (ticket && order_key(f[4])) { report(0); for (;;) cadet_wait(); }
-#endif
-#ifdef CADET_DISPATCH_CUT
-        // Test image only. Signal durable commit before constructing any reply.
-        if (shipping) { report(0); for (;;) cadet_wait(); }
-#endif
-        sqlite3_snprintf(1400,out,"stored %lld",head);
-        return out;
-    }
+    return NULL; // Staged. Only the transaction owner may report success.
 done:
     sqlite3_finalize(s);
-    if (!sqlite3_get_autocommit(db)) execute("ROLLBACK");
     return result;
+}
+
+static const char *rollback(const char *why) {
+    if (!sqlite3_get_autocommit(db)) execute("ROLLBACK");
+    return why;
+}
+
+static const char *change(char **f,sqlite3_int64 cut,sqlite3_int64 base,char *out,int ticket) {
+    if (execute("BEGIN IMMEDIATE")) return "offline";
+    const char *result=stage(f,head,cut,base,out,ticket);
+    if (result) return rollback(result);
+    if (execute("COMMIT")) return rollback("offline");
+    head++;
+#ifdef CADET_ORDER_CUT
+    if (ticket && order_key(f[4])) { report(0); for (;;) cadet_wait(); }
+#endif
+#ifdef CADET_DISPATCH_CUT
+    // Test image only. Signal durable commit before constructing any reply.
+    if (ticket && !strcmp(f[2],"ship")) { report(0); for (;;) cadet_wait(); }
+#endif
+    sqlite3_snprintf(1400,out,"stored %lld",head);
+    return out;
+}
+
+// batch SPACE ACTION number,revision,worker[,target or value];...
+// A single commit publishes all winners. Each rejected proposal has its
+// own status. A malformed row or storage error cancels the entire packet.
+static const char *tickets(char *space,char *out) {
+    char *action=strchr(space,' ');
+    if (!action) return "invalid";
+    *action++=0;
+    char *row=strchr(action,' ');
+    if (!row) return "invalid";
+    *row++=0;
+    int take=!strcmp(action,"take"),move=!strcmp(action,"move");
+    if (!take && !move && strcmp(action,"finish")) return "invalid";
+    if (strcmp(space,identity)) return "wrong-space";
+    sqlite3_int64 ids[32],cursor=head;
+    unsigned count=0,used=0;
+    if (execute("BEGIN IMMEDIATE")) return "offline";
+    while (row) {
+        char *next=strchr(row,';');
+        if (next) *next++=0;
+        char *rev=strchr(row,',');
+        if (!rev || count==32) return rollback("invalid");
+        *rev++=0;
+        char *who=strchr(rev,',');
+        if (!who) return rollback("invalid");
+        *who++=0;
+        char *extra=strchr(who,',');
+        if (take ? extra!=NULL : extra==NULL) return rollback("invalid");
+        if (extra) *extra++=0;
+        sqlite3_int64 base;
+        if (!number(row,&ids[count]) || row[0]=='0' || !number(rev,&base) ||
+            (!take && (!*extra || extra[strspn(extra,
+             "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_-")])))
+            return rollback("invalid");
+        for (unsigned i=0;i<count;i++) if (ids[i]==ids[count]) return rollback("invalid");
+        char key[32];
+        sqlite3_snprintf(sizeof key,key,"tuple-%lld",ids[count++]);
+        char *f[]={"ticket",space,action,rev,key,take?"none":who,move?extra:who,
+                   take||move?"-":extra};
+        // Only duplicate receipts write to scratch. No carrier or warehouse
+        // operations are legal here. A reply entry is at most 29 characters.
+        static char scratch[1400];
+        const char *r=stage(f,cursor,0,base,scratch,1);
+        if (!r) {
+            sqlite3_snprintf(sizeof scratch,scratch,"stored %lld",++cursor);
+            r=scratch;
+        } else if (r!=scratch && strcmp(r,"stale") && strcmp(r,"closed") && strcmp(r,"conflict"))
+            return rollback(r);
+        if (used) out[used++]=';';
+        sqlite3_snprintf(1400-used,out+used,"%s",r);
+        used+=strlen(r);
+        row=next;
+    }
+    if (execute("COMMIT")) return rollback("offline");
+    head=cursor;
+    return out;
 }
 
 #ifdef CADET_WAREHOUSE
@@ -367,9 +433,16 @@ static const char *inventory(char **f,char *out) {
 #endif
 
 unsigned reconcile(unsigned char *body,unsigned n) {
-    char input[601],out[1400],*f[8]={input};
+    char input[1436],out[1400],*f[8]={input};
     unsigned count=1;
     const char *result="invalid";
+    if (n>=6 && n<sizeof input && !memcmp(body,"batch ",6)) {
+        for (unsigned i=6;i<n;i++) if (body[i]<32 || body[i]>126) goto done;
+        memcpy(input,body,n);
+        input[n]=0;
+        result=tickets(input+6,out);
+        goto done;
+    }
     if (!n || n>600) goto done;
     for (unsigned i=0;i<n;i++) {
         char c=body[i];

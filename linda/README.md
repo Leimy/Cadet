@@ -204,35 +204,60 @@ How much of the benefit of 32 more CPUs survives a trip through a durable tuple 
 
 Omit the host and `--portable` for the two local cases. Use `--only 40` with a host to run just the distributed case. The default is one trial. The worker guests need 4, 10 and 34 vCPUs for one, eight and 32 workers respectively. The laptop also runs a four-vCPU Station. These are virtual CPUs. The test does not pin physical cores.
 
-Each tile contains 24 interleaved lines of a 7,680 × 5,760 Mandelbrot raster. The two [Fennel controllers](farm-node.fnl) read the same initial snapshot. One searches from the first ticket, the other from the last. Each calls `try-reserve` with the observed revision. Only a successful claim starts work. Since no producer adds work during this run, meeting a ticket taken from the opposite end completes the search.
+Each tile contains 24 interleaved lines of a 7,680 × 5,760 Mandelbrot raster. Two [Fennel controllers](farm-node.fnl) read the same initial snapshot and search from opposite ends. Only a successful claim starts work. Since no producer adds work during this run, meeting a ticket taken from the opposite end completes the search.
 
-A [SPARK dispatcher](farm.adb) in each worker guest creates one child in its own address space per claimed tile. Each gets a one-second grant from the dispatcher's finite allowance, zero delegated rights and no child slots. Keel dispatches them on distinct vCPUs and returns unused time on collection. The Station accounts for its own actors separately. Scheduling, tile selection and publication all stay in user space.
+A [SPARK dispatcher](farm.adb) in each worker guest creates one child in its own address space per claimed tile. Each gets a one-second grant from the dispatcher's finite allowance, zero delegated rights and no child slots. Keel dispatches them on distinct vCPUs and returns unused time on collection. The Station accounts for its own actors separately.
 
-Timing starts after boot, seeding and the initial read. Each host claims a wave, computes it in parallel and publishes the results before claiming again. Only the first wave waits for both hosts to finish claiming. One laptop clock measures through the last completion report. The harness then repeats the arithmetic with a fixed split and no Station traffic, using the same dispatch and collection path. In that control, each of 40 workers gets six tiles. This gives up durable claims, dynamic load balancing and persistent publication.
+### What overlaps
+
+While the current wave computes, the controller publishes the preceding wave and reserves the next. The SPARK dispatcher handles network commands between starting and collecting its children. It refuses another dispatch until collection finishes. Each host still has at most one network request outstanding. The first wave is the only cross-host barrier.
+
+A [Linda batch](tuples.fnl) takes pairs of an observed job and a target worker or result tuple. For example, given two ready jobs in the same Station Space, the caller can inspect each receipt separately.
+
+```fennel
+(local claims (pool.batch :take [[a :east] [b :west]]))
+(each [_ receipt (ipairs claims)]
+  (print receipt.status receipt.revision))
+```
+
+A batch fits one UDP datagram, with at most 32 distinct numbered tuple keys and 1,435 bytes after the request tag. Use `:move` to transfer held jobs or `:finish` to publish results. The [Station's SQLite actor](../net/space-service.c) evaluates each row at its observed revision. All winning rows commit together. Stale, closed, conflicting and duplicate rows leave their keys untouched. A malformed row or storage error cancels the entire transaction. Retrying uses the original proposals, including their revisions.
 
 ### Measurements
 
-On the laptop and `stud1.local`, adding the peer made the fixed split **4.90× faster** than eight local workers. The shared run was effectively tied. Its 33 ms median difference is much smaller than the variation between trials. Speedups below compare each mode with its own one-worker median.
+Run these commands to compare three modes on the same two Macs. The default overlaps communication with computation.
 
-| Workers | Shared trials (s) | Median (s) | Speedup | Fixed median (s) | Fixed speedup |
+```sh
+./fnl linda/check-farm.fnl stud1.local --portable --only 40 --trials 3 --scalar
+./fnl linda/check-farm.fnl stud1.local --portable --only 40 --trials 3 --batch-only
+./fnl linda/check-farm.fnl stud1.local --portable --only 40 --trials 3
+```
+
+| 8 local + 32 on stud1.local | Trials (s) | Median (s) | Speedup | Requests | Virtual disk flushes |
 |---|---|---:|---:|---:|---:|
-| 1 local | 19.711, 19.552, 20.416 | 19.711 | 1.00× | 15.829 | 1.00× |
-| 8 local | 7.822, 7.439, 7.376 | 7.439 | 2.65× | 2.766 | 5.72× |
-| 8 + 32 | 7.689, 7.472, 6.987 | 7.472 | 2.64× | 0.565 | 28.02× |
+| Individual tickets | 6.398, 8.271, 7.628 | 7.628 | 1.00× | 482 | 3,360 |
+| Batches | 1.186, 1.206, 1.182 | 1.186 | 6.43× | 27–29 | 182–196 |
+| Batches with overlap | 0.856, 0.807, 0.823 | 0.823 | 9.27× | 27 | 182 |
 
-**The limiting step is the serial claim and publication path.** In all three distributed trials the laptop finished 144 tiles and the peer finished 96. In the median run the peer spent 4.180 s claiming, 0.309 s computing and 2.965 s publishing. Each of its three full waves needed 32 successive claims before dispatch and 32 successive completions before the next wave. The laptop waited at the first barrier while the peer filled its wave.
+Batching removed most of the round trips and flushes. Overlap contributed a further **1.44×**. In the median pipelined trial the remote guest finished 184 tiles. The peer spent 0.473 s submitting requests, 0.205 s in relay round trips including Station work and 0.022 s collecting replies. At least 0.362 s of communication overlapped all active workers on that guest. Wave times include concurrent communication, so adding them to claim and publication times would count some time twice.
 
-The distributed trials each sent 482 requests, including two unsuccessful claims where the searches met. The Station reported 3,360 virtual disk flushes. The median run charged 1.049 s to its application actor. The remote relay measured 3.015 s between sending requests and receiving replies, including transit, queuing and Station work. Those times overlap. Neither measures pure SQLite or LAN latency.
+Timing starts after boot, seeding and the initial read. A laptop clock measures through the last completion report. The [guest harness](farm-guest.fnl) checks vCPU identities and bounds overlap using guest elapsed times, host send and receive times and a 100 µs margin. All 40 workers' first-wave lifetimes overlapped by at least 63 ms in each pipelined trial assuming the guest counters track elapsed time. This does not measure simultaneous physical core residency.
 
-A separate instrumented 40-worker run took 7.284 s. Of the peer's 193 requests, submission through the guest UART and network actors took 3.625 s in total before the relay picked up the outbound frames. Round trips took 2.804 s and guest reply collection took 0.522 s. The client spent more time submitting requests than waiting on the relay.
+The same guests also repeat the arithmetic with six preassigned tiles per worker and no Station traffic. The control median in the pipelined trials was 0.558 s. It gives up durable claims and publication. Each trial checks every sum against the [independent reference](reference.fnl) outside the timer. Regenerate the fixture with `./fnl linda/reference.fnl --farm`. The sum is **7,800,780,404** and the healthy final revision is 720 for 240 creations, 240 reservations and 240 results.
 
-The first improvement to test is batching or pipelining requests in user space while keeping a separate revision check and durable result for every ticket.
+### Losing a batch
 
-Each trial checks all 240 individual sums in both modes against the [serial Fennel reference](reference.fnl). Their sum is **7,800,780,404**. Regenerate the fixture with `./fnl linda/reference.fnl --farm`. The final shared snapshot must contain every completed ticket at cursor 720, accounting for 240 creations, 240 claims and 240 completions. Verification runs outside the timer.
+```sh
+./fnl linda/check-farm.fnl stud1.local --portable --loss
+./fnl linda/check-farm.fnl stud1.local --portable --disconnect
+./fnl linda/check-batches.fnl
+```
 
-The [guest harness](farm-guest.fnl) checks each worker's CPU and measures overlap from its start and finish counters. For the first wave the laptop bounds the latest start and earliest finish using its own send and receive times, guest durations and a 100 µs quantization margin. The three distributed runs gave lower bounds of 43.6, 64.5 and 62.9 ms. A positive bound means all worker lifetimes overlapped assuming the guest counters track elapsed time. Zero is inconclusive. No clock synchronization between Macs is required.
+The fault tests split publication of a reserved 32-tile wave into two 16-row transactions. The first commits. The harness kills the remote QEMU guest after the second packet reaches its virtual NIC. The laptop finishes the available work, reads the Station and transfers only still-held revisions. No list of lost jobs comes from the peer.
 
-This is a healthy-run throughput test. Each host has one outstanding ticket request at a time. A timeout aborts the trial. The [six-tile failure test](#losing-the-remote-worker) separately exercises takeover and stale results. See the [proof scope](../VERIFICATION.md#native-linda-workers).
+- With `--loss` the relay delays the second packet until all 16 abandoned tickets have moved. All 16 old completions returned `stale` at revision 720. The laptop recomputed them and reached revision 736.
+- With `--disconnect` the remote relay exits too. The controller sees EOF. An extra prefetched wave leaves 48 held tickets in all. The laptop recovered them in two transfers and reached revision 768 in 3.338 s including the recovery scan.
+
+Both runs retained the peer's 48 committed results and verified all 240 tiles. Execution may repeat. Only the current holder can publish. These are controlled worker failures with the Station available. The harness uses an explicit test barrier or control-stream closure to detect loss. It does not implement general network partition detection. See the [proof scope](../VERIFICATION.md#batched-tickets).
 
 ## Scope and checks
 
