@@ -240,8 +240,8 @@ static NSColor *hostColor(BOOL remote) {
     mode.stringValue=failed?@"Stream stopped":player?@"Replay":!following?@"Paused":count==240?@"Complete":@"Live";
     total.stringValue=[NSString stringWithFormat:@"%lu / 240",n];
     bar.doubleValue=n;
-    local.stringValue=[NSString stringWithFormat:@"Laptop     ·     %lu",n-there];
-    peer.stringValue=[NSString stringWithFormat:@"stud1.local     ·     %lu",there];
+    local.stringValue=[NSString stringWithFormat:@"Local     ·     %lu",n-there];
+    peer.stringValue=[NSString stringWithFormat:@"Remote     ·     %lu",there];
     slider.maxValue=MAX(1,count); slider.integerValue=n; slider.enabled=count>0;
     play.enabled=count>0;
     play.title=player?@"Pause":n==count?@"Replay":@"Play";

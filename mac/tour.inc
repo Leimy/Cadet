@@ -105,6 +105,8 @@
     NSMenuItem *example=[menu insertItemWithTitle:@"New quote example" action:@selector(quoteExample:) keyEquivalent:@"" atIndex:0];
     example.target=self;
     [menu insertItemWithTitle:@"Open saved image…" action:@selector(openArchive:) keyEquivalent:@"" atIndex:1].target=self;
+    if (live && !tour && !imageID)
+        [menu insertItemWithTitle:@"Paint Mandelbrot…" action:@selector(paintMandelbrot:) keyEquivalent:@"" atIndex:1].target=self;
     return menu;
 }
 - (void)openSpace:(NSMenuItem *)choice {

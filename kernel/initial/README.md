@@ -6,6 +6,8 @@ The [live Cadet desktop](../../display/README.md#send-udp-from-drawterm) and [he
 
 The [Mac app](../../mac/README.md) compiles these privileged sources for the Apple board. The [build script](../../mac/board.sh) links and checks the kernel separately, then links the EL0 desktop. Inspect `build/vz/kernel.map` for privileged inputs and `build/vz/desktop.map` for the serial driver. The desktop console uses vsock. The optional Apple board grant 7 adds a primary device to the base grant 3. The initial actor configures PCI slot 1 and delegates the device once. Keel maps eight RAM pages and four register pages, latches INTID 65 and restricts rearming to that execution. [Network policy, packet handling and charging](../../net/initial/network.adb) remain at EL0.
 
+The Apple [image builder](../../mac/pack.lua) reuses the same 128 KiB privileged prefix for the desktop, private Station and worker guests. The [app check](../../mac/check.sh) compares the bytes in the packaged images. The [VM helper](../../mac/machine.m) supplies a seventh board word for the CPU count, validated in the range 4–36. [Entry](entry.S) powers up consecutive Aff0 IDs and uses the GIC range selector for wakeups above CPU 15. The QEMU board groups CPUs by Aff1. The invariant is that starting and waking a logical CPU both target that same CPU. The mapping is a tested hardware assumption. Each board still boots a single initial actor. The [worker dispatcher](../../linda/farm.adb) chooses how to use the other CPUs.
+
 ## Try it
 
 From `keel-spark`, after [toolchain setup](../../README.md#reproduce-on-apple-silicon), build once. Subsequent runs use QEMU and the checkout’s [Fennel runner](../../host/README.md). Use `tcg` in place of `hvf` for emulation.

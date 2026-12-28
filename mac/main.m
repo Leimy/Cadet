@@ -22,6 +22,8 @@
     BOOL replReady,documentSmoke;
     NSString *imageRoot,*imageID;
     ImageWindow *painting,*archive;
+    NSTask *farm;
+    BOOL farmTest;
     BOOL imageTest,imageReopened,imagePreview;
     NSMutableDictionary<NSString *,SpaceWindow *> *documents;
     SpaceWindow *documentSource;
@@ -205,6 +207,7 @@ static void stopWithError(NSString *message) {
     [self run:[sender.title isEqual:@"Bindings"] ? @"(c.bindings :artist)" : @"(c.spaces)"];
     browsing=live;
 }
+#include "farm.inc"
 #include "image-session.inc"
 #include "tour.inc"
 #include "document-session.inc"
@@ -281,7 +284,8 @@ static void stopWithError(NSString *message) {
         imageTest=[args containsObject:@"--image-test"];
         [self openPainting:nil];
     }
-    home=(smoke || tour || imageID)?session:[[fm URLsForDirectory:NSApplicationSupportDirectory inDomains:NSUserDomainMask].firstObject
+    farmTest=live && !tour && !imageID && [args containsObject:@"--farm-test"];
+    home=(smoke || tour || imageID || farmTest)?session:[[fm URLsForDirectory:NSApplicationSupportDirectory inDomains:NSUserDomainMask].firstObject
                        URLByAppendingPathComponent:(live?@"Cadet/Desktop":@"Cadet/Studio")];
     NSURL *spaces=[home URLByAppendingPathComponent:@"Spaces"];
     if (![fm createDirectoryAtURL:home withIntermediateDirectories:YES attributes:private error:&error]) {
@@ -341,7 +345,10 @@ static void stopWithError(NSString *message) {
                 if (!self->started && [self->logView.string hasSuffix:@">> "]) {
                     self->started=YES;
                     if(!self->live) self->status.stringValue=self->fresh?@"Starting Keel…":@"Ready    ·    Local Spaces reopened";
-                    if (self->documentSmoke) [self quoteExample:nil];
+                    if (self->farmTest) {
+                        NSMenuItem *paint=[[self spaceMenu:@"[]"] itemWithTitle:@"Paint Mandelbrot…"];
+                        [NSApp sendAction:paint.action to:paint.target from:paint];
+                    } else if (self->documentSmoke) [self quoteExample:nil];
                     else if (self->tour && self->smoke) [self inspect:self->spacesButton];
                     else if (self->tour) [self showStep];
                     else {

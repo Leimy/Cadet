@@ -29,11 +29,20 @@ cc -O2 -std=c17 -Wall -Wextra -Werror -DCADET_STUDIO -I"$src" spaces/shell.c spa
 cc -O2 -Wall -Werror -Wno-unused-function -I"$src" mac/controller.c "$src/liblua.a" -o "$bin/controller"
 cc -O2 -std=c17 -Wall -Wextra -Werror -Wno-unused-function -DCADET_VZ -I"$src" spaces/shell.c spaces/journal.c spaces/guest-repl.c \
     "$src/liblua.a" -o "$bin/live-repl"
+cc -O2 -Wall -Wextra -Werror -fobjc-arc -DCADET_APP -framework Foundation -lz -I"$src" \
+    host/runner.m "$src/liblua.a" -o "$bin/host-fnl"
 cp build/vz/store "$bin/store"
 cc -O2 -Wall -Werror -fobjc-arc -framework Foundation -framework Virtualization mac/machine.m -o "$bin/machine"
 cc -O2 -Wall -Werror -fobjc-arc -framework Cocoa -framework QuartzCore mac/main.m -o "$bin/Cadet"
 cc -O2 -Wall -Werror -fobjc-arc -framework Foundation -framework Virtualization mac/vz.m -o "$bin/paint"
 for f in mac/documents.lua mac/profile.lua mac/live.lua mac/image.lua mac/Desktop.txt mac/Tour.fnl mac/quote.fnl spaces/collection.lua display/funding.lua \
+    host/probe.fnl host/report.fnl host/stream.fnl host/temporary.fnl mac/station.fnl \
+    net/client.fnl net/bundle.fnl net/frame.fnl net/carrier.fnl net/relay.fnl net/options.fnl \
+    net/owner.fnl net/resident.fnl net/shared.fnl linda/image.fnl linda/image.html linda/pixels.fnl \
+    linda/farm-node.fnl linda/farm-link.fnl linda/farm-guest.fnl linda/tuples.fnl \
+    build/vz/policy-entry.elf build/vz/client-nic.elf build/vz/client-ipv4.elf \
+    build/vz/client-udp.elf build/vz/client-service.elf build/vz/nic.elf build/vz/ipv4.elf \
+    build/vz/udp.elf build/vz/sql/station.elf build/vz/sql/book-entry.elf build/vz/station.img build/vz/farm.img \
     build/vz/desktop.img build/vz/collection.raw build/vz/sponsors.raw \
     display/live-build.sh native/link.sh build/native/actor.ld build/native/crt0.o build/native/libcadet.a \
     build/display/live/canvas.o build/display/live/space_station.o display/live/canvas.ads \
@@ -63,11 +72,14 @@ for exe in "$bin/"*; do
         exit 1
     fi
 done
-for f in cadet-repl live-repl controller store; do codesign --force --sign - "$bin/$f"; done
+for f in host-fnl cadet-repl live-repl controller store; do codesign --force --sign - "$bin/$f"; done
 codesign --force --sign - --entitlements mac/virtualization.plist "$bin/machine"
 codesign --force --sign - --entitlements mac/virtualization.plist "$bin/paint"
+ln -s ../../../MacOS/machine "$res/build/vz/machine"
+ln -s ../../../MacOS/host-fnl "$res/build/policy/host-fnl"
 codesign --force --sign - "$app"
 codesign --verify --strict --deep "$app"
+cp "$bin/machine" build/vz/machine
 ditto -c -k --keepParent "$app" "$stage/Cadet-arm64.zip"
 mv "$stage/Cadet-arm64.zip" build/mac/
 (cd build/mac && shasum -a 256 Cadet-arm64.zip >Cadet-arm64.zip.sha256)

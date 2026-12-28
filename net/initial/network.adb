@@ -293,8 +293,8 @@ package body Network with SPARK_Mode is
       CPUs := Count;
       Offset := (if With_Desktop then 4 else 0);
       Volume := With_Volume;
-      if Platform.Apple then
-         Require (With_Desktop and not Volume);
+      if Platform.Apple and With_Desktop then
+         Require (not Volume);
          Read (Size);
          Require (Size <= 1);
          Serial := Port;

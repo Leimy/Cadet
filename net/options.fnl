@@ -1,6 +1,6 @@
 (fn options [spec]
   (local cpus (or (os.getenv :CADET_CPUS) "4"))
-  (local opts {:accel :hvf : cpus :peer-cpus (or (os.getenv :CADET_PEER_CPUS) cpus)})
+  (local opts {:accel (or spec.accel :hvf) : cpus :peer-cpus (or (os.getenv :CADET_PEER_CPUS) cpus)})
   (var i 1)
   (while (<= i (length arg))
     (local word (. arg i))
@@ -15,6 +15,6 @@
     (local n (math.tointeger (. opts k)))
     (assert (and n (<= 4 n 36)) "choose 4..36 CPUs per guest")
     (tset opts k n))
-  (assert (or (= opts.accel :tcg) (= opts.accel :hvf)) "choose tcg or hvf")
+  (assert (or (= opts.accel :tcg) (= opts.accel :hvf) (= opts.accel spec.accel :vz)) "unsupported acceleration")
   opts)
 options

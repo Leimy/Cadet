@@ -60,6 +60,10 @@ static int ready(lua_State *L) {
     lua_pushboolean(L,n>0);
     return 1;
 }
+static int child_pid(lua_State *L) {
+    lua_pushinteger(L,child(L)->pid);
+    return 1;
+}
 static int wait_child(lua_State *L) {
     Child *c=child(L);
     int seconds=luaL_checkinteger(L,2), status;
@@ -76,6 +80,7 @@ static int wait_child(lua_State *L) {
     lua_pushinteger(L,WIFEXITED(status)? WEXITSTATUS(status):128+WTERMSIG(status));
     return 1;
 }
+#ifndef CADET_APP
 // Crash injection is restricted to QEMU below the test REPL that sent the marker.
 static int crash_guest(lua_State *L) {
     Child *c=child(L);
@@ -95,6 +100,7 @@ static int crash_guest(lua_State *L) {
     }
     return luaL_error(L,"guest does not belong to test REPL");
 }
+#endif
 static int spawn(lua_State *L) {
     int extra=lua_isnoneornil(L,2)?-1:endpoint(L,2);
     luaL_checktype(L,1,LUA_TTABLE);
@@ -121,8 +127,11 @@ static int spawn(lua_State *L) {
 static void endpoints(lua_State *L) {
     if (luaL_newmetatable(L,"host.child")) {
         const luaL_Reg methods[]={{"__gc",dispose},{"close",dispose},{"read",receive},
-          {"send",send_bytes},{"ready",ready},{"finish",finish_input},{"wait",wait_child},
-          {"crash",crash_guest},{"fd",descriptor},{"recv",recv_some},{"port",port_number},
+          {"pid",child_pid},{"send",send_bytes},{"ready",ready},{"finish",finish_input},{"wait",wait_child},
+#ifndef CADET_APP
+          {"crash",crash_guest},
+#endif
+          {"fd",descriptor},{"recv",recv_some},{"port",port_number},
           {"accept",accept_link},{"connect",connect_link},{NULL,NULL}};
         luaL_setfuncs(L,methods,0);
         lua_pushvalue(L,-1); lua_setfield(L,-2,"__index");

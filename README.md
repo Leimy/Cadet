@@ -41,7 +41,7 @@ Start with a document containing named values. Open **Spaces → timepiece → O
 
 **[Sell 35 widgets offline and ship them once](warehouse/README.md#follow-one-order-through-the-crashes)** · Reserve 40, lose the sale receipt, reboot, reconnect and let a replacement packer take over. Crash the Station during settlement and after each commit. Both senders recover the same tracking number.
 
-**[Watch a Mandelbrot Space fill in](linda/README.md#live-image-space)** · Open a native Cadet window onto 240 rectangles published by SPARK workers. Inspect the same tiles at the Fennel prompt, close the window and catch up. Reopen the image from guest storage or replay a saved `.tiles` document offline.
+**[Watch a Mandelbrot Space fill in](linda/README.md#live-image-space)** · In the current build, choose **Spaces → Paint Mandelbrot…** for eight local SPARK workers or 40 on two Macs. Apple Virtualization runs every guest. Preview 4 predates this feature. Inspect the same tiles at the Fennel prompt, close the window and catch up. Reopen the image from guest storage or replay a saved `.tiles` document offline.
 
 **[Compute in parallel with Linda](linda/README.md#native-workers-on-two-macs)** · Run SPARK workers on two Keel guests, time their Mandelbrot calculation and kill the remote guest. See who takes the unfinished tile and what happens to its late result. [Run Fennel inside both guests](linda/README.md#forty-workers-and-240-tiles) and compare 40 workers sharing a Space with preassigned work. [Lose a guest halfway through a batch](linda/README.md#losing-a-batch), then [replay the Mandelbrot render](linda/README.md#see-the-mandelbrot). There’s also a [hosted Fennel version](linda/README.md#parallel-workers).
 
@@ -83,7 +83,7 @@ The prompt acts as `:user`. Start with `(c.station)`. Here `c` is short for `cad
 
 ## Choose a CPU count
 
-The Mac app defaults to **4 vCPUs** and accepts **4–16**. The networked desktop and native REPL guests default to four and accept **4–36**. All counts are subject to host support. Set `CADET_CPUS=10` before a command to change its default. An explicit count wins. The standalone `native/initial/run.fnl` and `display/check-initial.fnl --outage` tests use `--cpus` and default to four independently of that variable. No kernel rebuild is needed.
+The Mac desktop defaults to **4 vCPUs** and accepts **4–16**. The Mandelbrot worker guests use 10 here and 34 on the optional peer. The networked desktop and native REPL guests default to four and accept **4–36**. All counts are subject to host support. Set `CADET_CPUS=10` before a command to change its default. An explicit count wins. The standalone `native/initial/run.fnl` and `display/check-initial.fnl --outage` tests use `--cpus` and default to four independently of that variable. No kernel rebuild is needed.
 
 | Session | Example |
 |---|---|

@@ -95,20 +95,27 @@ boot:
     ldr x20,[x20,#48]
     cmp x20,#4
     b.lo failed
-    cmp x20,#16
+    cmp x20,#MAX_CPUS
     b.hi failed
 #endif
     mov x19,#1
 power:
     ldr x0,=0xc4000003
+#ifdef APPLE_VZ
+    // VZ numbers all CPUs consecutively in Aff0.
+    mov x1,x19
+#else
     and x1,x19,#15
     lsr x3,x19,#4
     orr x1,x1,x3,lsl #8
+#endif
     adr x2,secondary
     mov x3,x19
     hvc #0
+#ifndef APPLE_VZ
     cmn x0,#2
     b.eq online
+#endif
     cbnz x0,failed
     add x19,x19,#1
 #ifdef APPLE_VZ
@@ -292,7 +299,12 @@ wake_core:
     and x0,x0,#15
     mov x2,#1
     lsl x0,x2,x0
+#ifdef APPLE_VZ
+    // RangeSelector chooses the 16-CPU bank within the same Aff0 range.
+    orr x0,x0,x1,lsl #44
+#else
     orr x0,x0,x1,lsl #16
+#endif
     orr x0,x0,#(1<<24)
     dsb ishst
     msr icc_sgi1r_el1,x0

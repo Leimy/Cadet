@@ -1,6 +1,6 @@
 # Run Keel tests in Fennel
 
-Run `./fnl` from the checkout root on macOS. The first launch uses [policy/host.sh](../policy/host.sh) to get the pinned Lua and Fennel tools if missing. Apple command line tools compile a private runner into `build/policy`. The runner is for trusted checkout scripts. It has normal host access and never ships in the guest.
+Run `./fnl` from the checkout root on macOS. The first launch uses [policy/host.sh](../policy/host.sh) to get the pinned Lua and Fennel tools if missing. Apple command line tools compile a private runner into `build/policy`. The runner has normal host access. Use it for trusted scripts. The [Mac app](../mac/build.sh) packages a host-only build without the checkout crash-injection method for its [Mandelbrot launcher](../mac/farm.inc). The guest coordinator runs separately with a limited Lua runtime.
 
 ```sh
 ./fnl host/check.fnl

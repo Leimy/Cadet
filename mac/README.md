@@ -76,7 +76,12 @@ The [AppKit window](document.inc) uses a [session adapter](document-session.inc)
 
 ### Watch a Mandelbrot Space
 
-This experiment needs the [source build and worker setup](../linda/README.md#live-image-space). The published Preview 4 predates the viewer. Launching with `--open` opens a **temporary Cadet desktop** alongside any saved desktop. The Apple Virtualization guest runs the clock, simulation and four network actors. A private Station guest owns the image. Its workers run in separate guests here and optionally on a second Mac.
+Use the [current build](../linda/README.md#live-image-space). The published Preview 4 predates this feature. In the regular desktop choose **Spaces → Paint Mandelbrot…**.
+
+- **This Mac** starts eight SPARK workers. No network setup is needed.
+- **Both Macs** adds 32 workers on the named Apple silicon Mac. Change `stud1.local` to your own trusted host. Check that `ssh -4 -o BatchMode=yes stud1.local true` works first. Both hosts need macOS 15 or later, support for the requested VM sizes and a trusted LAN with direct UDP. Frame contents are visible on the LAN.
+
+A temporary Cadet desktop opens beside yours. Each run gets a private SQLite Station on this Mac. Apple Virtualization runs every guest. The app includes the Fennel launcher, VM helper and guest images. It sends a disposable worker bundle over SSH. The remote Mac needs no checkout, compiler or running Station. The private Station stays here and any existing Station on the peer is left alone.
 
 The window fills in automatically. Choose **Show workers** to see the worker number on each rectangle. Teal marks local results and orange marks the second Mac. Click a tile to see its ticket and revision. Drag the slider back, then choose **Latest**. Closing just the image window leaves the desktop subscribed. Reopen it from **Spaces → mandelbrot → Open**.
 
@@ -93,7 +98,7 @@ Try these while it runs.
 
 The [controller](image.lua) issues read requests on port 7002 through the guest NIC. It pins the Space ID and records the layout and accepted results in revision order in a private session file. AppKit and Fennel both read that file. The [native window](image.inc) maps the indices to colors. No rendering or network policy lives in Keel. A stopped stream preserves the tiles already seen. Reopen the guest volume after the worker command finishes to read the final image.
 
-For an offline copy, choose **Spaces → Open saved image…** on a locally built desktop and select `Mandelbrot.tiles` from the run directory. Press Command-Shift-G in the chooser to enter the printed path. This opens a read-only replay without attaching to a Station or adding a REPL binding.
+For an offline copy, choose **Spaces → Open saved image…** and select `Mandelbrot.tiles` inside the newest `m-…` directory. Desktop runs save automatically in `~/Library/Application Support/Cadet/Images`. For command-line runs use Command-Shift-G in the chooser to enter the printed path. This opens a read-only replay without attaching to a Station or adding a REPL binding.
 
 ### Talk to a Station
 

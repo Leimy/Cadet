@@ -1,5 +1,5 @@
-;; One native worker guest. UART is the private control plane, all Station
-;; requests and results go through its four ordinary network actors.
+;; Private serial control (vsock on Apple). Station requests and results
+;; go through the four guest network actors.
 (local h (require :host))
 (local p (require :host.probe))
 (local relay (require :net.relay))
@@ -8,20 +8,15 @@
 (local ticket -9)
 (fn words [...] (string.pack (.. "<" (string.rep "I8" (select "#" ...))) ...))
 (fn read [uart n]
-  (assert (uart:ready 15000) "worker UART stalled")
+  (assert (uart:ready 15000) "worker console stalled")
   (local a [(string.unpack (.. "<" (string.rep "I8" n)) (uart:read (* 8 n)))])
   (table.remove a) a)
-(fn compress [elf]
-  (elf:gsub "%z+"
-    (fn [zeros]
-      (local n (length zeros))
-      (.. (string.rep "\0\xff" (// n 255)) (if (= 0 (% n 255)) "" (string.char 0 (% n 255)))))))
-(fn boot [uart cpus]
+(fn boot [uart cpus vz]
   (local [online hz] (read uart 2))
   (assert (= online cpus))
   (each [i name (ipairs [:nic :ipv4 :udp :service])]
-    (local elf (p.read (.. "build/net/initial/client-" name ".elf")))
-    (local compressed (compress elf))
+    (local elf (p.read (.. (if vz "build/vz/" "build/net/initial/") "client-" name ".elf")))
+    (local compressed (stream.compress elf))
     (uart:send (.. (words (length elf)) compressed))
     (p.same (read uart 1) [i]))
   (for [i 1 4]
@@ -33,7 +28,7 @@
   (local r (relay wire link token {:role :client :station true :resident true}))
   (fn delay [n cut]
     ;; Hold the actual Ethernet frame in the private NIC socket. Close
-    ;; only this spawned QEMU child, leaving the relay available.
+    ;; only this worker guest, leaving the relay available.
     (assert (wire:ready 5000))
     (uart:close)
     (cut)
@@ -133,8 +128,8 @@
   (fn run [op]
     (local old (. r.tx 1))
     (if (= op 3)
-        (let [elf (p.read "build/linda/farm/policy-entry.elf")]
-          (uart:send (.. (words 3 cfg.width cfg.total (length elf) (if cfg.image 3 fault)) (compress elf) cfg.space)))
+        (let [elf (p.read (if cfg.vz "build/vz/policy-entry.elf" "build/linda/farm/policy-entry.elf"))]
+          (uart:send (.. (words 3 cfg.width cfg.total (length elf) (if cfg.image 3 fault)) (stream.compress elf) cfg.space)))
         (uart:send (words op 0 0 0 0)))
     (if (and (= op 4) (> fault 0))
         (do (crash cfg.disconnect) :lost)
@@ -161,9 +156,7 @@
     (assert (<= 1 n 240))
     (read uart n))
   {: run : sums})
-(fn guest [cfg link token run]
-  (local cpus (math.max 4 (+ cfg.width 2)))
-  (local (wire inherited) (h.pair))
+(fn qemu [cfg cpus inherited]
   (local args (p.qemu :hvf true cpus))
   (tset args 3 "virt,gic-version=3,highmem=off,iommu=smmuv3")
   (p.extend args ["-serial" :stdio "-netdev" (.. "socket,id=link,fd=" (inherited:fd))
@@ -172,9 +165,16 @@
   (when cfg.resident (p.extend args ["-device" "loader,file=build/linda/farm/policy.elf"]))
   (each [i value (ipairs [3 47 4 0 3 16])]
     (p.extend args ["-device" (string.format "loader,addr=%#x,data=%d,data-len=8" (+ 0x400a0000 (* 8 (- i 1))) value)]))
+  args)
+(fn guest [cfg link token run]
+  (local cpus (math.max 4 (+ cfg.width 2)))
+  (local (wire inherited) (h.pair))
+  (local args (if cfg.vz
+                  ["build/vz/machine" (tostring cpus) "build/vz/farm.img" "-" "-" (tostring (inherited:fd))]
+                  (qemu cfg cpus inherited)))
   (with-open [conn wire pass inherited uart (h.spawn args inherited)]
     (pass:close)
-    (local hz (boot uart cpus))
+    (local hz (boot uart cpus cfg.vz))
     (local (request r crash) (network uart conn link token))
     (local outcome (run request (fn [indices ?during] (wave uart hz indices ?during))
                         (and cfg.resident (resident uart r hz cfg crash))))

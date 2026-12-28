@@ -14,6 +14,7 @@ static VZVirtioSocketConnection *channel;
 #else
 #include "session.inc"
 #include "station.inc"
+#include "node.inc"
 #endif
 @interface Machine : NSObject <VZVirtualMachineDelegate,VZVirtioSocketListenerDelegate>
 @end
@@ -33,10 +34,12 @@ static Machine *owner;
 static VZVirtualMachine *machine;
 int main(int argc, char **argv) {
     @autoreleasepool {
-        if (argc != 5) return 2;
+        BOOL node=argc==6;
+        if (argc!=5 && !node) return 2;
+        BOOL worker=node && !strcmp(argv[3],"-") && !strcmp(argv[4],"-");
         VZVirtualMachineConfiguration *c = [VZVirtualMachineConfiguration new];
         c.CPUCount = atoi(argv[1]);
-        if (c.CPUCount<4 || c.CPUCount>16 || c.CPUCount>VZVirtualMachineConfiguration.maximumAllowedCPUCount)
+        if (c.CPUCount<4 || c.CPUCount>(node?36:16) || c.CPUCount>VZVirtualMachineConfiguration.maximumAllowedCPUCount)
             return 2;
         c.memorySize = 1ULL<<30;
         // The boot grant contains the configured PE count. Never mutate the signed image.
@@ -45,7 +48,9 @@ int main(int argc, char **argv) {
         ((uint64_t *)image.mutableBytes)[0x20000/8+6]=c.CPUCount;
 #ifndef CADET_DMA_TRIAL
         const char *station=getenv("CADET_STATION");
-        if (station) {
+        if (node) {
+            if (!nodeNIC(c,atoi(argv[5]),!worker)) return 2;
+        } else if (station) {
             signal(SIGPIPE,SIG_IGN);
             if (!configureStation(c,@(station))) {
                 fprintf(stderr,"Could not attach to Cadet Station on %s during %s.\n",station,phase);
@@ -60,9 +65,18 @@ int main(int argc, char **argv) {
         c.socketDevices=@[[[VZVirtioSocketDeviceConfiguration alloc] init]];
         NSMutableArray *disks = [NSMutableArray new];
         NSError *error = nil;
+        // Keep the existing slot assignment for vsock. The farm has
+        // no storage actors and only receives empty read-only devices.
+        NSMutableArray<NSURL *> *blanks=[NSMutableArray array];
         for (int i=3;i<=4;i++) {
+            NSURL *url=[NSURL fileURLWithPath:@(argv[i])];
+            if (worker) {
+                url=[boot URLByAppendingPathExtension:@(i).stringValue];
+                if (![[NSMutableData dataWithLength:1048576] writeToURL:url options:NSDataWritingWithoutOverwriting error:&error]) check(error);
+                [blanks addObject:url];
+            }
             VZDiskImageStorageDeviceAttachment *disk = [[VZDiskImageStorageDeviceAttachment alloc]
-                initWithURL:[NSURL fileURLWithPath:@(argv[i])] readOnly:NO
+                initWithURL:url readOnly:worker
                 cachingMode:VZDiskImageCachingModeAutomatic
                 synchronizationMode:VZDiskImageSynchronizationModeFsync error:&error];
             check(error);
@@ -84,7 +98,11 @@ int main(int argc, char **argv) {
         listener=[VZVirtioSocketListener new];
         listener.delegate=owner;
         [(VZVirtioSocketDevice *)machine.socketDevices.firstObject setSocketListener:listener forPort:9004];
-        [machine startWithCompletionHandler:^(NSError *e){ unlink(boot.fileSystemRepresentation); check(e); }];
+        [machine startWithCompletionHandler:^(NSError *e){
+            unlink(boot.fileSystemRepresentation);
+            for (NSURL *url in blanks) unlink(url.fileSystemRepresentation);
+            check(e);
+        }];
         dispatch_main();
     }
 }

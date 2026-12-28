@@ -9,14 +9,17 @@
 (local bundle (require :net.bundle))
 (local worker (require :linda.farm-link))
 (local pixels (require :linda.pixels))
-(local opts ((require :net.options) {:reopen :value :open true :web true :test true}))
-(assert (and (= opts.accel :hvf) (not (and opts.reopen opts.host))))
+(local opts ((require :net.options) {:accel :vz :reopen :value :open true :web true :test true}))
+(local vz (= opts.accel :vz))
+(assert (and (or vz (= opts.accel :hvf)) (not (and opts.reopen opts.host))))
 (h.private)
-(p.run ["mkdir" "-p" ".cadet"])
-(local path (or opts.reopen (string.match (p.run ["mktemp" "-d" ".cadet/m-XXXXXXXX"]) "^(.+)\n$")))
-(assert (path:match "^%.cadet/m%-%w+$") "supply a saved .cadet/m-... directory")
+(local dir (or (os.getenv :CADET_IMAGE_DIR) ".cadet"))
+(p.run ["mkdir" "-p" dir])
+(local path (or opts.reopen (string.match (p.run ["mktemp" "-d" (.. dir "/m-XXXXXXXX")]) "^(.+)\n$")))
+(assert (and (= (path:sub 1 (length dir)) dir) (string.match (path:sub (+ 1 (length dir))) "^/m%-%w+$"))
+        "supply a saved m-... directory under the image directory")
 (local root (string.match (p.run ["realpath" path]) "^(.+)\n$"))
-(local cfg {: root :accel :hvf :farm true})
+(local cfg {: root :accel opts.accel :farm true})
 (local index (.. root "/index.html"))
 (local template (string.gsub (p.read "linda/image.html") "@colors@" (report.json pixels.colors)))
 (fn replace [dest data]
@@ -25,7 +28,7 @@
 (fn html [data] (replace index (string.gsub template "@state@" (fn [] data))))
 (fn message [proc] (h.json (s.line proc 8192 90000)))
 (fn status [] (client.manage cfg :status))
-(local app "build/mac/Cadet.app")
+(local app (or (os.getenv :CADET_IMAGE_APP) "build/mac/Cadet.app"))
 (when opts.open
   (assert (= :file (h.info (.. app "/Contents/Resources/mac/image.lua"))) "build the native viewer with ./mac/build.sh first"))
 (local preview (.. root "/Native.png"))
@@ -120,16 +123,17 @@
     (link:connect "127.0.0.1" route.port)
     (link:send (carrier.signed token :request :hello))
     (assert (and (link:ready 3000) (= :ready (carrier.verified token :reply (link:recv)))))
-    (guest {:width 1} link token follow)
+    (guest {:width 1 : vz} link token follow)
     (s.send conn {:action :detach})
     (assert (= :detached (. (message conn) :status))))
   (p.printf "Observer read %d tiles through revision %d" (length tiles) cursor)
   (values counts cursor))
 (fn render [id]
   (local total (if opts.host 40 8))
+  (local apple (and vz (bundle.apple)))
   (fn node [name host width use]
-    (local bytes (bundle.package {:initial true :farm true :portable (and host opts.portable)}))
-    (worker root host bytes {:space id : name : width : total :resident true :image true}
+    (local bytes (or apple (bundle.package {:initial true :farm true :portable (and host opts.portable)})))
+    (worker root host bytes {:space id : name : width : total :resident true :image true : vz}
       (fn [proc] (assert (= :ready (. (message proc) :state))) (use proc))))
   (fn start [a ?b]
     (assert (= 241 (. (status) :cursor)))
@@ -181,6 +185,7 @@
   (assert ok err)
   (assert verified reason))
 (p.printf "Image directory %s" path)
+(p.printf "Station, workers and export observer use %s" (if vz "Apple Virtualization" "QEMU/HVF"))
 (run)
 ;; Export only once the Station has stopped. Both files are disposable.
 (local tiles (. (h.json (p.read (.. root "/pixels.json"))) :tiles))
@@ -190,4 +195,5 @@
 (assert (os.remove bmp))
 (replace (.. root "/replay.gif") (pixels.animation tiles))
 (p.printf "Saved %s/Mandelbrot.tiles" root)
-(p.printf "Reopen from the guest volume with ./fnl linda/image.fnl --reopen %s --open" path)
+(when (not (os.getenv :CADET_IMAGE_APP))
+  (p.printf "Reopen from the guest volume with ./fnl linda/image.fnl --reopen %s --open" path))

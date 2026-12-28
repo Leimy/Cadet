@@ -4,15 +4,15 @@
 (local s (require :host.stream))
 (local r (require :host.report))
 (local bundle (require :net.bundle))
-(fn local-command [root action] ["./fnl" "net/resident.fnl" action "--root" root])
+(fn local-command [root action ?accel] [(if (= ?accel :vz) "build/policy/host-fnl" "./fnl") "net/resident.fnl" action "--root" root])
 (fn manage [opts action]
   (local args (if (and opts.host opts.root) (bundle.isolated opts action)
-                  opts.root (local-command opts.root action)
+                  opts.root (local-command opts.root action opts.accel)
                   (bundle.ssh opts.host (.. "cd \"$HOME/.cadet-station/runtime\" && build/policy/host-fnl net/resident.fnl " action))))
   (h.json (p.run args 35)))
 (fn start [opts ?starved]
   (local args (if ?starved ["env" "CADET_TEST_STARVE=1"] opts.farm ["env" "CADET_TEST_FARM=1"] []))
-  (p.extend args (local-command opts.root :serve))
+  (p.extend args (local-command opts.root :serve opts.accel))
   (local proc (h.spawn (p.extend args ["--accel" opts.accel])))
   (values proc (h.json (s.line proc))))
 (fn finish [opts proc]

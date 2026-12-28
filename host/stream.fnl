@@ -20,8 +20,14 @@
   (assert (and (= 0 (% (length text) 2)) (not (text:find "[^%x]"))))
   (string.gsub text ".." (fn [b] (string.char (tonumber b 16)))))
 (fn words [s] (icollect [x (s:gmatch "%S+")] x))
+;; The guest loader encodes a run of zeroes as zero followed by a byte count.
+(fn compress [elf]
+  (elf:gsub "%z+"
+    (fn [zeros]
+      (local n (length zeros))
+      (.. (string.rep "\0\xff" (// n 255)) (if (= 0 (% n 255)) "" (string.char 0 (% n 255)))))))
 (fn addresses []
   (local [src _ dst] (words (or (os.getenv :SSH_CONNECTION) "127.0.0.1 0 127.0.0.1 0")))
   [src dst])
 (fn stop [conn] (pcall conn.finish conn) (assert (= (conn:wait 10) 0)))
-{: line : send : output : hex : unhex : words : addresses : stop}
+{: line : send : output : hex : unhex : words : addresses : compress : stop}

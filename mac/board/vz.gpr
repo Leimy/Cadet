@@ -1,5 +1,5 @@
 project VZ extends "../../kernel/initial/initial.gpr" is
-   for Source_Dirs use (".");
+   for Source_Dirs use (".", "../../linda");
    for Object_Dir use "../../build/vz/proof";
    package Builder is
       for Global_Compilation_Switches ("Ada") use

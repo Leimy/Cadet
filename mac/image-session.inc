@@ -1,5 +1,6 @@
 - (void)openArchive:(id)sender {
     NSOpenPanel *panel=[NSOpenPanel openPanel];
+    panel.directoryURL=[self imagesDirectory];
     panel.message=@"Select a saved Mandelbrot.tiles document.";
     [panel beginSheetModalForWindow:window completionHandler:^(NSModalResponse result){
         if (result!=NSModalResponseOK) return;

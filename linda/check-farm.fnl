@@ -7,11 +7,13 @@
 (local client (require :net.client))
 (local bundle (require :net.bundle))
 (local report (require :host.report))
-(local opts ((require :net.options) {:trials :value :only :value :scalar true :batch-only true :loss true :disconnect true :guest true :hosted true}))
+(local opts ((require :net.options) {:accel :vz :trials :value :only :value :scalar true :batch-only true :loss true :disconnect true :guest true :hosted true}))
 (assert (not (and opts.loss opts.disconnect)) "choose one loss scenario")
 (local failure (or opts.loss opts.disconnect))
 (local trials (assert (math.tointeger (or opts.trials 1))))
-(assert (and (<= 1 trials 10) (= opts.accel :hvf)) "use 1..10 trials with HVF")
+(local vz (= opts.accel :vz))
+(assert (and (<= 1 trials 10) (or vz (= opts.accel :hvf))) "use 1..10 trials with vz or hvf")
+(when failure (p.run ["mkdir" "-p" "build/linda/farm"]))
 (assert (not (and opts.scalar opts.batch-only)))
 (local pipeline (not (or opts.scalar opts.batch-only)))
 (local resident (and pipeline (not opts.hosted)))
@@ -28,8 +30,8 @@
 (fn workers [width] (.. width (if (= width 1) " worker" " workers")))
 (local expected (icollect [v (string.gmatch (p.read "linda/farm-sums.txt") "%d+")] (tonumber v)))
 (assert (= 240 (length expected)))
-(local here (bundle.package {:initial true :farm true}))
-(local there (and opts.host (bundle.package {:initial true :farm true :portable opts.portable})))
+(local here (if vz (bundle.apple) (bundle.package {:initial true :farm true})))
+(local there (and opts.host (if vz here (bundle.package {:initial true :farm true :portable opts.portable}))))
 (fn message [proc] (h.json (s.line proc 8192 90000)))
 (fn station [root action]
   (with-open [conn (h.socket (.. root "/control"))]
@@ -51,7 +53,7 @@
   (local host (and (= name :peer) opts.host))
   (local bytes (if host there here))
   (link root host bytes
-        {:space sid : name : width : total : resident : pipeline :scalar opts.scalar
+        {:space sid : vz : name : width : total : resident : pipeline :scalar opts.scalar
          :loss (and failure (or (not resident) (= name :peer))) :disconnect (and opts.disconnect (= name :peer))}
         (fn [proc] (expect root proc :ready) (run proc))))
 (fn describe [name x]
@@ -115,10 +117,10 @@
   (when ?b (verify ?b 8 32))
   seconds)
 (fn trial [width]
-  (p.printf "Starting %s with %s coordination" (workers width) (if resident :guest :hosted))
+  (p.printf "Starting %s with %s coordination on %s" (workers width) (if resident :guest :hosted) opts.accel)
   (var (seconds fixed) (values nil nil))
   (temporary (fn [root]
-    (local cfg {: root :accel :hvf :farm resident})
+    (local cfg {: root :accel opts.accel :farm resident})
     (local (server initial) (client.start cfg))
     (fn measure [a ?b]
       (local before (station root :status))

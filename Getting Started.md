@@ -146,7 +146,7 @@ The last line gives the new actor 50 milliseconds of CPU time from `:time`. Watc
 
 ## Pick your next experiment
 
-- [Watch 40 workers paint a Mandelbrot Space in the native desktop](linda/README.md#live-image-space) (source checkout)
+- [Watch a Mandelbrot Space fill in](mac/README.md#watch-a-mandelbrot-space) in the current build. Choose **Spaces → Paint Mandelbrot… → This Mac** for eight workers or **Both Macs** for 40. Click **Show workers** to see who painted each tile. Preview 4 predates this experiment.
 - [Give two packers a shared pile of work with Linda](linda/README.md) (source checkout)
 - [Make the total recalculate when the rate changes](spaces/SPACES.md#make-the-total-follow-the-rate)
 - [Build a UTC clock alongside the original](mac/README.md#keep-an-edited-clock-across-boots)

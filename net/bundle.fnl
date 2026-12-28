@@ -25,6 +25,17 @@
   (p.write (.. dir "/bin/qemu-system-aarch64")
            "#!/bin/sh\ndir=$(cd \"$(dirname \"$0\")\"/.. && pwd)\nexport DYLD_LIBRARY_PATH=\"$dir/lib\"\nexec \"$dir/qemu-system-aarch64\" -L \"$dir/share\" \"$@\"\n")
   (p.run ["chmod" "755" (.. dir "/bin/qemu-system-aarch64")]))
+(fn apple []
+  ;; Only the worker boot image, its sealed entries and Fennel transport
+  ;; travel to the other Mac. The Station volumes remain with their owner.
+  (p.run ["env" "COPYFILE_DISABLE=1" "tar" "-czhf" "-"
+          "build/policy/host-fnl" "build/policy/fennel"
+          "host/probe.fnl" "host/stream.fnl" "host/report.fnl"
+          "net/relay.fnl" "net/carrier.fnl" "net/frame.fnl"
+          "spaces/inputs.lua" "spaces/records.lua" "spaces/shared.lua" "linda/tuples.fnl"
+          "linda/farm-guest.fnl" "linda/farm-node.fnl" "build/vz/machine" "build/vz/farm.img"
+          "build/vz/client-nic.elf" "build/vz/client-ipv4.elf" "build/vz/client-udp.elf"
+          "build/vz/client-service.elf" "build/vz/policy-entry.elf"] 30))
 (fn package [opts]
   (local paths ["build/policy/host-fnl" "build/policy/fennel" "build/spaces/cadet" "build/storage/store"
                 "host/probe.fnl" "host/temporary.fnl" "host/stream.fnl" "host/report.fnl"
@@ -101,4 +112,4 @@
         (proc:send bytes)
         proc)
       (host.spawn (p.extend ["env" "-u" "SSH_CONNECTION" "build/policy/host-fnl"] args))))
-{: package : ssh : isolated : bootstrap : start : deploy}
+{: apple : package : ssh : isolated : bootstrap : start : deploy}

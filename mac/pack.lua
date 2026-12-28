@@ -9,32 +9,40 @@ local function read(path)
 end
 local function file(name) return assert(io.open(dir..name,"wb")) end
 local function pad(s,n) return s..("\0"):rep(assert(#s<=n and n-#s)) end
-local kernel,init=read(dir.."kernel.img"),read(dir.."desktop.bin")
-assert(#init>0x5f000 and #init<=0x62000)
-local image=file("desktop.img")
-local function put(pos,bytes)
-    assert(image:seek("set",pos))
-    assert(image:write(bytes))
-end
-put(0,pad(kernel,0x20000))
-put(16,string.pack("<I8",0x1200000))
-put(0x20000,string.pack("<I8I8I8I8I8I8I8",3,47,4,0,3,16,4))
-put(0x21000,init)
-put(0x117ffff,"\0")
-for i,name in ipairs({"desktop-book","collection"}) do
-    local entry=read(dir.."sql/"..(i==1 and "desktop-entry" or "collection-entry")..".elf")
-    put(0x83000+(i-1)*10240,pad(entry,10240))
-    local elf=read(dir.."sql/"..name..".elf")
-    local root=0x40a00000+(i-1)*0x400000
-    assert(string.unpack("<I8",elf,25)==root and string.unpack("<I2",elf,55)==56 and string.unpack("<I2",elf,57)==2)
-    for j=0,1 do
-        local kind,flags,offset,va,pa,size,mem=string.unpack("<I4I4I8I8I8I8I8",elf,65+j*56)
-        assert(kind==1 and flags==5+j and va==pa and pa==root+0x200000*j)
-        assert(size>0 and size<=mem and mem<=0x200000 and offset+size<=#elf)
-        put(pa-0x40080000,elf:sub(offset+1,offset+size))
+local kernel=read(dir.."kernel.img")
+local function boot(name,program,mask,actors)
+    local init=read(dir..program..".bin")
+    assert(#init>0x5f000 and #init<=0x62000)
+    local image=file(name..".img")
+    local function put(pos,bytes)
+        assert(image:seek("set",pos))
+        assert(image:write(bytes))
     end
+    put(0,pad(kernel,0x20000))
+    put(16,string.pack("<I8",0x1200000))
+    put(0x20000,string.pack("<I8I8I8I8I8I8I8",3,47,4,0,mask,16,4))
+    put(0x21000,init)
+    put(0x117ffff,"\0")
+    for i,actor in ipairs(actors) do
+        if actor.entry then
+            put(0x83000+(i-1)*10240,pad(read(dir.."sql/"..actor.entry..".elf"),10240))
+        end
+        local elf=read(actor.path)
+        local root=0x40a00000+(i-1)*0x400000
+        assert(string.unpack("<I8",elf,25)==root and string.unpack("<I2",elf,55)==56 and string.unpack("<I2",elf,57)==2)
+        for j=0,1 do
+            local kind,flags,offset,va,pa,size,mem=string.unpack("<I4I4I8I8I8I8I8",elf,65+j*56)
+            assert(kind==1 and flags==5+j and va==pa and pa==root+0x200000*j)
+            assert((size>0 or (name=="farm" and j==1)) and mem>0 and size<=mem and mem<=0x200000 and offset+size<=#elf)
+            put(pa-0x40080000,elf:sub(offset+1,offset+size))
+        end
+    end
+    assert(image:close())
 end
-assert(image:close())
+boot("desktop","desktop",3,{{entry="desktop-entry",path=dir.."sql/desktop-book.elf"},
+                            {entry="collection-entry",path=dir.."sql/collection.elf"}})
+boot("station","desktop",7,{{path=dir.."sql/space.elf"},{path=dir.."sql/book.elf"}})
+boot("farm","farm",7,{{path=dir.."policy.elf"}})
 
 local sql=assert(io.popen("/usr/bin/sqlite3 -bail :memory:","w"))
 sql:write([[PRAGMA page_size=1024;

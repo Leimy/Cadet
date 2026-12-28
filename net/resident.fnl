@@ -11,7 +11,7 @@
 (local limit 8)
 (fn number [v] (assert (math.tointeger v)))
 (fn count [xs] (accumulate [n 0 _ (pairs xs)] (+ 1 n)))
-(fn station [stream control listener]
+(fn station [stream control listener ?vz]
   (local ready (control :ready))
   (local [state id pid cpus] (words ready))
   (assert (= state :ready) "Station did not boot")
@@ -97,7 +97,9 @@
           (. links conn)
           (let [client (. links conn)
                 (ok frame) (pcall (fn [] (c.admit switch (. consoles client) (conn:recv 2048))))]
-            (if (not ok) (close client) frame (stream:send (string.pack ">s4" frame))))
+            (if (not ok) (close client)
+                frame (do (stream:send (string.pack ">s4" frame))
+                          (when ?vz (control :delivered)))))
           (not= nil (. consoles conn))
           (let [(ok keep) (pcall command conn)] (when (or (not ok) (not keep)) (close conn)))))))
 (fn serve [root path cpus accel]
@@ -109,11 +111,11 @@
     (local env {:CADET_RESIDENT "1" :CADET_STATION_VOLUME (volume root false) :CADET_STATION_BOOK (volume root true)
                 :PATH (.. "bin:/opt/homebrew/bin:/usr/local/bin:" (os.getenv :PATH))})
     (temporary (fn [dir]
-      (owner dir {:role :server : accel : cpus :initial true :station true : env}
+      ((if (= accel :vz) (require :mac.station) owner) dir {:role :server : accel : cpus :initial true :station true : env}
         (fn [wire control]
           (when (= :socket (host.info path)) (assert (os.remove path)))
           (with-open [listener (host.socket path true)]
-            (local (ok err) (xpcall station debug.traceback wire control listener))
+            (local (ok err) (xpcall station debug.traceback wire control listener (= accel :vz)))
             (os.remove path) (assert ok err))))))))
 (fn proxy [path action]
   (local (ok channel) (pcall host.socket path))
@@ -141,6 +143,6 @@
 (local action (assert (. arg 1)))
 (local path (.. options.root "/control"))
 (if (= action :serve)
-    (do (assert (and (<= 4 (number options.cpus) 36) (or (= options.accel :tcg) (= options.accel :hvf))))
+    (do (assert (and (<= 4 (number options.cpus) 36) (or (= options.accel :tcg) (= options.accel :hvf) (= options.accel :vz))))
         (serve options.root path options.cpus options.accel))
     (proxy path action))

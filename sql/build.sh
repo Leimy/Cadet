@@ -91,28 +91,27 @@ if [ "$mode" = --station ]; then
             -fno-tree-loop-distribute-patterns -Idisk -c "disk/$unit.adb" -o "$out/$unit.o"
     done
     aarch64-elf-gcc $board -c disk/registers.S -o "$out/registers.o"
-    sources="sql/vfs sql/libc"
-    if [ -z "$board" ]; then sources="$sources net/service net/space-service net/station-book"; fi
+    sources="sql/vfs sql/libc net/service net/space-service net/station-book"
     for src in $sources; do
         clang "$@" -Wall -Wextra -Werror -DSTATION_SPACE -c "$src.c" -o "$out/${src##*/}.o"
     done
-    if [ -z "$board" ]; then
-        aarch64-elf-ld -z max-page-size=4096 --gc-sections --defsym=station_image=1 -T sql/engine.ld \
-            "$out/service.o" "$out/space-service.o" $escrow "$out/vfs.o" "$out/libc.o" \
-            "$out/virtblk.o" "$out/local_block.o" "$out/registers.o" build/display/initial/space_guard.o \
-            "$d/sqlite3.o" $objects build/native/libcadet.a -o "$out/space.elf"
-        id=$(shasum -a 256 "$out/space.elf" | cut -d ' ' -f1)
-        ./native/link.sh "$out/station.elf" sql/start.S -DSTATION_SPACE "-DENGINE_ID=\"$id\""
-        if [ -n "$cut" ]; then exit 0; fi
-        aarch64-elf-gcc --RTS=build/rts -gnat2022 -mgeneral-regs-only -Os -fno-pie \
-            -Inet -c net/station_grants.adb -o "$out/station_grants.o"
-        aarch64-elf-ld -z max-page-size=4096 --gc-sections --defsym=book_image=1 -T sql/engine.ld \
-            "$out/station-book.o" "$out/station_grants.o" "$out/vfs.o" "$out/libc.o" \
-            "$out/virtblk.o" "$out/local_block.o" "$out/registers.o" \
-            "$d/sqlite3.o" $objects build/native/libcadet.a -o "$out/book.elf"
-        id=$(shasum -a 256 "$out/book.elf" | cut -d ' ' -f1)
-        ./native/link.sh "$out/book-entry.elf" sql/start.S -DSTATION_BOOK "-DENGINE_ID=\"$id\""
-    fi
+    guard=build/display/initial/space_guard.o
+    if [ -n "$board" ]; then guard=build/vz/space_guard.o; fi
+    aarch64-elf-ld -z max-page-size=4096 --gc-sections --defsym=station_image=1 -T sql/engine.ld \
+        "$out/service.o" "$out/space-service.o" $escrow "$out/vfs.o" "$out/libc.o" \
+        "$out/virtblk.o" "$out/local_block.o" "$out/registers.o" "$guard" \
+        "$d/sqlite3.o" $objects build/native/libcadet.a -o "$out/space.elf"
+    id=$(shasum -a 256 "$out/space.elf" | cut -d ' ' -f1)
+    ./native/link.sh "$out/station.elf" sql/start.S -DSTATION_SPACE "-DENGINE_ID=\"$id\""
+    if [ -n "$cut" ]; then exit 0; fi
+    aarch64-elf-gcc --RTS=build/rts -gnat2022 -mgeneral-regs-only -Os -fno-pie \
+        -Inet -c net/station_grants.adb -o "$out/station_grants.o"
+    aarch64-elf-ld -z max-page-size=4096 --gc-sections --defsym=book_image=1 -T sql/engine.ld \
+        "$out/station-book.o" "$out/station_grants.o" "$out/vfs.o" "$out/libc.o" \
+        "$out/virtblk.o" "$out/local_block.o" "$out/registers.o" \
+        "$d/sqlite3.o" $objects build/native/libcadet.a -o "$out/book.elf"
+    id=$(shasum -a 256 "$out/book.elf" | cut -d ' ' -f1)
+    ./native/link.sh "$out/book-entry.elf" sql/start.S -DSTATION_BOOK "-DENGINE_ID=\"$id\""
     for unit in grants reconciliation receipt_store desk_receipts; do
         aarch64-elf-gcc --RTS=build/rts -gnat2022 -mgeneral-regs-only -Os -fno-pie \
             -ffunction-sections -fdata-sections -Istorage -c "storage/$unit.adb" -o "$out/$unit.o"

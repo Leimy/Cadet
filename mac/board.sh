@@ -10,7 +10,7 @@ ld=aarch64-elf-ld
 compile() {
     "$gcc" --RTS=build/rts -gnat2022 -g -mgeneral-regs-only -Os -fno-pie \
         -ffunction-sections -fdata-sections -fno-tree-loop-distribute-patterns \
-        -fstack-usage -Imac/board -Immu -Ikernel/initial -Idisplay/initial -Inet -Inet/initial \
+        -fstack-usage -Imac/board -Immu -Ikernel/initial -Idisplay/initial -Inet -Inet/initial -Ilinda \
         -gnatet="$d/target.atp" -c "$1" -o "$d/$(basename "$1" | cut -d. -f1).o"
 }
 for unit in grants regions machine; do compile kernel/initial/$unit.adb; done
@@ -24,6 +24,7 @@ aarch64-elf-objcopy -O binary "$d/kernel.elf" "$d/kernel.img"
 "$gcc" -E -P native/actor.ld.S -o "$d/actor.ld"
 compile display/initial/work_queues.ads
 compile net/keeper_policy.ads
+compile net/space_guard.ads
 for unit in images receive_image services disk_service desk_book image_digest space_loader desktop launch start; do
     compile display/initial/$unit.adb
 done
@@ -65,4 +66,15 @@ compile net/datagrams.adb
 } > "$d/factory.h"
 ./display/live-build.sh --vz
 CADET_VZ=1 ./sql/build.sh --station
+./native/link.sh "$d/nic.elf" net/nic.c -DAPPLE_VZ
+./native/link.sh "$d/ipv4.elf" net/ipv4.c
+./native/link.sh "$d/udp.elf" net/udp.c "$d/datagrams.o"
+"$gcc" --RTS=build/rts -gnat2022 -mgeneral-regs-only -O3 -fno-pie -Ilinda -c linda/tiles.adb -o "$d/tiles.o"
+compile linda/farm.adb
+(cd "$d" && "$ld" -z max-page-size=4096 --gc-sections -T actor.ld \
+    --defsym=bootstrap_entries=0x40103000 --defsym=elf_file=0x40110000 --defsym=segments=0x40140000 --defsym=startup_page=0x40150000 \
+    --defsym=_ada_start=_ada_farm board.o network_start.o network.o mmio.o vsock.o words.o farm.o tiles.o launch.o services.o \
+    disk_service.o desk_book.o image_digest.o space_loader.o keeper_policy.o work_queues.o receive_image.o images.o memory.o -o farm.elf)
+aarch64-elf-objcopy -O binary "$d/farm.elf" "$d/farm.bin"
+sh linda/vm.sh "$d/sql/libc.o" "$d"
 build/lua/lua-5.4.8/src/lua mac/pack.lua

@@ -1,4 +1,4 @@
-// Host bindings for trusted checkout tools. Never linked into a guest or app.
+// Host bindings for trusted Fennel tools and the Mac farm launcher.
 #import <Foundation/Foundation.h>
 #include <sys/event.h>
 #include <sys/wait.h>

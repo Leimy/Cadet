@@ -32,7 +32,10 @@ procedure Farm (Role, Hz, CPUs, Grant, Period : Word) with SPARK_Mode is
    Began, Waves, Completed, Peak, Charge, Requests, Waiting, Overlap : Word := 0;
    First_Start, First_End : Word := 0;
 
-   procedure Work is
+   procedure Work with
+     Pre => Hz >= 10000 and then
+       Role in Base .. Base + Word (Tiles.Stripe'Last) | Paint_Base .. Paint_Base + 959
+   is
       First, Last, CPU, Result, Lane : Word;
       Pixels : Tiles.Rectangle;
       R : Report;
@@ -92,7 +95,7 @@ procedure Farm (Role, Hz, CPUs, Grant, Period : Word) with SPARK_Mode is
 
    --  Between Dispatch and Join the owner can serve the network. No
    --  new wave can reuse a child slot until all receipts are collected.
-   procedure Join is
+   procedure Join with Pre => Hz >= 10000 is
       R : Report;
       Joining, Now, Base_Time, End_Time, Low, High : Word;
       Latest : Word := 0;
@@ -183,7 +186,7 @@ procedure Farm (Role, Hz, CPUs, Grant, Period : Word) with SPARK_Mode is
       Call (11, Policy, Left);
    end Install;
 
-   procedure Drive (Expected : Word) is
+   procedure Drive (Expected : Word) with Pre => Hz >= 10000 is
       R : Report;
       Op, N, Tick, Prior, Window : Word;
       Data : Network.Packet := (others => 0);

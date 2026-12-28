@@ -4,7 +4,8 @@ set -eu
 cd "$(dirname "$0")/.."
 . ./env.sh
 src=build/lua/lua-5.4.8/src
-out=build/linda/farm
+libc=${1:-build/net/initial/libc.o}
+out=${2:-build/linda/farm}
 dir=$out/lua
 mkdir -p "$dir"
 "$src/lua" build/policy/fennel --compile linda/coordinator.fnl > "$out/coordinator.lua"
@@ -23,10 +24,10 @@ for unit in lapi lcode lctype ldebug ldo ldump lfunc lgc llex lmem lobject lopco
     objects="$objects $obj"
 done
 clang "$@" -Wall -Wextra -Werror -c linda/vm.c -o "$dir/vm.o"
-aarch64-elf-ld -r -b binary "$out/coordinator.luac" -o "$dir/code.o"
+(cd "$out" && aarch64-elf-ld -r -b binary coordinator.luac -o lua/code.o)
 aarch64-elf-objcopy --rename-section .data=.rodata,alloc,load,readonly,data,contents "$dir/code.o"
 aarch64-elf-ld -z max-page-size=4096 --gc-sections --defsym=station_image=1 -T sql/engine.ld \
-    "$dir/vm.o" "$dir/code.o" $objects build/net/initial/libc.o build/sql/rt-*.o build/native/libcadet.a -o "$out/policy.elf"
+    "$dir/vm.o" "$dir/code.o" ${objects} "$libc" build/sql/rt-*.o build/native/libcadet.a -o "$out/policy.elf"
 id=$(shasum -a 256 "$out/policy.elf" | cut -d ' ' -f1)
 ./native/link.sh "$out/policy-entry.elf" sql/start.S -DSTATION_SPACE "-DENGINE_ID=\"$id\""
 aarch64-elf-size "$out/policy.elf"

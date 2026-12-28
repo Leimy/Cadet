@@ -16,6 +16,11 @@ for binary in "$app"/Contents/MacOS/*; do
     if grep -E 'qemu-system-|python3' "$tmp/strings"; then exit 1; fi
 done
 cd "$app/Contents/Resources"
+# Only the user-mode boot profiles differ after the privileged prefix.
+for role in desktop station farm; do
+    head -c 131072 "build/vz/$role.img" > "$tmp/$role.kernel"
+    cmp "$tmp/desktop.kernel" "$tmp/$role.kernel"
+done
 mkdir "$tmp/session"
 run() {
     env -i HOME="$tmp" TMPDIR="$tmp/" PATH=/usr/bin:/bin:/usr/sbin:/sbin \
@@ -95,3 +100,9 @@ grep 'PASS guest retirement' "$tmp/documents.log"
 "$root/mac/compare.sh"
 "$root/mac/reopen.sh" "$app"
 "$root/mac/dma-check.sh"
+# Exercise the menu handler from the extracted app without checkout tools.
+env -u CADET_TEST_PEER CADET_IMAGE_DIR="$tmp" PATH=/usr/bin:/bin:/usr/sbin:/sbin \
+    ../MacOS/Cadet --farm-test >"$tmp/farm.log" || { cat "$tmp/farm.log"; exit 1; }
+grep 'Station, workers and export observer use Apple Virtualization' "$tmp/farm.log"
+grep 'PASS native desktop matches independent observer' "$tmp/farm.log"
+grep 'PASS Cadet desktop farm launcher' "$tmp/farm.log" || { cat "$tmp/farm.log"; exit 1; }

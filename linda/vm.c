@@ -11,13 +11,13 @@
 #include <string.h>
 #include "actor.h"
 _Noreturn void policy_fault(unsigned code) { cadet_reply(code); }
-extern const char _binary_build_linda_farm_coordinator_luac_start[], _binary_build_linda_farm_coordinator_luac_end[];
+extern const char _binary_coordinator_luac_start[], _binary_coordinator_luac_end[];
 static const char *reader(lua_State *L, void *p, size_t *len) {
     (void)L;
     if (*(int*)p) { *len=0; return NULL; }
     *(int*)p=1;
-    *len=_binary_build_linda_farm_coordinator_luac_end-_binary_build_linda_farm_coordinator_luac_start;
-    return _binary_build_linda_farm_coordinator_luac_start;
+    *len=_binary_coordinator_luac_end-_binary_coordinator_luac_start;
+    return _binary_coordinator_luac_start;
 }
 static _Alignas(16) unsigned char arena[1700*1024];
 static size_t used;

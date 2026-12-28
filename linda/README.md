@@ -195,14 +195,14 @@ This tests losing a worker while its Station remains reachable. Loss of the Stat
 
 ## Forty workers and 240 tiles
 
-How much of the benefit of 32 more CPUs survives a trip through a durable tuple Space? Run the [benchmark](check-farm.fnl) from the same Apple silicon checkout. It uses private QEMU/HVF guests and leaves any existing Station alone.
+How much of the benefit of 32 more CPUs survives a trip through a durable tuple Space? Run the [benchmark](check-farm.fnl) from the same Apple silicon checkout. It defaults to Apple Virtualization and creates private guests. Any existing Station stays separate. See the [two-Mac requirements](../mac/README.md#watch-a-mandelbrot-space).
 
 ```sh
-./linda/build.sh
-./fnl linda/check-farm.fnl stud1.local --portable --trials 3
+./mac/build.sh
+./fnl linda/check-farm.fnl stud1.local --trials 3
 ```
 
-Omit the host and `--portable` for the two local cases. Use `--only 40` with a host to run just the distributed case. The default is one trial. The worker guests need 4, 10 and 34 vCPUs for one, eight and 32 workers respectively. The laptop also runs a four-vCPU Station. These are virtual CPUs. The test does not pin physical cores.
+Omit the host for the two local cases. For the previous QEMU comparison build `./linda/build.sh` and pass `--accel hvf --portable`. Use `--only 40` with a host to run just the distributed case. The default is one trial. The worker guests need 4, 10 and 34 vCPUs for one, eight and 32 workers respectively. The laptop also runs a four-vCPU Station. These are virtual CPUs. The test does not pin physical cores.
 
 Each tile contains 24 interleaved lines of a 7,680 × 5,760 Mandelbrot raster. Two [Fennel coordinators](coordinator.fnl) read the same initial snapshot and search from opposite ends. Only a successful claim starts work. Since no producer adds work during this run, meeting a ticket taken from the opposite end completes the search.
 
@@ -235,9 +235,13 @@ A batch fits one UDP datagram, with at most 32 distinct numbered tuple keys and 
 Run just the distributed case and its hosted comparison. Each trial repeats the computation with six preassigned tiles per worker, using the same guests and no Station traffic.
 
 ```sh
-./fnl linda/check-farm.fnl stud1.local --portable --only 40 --trials 3
-./fnl linda/check-farm.fnl stud1.local --portable --only 40 --trials 3 --hosted
+./fnl linda/check-farm.fnl stud1.local --only 40 --trials 3
+./fnl linda/check-farm.fnl stud1.local --only 40 --trials 3 --hosted
 ```
+
+On Apple Virtualization, three runs of the guest coordinator on 8 + 32 workers took **0.622, 0.754 and 0.778 s** for all 240 sums. Preassigned work took **0.797, 0.775 and 0.690 s**. The two medians (0.754 s and 0.775 s) were close compared with the variation between trials. Each run verified all sums and revision 720. The estimated lower bounds on first-wave overlap were 60.1, 25.1 and 51.5 ms. These measurements exclude VM startup and use the unpaced checksum workload.
+
+#### Earlier QEMU/HVF measurements
 
 These six guest measurements predate the final progress check and guest-managed Station renewals. With both enabled, a healthy control run took 0.648 s shared and 0.651 s preassigned, with zero takeovers. One run cannot establish a speed advantage.
 
@@ -260,47 +264,49 @@ Each trial checks every sum against the [independent reference](reference.fnl) o
 ### Losing a batch
 
 ```sh
-./fnl linda/check-farm.fnl stud1.local --portable --loss
-./fnl linda/check-farm.fnl stud1.local --portable --disconnect
-./fnl linda/check-batches.fnl
+./fnl linda/check-farm.fnl stud1.local --loss
+./fnl linda/check-farm.fnl stud1.local --disconnect
 ```
 
-The remote guest on `stud1.local` commits its first 32 results, then publishes the next wave in halves. The test relay kills just that QEMU child when the second half reaches the virtual NIC. The laptop guest knows nothing about the fault setting. From start through completion it receives no host recovery command, lost-ticket list or refuel.
+The remote guest on `stud1.local` commits its first 32 results, then publishes the next wave in halves. The test relay stops just that worker VM when the second half reaches the virtual NIC. The laptop guest knows nothing about the fault setting. From start through completion it receives no host recovery command, lost-ticket list or refuel.
 
 | Guest experiment | Remote results kept | Reclaimed by laptop | Final revision | Wall time |
 |---|---:|---:|---:|---:|
-| `--loss` | 48 | 16 | 736 | 3.776 s |
-| `--disconnect` | 48 | 48 | 768 | 3.377 s |
+| `--loss` | 48 | 16 | 736 | 4.001 s |
+| `--disconnect` | 48 | 48 | 768 | 3.743 s |
 
-These are individual runs. Both checked all 240 sums and the exact keys moved. In the first test the relay delivers the actual delayed frame after recovery. All 16 proposals return `closed` without another write. In the second, the relay exits with the guest and 32 extra prefetched tickets need new owners.
+These are individual Apple Virtualization runs. Both checked all 240 sums and the exact keys moved. In the first test the relay delivers the actual delayed frame after recovery. All 16 proposals return `closed` without another write. In the second, the relay exits with the guest and 32 extra prefetched tickets need new owners.
 
 **What makes takeover safe?** Once the searches meet, every ticket in this isolated benchmark has been taken. Before any moves, 240 creations, 240 claims and up to 240 completions give a maximum revision of 720. The [laptop coordinator](coordinator.fnl) checks that revision. If it falls short, the guest sleeps between observations. Progress resets the 750 ms timeout. After a quiet interval it reads a fresh snapshot, restarting if the Space changes during pagination.
 
 The timeout only triggers a proposal. The Station checks each observed holder and revision in a transaction. If the original holder wins the race, the laptop skips the finished ticket. If the move wins, the replacement must publish using the new revision. A slow worker can waste CPU, but it cannot overwrite the accepted result. This assumes one recovery coordinator and a reachable Station. It does not address loss of the Station or arbitrary network partitions. See [proof scope](../VERIFICATION.md#batched-tickets).
 
-Use `./fnl linda/check-coordinator.fnl` to exercise these races without VMs. Add `--hosted` to the two fault commands to try the older host-directed recovery path.
+Use `./fnl linda/check-coordinator.fnl` to exercise these races without VMs. The separate `./fnl linda/check-batches.fnl` harness still uses the QEMU board. Add `--hosted` to the two fault commands to try the older host-directed recovery path.
 
 ## Live image Space
 
-From a built Apple silicon checkout, run the eight-worker version here or add a second Mac for 32 more workers. See [the two-Mac setup](#native-workers-on-two-macs) for SSH and HVF prerequisites. Each run creates a private Station with its own persistent disk.
+Choose **Spaces → Paint Mandelbrot…** in the [native desktop](../mac/README.md#watch-a-mandelbrot-space). Pick **This Mac** to run eight workers, or **Both Macs** to add 32 over SSH. Desktop runs save to `~/Library/Application Support/Cadet/Images/m-XXXXXXXX/`. The commands below do the same thing from a checkout and save under `.cadet/`.
 
 ```sh
 ./mac/build.sh
-./linda/build.sh
 ./fnl linda/image.fnl --open
-./fnl linda/image.fnl stud1.local --portable --open
+./fnl linda/image.fnl stud1.local --open
 ```
 
-Choose one of the last two commands. The [native Cadet desktop](../mac/README.md#watch-a-mandelbrot-space) opens after the workers check their starting snapshot. The app uses Apple Virtualization. The worker farm and private Station still use the checkout’s QEMU/HVF tools. **Show workers** colors the tiles by host and labels the worker lanes. Select a tile for its ticket and revision. The slider lets you look back. **Latest** catches up. Publication is deliberately paced so you can see progress. Use the separate checksum benchmark for timings.
+Choose one of the last two commands. The [native Cadet desktop](../mac/README.md#watch-a-mandelbrot-space) opens after the workers check their starting snapshot. The desk, 10-vCPU local worker guest, optional 34-vCPU remote worker guest, private four-vCPU Station and independent four-vCPU observer all run on Apple Virtualization. Each worker guest reserves two CPUs for support tasks. The [Mac helper](../mac/node.inc) bridges Ethernet frames, and vsock carries control messages. The [guest Station](../net/space-service.c) decides which claims and publications commit. Both workers and the Station use their own guest network actors. **Show workers** colors the tiles by host and labels the worker lanes. Select a tile for its ticket and revision. The slider lets you look back. **Latest** catches up. Publication is deliberately paced so you can see progress. Use the separate checksum benchmark for timings.
 
-Leave the terminal running. Close the image window and reopen it from **Spaces → mandelbrot → Open**. Inspect `(c.info :mandelbrot)` at the temporary desktop prompt. After completion open `Mandelbrot.tiles` with **Spaces → Open saved image…** for offline replay. The same directory contains `image.png`, `replay.gif` and a standalone `index.html`. Replay uses evenly spaced frames. Use `--web` instead of `--open` for the optional browser viewer.
+For a command-line run, leave the terminal running. Close the image window and reopen it from **Spaces → mandelbrot → Open**. Inspect `(c.info :mandelbrot)` at the temporary desktop prompt. After completion open `Mandelbrot.tiles` with **Spaces → Open saved image…** for offline replay. The same directory contains `image.png`, `replay.gif` and a standalone `index.html`. Replay uses evenly spaced frames. Use `--web` instead of `--open` for the optional browser viewer.
 
-**Where is the Space?** The guest SQLite actor owns the Space on `.cadet/m-XXXXXXXX/shared.raw`. The printout gives the actual directory name. The `image` key describes the canvas, tile size, layout and palette. Each `tuple-N` starts as a rectangle request, becomes a claim and ends as a Linda tuple `[:pixels index data]` containing 1,280 palette indices. The index starts at zero in the top left. A successful finish stores the pixels and the worker receipt in one transaction. The Mac applies the palette.
+**Where is the Space?** The guest SQLite actor owns the Space on `shared.raw` inside the run directory. `sponsors.raw` holds the private guest ledger. Keep the directory together. The `image` key describes the canvas, tile size, layout and palette. Each `tuple-N` starts as a rectangle request, becomes a claim and ends as a Linda tuple `[:pixels index data]` containing 1,280 palette indices. The index starts at zero in the top left. A successful finish stores the pixels and the worker receipt in one transaction. The Mac applies the palette.
 
 After the command exits, use the printed path in place of the example below. This boots the saved Station and a fresh observer without any workers. It regenerates the viewer from the Space and works without the second Mac.
 
 ```sh
 ./fnl linda/image.fnl --reopen .cadet/m-XXXXXXXX --open
+
+# For a run started from the desktop
+export CADET_IMAGE_DIR="$HOME/Library/Application Support/Cadet/Images"
+./fnl linda/image.fnl --reopen "$CADET_IMAGE_DIR/m-XXXXXXXX" --open
 ```
 
 The native desktop reads the Space with its own network actors. An [independent observer](image.fnl) creates the exports through a separate Keel guest, even if you quit the app. It starts just before the layout revision and follows revisions, including any results that arrived during the read. This works because completed tickets in this Space are immutable. Neither observer participates in claiming or accepting work. The [Station](../net/space-service.c) serializes individual commits. The worker guests submit independently through their own network actors.
