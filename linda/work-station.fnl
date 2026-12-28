@@ -13,24 +13,50 @@
 (fn stop [] (h.info "../stop"))
 (fn serve [listener]
   (local cfg {:projections "../projections" :vz true :framed true :resident true :name :peer :width 32 :total 40})
-  (var (owner channel link) (values nil nil nil))
+  (var (owner channel link replay pid-used) (values nil nil nil nil nil))
+  (fn id [x] (and (= :string (type x)) (= 32 (length x)) (x:match "^[a-f0-9]+$")))
   (fn offer [fd pid]
     (local c (api.channel fd secret true))
     (local action (. (c.receive 4000) :action))
-    (assert (or (= action :status) (= action :paint) (= action :sum)))
-    (c.send {:state :available :paintVersion 7 :rays 4 : station : pid :workers 32 :cpus 34})
+    (assert (or (= action :status) (= action :paint) (= action :sum) (= action :merge)))
+    (local (here client) (h.addresses fd))
+    (local recovery (= action :merge))
+    (when recovery (set link (h.udp here)))
+    (c.send {:state :available :paintVersion 7 :mergeVersion 1 :rays 4 : station : pid
+             :workers 32 :cpus 34 :port (when recovery (link:port))})
     (when (not= action :status)
-      (assert (listener:ready 5000))
-      (set link (listener:accept))
+      (when (not recovery)
+        (assert (listener:ready 5000))
+        (set link (listener:accept))
+        (local [_ source] [(h.addresses link)])
+        (assert (= client source)))
       (local job (c.receive 5000))
-      (assert (and (= :string (type job.space)) (= 32 (length job.space)) (job.space:match "^%x+$")))
-      (local [_ client] [(h.addresses fd)])
-      (set cfg.socket link)
-      (local [_ source] [(h.addresses link)])
-      (assert (= client source))
-      (set cfg.space job.space)
-      (set cfg.image (= action :paint))
-      (set cfg.volatile (= true job.volatile))
+      (assert (id job.space))
+      (if recovery
+          (do
+            ;; Only a saved child of this service, never a supplied path.
+            ;; Its SQLite actor independently checks the parent and pool.
+            (assert (and (id job.projection) (not= job.projection job.space)
+                         (math.tointeger job.port) (<= 1024 job.port 65535)))
+            (local dir (.. cfg.projections "/" job.projection))
+            (local (kind _ private) (h.info dir))
+            (local (file size) (h.info (.. dir "/shared.raw")))
+            (when (not (and (= kind :dir) private (= file :file) (= size 1048576)))
+              (c.send {:state :missing})
+              (error "unknown projection"))
+            (link:connect client job.port)
+            (when (not (and (link:ready 3000)
+                            (= :open (carrier.verified c.token :reply (carrier.get link false)))))
+              (c.send {:state :unreachable})
+              (error "no UDP invitation from parent"))
+            (set replay {:vz true :resident true :image true :resume true :name :peer
+                         :projections cfg.projections :projection job.projection :space job.space
+                         :width 8 :total 40}))
+          (do
+            (set cfg.socket link)
+            (set cfg.space job.space)
+            (set cfg.image (= action :paint))
+            (set cfg.volatile (= true job.volatile))))
       (set channel c)))
   (fn cfg.accept [pid]
     (p.printf "Ready %s guest %d" station pid)
@@ -42,29 +68,46 @@
         (if (and ok channel) (set owner fd)
             (do (fd:close) (when link (link:close) (set link nil))))))
     (os.remove "../ready")
-    (when channel
+    (when (and channel (not replay))
       (carrier.put link true (carrier.signed channel.token :request :hello))
       (assert (and (link:ready 3000) (= :ready (carrier.verified channel.token :reply (carrier.get link true))))
               "no direct carrier")
+      (set pid-used pid)
       channel.token))
+  (fn attach-saved [pid]
+    (set pid-used pid)
+    (local ok (pcall carrier.put link false (carrier.signed channel.token :request :hello)))
+    (when (not (and ok (link:ready 3000) (= :ready (carrier.verified channel.token :reply (carrier.get link false)))))
+      (channel.send {:state :unreachable})
+      (error "no UDP route to parent"))
+    channel.token)
   (fn execute [_ _ policy]
     (fn command [action] (assert (= action (. (channel.receive 30000) :action))))
-    ;; The already installed guest coordinator verifies the seed snapshot
-    ;; and independently claims and publishes through its own NIC.
+    ;; Phase 3 opens the saved projection on replay. Only a new render
+    ;; reads the scene and acquires reservations.
     (policy.run 3)
-    (channel.send {:state :ready})
+    (channel.send {:state :ready :pid pid-used :projection (and replay replay.projection)})
     (command :go)
     (local result (policy.run 4))
     (channel.send result)
-    (when (not cfg.image)
+    (when (not (or replay cfg.image))
       (command :control)
       (policy.run 5)
       (channel.send {:state :computed})
       (command :report)
       (channel.send {:state :control :sums (policy.sums)}))
-    (p.printf "Completed %s, %d tiles, peak %d" cfg.space result.tiles result.peak))
-  (local (ok reason) (pcall guest cfg nil nil execute))
+    (p.printf "Completed %s, %d tiles, peak %d" (. (or replay cfg) :space) result.tiles result.peak))
+  (fn run []
+    ;; A VZ disk is selected before power-on. Retire the empty standby
+    ;; before opening the existing volume under its exclusive owner lock.
+    (guest cfg nil nil execute)
+    (when replay
+      (set replay.accept attach-saved)
+      (guest replay link nil execute)))
+  ;; Closing a job drops its session key and UDP route with it.
+  (local (ok reason) (pcall run))
   (when owner
+    (when (and replay (not ok)) (pcall channel.send {:state :failed}))
     (when ok
       (pcall channel.send {:state :retired})
       (pcall channel.receive 5000))

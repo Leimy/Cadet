@@ -24,6 +24,9 @@
         (. (status) :cursor))))
   (local links (api.children root))
   (assert (and (= links.local worker.projection) (not links.peer)))
+  ;; A local-only parent must fail before opening a network connection.
+  (local (ok reason) (pcall api.remote "unused.invalid" root))
+  (assert (and (not ok) (string.find (tostring reason) "parent has no registered peer projection")))
   (local child (api.mount worker.disk-root))
   (api.station worker.disk-root
     (fn [state _ read]

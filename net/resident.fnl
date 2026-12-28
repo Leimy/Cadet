@@ -65,15 +65,20 @@
                 true))
         (and (= action :attach) (< (count links) limit))
         (let [paired (and ?vz req.workerKey)
-              link (if paired (host.tcp req.client (. (require :linda.channel) :port)) (host.udp req.server))]
-          (when (not paired) (link:connect req.client (number req.port)))
+              framed (and paired (not req.datagram))
+              link (if framed (host.tcp req.client (. (require :linda.channel) :port)) (host.udp req.server))]
+          (when (not framed) (link:connect req.client (number req.port)))
           (local new (c.route link))
           ;; Only the private Unix owner may pair this route with the
           ;; authenticated worker session. No key is accepted over UDP.
           (when paired
-            (set new.framed true)
+            (set new.framed framed)
             (assert (= 64 (length req.workerKey)))
-            (set new.token (io-stream.unhex req.workerKey)))
+            (set new.token (io-stream.unhex req.workerKey))
+            ;; Initiate the UDP path from the desktop before the peer
+            ;; retires its standby and opens the saved disk.
+            (when (not framed)
+              (c.put link false (c.signed new.token :reply :open))))
           (tset links link conn) (tset consoles conn new)
           (set peak (math.max peak (count links)))
           (send conn {:result ready :port (link:port) :token (io-stream.hex new.token)})

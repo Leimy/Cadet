@@ -28,7 +28,7 @@
                (local reply (request (.. tag body)))
                (assert (= tag (reply:sub 1 37)))
                (reply:sub 38))))))
-  (local (ok result) (xpcall use debug.traceback state connect read (fn [] (client.manage cfg :status))))
+  (local (ok result) (xpcall use debug.traceback state connect read (fn [] (client.manage cfg :status)) root))
   (client.finish cfg server)
   (assert ok result)
   result)
@@ -44,15 +44,27 @@
             (p.run ["ln" "-s" dir (.. tmp "/volumes")])
             (set result (open-station (.. tmp "/volumes/" name) use))))
         result)))
+(fn directory [state read]
+  (local result {:id state.space})
+  (read (fn [rpc]
+    (local list (rpc (.. "children " state.space)))
+    (each [pool id (list:gmatch "(%a+) (%x+)")] (tset result pool id))))
+  result)
 (fn children [parent]
   (assert (= :file (h.info (.. parent "/shared.raw"))) "expected a saved image Space")
+  (station parent (fn [state _ read] (directory state read))))
+(fn remote [host parent]
+  (assert (= :file (h.info (.. parent "/shared.raw"))) "expected a saved image Space")
   (station parent
-    (fn [state _ read]
-      (local result {:id state.space})
-      (read (fn [rpc]
-        (local list (rpc (.. "children " state.space)))
-        (each [pool id (list:gmatch "(%a+) (%x+)")] (tset result pool id))))
-      result)))
+    (fn [state _ read status root]
+      (local links (directory state read))
+      (local id (assert links.peer "parent has no registered peer projection"))
+      (local r ((. (require :linda.channel) :replay) root host links.id id))
+      (set r.before state.cursor)
+      (set r.after (. (status) :cursor))
+      (assert (= r.after (+ r.before r.stored)) "unexpected parent revision")
+      (set r.rendered r.tiles)
+      r)))
 (fn mount [path]
   (local (dir id) (path:match "^(.+)/(%x+)$"))
   (assert (and id (= 32 (length id)) (= :file (h.info (.. path "/shared.raw")))) "expected a child Space directory")
@@ -81,7 +93,7 @@
           (assert (> after before)))))
       child)))
 (fn merge [parent child]
-  (assert (and (> child.head 1) (= :file (h.info (.. parent "/shared.raw")))))
+  (assert (and (>= child.head 1) (= :file (h.info (.. parent "/shared.raw")))))
   (station parent
     (fn [state connect _ status]
       (assert (= state.space child.parent) "wrong parent Space")
@@ -89,7 +101,7 @@
       (connect {:width 8 :total (if (= child.pool :peer) 40 8) :vz true :image true :resident true
                 :space child.parent :resume true :projection child.id :projections child.dir}
         (fn [_ _ policy] (policy.run 3) (set report (policy.run 4))))
-      (assert (and (= report.tiles 0) (> report.merges 0)))
+      (assert (and (= report.tiles 0) (= (> report.merges 0) (> child.head 1))))
       (assert (= (- child.head 1) (+ report.stored report.duplicates report.fenced)))
       {:stored report.stored :duplicates report.duplicates :fenced report.fenced :before state.cursor :after (. (status) :cursor) :merges report.merges :rendered report.tiles})))
-{: station : children : mount : merge}
+{: station : children : mount : merge : remote}

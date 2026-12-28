@@ -169,3 +169,29 @@
 (pipeline 8)
 (pipeline 32)
 (print "PASS independent refills, full snapshot pool, partial polls, fenced receipts and tail drain")
+
+;; A reboot can find no committed tiles, even after a guest took work.
+;; Supply no launch, join, append or seal function. Any such call fails.
+(each [_ count (ipairs [0 3])]
+  (local child (string.rep "b" 32))
+  (var fetched 0)
+  (fn reopen [id parent _ lanes resume]
+    (assert (and (= child id) (= space parent) (= lanes 32) resume))
+    count)
+  (fn fetch [_ index]
+    (set fetched (+ 1 fetched))
+    (assert (<= 1 index count))
+    (values (- index 1) 32 (+ index 241) 20))
+  (fn query [body rows busy]
+    (assert (and (= body (.. "merge " space " " child " peer 1 1 last "))
+                 (not busy) (= 3 count (length rows))))
+    (values "stored 501;duplicate 502;stale" count))
+  (fn complete [moves packets merges stored duplicates fenced]
+    (assert (and (= fetched count) (= 0 (length moves))
+                 (= packets merges stored duplicates fenced (if (= count 0) 0 1))))
+    (error stop))
+  (local (ok reason) (pcall run {:width 8 :total 40 : space : child : split : query : fetch
+                                 :project reopen :ready (fn []) :done complete
+                                 :natural tonumber :check assert :split_wave 5}))
+  (assert (and (not ok) (= reason stop)) reason))
+(print "PASS empty and mixed peer replays use only committed rows")

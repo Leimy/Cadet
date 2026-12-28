@@ -14,7 +14,7 @@ procedure Farm (Role, Hz, CPUs, Grant, Period : Word) with SPARK_Mode is
    Base : constant Word := 64;
    Paint_Base : constant Word := 512;
    Paint_Page : constant Word := 16#400B_0000#;
-   Image : Boolean := False;
+   Image, Replaying : Boolean := False;
    --  Keep each panel in a separate page of the existing endowment.
    --  Only the owner writes, before Phase 1. Tile actors get one RO map.
    Scene_Base : constant Word := Shared + 20 * 4096;
@@ -108,7 +108,9 @@ procedure Farm (Role, Hz, CPUs, Grant, Period : Word) with SPARK_Mode is
       Fail;
    end Work;
 
-   procedure Dispatch (Count : Word) is
+   procedure Dispatch (Count : Word)
+     with Pre => not Replaying
+   is
       R : Report;
       Tile, Lane, T : Word;
    begin
@@ -277,6 +279,7 @@ procedure Farm (Role, Hz, CPUs, Grant, Period : Word) with SPARK_Mode is
       end loop;
       --  Only the remote test actor can be asked to split a publication.
       Image := Msg (4) in 3 .. 5;
+      Replaying := Msg (4) = 5;
       Require (Image or Msg (4) = 0 or (Width = 32 and Msg (4) in 1 .. 2));
       Store (Input + 56, Msg (4));
       Startup := (1, 48, Width, 0, Hz, Msg (2), others => 0);
@@ -344,7 +347,10 @@ procedure Farm (Role, Hz, CPUs, Grant, Period : Word) with SPARK_Mode is
          N := Load (Output + 16);
          case Op is
             when 12 =>
-               Require (Journal /= 0 and Phase <= 1 and N in 1 .. 4);
+               --  Replay can open the projection and fetch committed rows.
+               --  Never append or seal new rows during this boot.
+               Require (Journal /= 0 and Phase <= 1 and N in 1 .. 4
+                        and (not Replaying or N in 1 | 4));
                Call (17, Journal);
                loop
                   Control (4, Journal, Hz / 500, 0, 0, R);
@@ -378,7 +384,7 @@ procedure Farm (Role, Hz, CPUs, Grant, Period : Word) with SPARK_Mode is
                     + (Window / Unit - Began / Unit) * 2 ** 25 + Completed * 2 ** 50;
                end if;
             when 3 =>
-               Require (Phase in 1 .. 2 and N <= Width);
+               if Replaying or Phase not in 1 .. 2 or N > Width then Fail; end if;
                Dispatch (N);
             when 4 => Join (N mod 2 = 1, (if Image then N / 2 else 32));
             when 8 =>
@@ -498,7 +504,7 @@ begin
             Network.Read_Command (Port, Msg);
             exit when Msg (0) = 0;
             if Msg (0) = Start_Wave then
-               Require (Policy = 0);
+               if Replaying or Policy /= 0 then Fail; end if;
                Dispatch (Msg (1));
             elsif Msg (0) = Join_Wave then
                Require (Policy = 0);

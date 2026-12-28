@@ -65,4 +65,43 @@
         (s.send owner {:action :detach})
         (assert (= :detached (. (h.json (s.line owner)) :status)))
         (c.send {:action :closed})))))
-{: path : key : channel : connect : port : work}
+;; Replay keeps the authenticated control stream, but all guest frames
+;; travel as signed datagrams between the two observed IPv4 endpoints.
+(fn replay [root host space projection]
+  (var result nil)
+  (connect host :merge
+    (fn [fd c hello]
+      (assert (= 1 hello.mergeVersion) "update the paired worker for UDP replay")
+      (local (server client) (h.addresses fd))
+      (with-open [owner (h.socket (.. root "/control"))]
+        (s.send owner {:action :attach : client : server :port hello.port
+                       :datagram true :workerKey (s.hex c.token)})
+        (local route (h.json (s.line owner)))
+        (assert (= route.token (s.hex c.token)))
+        (fn transfer []
+          (c.send {: space : projection :port route.port})
+          (local boot (c.receive 75000))
+          (assert (not= boot.state :unreachable) "no UDP route between the paired Macs")
+          (assert (not= boot.state :missing) "paired worker has no saved copy of this projection")
+          (assert (and (= boot.state :ready) (= boot.projection projection)
+                       (not= boot.pid hello.pid)) "worker could not reopen its projection")
+          (c.send {:action :go})
+          (local report (c.receive 75000))
+          (assert (not= report.state :failed) "replay interrupted, retry the same parent and worker")
+          (assert (and (= report.state :done) (= report.projection projection)
+                       (= 0 report.charge report.tiles report.waves report.moves)
+                       (= report.requests report.batches)) "invalid worker replay report")
+          (assert (= :retired (. (c.receive 15000) :state)))
+          (s.send owner {:action :sample})
+          (local stats (h.json (s.line owner)))
+          (assert (= report.requests (. stats.tx 1) (. stats.rx 1)) "incomplete UDP replay")
+          (set report.pid boot.pid)
+          (set report.standby hello.pid)
+          (set result report))
+        (local (ok why) (pcall transfer))
+        (s.send owner {:action :detach})
+        (assert (= :detached (. (h.json (s.line owner)) :status)))
+        (assert ok why)
+        (c.send {:action :closed}))))
+  result)
+{: path : key : channel : connect : port : work : replay}

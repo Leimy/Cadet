@@ -1,6 +1,16 @@
 (local api (require :linda.projections))
 (local p (require :host.probe))
 (local [path action target] arg)
+(fn receipt [r]
+  (p.printf "%d merges, parent revision %d -> %d, %d tiles rendered" r.merges r.before r.after r.rendered)
+  (p.printf "%d stored, %d duplicates, %d superseded" r.stored r.duplicates r.fenced))
+(when (= path "--remote")
+  (assert (and action target) "usage: --remote HOST PARENT")
+  (local result (api.remote action target))
+  (p.printf "%s reopened %s in guest %d (standby %d), %d UDP exchanges"
+            action result.projection result.pid result.standby result.requests)
+  (receipt result)
+  (os.exit 0))
 (when (= path "--list")
   (local root (api.children (assert action "supply a parent directory")))
   (print "Parent" root.id)
@@ -11,9 +21,7 @@
 (p.printf "%s at revision %d, %d tiles from %s at %d (%s)" child.id child.head (- child.head 1)
           child.parent child.cut child.pool)
 (if (= action "--merge")
-    (let [r (api.merge (assert target "supply the saved parent directory") child)]
-      (p.printf "%d merges, parent revision %d -> %d, %d tiles rendered" r.merges r.before r.after r.rendered)
-      (p.printf "%d stored, %d duplicates, %d superseded" r.stored r.duplicates r.fenced))
+    (receipt (api.merge (assert target "supply the saved parent directory") child))
     action
     (let [row (assert (. child.tiles action) "key outside this projection")]
       (p.printf "%s at %d, parent reservation %d, %s%d" action row.rev row.base child.pool row.lane)

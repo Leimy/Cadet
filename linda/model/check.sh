@@ -47,6 +47,7 @@ run_model Projection
 run_model EarlySend 'Invariant Sealed is violated'
 run_model EarlyPublish 'Invariant Whole is violated'
 run_model LoseChild 'Invariant Durable is violated'
+run_model RestartRender 'Invariant NoRecompute is violated'
 
 model=Pipeline
 run_model Pipeline

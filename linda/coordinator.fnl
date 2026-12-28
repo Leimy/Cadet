@@ -393,6 +393,8 @@
           (set wave pending))
         (when previous (publish-sums previous 1 (length previous.tiles)))))
   (when (and (not resume) (not peer) (= total 40)) (recover))
+  (when resume
+    (check (and (= sealed (+ stored duplicates fenced)) (= 0 (length moved)))))
   (io.done moved batches merges stored duplicates fenced)
 
   ;; Matched fixed-assignment control. Keep the results in this actor
