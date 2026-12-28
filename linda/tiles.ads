@@ -1,0 +1,14 @@
+--  The Linda client's application actor sees only a private copy of a
+--  datagram. Complete a tile result before the UDP actor transmits it.
+package Tiles with Pure, SPARK_Mode is
+   type Word is mod 2 ** 64 with Size => 64;
+   type Packet is array (1 .. 1472) of Character with Convention => C;
+   procedure Complete (Data : in out Packet; Length : Word; Used : out Word)
+     with Export, Convention => C, External_Name => "complete_tile",
+          Global => null, Pre => Length <= Packet'Length,
+          Post => Used <= Packet'Length and
+            (if Used /= Length then
+               Length >= 37 and Used > Length and
+               (for all I in Data'Range =>
+                 (if Word (I) <= Length then Data (I) = Data'Old (I))));
+end Tiles;

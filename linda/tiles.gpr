@@ -1,0 +1,11 @@
+project Tiles is
+   for Target use "aarch64-elf";
+   for Runtime ("Ada") use Tiles'Project_Dir & "../build/rts";
+   for Source_Dirs use (".");
+   for Source_Files use ("tiles.ads", "tiles.adb");
+   for Object_Dir use "../build/linda/proof";
+   package Builder is
+      for Global_Compilation_Switches ("Ada") use
+        ("-gnateT=" & Tiles'Project_Dir & "../build/display/target.atp", "-gnat2022");
+   end Builder;
+end Tiles;

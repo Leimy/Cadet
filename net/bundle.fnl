@@ -8,7 +8,7 @@
   (local bin (real (string.match (p.run ["which" "qemu-system-aarch64"]) "^(.+)\n$")))
   (local prefix (assert (bin:match "^(.*)/bin/[^/]+$")))
   (p.run ["mkdir" "-p" (.. dir "/bin") (.. dir "/share") (.. dir "/lib")])
-  (p.run ["cp" bin (.. dir "/qemu")])
+  (p.run ["cp" bin (.. dir "/qemu-system-aarch64")])
   (each [_ rom (ipairs ["efi-virtio.rom" "pxe-virtio.rom"])]
     (p.run ["cp" (.. prefix "/share/qemu/" rom) (.. dir "/share/")]))
   (local libs {})
@@ -23,7 +23,7 @@
               (p.run ["cp" dest (.. dir "/lib/" name)])
               (table.insert pending dest)))))
   (p.write (.. dir "/bin/qemu-system-aarch64")
-           "#!/bin/sh\ndir=$(cd \"$(dirname \"$0\")\"/.. && pwd)\nexport DYLD_LIBRARY_PATH=\"$dir/lib\"\nexec \"$dir/qemu\" -L \"$dir/share\" \"$@\"\n")
+           "#!/bin/sh\ndir=$(cd \"$(dirname \"$0\")\"/.. && pwd)\nexport DYLD_LIBRARY_PATH=\"$dir/lib\"\nexec \"$dir/qemu-system-aarch64\" -L \"$dir/share\" \"$@\"\n")
   (p.run ["chmod" "755" (.. dir "/bin/qemu-system-aarch64")]))
 (fn package [opts]
   (local paths ["build/policy/host-fnl" "build/policy/fennel" "build/spaces/cadet" "build/storage/store"
@@ -36,6 +36,15 @@
       (p.extend paths ["build/native/guest.img" "build/native/clerk.elf"]))
   (local actors (if opts.initial "build/net/initial/" "build/net/stack/"))
   (each [_ name (ipairs [:nic :ipv4 :udp :busy])] (table.insert paths (.. actors name ".elf")))
+  (when opts.tiles
+    (p.extend paths ["display/live.fnl" "display/install.fnl" "display/volume.fnl" "mac/live.lua"
+                     "linda/node.fnl" "linda/tuples.fnl" "build/display/desktop.img"
+                     "build/linda/worker.elf"])
+    (each [_ name (ipairs [:nic :ipv4 :udp])]
+      (table.insert paths (.. actors "client-" name ".elf")))
+    (each [_ name (ipairs [:display :clock :simulation])]
+      (table.insert paths (.. "build/display/live/" name ".elf"))
+      (table.insert paths (.. "build/display/live/" name ".source"))))
   (when opts.station (p.extend paths ["net/station.fnl" (.. actors "service.elf")]))
   (when opts.resident
     (p.extend paths ["net/launch.fnl" "net/resident.fnl" "net/shared.fnl"])
@@ -49,7 +58,7 @@
     (local args (p.extend ["env" "COPYFILE_DISABLE=1" "tar" "-czhf" "-"] paths))
     (when opts.portable
       (qemu dir)
-      (p.extend args ["-C" dir "qemu" "bin" "lib" "share"]))
+      (p.extend args ["-C" dir "qemu-system-aarch64" "bin" "lib" "share"]))
     (set data (p.run args 120))))
   data)
 (fn ssh [name command]

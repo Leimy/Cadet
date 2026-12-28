@@ -21,6 +21,20 @@ In the last full run, all **52 TLA+ models** completed their configured runs. Th
 
 [Run the crash experiment](linda/README.md#ship-once-after-a-crash) and use the focused checks below. The formal results assume a single serialized authority and durable storage. They do not prove the SQLite transaction implementation, input parsing, C comparisons, transport, eventual delivery or any external carrier's behavior. Only insertion in this simulated manifest counts as dispatch.
 
+## Native Linda workers
+
+**Each tile has one accepted result even when two machines compute it.** The [two-host run](linda/README.md#native-workers-on-two-macs) uses the same Station guard, Lean fencing and terminal-state theorems, and TLA+ ticket model described below. A local timeout proposes a move of one observed revision. The serialized Station determines the winner. The test retains the emitted UDP frame across a real worker guest kill and delivers it after recomputation. It checks the final cursor as well as all six results.
+
+GNATprove discharged 63 checks for [Tiles](linda/tiles.ads), including runtime bounds, termination and preservation of the existing request prefix when extending a packet. The [user-mode adapter](net/client-service.c) enforces the input length precondition. Reproduce after `./linda/build.sh` with the following commands.
+
+```sh
+. ./env.sh
+gnatprove -Plinda/tiles.gpr -j2 --mode=all --checks-as-errors=on --report=all --level=2 -U
+./fnl linda/reference.fnl
+```
+
+The [serial reference](linda/reference.fnl) checks the fixed workload experimentally. The proof does not establish numerical equivalence, the C ABI, progress under network loss, peer honesty or a timing bound.
+
 ## Recoverable pick tickets
 
 **A ticket can publish at most one final result. Only the current holder at the exact current revision can finish it.** The [Station's user-mode SQLite adapter](net/space-service.c) reads the row, calls [Space_Guard.Ticket](net/space_guard.ads), and commits the new value, receipt and revision in a single transaction. The same key holds the input while assigned and the result after completion. Ordinary merges cannot replace a managed row. A replay reads the last receipt without writing.

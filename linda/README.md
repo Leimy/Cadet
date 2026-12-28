@@ -153,6 +153,46 @@ Each tile covers every sixth scan line of a 960 × 720 Mandelbrot image, spreadi
 
 The arithmetic runs on the Mac. The guest owns the shared queue. This measures one coarse-grained job on one machine. Each reservation scans a snapshot and each state change commits to disk. Small messages, frequent barriers or exchanging matrix boundaries would stress those costs. There is no MPI or PVM benchmark here.
 
+## Native workers on two Macs
+
+One Mac hosts a private Keel Station and a worker guest. A second Mac runs another worker guest. Each worker asks for any available `[:tile i]` in the same Linda Space and publishes `[:result i sum]` at the revision it claimed. A faster worker can take the next available tile without waiting for its peer.
+
+From a [source checkout](../README.md#reproduce-on-apple-silicon) with QEMU, run this on an Apple silicon Mac. Replace the hostname with a second Apple silicon Mac accessible over SSH. Omit the hostname and `--portable` to run both workers locally.
+
+```sh
+./linda/build.sh
+./fnl linda/check-native.fnl stud1.local --portable
+```
+
+The [harness](check-native.fnl) starts fresh guests and disposable volumes. It leaves the normal Station alone. SSH stages the worker bundle and carries control and observations. The guests exchange claims and results via UDP, with Ethernet frames carried over the LAN. The portable bundle includes QEMU. Four vCPUs per guest is the default. `--cpus` and `--peer-cpus` select the worker guest sizes. Each still runs one numerical worker. Use `--trials 1` for a quick run.
+
+### Where the computation runs
+
+The [hosted Fennel controller](node.fnl) matches tuples, reserves work, monitors progress and renews 250 ms grants from a finite guest ledger. The [worker ELF](build.sh) occupies the network application slot in each private desktop. The desktop boots that program from its collection. The [SPARK routine](tiles.adb) computes the tile and appends its sum to the completion message inside the guest. The existing user-mode [channel adapter](../net/client-service.c) hands this to the separate UDP, IP and NIC actors. The Station's guest SQLite actor decides whether the revision can publish. Keel knows nothing about tiles or Linda.
+
+The numerical job covers 1,920 × 1,440 pixels, up to 600 iterations per pixel, spread over six interleaved tiles. The integer-only actor ABI uses 26 fractional bits with division toward zero. This workload differs from the floating-point hosted demo. Regenerate the six expected sums with `./fnl linda/reference.fnl`. That independent serial program walks the entire raster in row order. Every run checks each tile separately, for a combined escape count of **487,712,714**.
+
+### Measuring the run
+
+A three-trial run on the laptop and `stud1.local` with four vCPUs per worker guest gave these times in seconds.
+
+| Workers | Trial 1 | Trial 2 | Trial 3 | Median |
+|---|---:|---:|---:|---:|
+| Laptop alone | 1.490 | 1.471 | 1.472 | 1.472 |
+| Laptop and peer | 1.026 | 0.962 | 0.924 | 0.962 |
+
+The median speedup was **1.53×**. Both Macs completed three tiles each in these paired trials. The laptop's monotonic clock times the start signal through worker completion reports. This includes coordination, networking, computation, refueling and result publication. Packaging, boot, seeding and the final check are outside the interval. The small sample and six coarse tasks limit what this says about scaling.
+
+### Losing the remote worker
+
+The fault trial pauses after the laptop publishes two results and the peer publishes one. It lets the peer claim the fourth tile, buffers its outgoing completion frame and kills that QEMU guest. The remote Mac and its test relay stay up to deliver the delayed frame later. The harness checks that three results and one outstanding claim are durable and releases the laptop. The local worker receives no ticket ID or takeover instruction. After finishing the other available work it watches the held ticket for 750 ms. If the revision stays unchanged it asks the Station to transfer that exact attempt and recomputes the tile. The same supervisor runs during healthy trials.
+
+A slow worker can trigger unnecessary recomputation. The [revision check](../VERIFICATION.md#recoverable-pick-tickets) makes that safe. If the peer finishes first, the transfer loses. If the transfer wins, the old attempt can no longer publish. The test releases the original frame after recovery and expects `closed`. Six creations, six claims and six completions give revision 18. Exactly one handoff gives revision 19. The late result adds nothing.
+
+In the halfway test, the laptop published five results and the peer published one. Ticket `tuple-5` moved from revision 13 to 18. Recovery finished at revision 19 in 2.626 seconds, including the test barrier, guest shutdown check and timeout. The deliberate guest kill can print `missing resident receipt`. The harness requires abnormal guest termination followed by successful recovery.
+
+This tests losing a worker while its Station remains reachable. Loss of the Station itself would stop new authoritative claims and commits until recovery.
+
 ## Scope and checks
 
 [The library](tuples.fnl) implements a subset of [Linda's tuple operations](https://lindaspaces.com/book/chap3.html). There is no process-generating `eval`. It scans a small Space and matches fixed-length vectors of integers and word tokens with optional hyphens within Cadet's 240-character encoded value limit. Reserve keys of the form `tuple-1` for the library. On the warehouse Station, `order-<generation>-<sale>` and its `dispatch-` record are managed. Use `jobs`, `inspect` and `reserve` to work with those orders. Match order is unspecified. Use `(c.compact :main)` if the practice journal's eight-event tail fills.
