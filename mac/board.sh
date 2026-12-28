@@ -70,10 +70,11 @@ CADET_VZ=1 ./sql/build.sh --station
 ./native/link.sh "$d/ipv4.elf" net/ipv4.c
 ./native/link.sh "$d/udp.elf" net/udp.c "$d/datagrams.o"
 "$gcc" --RTS=build/rts -gnat2022 -mgeneral-regs-only -O3 -fno-pie -Ilinda -c linda/tiles.adb -o "$d/tiles.o"
+compile linda/rays.adb
 compile linda/farm.adb
 (cd "$d" && "$ld" -z max-page-size=4096 --gc-sections -T actor.ld \
     --defsym=bootstrap_entries=0x40103000 --defsym=elf_file=0x40110000 --defsym=segments=0x40140000 --defsym=startup_page=0x40150000 \
-    --defsym=_ada_start=_ada_farm board.o network_start.o network.o mmio.o vsock.o words.o farm.o tiles.o launch.o services.o \
+    --defsym=_ada_start=_ada_farm board.o network_start.o network.o mmio.o vsock.o words.o farm.o rays.o tiles.o launch.o services.o \
     disk_service.o desk_book.o image_digest.o space_loader.o keeper_policy.o work_queues.o receive_image.o images.o memory.o -o farm.elf)
 aarch64-elf-objcopy -O binary "$d/farm.elf" "$d/farm.bin"
 sh linda/vm.sh "$d/sql/libc.o" "$d"

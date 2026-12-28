@@ -17,7 +17,16 @@
         (local pos (% (* i 97) count))
         (local central (and (<= 10 (% pos 20) 17) (<= 3 (// pos 20) 8)))
         (when (= central (= pass 1)) (tset order (+ 1 (length order)) (+ pos 1))))))
-  (fn key [n] (if image (. order (+ 1 (% (+ n 31) count))) n))
+  (var rays false)
+  (fn key [n]
+    (if rays
+        ;; Adjacent tickets sample the same rectangle on opposite sides.
+        ;; Flip the lane assignment in later waves on both guest widths.
+        (let [pair (// (- n 1) 2)
+              pos (% (+ 53 (* pair 37)) 120)
+              side (% (+ n (// pair 4) (// pair 16)) 2)]
+          (+ 1 (* (// pos 10) 20) (% pos 10) (* side 10)))
+        image (. order (+ 1 (% (+ n 31) count))) n))
   (local step (if peer -1 1))
   (var cursor (if peer count 1))
   ;; This benchmark starts from a frozen, freshly seeded Space. Verify
@@ -36,12 +45,16 @@
   (check (= last count))
   (when image
     (local layout (split (io.query "read 241 240") "_"))
-    (check (and (= (. layout 1) (.. space " 241;241 image layout mandelbrot"))
+    (set rays (= (. layout 1) (.. space " 241;241 image layout rays")))
+    (check (and (or rays (= (. layout 1) (.. space " 241;241 image layout mandelbrot")))
                 (= (. layout 2) "640") (= (. layout 3) "480") (= (. layout 4) "32")
-                (= (. layout 5) "40") (= (. layout 6) :row) (= (. layout 7) :ocean62)
-                (or (= (length layout) 7) (= (length layout) 10))))
-    (when (= (length layout) 10)
-      (io.viewport [(natural (. layout 8)) (natural (. layout 9)) (natural (. layout 10))])))
+                (= (. layout 5) "40") (= (. layout 6) :row)
+                (if rays (and (= (. layout 7) :orbit62) (= (length layout) 11))
+                    (and (= (. layout 7) :ocean62) (or (= (length layout) 7) (= (length layout) 10))))))
+    (if rays (io.scene [(natural (. layout 8)) (natural (. layout 9))
+                        (natural (. layout 10)) (natural (. layout 11))])
+        (= (length layout) 10)
+        (io.viewport [(natural (. layout 8)) (natural (. layout 9)) (natural (. layout 10))])))
 
   (fn batch [op rows]
     (var body (.. "batch " space " " op " "))

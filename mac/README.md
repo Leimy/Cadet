@@ -1,12 +1,12 @@
 # Cadet for Apple silicon
 
-[Download the Mac app](https://github.com/Leimy/Cadet/releases/download/v0.1.0-alpha.4/Cadet-arm64.zip) · [Verify and install](../release/README.md)
+[Download the Mac app](https://github.com/Leimy/Cadet/releases/download/v0.1.0-alpha.5/Cadet-arm64.zip) · [Verify and install](../release/README.md)
 
 Double-click `Cadet.app` on an Apple silicon Mac running macOS 15 or later. The clock and simulation run inside one Keel VM. Click **Guided tour**. A second app window opens a fresh guest with its own temporary disks. Press Return with an empty prompt or click **Run step**. You can type other Fennel forms between steps. **Finish tour** closes that guest and discards its edits. Closing the window also works. The regular desktop saves changes.
 
 **Spaces** lists the names visible to your prompt. Choose **Open** to read the values, **Info** for details such as a fork's parent, or **Fork…** where available to prepare a command. Replace the selected name and press Return. **Actors** inspects the running drawings. **Guide** prints examples. Up and Down recall commands.
 
-The [15 steps in Preview 4](Tour.fnl) use the real Fennel prompt. You can also open the temporary guest directly with `/Applications/Cadet.app/Contents/MacOS/Cadet --tour`. A separate guest isolates the example data. Fennel still runs as your Mac user.
+The [15 steps in Preview 5](Tour.fnl) use the real Fennel prompt. You can also open the temporary guest directly with `/Applications/Cadet.app/Contents/MacOS/Cadet --tour`. A separate guest isolates the example data. Fennel still runs as your Mac user.
 
 Try these in the regular desktop.
 
@@ -74,9 +74,39 @@ Use trusted functions of up to 120 bytes that return an integer or token. The fu
 
 The [AppKit window](document.inc) uses a [session adapter](document-session.inc) to send commands to the [existing owner session](documents.lua). It shares the REPL's serialized path to the guest collection. The hosted calculation uses the existing input tracker. Keel receives no new system calls, desktop policy or privileged code.
 
+### Raytrace Orbit
+
+Choose **Spaces → Raytrace Orbit…** on the regular desktop. Leave the fork name as `relit`. **This Mac** runs eight SPARK workers in a 10-vCPU guest. **Both Macs** adds 32 on a [paired Station](../linda/README.md#pair-a-worker-station). Both views progress together in one window. A teal or orange overlay identifies the worker when you select **Show workers**. The timeline becomes available after completion.
+
+On an empty desktop the first run does the equivalent of these commands. Existing settings are reused on subsequent runs.
+
+```fennel
+(c.new :scene)
+(c.put :scene :stage :orbit)
+(c.put :scene :camera 8)
+(c.put :scene :light 2)
+(c.fork :scene :relit)
+(c.put :relit :light 10)
+```
+
+The regular desktop owns those two persistent Spaces. To move the light, type `(c.put :relit :light 6)` there and run **Raytrace Orbit…** again. Or double-click **light** in **Spaces → relit → Open** and edit it. **Publish selected** would change the parent. Leave it alone to preserve the comparison.
+
+To compare two camera distances with the same lighting, enter these commands and type `closeup` in **Scene fork**.
+
+```fennel
+(c.fork :relit :closeup)
+(c.put :closeup :camera 7)
+```
+
+The left panel uses the immediate parent, the right its fork. Light positions run from 0 (left) through 6 (center) to 12 (right). Camera distances run from 7 (close) to 12 (far). Use whole numbers. The SPARK program provides the fixed Orbit stage with three spheres and a reflective floor. If the starter names are occupied by unrelated data, create the two Spaces under fresh names and enter the name of your fork.
+
+Each run copies both sets of settings into a fresh image Space. Later edits cannot change an in-flight render. Try `(c.get :render :image)` on the **temporary** desktop to see its frozen settings. Reopen **Spaces → render → Open** to catch up. Choose **Open saved image…** and select `Orbit.tiles` in the run directory for offline playback. Keep `Workers.json` with it for the timeline. The desktop saves each run under `~/Library/Application Support/Cadet/Images`.
+
+[Rendering, results and test commands](../linda/README.md#orbit)
+
 ### Watch a Mandelbrot Space
 
-Use the [current build](../linda/README.md#live-image-space). The published Preview 4 predates this feature. In the regular desktop choose **Spaces → Paint Mandelbrot…**.
+Use the [current build](../linda/README.md#live-image-space). In the regular desktop choose **Spaces → Paint Mandelbrot…**.
 
 - **This Mac** starts eight SPARK workers. No network setup is needed.
 - **Both Macs** adds 32 workers on a [paired worker Station](../linda/README.md#pair-a-worker-station). Use its paired name, for example `stud1.local`. The app uses direct TCP on a trusted LAN. The carrier authenticates the traffic and leaves its contents visible.
@@ -106,7 +136,7 @@ For an offline copy, choose **Spaces → Open saved image…** and select `Mande
 
 ### Talk to a Station
 
-**Preview 4 connects to the Fennel Station.** The downloaded app includes the client. A Station owner can [install or upgrade the receiver](../net/PAIR.md#keep-a-station-running) on a second Mac. Preview 3 requires the older Python receiver.
+**Preview 5 connects to the Fennel Station.** The downloaded app includes the client. A Station owner can [install or upgrade the receiver](../net/PAIR.md#keep-a-station-running) on a second Mac. Preview 3 requires the older Python receiver.
 
 A normal double-click keeps the desktop offline. To add a NIC, quit the app first. With the Station running and key-based SSH working, launch the installed app from Terminal. Replace `stud1.local` with your Station’s hostname.
 

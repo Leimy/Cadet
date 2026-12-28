@@ -23,7 +23,8 @@
     NSString *imageRoot,*imageID;
     ImageWindow *painting,*archive;
     NSTask *farm;
-    BOOL farmTest;
+    BOOL farmTest,orbitTest;
+    NSString *scenePeer;
     BOOL imageTest,imageReopened,imagePreview;
     unsigned traceWait;
     NSMutableDictionary<NSString *,SpaceWindow *> *documents;
@@ -270,10 +271,11 @@ static void stopWithError(NSString *message) {
         stopWithError(error.localizedDescription); return;
     }
     NSArray *args=NSProcessInfo.processInfo.arguments;
-    NSUInteger at=[args indexOfObject:@"--mandelbrot"];
+    NSUInteger at=[args indexOfObject:@"--image-space"];
+    if (at==NSNotFound) at=[args indexOfObject:@"--mandelbrot"];
     if (at!=NSNotFound) {
         if (!live || tour || smoke || at+1>=args.count || [args containsObject:@"--station"]) {
-            stopWithError(@"Use --mandelbrot with the image Station directory."); return;
+            stopWithError(@"Use --image-space with the image Station directory."); return;
         }
         imageRoot=args[at+1];
         imageID=[NSString stringWithContentsOfFile:[imageRoot stringByAppendingPathComponent:@"space"]
@@ -286,6 +288,7 @@ static void stopWithError(NSString *message) {
         [self openPainting:nil];
     }
     farmTest=live && !tour && !imageID && [args containsObject:@"--farm-test"];
+    orbitTest=farmTest && [args containsObject:@"--orbit"];
     home=(smoke || tour || imageID || farmTest)?session:[[fm URLsForDirectory:NSApplicationSupportDirectory inDomains:NSUserDomainMask].firstObject
                        URLByAppendingPathComponent:(live?@"Cadet/Desktop":@"Cadet/Studio")];
     NSURL *spaces=[home URLByAppendingPathComponent:@"Spaces"];
@@ -322,7 +325,7 @@ static void stopWithError(NSString *message) {
     input=commands.fileHandleForWriting;
     if (![repl launchAndReturnError:&error]) { stopWithError(error.localizedDescription); return; }
     initialCommand=imageID?
-        @"(do (c.deposit :viewer 800 :startup) (each [_ name (ipairs [:nic :ipv4 :udp :application])] (assert (= :funded (. (c.refuel name :viewer 200) :status)))) (c.info :mandelbrot))"
+        @"(do (c.deposit :viewer 800 :startup) (each [_ name (ipairs [:nic :ipv4 :udp :application])] (assert (= :funded (. (c.refuel name :viewer 200) :status)))) (c.info :render))"
         :live && smoke?
         @"(global remembered (c.vsock))\n(assert (= :restarted (c.kill remembered)))\n"
          "(assert (= :stale (c.kill remembered)))\n"
@@ -347,14 +350,14 @@ static void stopWithError(NSString *message) {
                     self->started=YES;
                     if(!self->live) self->status.stringValue=self->fresh?@"Starting Keel…":@"Ready    ·    Local Spaces reopened";
                     if (self->farmTest) {
-                        NSMenuItem *paint=[[self spaceMenu:@"[]"] itemWithTitle:@"Paint Mandelbrot…"];
+                        NSMenuItem *paint=[[self spaceMenu:@"[]"] itemWithTitle:self->orbitTest?@"Raytrace Orbit…":@"Paint Mandelbrot…"];
                         [NSApp sendAction:paint.action to:paint.target from:paint];
                     } else if (self->documentSmoke) [self quoteExample:nil];
                     else if (self->tour && self->smoke) [self inspect:self->spacesButton];
                     else if (self->tour) [self showStep];
                     else {
                         if (self->imageID)
-                            [self append:@"\nTemporary image desktop. Try (c.info :mandelbrot), (c.get :mandelbrot :tuple-1) or (c.network). Reopen the window from Spaces → mandelbrot → Open.\n>> "];
+                            [self append:@"\nTemporary image desktop. Try (c.info :render), (c.get :render :image) or (c.network). Reopen from Spaces → render → Open.\n>> "];
                         else if (self->live && !self->smoke)
                             [self append:@"\nNew here? Click Guided tour for a temporary desktop.\n"
                                           "Try Spaces → New quote example to review a stale calculation. These bindings tell the clock where to find its program, input and surface.\n>> "];

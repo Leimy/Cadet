@@ -1,6 +1,6 @@
 # Cadet for Apple silicon
 
-**[Download Cadet.app · Preview 4](https://github.com/Leimy/Cadet/releases/download/v0.1.0-alpha.4/Cadet-arm64.zip)** · [Install and verify](release/README.md) · [Take the tour](Getting%20Started.md) · [Read the evidence](WHY.md) · [How Keel and IPC work](ARCHITECTURE.md)
+**[Download Cadet.app · Preview 5](https://github.com/Leimy/Cadet/releases/download/v0.1.0-alpha.5/Cadet-arm64.zip)** · [Install and verify](release/README.md) · [Take the tour](Getting%20Started.md) · [Read the evidence](WHY.md) · [How Keel and IPC work](ARCHITECTURE.md)
 
 **Seven units at six each cost 42. While your colleague works offline, you raise the price to eight. Should their answer still be accepted?**
 
@@ -11,6 +11,14 @@ Unzip the download, open **Cadet.app** and click **Guided tour**. Press Return f
 ![The guided tour with the running clock, simulation, stale driver handle and measured query latency](mac/tour.png)
 
 The app includes the guest, Fennel prompt and starter programs. **The tour runs offline with no additional tools.** Compiling an edited program downloads GNAT on demand. Requires Apple silicon and macOS 15 or newer. This ad hoc signed preview is unnotarized. If blocked by macOS, [build locally](#build-the-mac-app). Use test data and trusted code.
+
+## Move a light without disturbing the original
+
+Choose **Spaces → Raytrace Orbit… → This Mac**. The desktop saves a scene, forks it, then moves the light in the fork. Eight native SPARK workers paint both views together. [Pair another Mac](linda/README.md#pair-a-worker-station) to use 40.
+
+![Replay of 40 workers publishing the original scene on the left and its fork on the right](mac/orbit.gif)
+
+In the **original desktop**, enter `(c.put :relit :light 6)` and choose the same menu item again. Compare the shadows. The parent still has light 2 and the previous render remains available offline. [Try a camera change and inspect the result](mac/README.md#raytrace-orbit).
 
 ## Try a Space in a document window
 
@@ -30,7 +38,7 @@ Start with a document containing named values. Open **Spaces → timepiece → O
 
 - **Safety.** Keel is a [small SPARK microkernel](kernel/initial/README.md). The clock, simulation and drivers run in separate guest address spaces with limited CPU grants. The scheduler and storage services run in user space. Fennel runs on your Mac with your account's authority.
 - **Evidence.** [Compare plain file replacement and a tracked merge](WHY.md#try-the-same-edit-two-ways). Files also work if the application tracks dependencies. Cadet makes that check part of publishing tracked results.
-- **Proofs.** The Apple build passed 422 GNATprove checks. TLA+ and Lean cover specific invariants. [Check what those results mean](VERIFICATION.md#apple-desktop), including the assumptions about hardware, DMA and the remaining C code.
+- **Proofs.** The Apple build passed 797 GNATprove checks. TLA+ and Lean cover specific invariants. [Check what those results mean](VERIFICATION.md#apple-desktop), including the assumptions about hardware, DMA and the remaining C code.
 - **Speed.** A warm desktop status query took [105–113 µs at the median](WHY.md#is-it-fast-enough-to-interact-with) across five four-CPU boots on one Apple M5. This measures one round trip. Larger workloads need separate tests.
 
 ## What to try next
@@ -41,7 +49,7 @@ Start with a document containing named values. Open **Spaces → timepiece → O
 
 **[Sell 35 widgets offline and ship them once](warehouse/README.md#follow-one-order-through-the-crashes)** · Reserve 40, lose the sale receipt, reboot, reconnect and let a replacement packer take over. Crash the Station during settlement and after each commit. Both senders recover the same tracking number.
 
-**[Watch a Mandelbrot Space fill in](linda/README.md#live-image-space)** · In the current build, choose **Spaces → Paint Mandelbrot…** for eight local SPARK workers or 40 with a [paired worker Station](linda/README.md#pair-a-worker-station). Drag a rectangle to compute a closer view in a fresh Space. Choose **Worker timeline** to inspect the parallel computation. Apple Virtualization runs every guest. Preview 4 predates this feature. Inspect the same tiles at the Fennel prompt, close the window and catch up. Reopen the image from guest storage or replay a saved `.tiles` document offline.
+**[Watch a Mandelbrot Space fill in](linda/README.md#live-image-space)** · In the current build, choose **Spaces → Paint Mandelbrot…** for eight local SPARK workers or 40 with a [paired worker Station](linda/README.md#pair-a-worker-station). Drag a rectangle to compute a closer view in a fresh Space. Choose **Worker timeline** to inspect the parallel computation. Apple Virtualization runs every guest. Inspect the same tiles at the Fennel prompt, close the window and catch up. Reopen the image from guest storage or replay a saved `.tiles` document offline.
 
 **[Compute in parallel with Linda](linda/README.md#native-workers-on-two-macs)** · Run SPARK workers on two Keel guests, time their Mandelbrot calculation and kill the remote guest. See who takes the unfinished tile and what happens to its late result. [Run Fennel inside both guests](linda/README.md#forty-workers-and-240-tiles) and compare 40 workers sharing a Space with preassigned work. [Lose a guest halfway through a batch](linda/README.md#losing-a-batch), then [replay the Mandelbrot render](linda/README.md#see-the-mandelbrot). There’s also a [hosted Fennel version](linda/README.md#parallel-workers).
 

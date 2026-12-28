@@ -36,7 +36,7 @@
       (set root.n i))
     (when cfg.image
       (assert (= "stored 241" (parent.commit root root :image
-        {:fork (.. "mandelbrot_640_480_32_40_row_ocean62" (or cfg.view "")) :id :layout})))))
+        {:fork cfg.layout :id :layout})))))
   (fn reduce []
     (when (not peer)
       (command :reduce)

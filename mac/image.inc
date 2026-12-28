@@ -34,6 +34,7 @@ static BOOL parseView(NSString *layout,ImageView *view) {
 @property(nonatomic,copy) void (^zoom)(NSString *view, NSWindow *source);
 @property NSInteger selected;
 @property BOOL owners;
+@property BOOL orbit;
 @property(nonatomic,strong) NSDictionary *activity;
 @property NSUInteger position;
 @property (nonatomic,strong) NSMutableArray<NSDictionary *> *tiles;
@@ -109,6 +110,9 @@ static NSColor *hostColor(BOOL remote) {
             withAttributes:@{NSFontAttributeName:[NSFont monospacedDigitSystemFontOfSize:11 weight:NSFontWeightBold],
                              NSForegroundColorAttributeName:ink}];
     }
+    if (self.orbit) {
+        [[NSColor colorWithWhite:.03 alpha:1] setFill]; NSRectFill(NSMakeRect(318,0,4,480));
+    }
     if (!NSIsEmptyRect(self.crop)) {
         NSBezierPath *shade=[NSBezierPath bezierPathWithRect:self.bounds];
         [shade appendBezierPathWithRect:self.crop];
@@ -144,7 +148,7 @@ static NSColor *hostColor(BOOL remote) {
     NSFileHandle *stream;
     NSMutableData *tail;
     NSTimer *reader,*player;
-    NSTextField *subtitle,*total,*local,*peer,*detail,*recent,*mode;
+    NSTextField *heading,*second,*subtitle,*total,*local,*peer,*detail,*recent,*mode;
     NSButton *play,*toggle,*timeline;
     NSSlider *slider;
     NSProgressIndicator *bar;
@@ -176,7 +180,7 @@ static NSColor *hostColor(BOOL remote) {
     w.contentView=[[ImageBackground alloc] initWithFrame:w.contentView.bounds];
     [w center];
     NSView *v=w.contentView;
-    label(v,NSMakeRect(22,570,370,36),@"Mandelbrot",[NSFont systemFontOfSize:26 weight:NSFontWeightSemibold]);
+    heading=label(v,NSMakeRect(22,570,370,36),@"Mandelbrot",[NSFont systemFontOfSize:26 weight:NSFontWeightSemibold]);
     timeline=button(v,NSMakeRect(500,570,165,32),@"Worker timeline",self,@selector(chart:));
     timeline.toolTip=@"Inspect worker start and finish times after all tiles arrive.";
     subtitle=[self field:@"Waiting for the Station…" frame:NSMakeRect(24,550,640,22) size:13];
@@ -232,12 +236,31 @@ static NSColor *hostColor(BOOL remote) {
 - (BOOL)accept:(NSString *)line {
     NSArray<NSString *> *parts=[line componentsSeparatedByString:@" "];
     if (!last) {
-        ImageView view;
+        ImageView view={0};
         if (parts.count!=3 || ![parts[0] isEqual:@"CadetImage1"] ||
-            !parseView(parts[2],&view) ||
             parts[1].length!=32 || [parts[1] rangeOfCharacterFromSet:
             [NSCharacterSet characterSetWithCharactersInString:@"0123456789abcdef"].invertedSet].location!=NSNotFound ||
             (_identity && ![_identity isEqual:parts[1]])) return NO;
+        NSString *prefix=@"rays_640_480_32_40_row_orbit62_";
+        if ([parts[2] hasPrefix:prefix]) {
+            NSArray<NSString *> *v=[[parts[2] substringFromIndex:prefix.length] componentsSeparatedByString:@"_"];
+            if (v.count!=4) return NO;
+            for (NSUInteger i=0;i<4;i++) {
+                NSInteger n=v[i].integerValue;
+                if (n<(i%2?7:0) || n>12 || ![v[i] isEqual:@(n).stringValue]) return NO;
+            }
+            palette=[NSData dataWithContentsOfURL:[NSBundle.mainBundle URLForResource:@"orbit62" withExtension:@"rgb"]];
+            if (palette.length!=192) return NO;
+            _canvas.orbit=YES;
+            _canvas.zoom=nil;
+            _canvas.toolTip=@"Click a tile to inspect its ticket, worker and revision.";
+            self.window.title=@"Orbit    /    Raytraced scene comparison";
+            heading.frame=NSMakeRect(24,573,300,27);
+            heading.font=[NSFont systemFontOfSize:18 weight:NSFontWeightSemibold];
+            heading.stringValue=[NSString stringWithFormat:@"Parent   ·   Light %@",v[0]];
+            second=label(self.window.contentView,NSMakeRect(348,573,150,27),
+                         [NSString stringWithFormat:@"Fork   ·   Light %@",v[2]],heading.font);
+        } else if (!parseView(parts[2],&view)) return NO;
         _canvas.view=view;
         _identity=parts[1];
         last=241;
@@ -301,6 +324,7 @@ static NSColor *hostColor(BOOL remote) {
 - (void)refresh {
     NSUInteger n=_canvas.position,count=_canvas.tiles.count,there=0;
     NSString *selection=@"Click a tile to inspect it.\nDrag to zoom into a new Space.";
+    if (_canvas.orbit) selection=@"Click a tile in either scene to inspect its worker and revision.";
     if (_canvas.view.span==viewGrid/1024) selection=@"Maximum zoom. Click a tile to inspect it.";
     NSMutableString *lines=[NSMutableString string];
     for (NSUInteger i=0;i<n;i++) {
@@ -314,10 +338,10 @@ static NSColor *hostColor(BOOL remote) {
     }
     detail.stringValue=selection;
     recent.stringValue=lines;
-    if (_identity) subtitle.stringValue=[NSString stringWithFormat:@"%.2f×    ·    Space   %@     ·     Revision %lu",
-        (double)viewGrid/_canvas.view.span,_identity,
+    if (_identity && last) subtitle.stringValue=[NSString stringWithFormat:@"%@    ·    Space   %@     ·     Revision %lu",
+        _canvas.orbit?@"Orbit":[NSString stringWithFormat:@"%.2f×",(double)viewGrid/_canvas.view.span],_identity,
         n?[_canvas.tiles[n-1][@"rev"] unsignedIntegerValue]:241UL];
-    if (failed) subtitle.stringValue=offline?@"Choose a complete Mandelbrot.tiles export.":@"The link stopped. Reopen this Space from the Station volume.";
+    if (failed) subtitle.stringValue=offline?@"Choose a complete .tiles export.":@"The link stopped. Reopen this Space from the Station volume.";
     mode.stringValue=failed?@"Stream stopped":player?@"Replay":!following?@"Paused":count==240?@"Complete":@"Live";
     total.stringValue=[NSString stringWithFormat:@"%lu / 240",n];
     bar.doubleValue=n;

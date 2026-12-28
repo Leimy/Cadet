@@ -18,6 +18,7 @@ mkdir -p "$bin" "$res"
 cp mac/Info.plist "$app/Contents/"
 cp mac/Guide.txt "$res/"
 ./fnl linda/pixels.fnl --palette > "$res/ocean62.rgb"
+./fnl linda/pixels.fnl --palette orbit > "$res/orbit62.rgb"
 # The developer's cached Lua objects may target a newer macOS.
 archive=build/lua/lua-5.4.8.tar.gz
 echo "4f18ddae154e793e46eeab727c59ef1c0c0c2b744e7b94219710d76f530629ae  $archive" | shasum -a 256 -c -
@@ -35,10 +36,11 @@ cp build/vz/store "$bin/store"
 cc -O2 -Wall -Werror -fobjc-arc -framework Foundation -framework Virtualization mac/machine.m -o "$bin/machine"
 cc -O2 -Wall -Werror -fobjc-arc -framework Cocoa -framework QuartzCore mac/main.m -o "$bin/Cadet"
 cc -O2 -Wall -Werror -fobjc-arc -framework Foundation -framework Virtualization mac/vz.m -o "$bin/paint"
-for f in mac/documents.lua mac/profile.lua mac/live.lua mac/image.lua mac/viewport.lua mac/Desktop.txt mac/Tour.fnl mac/quote.fnl spaces/collection.lua display/funding.lua \
+for f in mac/documents.lua mac/profile.lua mac/live.lua mac/image.lua mac/viewport.lua mac/Desktop.txt mac/Tour.fnl mac/quote.fnl mac/orbit.fnl spaces/collection.lua display/funding.lua \
     host/probe.fnl host/report.fnl host/stream.fnl host/temporary.fnl mac/station.fnl \
     net/client.fnl net/bundle.fnl net/frame.fnl net/carrier.fnl net/relay.fnl net/options.fnl \
     net/owner.fnl net/resident.fnl net/shared.fnl linda/image.fnl linda/image.html linda/pixels.fnl \
+    linda/workers.fnl linda/work-install.fnl linda/work-station.fnl \
     linda/activity.fnl linda/channel.fnl linda/farm-node.fnl linda/farm-link.fnl linda/farm-guest.fnl linda/tuples.fnl \
     build/vz/policy-entry.elf build/vz/client-nic.elf build/vz/client-ipv4.elf \
     build/vz/client-udp.elf build/vz/client-service.elf build/vz/nic.elf build/vz/ipv4.elf \

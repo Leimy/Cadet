@@ -1,7 +1,7 @@
 - (void)openArchive:(id)sender {
     NSOpenPanel *panel=[NSOpenPanel openPanel];
     panel.directoryURL=[self imagesDirectory];
-    panel.message=@"Select a saved Mandelbrot.tiles document.";
+    panel.message=@"Select a saved Orbit.tiles or Mandelbrot.tiles document.";
     [panel beginSheetModalForWindow:window completionHandler:^(NSModalResponse result){
         if (result!=NSModalResponseOK) return;
         NSURL *url=panel.URL;
@@ -35,8 +35,8 @@
         printf("Closed native image after %lu tiles\n",count);
         [painting close];
         dispatch_after(dispatch_time(DISPATCH_TIME_NOW,NSEC_PER_SEC/4),dispatch_get_main_queue(),^{
-            NSMenu *menu=[self spaceMenu:@"[\"mandelbrot\"]"];
-            [self openSpace:[menu itemWithTitle:@"mandelbrot"].submenu.itemArray.firstObject];
+            NSMenu *menu=[self spaceMenu:@"[\"render\"]"];
+            [self openSpace:[menu itemWithTitle:@"render"].submenu.itemArray.firstObject];
             printf("Reopened native image with %lu tiles\n",self->painting.canvas.position);
         });
     }
@@ -89,5 +89,5 @@
         }
         [[NSData dataWithContentsOfFile:path] writeToFile:[output stringByAppendingString:@".tiles"] atomically:YES];
     }
-    [self run:@"(let [s (c.info :mandelbrot) n (c.network)] (assert (and (accumulate [seen false _ name (ipairs (c.spaces))] (or seen (= name :mandelbrot))) (= s.completed 240) (= n.boot (. (c.display) :boot)) (> n.nic_irqs 0) (> n.frames 239) (= 1280 (length (. (c.get :mandelbrot :tuple-1) :pixels))) (not (pcall c.put :mandelbrot :x 9)))) (print (.. :native- :passed) n.frames n.nic_irqs))"];
+    [self run:@"(let [s (c.info :render) n (c.network)] (assert (and (accumulate [seen false _ name (ipairs (c.spaces))] (or seen (= name :render))) (= s.completed 240) (= n.boot (. (c.display) :boot)) (> n.nic_irqs 0) (> n.frames 239) (= 1280 (length (. (c.get :render :tuple-1) :pixels))) (not (pcall c.put :render :x 9)))) (print (.. :native- :passed) n.frames n.nic_irqs))"];
 }

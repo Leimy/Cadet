@@ -1,0 +1,41 @@
+;; Compare canonical per-ticket bytes independently of completion order.
+;; A matched render on a single guest and two guests must agree. Changing
+;; only the second light may change only the right-hand half.
+(local h (require :host))
+(local p (require :host.probe))
+(local pixels (require :linda.pixels))
+(fn read [dir layout width]
+  (local data (h.json (p.read (.. dir "/pixels.json"))))
+  (assert (and (= data.cursor 721) (= data.layout (.. "rays_640_480_32_40_row_orbit62_" layout))))
+  (local halves [{} {}])
+  (local workers {})
+  (each [j [i _ lane bytes] (ipairs data.tiles)]
+    (local side (if (< (% i 20) 10) 1 2))
+    (tset (. halves side) i bytes)
+    (when (not (. workers lane)) (tset workers lane {}))
+    (tset workers lane side true)
+    (when (= j 40) (assert (and (next (. halves 1)) (next (. halves 2))) "only one panel started")))
+  (local n (accumulate [n 0 lane sides (pairs workers)]
+             (do (assert (and (. sides 1) (. sides 2)) (.. "missing panel for " lane))
+                 (+ n 1))))
+  (assert (= n width))
+  (local raw (pixels.raster data.tiles))
+  (local left [])
+  (local right [])
+  (for [k 1 (length raw) 640]
+    (table.insert left (raw:sub k (+ k 319)))
+    (table.insert right (raw:sub (+ k 320) (+ k 639))))
+  (local a (table.concat left))
+  (local b (table.concat right))
+  (assert (not= a b))
+  (p.printf "PASS %d workers contributed to both scenes in %s" n dir)
+  (values a b))
+(local (left right) (read (assert (. arg 1)) "2_8_10_8" 8))
+(when (. arg 2)
+  (local (a b) (read (. arg 2) "2_8_10_8" 40))
+  (assert (and (= a left) (= b right)))
+  (print "PASS all 307,200 raytraced indices match across 8 and 40 workers"))
+(when (. arg 3)
+  (local (a b) (read (. arg 3) "2_8_6_8" 8))
+  (assert (and (= a left) (not= b right)))
+  (print "PASS moving the fork light changes only the right panel"))

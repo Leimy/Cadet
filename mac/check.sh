@@ -109,3 +109,10 @@ grep 'PASS drag to 8x viewport' "$tmp/farm.log"
 awk '/^local published 240 rectangles in / && $6 > 0 && $6 < 240 { ok=1 } END { exit !ok }' "$tmp/farm.log"
 grep 'PASS native desktop matches independent observer' "$tmp/farm.log"
 grep 'PASS Cadet desktop farm launcher' "$tmp/farm.log" || { cat "$tmp/farm.log"; exit 1; }
+env -u CADET_TEST_PEER CADET_IMAGE_DIR="$tmp" PATH=/usr/bin:/bin:/usr/sbin:/sbin \
+    ../MacOS/Cadet --farm-test --orbit >"$tmp/orbit.log" || { cat "$tmp/orbit.log"; exit 1; }
+grep 'PASS Cadet desktop farm launcher' "$tmp/orbit.log"
+grep 'PASS native desktop matches independent observer' "$tmp/orbit.log"
+orbit=$(sed -n 's/^Image directory //p' "$tmp/orbit.log")
+cd "$root"
+./fnl linda/check-orbit.fnl "$orbit"

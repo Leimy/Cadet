@@ -197,7 +197,17 @@ This tests losing a worker while its Station remains reachable. Loss of the Stat
 
 The laptop owns a private image Space per job. A second Apple silicon Mac offers 32 workers. Both need macOS 15 or later and a trusted LAN. Apple Virtualization must allow a 10-vCPU guest here and a 34-vCPU guest there. The desktop and the two guests for storage and observation also need memory. A pre-existing general Station on the peer can keep running.
 
-Build on the laptop. Run the install command once for a new peer with noninteractive IPv4 SSH access. Use the same host name in the app. Installation stages the worker runtime over SSH and starts the service. **Status, ordinary guest benchmarks and desktop jobs use direct connections.** No automatic SSH fallback is available for them.
+Preview 5 includes the installer. To set up a new worker on a trusted second Mac, use your usual account with noninteractive IPv4 SSH access. On the Mac with the app installed, run these commands once.
+
+```sh
+cd /Applications/Cadet.app/Contents/Resources
+../MacOS/host-fnl linda/workers.fnl install stud1.local
+../MacOS/host-fnl linda/workers.fnl status stud1.local
+```
+
+Replace `stud1.local` with your worker hostname. For upgrades, stop the old worker first as described below. Look for `rays` equal to 1 and `paintVersion` equal to 2. Use the same host name in the app. Installation stages the worker runtime over SSH and starts the service. **Status, ordinary guest benchmarks and desktop jobs use direct connections.** No automatic SSH fallback is available for them.
+
+Alternatively, from a source checkout build and install the same worker.
 
 ```sh
 ./mac/build.sh
@@ -310,6 +320,25 @@ These are individual Apple Virtualization runs. Both checked all 240 sums and th
 The timeout only triggers a proposal. The Station checks each observed holder and revision in a transaction. If the original holder wins the race, the laptop skips the finished ticket. If the move wins, the replacement must publish using the new revision. A slow worker can waste CPU, but it cannot overwrite the accepted result. This assumes one recovery coordinator and a reachable Station. It does not address loss of the Station or arbitrary network partitions. See [proof scope](../VERIFICATION.md#batched-tickets).
 
 Use `./fnl linda/check-coordinator.fnl` to exercise these races without VMs. The separate `./fnl linda/check-batches.fnl` harness still uses the QEMU board. Add `--hosted` to the two fault commands to try the older host-directed recovery path.
+
+## Orbit
+
+[Raytrace a scene and a fork](../mac/README.md#raytrace-orbit) with the same workers, guest SQLite Station, ticket rules and observers as Mandelbrot. [The starter](../mac/orbit.fnl) creates ordinary guest-backed Spaces and reads the requested fork and its immediate parent in one serialized REPL turn. The image layout at revision 241 pins the Orbit stage and both light and camera settings. It stores the four input values, not links back to the owner's collection. Workers receive no access to that collection.
+
+The two 320 × 480 panels share a 640 × 480 image Space. Each pair of tickets addresses the same 32 × 40 area on opposite panels. The Fennel policy permutes 120 pairs and alternates which side a lane computes. [SPARK](rays.adb) traces 16 × 16 samples per pixel using integer arithmetic with 12 fractional bits, sphere and plane intersections, area-light shadow rays and up to two reflections. A deterministic dither maps the result to a 62-colour palette. Dithering limits run-length compression. In one run 240 results needed 239 packets. Every finish still receives an independent revision.
+
+A local menu run took 4.787 seconds and a paired run took 2.572 seconds, timed from the start signal through the export observer's deliberate disconnect and catch-up. All 40 worker labels appeared in **both** panels. Peak overlaps reached 8 and 32, but the averages were 3.50 and 2.36. The peer spent 2.451 seconds in Station exchanges, some concurrent with rendering. These are single observations with separate guest clocks, not a scaling guarantee. [Verification scope](../VERIFICATION.md#live-image-space).
+
+To reproduce from a built checkout, run the commands below and pass the three printed image directories in order. The command line supplies the frozen values directly. The desktop menu additionally exercises scene creation and fork selection.
+
+```sh
+./fnl linda/image.fnl --scene 2_8_10_8 --open --test
+./fnl linda/image.fnl stud1.local --scene 2_8_10_8 --open --test
+./fnl linda/image.fnl --scene 2_8_6_8
+./fnl linda/check-orbit.fnl .cadet/m-LOCAL .cadet/m-PAIRED .cadet/m-EDITED
+```
+
+The same `--reopen` command below recovers either kind of image using only the private Station disk.
 
 ## Live image Space
 

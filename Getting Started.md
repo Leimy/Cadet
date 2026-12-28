@@ -14,6 +14,19 @@ Look for `:frame` and `:value`. The simulation publishes its first ball's height
 
 Click **Spaces → timepiece → Open**. This time the document describes the clock program. **Info** lets you inspect it. **Fork…** prepares a command to make a working copy. You can change the suggested name before pressing Return.
 
+### Move one light
+
+Choose **Spaces → Raytrace Orbit… → This Mac**. The left picture uses `:scene`. The right uses `:relit`, a saved fork with the light moved. Try these in the **original** desktop.
+
+```fennel
+(c.show :scene)
+(c.diff :relit)
+(c.put :relit :light 6)
+(c.get :scene :light)
+```
+
+The last line still returns 2. Choose **Raytrace Orbit…** again and watch the highlights and shadows change on the right. **Replay** just shows saved tiles. [Try your own fork](mac/README.md#raytrace-orbit).
+
 ### Prefer a document window?
 
 Choose **Spaces → New quote example** to open a [document window](mac/README.md#edit-a-space-in-a-document-window). Select **total** to see what changed. Click **Recompute in new fork…**. Review the saved Fennel, leave `billing` and 5,000 instructions in place, then click **Run once**. Check the total and click **Publish selected**. Open the parent to verify your result. Try [saving your own function](mac/README.md#save-your-own-calculation) to see how changing the code makes a result stale.
@@ -146,7 +159,7 @@ The last line gives the new actor 50 milliseconds of CPU time from `:time`. Watc
 
 ## Pick your next experiment
 
-- [Watch a Mandelbrot Space fill in](mac/README.md#watch-a-mandelbrot-space) in the current build. Choose **Spaces → Paint Mandelbrot… → This Mac** for eight workers or **Both Macs** for 40 with a [paired Station](linda/README.md#pair-a-worker-station). Click **Show workers** to see who painted each tile. Drag a rectangle on the picture to compute that region in a new Space. **Replay** reads the existing tiles without starting workers. **Worker timeline** shows when the calculations overlapped. Preview 4 predates this experiment.
+- [Watch a Mandelbrot Space fill in](mac/README.md#watch-a-mandelbrot-space) in the current build. Choose **Spaces → Paint Mandelbrot… → This Mac** for eight workers or **Both Macs** for 40 with a [paired Station](linda/README.md#pair-a-worker-station). Click **Show workers** to see who painted each tile. Drag a rectangle on the picture to compute that region in a new Space. **Replay** reads the existing tiles without starting workers. **Worker timeline** shows when the calculations overlapped.
 - [Give two packers a shared pile of work with Linda](linda/README.md) (source checkout)
 - [Make the total recalculate when the rate changes](spaces/SPACES.md#make-the-total-follow-the-rate)
 - [Build a UTC clock alongside the original](mac/README.md#keep-an-edited-clock-across-boots)

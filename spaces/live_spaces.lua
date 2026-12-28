@@ -4,9 +4,16 @@ local api,request=...
 local live=os.getenv("CADET_LIVE") and {station=true,outputs=true} or {}
 
 local image=os.getenv("CADET_IMAGE_ID") and dofile("mac/image.lua")
-if image then live.mandelbrot=true end
+if image then
+    live.render=true
+    if not os.getenv("CADET_ORBIT") then live.mandelbrot=true end
+end
 local function snapshot(name)
-    if image and name=="mandelbrot" then return image.snapshot(),{} end
+    if image and (name=="render" or live.mandelbrot and name=="mandelbrot") then
+        local s=image.snapshot()
+        s.name=name
+        return s,{}
+    end
     local header,lines=request("space "..name.."\n"):match("^([^\n]+)\n(.*)$")
     if header=="refuel display" then
         error(":"..name.." needs :display CPU time. Check (c.balance :desktop). "..
@@ -48,7 +55,7 @@ function api.spaces()
 end
 function api.where(name)
     if not live[name] then return where(name) end
-    if name=="mandelbrot" then return api.info(name) end
+    if image and (name=="mandelbrot" or name=="render") then return api.info(name) end
     return {name=name,source="guest",lifetime="boot",access="read"}
 end
 function api.info(name)

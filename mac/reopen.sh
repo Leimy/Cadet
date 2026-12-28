@@ -65,6 +65,9 @@ if [ "${2:-}" = --documents ]; then
 (assert (= 16 (. (c.recompute :counts-revised :remaining) :last)))
 (print "PASS saved Fennel ran after reboot with a new grant")
 (print "PASS independent drafts and selected edits survived reboot")
+(assert (= :scene (. (c.info :relit) :parent)))
+(assert (= "2_8_6_8" (. (c.document :orbit :relit) :scene)))
+(print "PASS persistent Orbit fork and light after desktop reboot")
 END
     ../MacOS/live-repl "$CADET_HOME" "$tmp/reopen.fnl"
     finish

@@ -42,7 +42,7 @@ Use `s.inspect` and `s.handoff` for recovery. The harness drives those decisions
 
 ## Try the crash
 
-From the repository root, prepare the [Apple silicon build tools](../README.md#reproduce-on-apple-silicon), including QEMU. This is a source experiment with disposable Keel guests. Preview 4 does not include it.
+From the repository root, prepare the [Apple silicon build tools](../README.md#reproduce-on-apple-silicon), including QEMU. This is a source experiment with disposable Keel guests. Preview 5 does not include it.
 
 ```sh
 ./warehouse/build.sh

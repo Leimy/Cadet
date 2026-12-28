@@ -1,6 +1,6 @@
 # Install Cadet for Apple silicon
 
-**[Download Cadet-arm64.zip](https://github.com/Leimy/Cadet/releases/download/v0.1.0-alpha.4/Cadet-arm64.zip)** · [SHA-256 checksum](https://github.com/Leimy/Cadet/releases/download/v0.1.0-alpha.4/Cadet-arm64.zip.sha256) · [Preview 4 notes](https://github.com/Leimy/Cadet/releases/tag/v0.1.0-alpha.4)
+**[Download Cadet-arm64.zip](https://github.com/Leimy/Cadet/releases/download/v0.1.0-alpha.5/Cadet-arm64.zip)** · [SHA-256 checksum](https://github.com/Leimy/Cadet/releases/download/v0.1.0-alpha.5/Cadet-arm64.zip.sha256) · [Preview 5 notes](https://github.com/Leimy/Cadet/releases/tag/v0.1.0-alpha.5)
 
 You need an Apple silicon Mac running macOS 15 or later. Choose **Cadet-arm64.zip** under Assets. The automatically generated source archives are for building from source.
 
@@ -12,13 +12,19 @@ The tour runs offline. The app bundles Keel, its starter programs and Fennel. Yo
 
 **This is an early experiment.** The app has an ad hoc signature and no Apple notarization. macOS may block it. If blocked, [build from source](../README.md#build-the-mac-app). Use test data and trusted code. The Fennel prompt and compiler run with your Mac account's privileges.
 
+### Try the parallel renderer
+
+Choose **Spaces → Raytrace Orbit… → This Mac**. Eight SPARK workers paint the saved scene and a fork with a different light. In the original desktop, try `(c.put :relit :light 6)` and render again. [Explore Orbit](../mac/README.md#raytrace-orbit) or [zoom into Mandelbrot](../mac/README.md#watch-a-mandelbrot-space). Local rendering works offline and needs enough CPUs for a 10-vCPU guest. The regular desktop, image viewer, observer and Station use additional VMs.
+
+**Both Macs** adds a 34-vCPU guest with 32 workers. The [worker installer](../linda/README.md#pair-a-worker-station) is in the app. Setup uses SSH once. Normal renders connect directly to the paired worker over authenticated, unencrypted TCP on a trusted LAN. This service is separate from the Fennel Station below.
+
 ### Try a document
 
 Choose **Spaces → New quote example**. Select **total** to see why 42 is stale. Click **Recompute in new fork…**, review the saved Fennel and click **Run once**. Check only **total**, then **Publish selected**. [Open the parent](../mac/README.md#edit-a-space-in-a-document-window) to see 56.
 
 ### Connect to a Fennel Station
 
-Preview 4 includes the client. If a Station is already running and you have key-based SSH access, quit Cadet and launch it from Terminal. Replace `stud1.local` with the Station’s hostname.
+Preview 5 includes the client. If a Station is already running and you have key-based SSH access, quit Cadet and launch it from Terminal. Replace `stud1.local` with the Station’s hostname.
 
 ```sh
 /Applications/Cadet.app/Contents/MacOS/Cadet --station stud1.local
@@ -34,7 +40,7 @@ For a checksum comparison, save the ZIP and checksum in the same folder. Keep th
 
 ### Upgrading
 
-Quit the previous version with Command-Q. Back up [both disks together](../mac/README.md#what-persists) before replacing the app. Preview 4 uses the same desktop directory as Previews 2 and 3. The legacy Terminal environment keeps a separate collection.
+Quit the previous version with Command-Q. Back up [both disks together](../mac/README.md#what-persists) before replacing the app. Preview 5 uses the same desktop directory as Previews 2 through 4. The legacy Terminal environment keeps a separate collection.
 
 [What makes this worth trying?](../WHY.md) · [Mac guide](../mac/README.md) · [Safety and proof boundaries](../VERIFICATION.md#apple-desktop)
 

@@ -7,7 +7,7 @@ local header="CadetImage1 "..id.." "
 local M={}
 function M.snapshot()
     local rows,events={},{}
-    local s={name="mandelbrot",source="station",id=id,access="read",cursor=240,
+    local s={name="render",source="station",id=id,access="read",cursor=240,
              cut=240,rows=rows,events=events,completed=0}
     local f <close> = assert(io.open(path,"r"))
     local text=f:read("a")
@@ -22,7 +22,7 @@ function M.snapshot()
         rows[key]=value
         events[#events+1]={key=key,cursor=rev,version=id.."-"..rev,action="Create",value=value}
     end
-    add("image",241,{width=640,height=480,tileWidth=32,tileHeight=40,palette="ocean62",view=view})
+    add("image",241,{width=640,height=480,tileWidth=32,tileHeight=40,palette=view.stage and "orbit62" or "ocean62",view=view})
     for line in lines do
         local i,r,w,p=line:match("^(%d+) (%d+) (%w+) (%w+)$")
         if not i then s.error=line; break end

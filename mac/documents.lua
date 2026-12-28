@@ -154,6 +154,10 @@ local function example()
 end
 
 function api.document(action,name,stamp,...)
+    if action=="orbit" then
+        label(name)
+        return require("fennel").dofile("mac/orbit.fnl")(api,exists,name)
+    end
     if action=="example" then return inspect(example()) end
     local doc=inspect(name)
     if action=="open" then return doc end

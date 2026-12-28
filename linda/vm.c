@@ -187,6 +187,7 @@ static size_t vector(lua_State *L,size_t max) {
     return n;
 }
 static int ready(lua_State *L) { (void)L; post(1,0); return 0; }
+static int scene(lua_State *L) { post(10,vector(L,4)); return 0; }
 static int viewport(lua_State *L) { post(9,vector(L,3)); return 0; }
 static int launch(lua_State *L) { post(3,vector(L,32)); return 0; }
 static int join(lua_State *L) {
@@ -238,7 +239,7 @@ void sql_main(const Startup *start) {
     lua_call(L,0,1);
     lua_newtable(L);
 #define METHOD(x) lua_pushcfunction(L,x); lua_setfield(L,-2,#x)
-    METHOD(viewport); METHOD(query); METHOD(check); METHOD(split); METHOD(natural);
+    METHOD(scene); METHOD(viewport); METHOD(query); METHOD(check); METHOD(split); METHOD(natural);
     METHOD(sleep_ms); METHOD(ready); METHOD(launch); METHOD(join); METHOD(done); METHOD(report);
     lua_pushlstring(L,(const char *)(in+3),32); lua_setfield(L,-2,"space");
     lua_pushinteger(L,start->ticket); lua_setfield(L,-2,"width");

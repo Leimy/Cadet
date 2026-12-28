@@ -8,20 +8,20 @@
 }
 - (void)finishFarm:(BOOL)ok output:(NSString *)output {
     farm=nil;
-    window.subtitle=ok?@"Mandelbrot saved   ·   Spaces → Open saved image…":@"Mandelbrot stopped";
+    window.subtitle=ok?@"Image saved   ·   Spaces → Open saved image…":@"Render stopped";
     if (farmTest) {
         printf("%s\n%s Cadet desktop farm launcher\n",output.UTF8String,ok?"PASS":"FAIL");
         [NSApp terminate:nil];
     } else if (!ok) {
         NSAlert *alert=[NSAlert new];
-        alert.messageText=@"Couldn’t finish painting Mandelbrot";
+        alert.messageText=@"Couldn’t finish rendering the image";
         NSRange problem=[output rangeOfString:@"runtime error:" options:NSBackwardsSearch];
         if (problem.location!=NSNotFound) output=[output substringFromIndex:problem.location];
         alert.informativeText=output.length>1000?[output substringToIndex:1000]:output;
         [alert beginSheetModalForWindow:window completionHandler:nil];
     }
 }
-- (void)startFarm:(NSString *)peer view:(NSString *)view {
+- (void)startFarm:(NSString *)peer view:(NSString *)view scene:(NSString *)scene {
     if (farm) return;
     NSBundle *app=NSBundle.mainBundle;
     NSURL *folder=[self imagesDirectory];
@@ -32,6 +32,7 @@
     }
     NSMutableArray *args=[@[@"linda/image.fnl",@"--accel",@"vz",@"--open"] mutableCopy];
     if (peer.length) [args addObject:peer];
+    if (scene) [args addObjectsFromArray:@[@"--scene",scene]];
     if (view) [args addObjectsFromArray:@[@"--view",view]];
     if (farmTest) [args addObject:@"--test"];
     NSMutableDictionary *env=[@{@"PATH":@"/usr/bin:/bin:/usr/sbin:/sbin",
@@ -55,7 +56,7 @@
     if (![farm launchAndReturnError:&error]) {
         [self finishFarm:NO output:error.localizedDescription]; return;
     }
-    window.subtitle=peer.length?@"Painting Mandelbrot   ·   8 local + 32 remote":@"Painting Mandelbrot   ·   8 local";
+    window.subtitle=peer.length?@"Rendering   ·   8 local + 32 remote":@"Rendering   ·   8 local";
     NSTask *task=farm;
     dispatch_async(dispatch_get_global_queue(QOS_CLASS_UTILITY,0),^{
         [task waitUntilExit];
@@ -77,7 +78,7 @@
     }
     if (farmTest) {
         [self startFarm:NSProcessInfo.processInfo.environment[@"CADET_TEST_PEER"]
-                   view:NSProcessInfo.processInfo.environment[@"CADET_TEST_VIEW"]];
+                   view:NSProcessInfo.processInfo.environment[@"CADET_TEST_VIEW"] scene:nil];
         return;
     }
     NSAlert *panel=[NSAlert new];
@@ -92,12 +93,44 @@
     [panel addButtonWithTitle:@"Both Macs"];
     [panel addButtonWithTitle:@"Cancel"];
     [panel beginSheetModalForWindow:source completionHandler:^(NSModalResponse choice){
-        if (choice==NSAlertFirstButtonReturn) [self startFarm:nil view:view];
+        if (choice==NSAlertFirstButtonReturn) [self startFarm:nil view:view scene:nil];
         if (choice==NSAlertSecondButtonReturn) {
             NSString *name=[peer.stringValue stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceAndNewlineCharacterSet];
-            if (name.length && ![name hasPrefix:@"-"]) [self startFarm:name view:view];
+            if (name.length && ![name hasPrefix:@"-"]) [self startFarm:name view:view scene:nil];
             else [self finishFarm:NO output:@"Enter a host name for the second Mac."];
         }
+    }];
+}
+- (void)traceOrbit:(id)sender {
+    if (farm || documentReply) { NSBeep(); return; }
+    if (orbitTest) {
+        scenePeer=NSProcessInfo.processInfo.environment[@"CADET_TEST_PEER"] ?: @"";
+        [self requestSpace:@[@"orbit",@"relit"] from:nil];
+        return;
+    }
+    NSAlert *panel=[NSAlert new];
+    panel.messageText=@"Raytrace Orbit";
+    panel.informativeText=@"Compare a scene on the left with its fork on the right. The first run creates scene, forks it as relit and moves the light from 2 to 10. Later runs read your saved values.";
+    NSView *form=[[NSView alloc] initWithFrame:NSMakeRect(0,0,320,70)];
+    NSTextField *draft=[NSTextField textFieldWithString:@"relit"];
+    NSTextField *peer=[NSTextField textFieldWithString:@"stud1.local"];
+    draft.frame=NSMakeRect(100,40,215,24);
+    peer.frame=NSMakeRect(100,6,215,24);
+    label(form,NSMakeRect(0,42,98,20),@"Scene fork",[NSFont systemFontOfSize:13]);
+    label(form,NSMakeRect(0,8,98,20),@"Worker host",[NSFont systemFontOfSize:13]);
+    [form addSubview:draft]; [form addSubview:peer];
+    panel.accessoryView=form;
+    [panel addButtonWithTitle:@"This Mac"];
+    [panel addButtonWithTitle:@"Both Macs"];
+    [panel addButtonWithTitle:@"Cancel"];
+    [panel beginSheetModalForWindow:window completionHandler:^(NSModalResponse choice) {
+        if (choice!=NSAlertFirstButtonReturn && choice!=NSAlertSecondButtonReturn) return;
+        NSString *host=[peer.stringValue stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceAndNewlineCharacterSet];
+        if (choice==NSAlertSecondButtonReturn && (!host.length || [host hasPrefix:@"-"])) {
+            [self finishFarm:NO output:@"Enter a paired worker host."]; return;
+        }
+        self->scenePeer=choice==NSAlertFirstButtonReturn?@"":host;
+        [self requestSpace:@[@"orbit",draft.stringValue] from:nil];
     }];
 }
 - (void)paintMandelbrot:(id)sender { [self chooseFarm:nil source:window]; }

@@ -4,6 +4,7 @@
     [documents removeObjectForKey:source.space];
 }
 - (void)documentError:(NSString *)message from:(SpaceWindow *)source {
+    if (orbitTest) { [self finishFarm:NO output:message]; return; }
     if (source) [source notice:message];
     else [self append:[message stringByAppendingString:@"\n>> "]];
     if (smoke) fprintf(stderr,"Document error: %s\n",message.UTF8String);
@@ -92,6 +93,17 @@
     if (![state isKindOfClass:NSDictionary.class] || !state[@"name"] || ![state[@"rows"] isKindOfClass:NSArray.class]) {
         NSString *error=[state isKindOfClass:NSDictionary.class]?state[@"error"]:nil;
         [self documentError:error ?: @"Couldn't open this Space. Refresh and try again." from:source];
+        return;
+    }
+    if ([state[@"scene"] isKindOfClass:NSString.class] && scenePeer) {
+        NSString *peer=scenePeer;
+        scenePeer=nil;
+        if (orbitTest && ![state[@"scene"] isEqual:@"2_8_10_8"]) {
+            [self finishFarm:NO output:@"Unexpected scene or fork"]; return;
+        }
+        [self append:[NSString stringWithFormat:@"\nRaytracing :%@ and :%@. Edit the fork with (c.put :%@ :light 6), then render again.\n>> ",
+                      state[@"parent"],state[@"name"],state[@"name"]]];
+        [self startFarm:peer view:nil scene:state[@"scene"]];
         return;
     }
     if (state[@"message"]) for (SpaceWindow *other in documents.allValues) [other invalidate];

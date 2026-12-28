@@ -5,6 +5,7 @@ with Launch;
 with Receive_Image;
 with Network;
 with Tiles;
+with Rays;
 
 --  Alternative EL0 boot policy for the headless network guest. CPU 0 owns
 --  the serial actor, CPU 1 runs the NIC stack. Each remaining CPU receives
@@ -14,6 +15,9 @@ procedure Farm (Role, Hz, CPUs, Grant, Period : Word) with SPARK_Mode is
    Paint_Base : constant Word := 512;
    Paint_Page : constant Word := 16#400B_0000#;
    Image : Boolean := False;
+   --  A zero camera selects the original fractal renderer.
+   type Panel is record Light, Camera : Word; end record;
+   Scenes : array (Word range 0 .. 1) of Panel := (others => (0, 0));
    View : Tiles.Viewport := (0, 0, Tiles.Grid);
    Collected, Released : array (Word range 1 .. 32) of Boolean := (others => False);
    Latest, Earliest : Word := 0;
@@ -41,7 +45,7 @@ procedure Farm (Role, Hz, CPUs, Grant, Period : Word) with SPARK_Mode is
      Pre => Hz >= 10000 and then
        Role in Base .. Base + Word (Tiles.Stripe'Last) | Paint_Base .. Paint_Base + 959
    is
-      First, Last, CPU, Result, Lane, Address, X, Y, Span : Word;
+      First, Last, CPU, Result, Lane, Address, X, Y, Span, Light, Camera : Word;
       Pixels : Tiles.Rectangle;
       R : Report;
    begin
@@ -56,7 +60,16 @@ procedure Farm (Role, Hz, CPUs, Grant, Period : Word) with SPARK_Mode is
          if X > Tiles.Grid or Y > Tiles.Grid or Span > Tiles.Grid then Fail; end if;
          View := (Natural (X), Natural (Y), Natural (Span));
          if not Tiles.Valid (View) then Fail; end if;
-         Tiles.Paint (Natural ((Role - Paint_Base) mod 240), View, Pixels);
+         Light := Load (Address + 24);
+         Camera := Load (Address + 32);
+         if Camera = 0 then
+            Tiles.Paint (Natural ((Role - Paint_Base) mod 240), View, Pixels);
+         elsif Camera in 7 .. 12 and Light <= 12 then
+            Rays.Paint (Natural ((Role - Paint_Base) mod 240),
+                        Natural (Light), Natural (Camera), Pixels);
+         else
+            Fail;
+         end if;
          for K in Pixels'Range loop
             Store (Paint_Page + Lane * 1024 + Word (K) * 8, Word (Pixels (K)));
          end loop;
@@ -95,6 +108,8 @@ procedure Farm (Role, Hz, CPUs, Grant, Period : Word) with SPARK_Mode is
             Store (Shared + (I - 1) * 1024, Word (View.Left));
             Store (Shared + (I - 1) * 1024 + 8, Word (View.Top));
             Store (Shared + (I - 1) * 1024 + 16, Word (View.Span));
+            Store (Shared + (I - 1) * 1024 + 24, Scenes ((Tile mod 20) / 10).Light);
+            Store (Shared + (I - 1) * 1024 + 32, Scenes ((Tile mod 20) / 10).Camera);
          end if;
       end loop;
       Start := Stamp;
@@ -299,6 +314,13 @@ procedure Farm (Role, Hz, CPUs, Grant, Period : Word) with SPARK_Mode is
                for I in Word range 0 .. 127 loop
                   Tick := Load (Shared + (N - 1) * 1024 + I * 8);
                   Store (Input + 24 + I * 8, Tick);
+               end loop;
+            when 10 =>
+               if not Image or Phase /= 0 or N /= 4 then Fail; end if;
+               for I in Scenes'Range loop
+                  Scenes (I).Light := Load (Output + 24 + 16 * I);
+                  Scenes (I).Camera := Load (Output + 32 + 16 * I);
+                  if Scenes (I).Light > 12 or Scenes (I).Camera not in 7 .. 12 then Fail; end if;
                end loop;
             when 9 =>
                if not Image or Phase /= 0 or N /= 3 then Fail; end if;

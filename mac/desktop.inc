@@ -103,6 +103,7 @@
     if (imageID) {
         env[@"CADET_STATION"]=@"image.local";
         env[@"CADET_IMAGE_ID"]=imageID;
+        if ([NSProcessInfo.processInfo.arguments containsObject:@"--orbit"]) env[@"CADET_ORBIT"]=@"1";
         env[@"CADET_IMAGE_SOCKET"]=[imageRoot stringByAppendingPathComponent:@"control"];
         window.title=@"Cadet    /    Temporary image desktop";
     }
