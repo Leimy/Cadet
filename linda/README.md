@@ -1,0 +1,68 @@
+# Who packs the next order?
+
+Two workers pack widgets. Customers order 25 for the east depot and 10 for the west. Leave two pick tickets in a Space. Neither customer has to find a worker, and neither worker has to know who placed the orders.
+
+From a [source checkout](../README.md#reproduce-on-apple-silicon), run `./policy/host.sh` once, then try this on the Mac. It uses a fresh practice collection.
+
+```sh
+./spaces/repl.sh --fresh linda/packing.fnl
+```
+
+Both workers read the same carton size. Each takes a ticket and leaves a result. The dispatcher waits for both results. Either worker can take either job. The total is **35 widgets in four cartons**. These sample orders are independent of the [inventory experiment](../warehouse/README.md).
+
+## Try a single ticket
+
+Run `./spaces/repl.sh --fresh` and type these forms.
+
+```fennel
+(global linda (require :linda.tuples))
+(global t (linda.open c :main))
+(t.out [:pick :east 35])
+(t.rd  [:pick t.any t.int])
+(t.in  [:pick t.any t.int])
+(t.inp [:pick t.any t.int])
+```
+
+- `out` leaves a tuple, an ordered group of values. Post the same ticket twice and you get two separate copies.
+- `rd` reads a match and leaves it there. The first field must be `:pick`, the second can be anything and the third must be an integer.
+- `in` takes one match. Like `rd`, it returns `["pick" "east" 35]`. It also removes that copy.
+- `inp` and `rdp` return `nil` immediately on a miss. Inside `t.run`, `in` and `rd` suspend the calling coroutine on a miss. Outside a run, a blocking miss gives an error.
+
+Try `(c.show :main)` before and after `in`. Each tuple has its own record. You select a ticket by **what it says**, without knowing its key. Look at the two requests in [packing.fnl](packing.fnl).
+
+```fennel
+(local [_ _ capacity] (t.rd [:carton :widgets t.int]))
+(local [_ depot units] (t.in [:pick t.any t.int]))
+```
+
+Every packer needs the carton size. Only one packer should act on a particular ticket.
+
+## What if two guests have a copy?
+
+**Taking something from a fork only changes that fork.** The workers need the Station's agreement before acting on shared work. Try [the guest check](check-station.fnl) with QEMU and the [build tools](../README.md#reproduce-on-apple-silicon). The Station and two desktop guests are temporary and local.
+
+```sh
+./display/live-build.sh
+./spaces/repl.sh --build
+./fnl linda/check-station.fnl
+```
+
+Both desktops fork the Station at the same revision and see the same 35-widget ticket. On each fresh fork the worker asks for a claim.
+
+```fennel
+(c.fork :shared :try)
+(local t (linda.open c :try))
+(local (ticket status) (t.claim [:pick t.any t.int]))
+```
+
+The check submits A's removal first, then B's deliberately stale proposal. A sees `stored 2`, packs the order and publishes the result. B sees `already` and gets no ticket. That status only says the parent already reflects the removal. It doesn't establish who did it. After a Station reboot, a fresh connection sees the result and no pick ticket.
+
+A claim is one attempt per fresh fork. A caller with an uncertain reply cannot assume it won. A crash between taking a ticket and publishing a result can strand the job. Recovery would require durable tracking of the claim and its completion. For offline decisions, [allocate rights before disconnecting](../warehouse/README.md).
+
+## Scope and checks
+
+[The library](tuples.fnl) implements a subset of [Linda's tuple operations](https://lindaspaces.com/book/chap3.html). There is no process-generating `eval`. It scans a small Space and matches fixed-length vectors of integers and word tokens with optional hyphens within Cadet's 240-character encoded value limit. Reserve keys of the form `tuple-1` for the library. Match order is unspecified. Use `(c.compact :main)` if the practice journal's eight-event tail fills.
+
+The wait queue belongs to one open handle in one hosted Fennel process. If all tasks are waiting, the run reports a missing producer. In the guest test, matching and packing still run in hosted Fennel. Guest storage and network actors handle the forks, UDP and the authoritative commit. Keel has no tuple operations.
+
+Run `./spaces/repl.sh --fresh linda/check.fnl` for duplicate tickets, type matching, compaction, competing waiters and stale claims. The [Station revision checks](../net/space_guard.ads), [TLA+ model](../net/model/Shared.tla) and [Lean theorem](../net/model/Shared.lean) address stale writes to a serialized parent. They do not prove the Fennel scheduler, matching or completion of a packing job.
