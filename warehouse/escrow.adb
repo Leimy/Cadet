@@ -1,5 +1,22 @@
 package body Escrow with SPARK_Mode is
-   --  Consecutive order numbers let us keep a single receipt and a floor.
+   function Total (Items : Batch) return Word is
+      Sum : Word := 0;
+      Tail : Boolean := False;
+   begin
+      for N of Items loop
+         if N = 0 then
+            Tail := True;
+         elsif Tail or else Word (N) > Stock - Sum then
+            return Stock + 1;
+         else
+            Sum := Sum + Word (N);
+         end if;
+         pragma Loop_Invariant (Sum <= Stock);
+      end loop;
+      return Sum;
+   end Total;
+
+   --  Consecutive numbers let a clerk retry the latest sale before advancing.
    function Check_Order (Orders, Last, Available, Id, Qty : Word) return Word is
      (if Id = 0 or Qty = 0 then Invalid
       elsif Id = Orders then (if Last = Qty then Duplicate else Conflict)
@@ -9,7 +26,7 @@ package body Escrow with SPARK_Mode is
       else Applied);
 
    procedure Station (S : in out Origin; Op, Who, Gen, Id, Qty : Word;
-                      Result : out Word) is
+                      Result : out Word; Items : Batch) is
    begin
       Result := Invalid;
       if not Valid (S) then return; end if;
@@ -20,7 +37,7 @@ package body Escrow with SPARK_Mode is
       if Gen /= S.Epoch then
          if Op = Reconcile and S.Held = 0 and Gen + 1 = S.Epoch
            and S.Holder = Who then
-            Result := (if Qty = S.Settled then Duplicate else Conflict);
+            Result := (if Qty = S.Settled and S.Items = Items then Duplicate else Conflict);
          end if;
          return;
       end if;
@@ -38,6 +55,8 @@ package body Escrow with SPARK_Mode is
             if S.Held = 0 or Who /= S.Holder then return; end if;
             if Qty > S.Held then Result := Short; return; end if;
             if S.Epoch = Limit then return; end if;
+            if Total (Items) /= Qty then Result := Conflict; return; end if;
+            S.Items := Items;
             S.Sold := S.Sold + Qty;
             S.Settled := Qty;
             S.Held := 0;
@@ -78,20 +97,25 @@ package body Escrow with SPARK_Mode is
             return;
          end if;
          if W.Phase /= Empty or Qty not in 1 .. Stock then return; end if;
-         W := (Gen, Who, Active, Qty, 0, 0, 0);
+         W := (Gen, Who, Active, Qty, 0, 0, 0, (others => 0));
       elsif Gen /= W.Epoch or W.Phase = Empty then return;
       elsif Op = Sell then
          if W.Phase /= Active then Result := Closed; return; end if;
          Result := Check_Order (W.Orders, W.Last, W.Granted - W.Sold, Id, Qty);
          if Result /= Applied then return; end if;
+         if Id not in Batch'Range or else W.Items (Id) /= 0 then
+            Result := Invalid; return;
+         end if;
+         W.Items (Id) := Quantity (Qty);
          W.Sold := W.Sold + Qty;
          W.Orders := Id;
          W.Last := Qty;
       elsif Op = Seal and Qty = 0 then
          if W.Phase = Sealed then Result := Duplicate; return; end if;
+         if Total (W.Items) /= W.Sold then Result := Invalid; return; end if;
          W.Phase := Sealed;
       elsif Op = Compact and W.Phase = Sealed and Qty = W.Sold then
-         W := (Gen, Who, Empty, 0, 0, 0, 0);
+         W := (Gen, Who, Empty, 0, 0, 0, 0, (others => 0));
       else return;
       end if;
       Result := Applied;

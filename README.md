@@ -39,9 +39,11 @@ Start with a document containing named values. Open **Spaces → timepiece → O
 
 [Review the kernel boundary](REVIEW.md) · [Create and fund an actor](BUDGETS.md) · [Trace the source](kernel/README.md) · [Build the app](#build-the-mac-app)
 
-**[Sell 35 widgets offline](warehouse/README.md)** · A source experiment with two Keel guests. Reserve 40, crash after a sale, lose a receipt and try to spend the same rights again.
+**[Sell 35 widgets offline and ship them once](warehouse/README.md#follow-one-order-through-the-crashes)** · Reserve 40, lose the sale receipt, reboot, reconnect and let a replacement packer take over. Crash the Station during settlement and after each commit. Both senders recover the same tracking number.
 
-**[Pack those widgets with Linda](linda/README.md)** · Ask for any matching pick ticket and let two workers compete for it. Try the Fennel demo or [kill a packer and hand its ticket to another worker](linda/README.md#recover-a-pick-ticket) with three local Keel guests. Then [crash the shipping service before it replies](linda/README.md#ship-once-after-a-crash) and recover the original tracking number.
+**[Compute in parallel with Linda](linda/README.md#parallel-workers)** · Let two Fennel processes take Mandelbrot tiles from a Keel Station. Compare the answer and wall time with a single worker.
+
+**[Pack widgets with Linda](linda/README.md)** · Ask for any matching pick ticket and let two workers compete for it. Try the Fennel demo or [kill a packer and hand its ticket to another worker](linda/README.md#recover-a-pick-ticket) with three local Keel guests. Then [crash the shipping service before it replies](linda/README.md#ship-once-after-a-crash) and recover the original tracking number.
 
 ## Which system am I running?
 

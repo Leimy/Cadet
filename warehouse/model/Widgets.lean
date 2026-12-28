@@ -30,6 +30,24 @@ theorem noRevival (grant floor current : Nat)
     ¬ current < grant :=
   Nat.not_lt_of_ge (Nat.le_trans sealedGrant monotone)
 
+-- One numbered ticket per line in the step that advances the epoch.
+def publish (request current : Nat) (lines : List Nat)
+    (rows : List (Nat × Nat × Nat)) : Nat × List (Nat × Nat × Nat) :=
+  if request = current then
+    (current + 1, rows ++ lines.zipIdx.map (fun (qty, i) => (current, i+1, qty)))
+  else (current, rows)
+
+theorem onePerLine (epoch : Nat) (lines : List Nat) (rows : List (Nat × Nat × Nat)) :
+    (publish epoch epoch lines rows).2.length = rows.length + lines.length := by
+  simp [publish]
+
+theorem retryPreservesWork (epoch now : Nat) (lines : List Nat)
+    (rows : List (Nat × Nat × Nat)) (closed : epoch < now) :
+    publish epoch now lines rows = (now, rows) := by
+  simp [publish, Nat.ne_of_lt closed]
+
+#print axioms onePerLine
+#print axioms retryPreservesWork
 #print axioms concurrentSales
 #print axioms close
 #print axioms noRevival

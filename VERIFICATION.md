@@ -45,9 +45,9 @@ These checks assume a serialized Station with durable, monotone revisions and tr
 
 **Station sales already booked plus outstanding allocations must fit in stock. Every offline sale must fit within its allocation.** A sealed wallet can no longer sell. Closing it replaces the hold with exactly its sold quantity and advances the generation. [Run the guest experiment](warehouse/README.md).
 
-- [GNATprove contracts](warehouse/escrow.ads) cover the [actual SPARK transitions](warehouse/escrow.adb). All nine checks passed, including both postconditions. They constrain successful changes, require unchanged state on rejection or replay, and tie duplicate receipts to their requests.
-- [Lean](warehouse/model/Widgets.lean) proves the bound for concurrent sales, the exact quantity returned on settlement and rejection of a grant behind a monotone generation floor. The settlement proof uses `propext`. The other two report no axiom dependencies.
-- [TLA+](warehouse/model/Widgets.tla) explored 2,343 states for four widgets, unit orders, one trusted owner and two grant generations. Crashes preserve committed rows and can lose acknowledgements. The model compares the distinct orders with the booked and unreported sales. Reopening a compacted grant, counting a sale twice, counting a close twice and reclaiming on timeout each gave a counterexample.
+- [GNATprove contracts](warehouse/escrow.ads) cover the [actual SPARK transitions](warehouse/escrow.adb). All 16 escrow checks passed. A sale records its quantity at the sale number and preserves the other lines. Sealing preserves the batch and checks its total. Rejection and replay leave the record unchanged. A duplicate settlement must match the prior batch.
+- [Lean](warehouse/model/Widgets.lean) proves the bound for concurrent sales, the exact quantity returned on settlement and rejection of a grant behind a monotone generation floor. The abstract publication step appends one ticket per line. A retry after the epoch advances leaves arbitrary subsequent work intact. These two proofs and the settlement arithmetic use `propext`. The other two report no axiom dependencies.
+- [TLA+](warehouse/model/Widgets.tla) explored 2,343 states for four widgets, unit orders, one trusted owner and two grant generations. Crashes preserve committed rows and can lose acknowledgements. The model compares the distinct orders with the booked and unreported sales. Reopening a compacted grant, counting a sale twice, counting a close twice and reclaiming on timeout each gave a counterexample. The Published invariant requires one ticket per settled offline sale. Splitting settlement from ticket creation and creating tickets again on replay both violated it. Ticket handoff and dispatch are checked in [separate models](linda/model/).
 
 Run after the warehouse build, using the model tools above. The counts here are from the warehouse suite separately from the earlier full run.
 
@@ -58,7 +58,7 @@ build/caps/tools/lean/bin/lean warehouse/model/Widgets.lean
 ./warehouse/model/check.sh
 ```
 
-The models assume serialized transactions on persistent disks without rollback or cloning, a trusted owner relaying only issued grants and sealed summaries, and completion of the previous settlement before requesting the next grant. They do not verify the Fennel owner, C ABI, SQLite, transport, physical fulfillment or eventual recovery. [The crash test](warehouse/check.fnl) exercises the integration, including lost grant and settlement replies.
+The models assume serialized transactions on persistent disks without rollback or cloning, a trusted owner relaying only issued grants and sealed summaries, and completion of the previous settlement before requesting the next grant. They do not verify the Fennel owner, C ABI, SQLite, transport, physical fulfillment or eventual recovery. [The crash test](warehouse/check.fnl) exercises the integration, including lost grant and settlement replies. [The integrated test](warehouse/check-orders.fnl) kills the guest with an uncommitted inventory write and again after each durable step through manifest insertion. It verifies the recovered state on guest disks.
 
 ## Apple desktop
 

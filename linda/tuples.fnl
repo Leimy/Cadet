@@ -50,6 +50,7 @@
     (check pattern true)
     (var (found id) (values nil nil))
     (each [key text (pairs (c.show name)) &until found]
+      ;; Managed warehouse orders need a revision, use inspect/reserve.
       (when (key:match "^tuple%-%d+$")
         (local tuple (decode text))
         (when (matches pattern tuple) (set (found id) (values tuple key)))))

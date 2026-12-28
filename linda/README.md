@@ -8,7 +8,7 @@ From a [source checkout](../README.md#reproduce-on-apple-silicon), run `./policy
 ./spaces/repl.sh --fresh linda/packing.fnl
 ```
 
-Both workers read the same carton size. Each takes a ticket and leaves a result. The dispatcher waits for both results. Either worker can take either job. The total is **35 widgets in four cartons**. These sample orders are independent of the [inventory experiment](../warehouse/README.md).
+Both workers read the same carton size. Each takes a ticket and leaves a result. The dispatcher waits for both results. Either worker can take either job. The total is **35 widgets in four cartons**. For a ticket created by a real offline sale, [follow one order through the crashes](../warehouse/README.md#follow-one-order-through-the-crashes).
 
 ## Try a single ticket
 
@@ -137,9 +137,25 @@ Only completed tickets containing `[:packed depot units cartons]` qualify. The d
 
 **The experiment ends at carrier acceptance.** No physical shipment is sent. An external carrier must durably enforce the same order ID at its own dispatch point. A local receipt cannot undo two independent pickups. Creating a new ticket for an uncertain shipment would authorize another order. The prototype retains one record per shipment and assumes no rollback or cloning of the authoritative disk. See [what was verified](../VERIFICATION.md#shipping-retries).
 
+## Parallel workers
+
+Use the same Space for a numerical job. The producer publishes six tuples like `[:tile 2]`. A worker asks for **any** available tile, computes it, publishes the result and asks again. It never needs a list of its peers. The reducer checks each tile number exactly once and adds the six escape-time sums. This is the task pool approach to [Linda parallel programming](https://lindaspaces.com/book/chap3.html).
+
+```sh
+./display/live-build.sh
+./spaces/repl.sh --build
+./fnl linda/check-parallel.fnl
+```
+
+[The experiment](check-parallel.fnl) uses one local Station and an independent desktop guest per worker. Each hosted Fennel process runs [the same loop](mandelbrot.fnl). Each desktop sends requests over guest UDP to the Station, where the SQLite actor serializes claims and results. A lost race means trying another tile. A missing tile ends this worker because the producer published the entire batch before the workers started.
+
+Each tile covers every sixth scan line of a 960 × 720 Mandelbrot image, spreading expensive pixels across workers. The check compares both runs with a direct, untiled calculation. Three local trials returned **122,003,384** in every case. Median wall time was 1.844 seconds with one worker and 1.056 seconds with two (1.75×). The pair processed three tiles each. Timing includes starting the REPL processes, coordination and arithmetic. It excludes VM startup, producing tasks and checking results.
+
+The arithmetic runs on the Mac. The guest owns the shared queue. This measures one coarse-grained job on one machine. Each reservation scans a snapshot and each state change commits to disk. Small messages, frequent barriers or exchanging matrix boundaries would stress those costs. There is no MPI or PVM benchmark here.
+
 ## Scope and checks
 
-[The library](tuples.fnl) implements a subset of [Linda's tuple operations](https://lindaspaces.com/book/chap3.html). There is no process-generating `eval`. It scans a small Space and matches fixed-length vectors of integers and word tokens with optional hyphens within Cadet's 240-character encoded value limit. Reserve keys of the form `tuple-1` for the library. Match order is unspecified. Use `(c.compact :main)` if the practice journal's eight-event tail fills.
+[The library](tuples.fnl) implements a subset of [Linda's tuple operations](https://lindaspaces.com/book/chap3.html). There is no process-generating `eval`. It scans a small Space and matches fixed-length vectors of integers and word tokens with optional hyphens within Cadet's 240-character encoded value limit. Reserve keys of the form `tuple-1` for the library. On the warehouse Station, `order-<generation>-<sale>` and its `dispatch-` record are managed. Use `jobs`, `inspect` and `reserve` to work with those orders. Match order is unspecified. Use `(c.compact :main)` if the practice journal's eight-event tail fills.
 
 The wait queue belongs to one open handle in one hosted Fennel process. If all tasks are waiting, the run reports a missing producer. In the guest test, matching and packing still run in hosted Fennel. Guest storage and network actors handle the forks, UDP and the authoritative commit. Keel has no tuple operations.
 

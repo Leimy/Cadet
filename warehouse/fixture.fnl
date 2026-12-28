@@ -10,18 +10,33 @@
 (local here (string.match (p.run ["pwd"]) "^(.+)\n$"))
 (fn manage [action] (client.manage opts action))
 
-(fn station [use]
+(fn station [use ?cut]
+  (when ?cut (assert (not opts.host) "only kill disposable local guests"))
   (local cmd (if opts.host (bundle.isolated opts :serve)
-                ["env" "-C" opts.root "build/policy/host-fnl" "net/resident.fnl" :serve "--root" opts.root
+                ["env" "-C" opts.root "sh" "-c" (if ?cut "exec \"$@\" 2>crash.log" "exec \"$@\"") "test"
+                 "build/policy/host-fnl" "net/resident.fnl" :serve "--root" opts.root
                  "--cpus" (tostring opts.peer-cpus) "--accel" opts.accel]))
+  (when (not opts.host)
+    (local images (if (= ?cut 0) "build/warehouse/order-rollback/"
+                      ?cut "build/warehouse/order-cut/" "build/warehouse/build/net/initial/"))
+    (p.run ["cp" (.. images "space.elf") (.. images "station.elf") (.. opts.root "/build/net/initial/")]))
   (with-open [proc (h.spawn cmd)]
     (local cold (h.json (s.line proc)))
     (assert (and (= cold.status :running) (= cold.cpus opts.peer-cpus) (= cold.ledger.source :guest)))
     (p.printf "Station %s, %d CPUs, boot %s, Space %s" (or opts.host :localhost) cold.cpus cold.boot cold.space)
     (local (ok err) (xpcall use debug.traceback cold))
-    (local report (manage :stop))
-    (assert (and (= report.status :stopped) (= cold.boot report.boot)) "Station still attached")
-    (assert (= 0 (proc:wait 15)))
+    (if (and ?cut ok)
+        (let [committed (manage :status)]
+          (assert (and (= cold.boot committed.boot) (= 0 committed.clients)
+                       (= ?cut committed.cursor) (> committed.disk.flushes cold.disk.flushes)))
+          (proc:crash cold.pid)
+          (assert (not= 0 (proc:wait 12)))
+          (assert (string.find (p.read (.. opts.root "/crash.log")) "short child read"))
+          (if (= ?cut 0) (print "PASS killed Station between inventory write and first ticket")
+              (p.printf "PASS killed Station after revision %d, before reply" ?cut)))
+        (let [report (manage :stop)]
+          (assert (and (= report.status :stopped) (= cold.boot report.boot)) "Station still attached")
+          (assert (= 0 (proc:wait 15)))))
     (assert ok err)))
 (fn run [use]
   (h.private)
@@ -39,8 +54,10 @@
       (local folder (t.dir (.. dir "/laptop")))
       (fn boot [online work ?other]
         (fn session [?peer]
-          (t.session (if ?other (t.dir (.. dir "/counter")) folder) {:mode opts.accel :cpus opts.cpus :cwd (.. here "/build/warehouse") :peer ?peer}
+          (local root (if ?other (t.dir (.. dir "/counter")) folder))
+          (t.session root {:mode opts.accel :cpus opts.cpus :cwd (.. here "/build/warehouse") :peer ?peer}
             (fn [d _ edit]
+              (set d.root root)
               (p.printf "Laptop %s, %d CPUs, boot %s" (if ?peer :online :offline) opts.cpus d.boot)
               (when ?peer
                 (edit "(local boot (. (c.network) :boot))

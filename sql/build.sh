@@ -24,6 +24,10 @@ if [ "$mode" = --dispatch-cut ]; then
     mode=--station
     cut=build/linda/dispatch-cut
 fi
+if [ "$mode" = --order-cut ] || [ "$mode" = --order-rollback ]; then
+    cut=build/warehouse/${mode#--}
+    mode=--warehouse
+fi
 if [ "$mode" = --warehouse ]; then
     mode=--station
     escrow=build/warehouse/escrow.o
@@ -64,7 +68,7 @@ if [ "$mode" = --station ]; then
         mkdir -p "$out"
         board=-DAPPLE_VZ
     fi
-    if [ -n "$cut" ]; then
+    if [ -n "$cut" ] && [ -z "$escrow" ]; then
         test -z "$board"
         out=$cut
         mkdir -p "$out"
@@ -72,7 +76,11 @@ if [ "$mode" = --station ]; then
     fi
     if [ -n "$escrow" ]; then
         test -z "$board"
-        out=build/warehouse/build/net/initial
+        out=${cut:-build/warehouse/build/net/initial}
+        case "$cut" in
+            */order-cut) set -- "$@" -DCADET_ORDER_CUT ;;
+            */order-rollback) set -- "$@" -DCADET_ORDER_ROLLBACK ;;
+        esac
         mkdir -p "$out"
         aarch64-elf-gcc --RTS=build/rts -gnat2022 -mgeneral-regs-only -Os -fno-pie \
             -ffunction-sections -Iwarehouse -c warehouse/escrow.adb -o "$escrow"

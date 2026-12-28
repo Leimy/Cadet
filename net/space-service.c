@@ -158,6 +158,20 @@ static int worker(const char *name) {
     return n && n<=24 && strspn(name,"abcdefghijklmnopqrstuvwxyz0123456789")==n;
 }
 
+// Only the warehouse image mints order keys, during settlement.
+static int order_key(const char *key) {
+#ifdef CADET_WAREHOUSE
+    if (!strncmp(key,"order-",6)) {
+        const char *p=key+6;
+        size_t n=strspn(p,"0123456789");
+        return n && p[n]=='-' && p[n+1] && !p[n+1+strspn(p+n+1,"0123456789")];
+    }
+#else
+    (void)key;
+#endif
+    return 0;
+}
+
 static const char *change(char **f,sqlite3_int64 cut,sqlite3_int64 base,char *out,int ticket) {
     sqlite3_int64 version=0,rev=0;
     int present=0,remove=!strcmp(f[7],"!");
@@ -171,7 +185,7 @@ static const char *change(char **f,sqlite3_int64 cut,sqlite3_int64 base,char *ou
     if (ticket) {
         action=!strcmp(f[2],"take") ? 1 : !strcmp(f[2],"move") ? 2 :
                !strcmp(f[2],"finish") ? 3 : shipping ? 4 : 0;
-        if (!action || !base || strncmp(f[4],"tuple-",6) || !number(f[4]+6,&version) ||
+        if (!action || !base || (!order_key(key) && (strncmp(key,"tuple-",6) || !number(key+6,&version))) ||
             !worker(f[5]) || !worker(f[6]) || !strcmp(f[6],"none") ||
             (action==1)!=(!strcmp(f[5],"none")) || remove ||
             (action<3 && strcmp(value,"-")) ||
@@ -181,7 +195,8 @@ static const char *change(char **f,sqlite3_int64 cut,sqlite3_int64 base,char *ou
             sqlite3_snprintf(sizeof receipt,receipt,"dispatch-%lld",base);
         } else sqlite3_snprintf(sizeof receipt,receipt,"ticket-%s-%lld-%s-%s",f[2],base,f[5],f[6]);
         op=receipt;
-    } else if (!strncmp(key,"dispatch-tuple-",15) && number(key+15,&version)) return "managed";
+    } else if (order_key(key) || (!strncmp(key,"dispatch-",9) && order_key(key+9))) return "managed";
+    else if (!strncmp(key,"dispatch-tuple-",15) && number(key+15,&version)) return "managed";
     else if (strlen(op)>96 || !strncmp(op,"ticket-",7) || !strncmp(op,"dispatch-",9) ||
                (f[5][0]!='0' && f[5][0]!='1') || f[5][1]!='-' || !number(f[5]+2,&version))
         return "invalid";
@@ -221,6 +236,14 @@ static const char *change(char **f,sqlite3_int64 cut,sqlite3_int64 base,char *ou
                 result=decision==2 ? "stale" : decision==3 ? "closed" : "conflict";
                 goto done;
             }
+            if (action==3 && order_key(key)) {
+                const char prefix[]="sworking_spick_seast_i";
+                sqlite3_int64 qty;
+                if (strncmp(old,prefix,sizeof prefix-1) || !number(old+sizeof prefix-1,&qty)
+                    || qty<1 || qty>100) goto done;
+                sqlite3_snprintf(sizeof held,held,"spacked_seast_i%lld_i%lld",qty,(qty+9)/10);
+                if (strcmp(value,held)) { result="conflict"; goto done; }
+            }
             // Preserve the input until finish replaces it with the result.
             // Copy before finalizing the SQLite statement that owns old.
             if (action!=3) {
@@ -257,6 +280,9 @@ static const char *change(char **f,sqlite3_int64 cut,sqlite3_int64 base,char *ou
     s=NULL;
     if (!execute("COMMIT")) {
         head++;
+#ifdef CADET_ORDER_CUT
+        if (ticket && order_key(f[4])) { report(0); for (;;) cadet_wait(); }
+#endif
 #ifdef CADET_DISPATCH_CUT
         // Test image only. Signal durable commit before constructing any reply.
         if (shipping) { report(0); for (;;) cadet_wait(); }
@@ -272,7 +298,37 @@ done:
 
 #ifdef CADET_WAREHOUSE
 #include "../warehouse/row.inc"
-extern WidgetStep widget_station;
+extern void widget_station(WidgetState *,WidgetWord,WidgetWord,WidgetWord,
+                           WidgetWord,WidgetWord,WidgetWord *,const unsigned char *);
+// The actor handles one request at a time. Keep the incoming batch separate
+// from the previous receipt until Escrow accepts the entire request.
+static unsigned char batch[100];
+static void book(WidgetState *s,WidgetWord op,WidgetWord who,WidgetWord gen,
+                 WidgetWord id,WidgetWord qty,WidgetWord *result) {
+    widget_station(s,op,who,gen,id,qty,result,batch);
+}
+static int publish_orders(const WidgetState *state,const WidgetWord *arg) {
+    if (arg[0]!=2) return 1;
+#ifdef CADET_ORDER_ROLLBACK
+    // Force dirty inventory out under the rollback journal before any ticket.
+    if (sqlite3_db_cacheflush(db)!=SQLITE_OK) return 0;
+    report(0);
+    for (;;) cadet_wait();
+#endif
+    for (unsigned i=0;i<sizeof state->items && state->items[i];i++) {
+        if (head>=INT64_MAX-i) return 0;
+        char key[48],value[32];
+        sqlite3_snprintf(sizeof key,key,"order-%llu-%u",(unsigned long long)arg[2],i+1);
+        sqlite3_snprintf(sizeof value,value,"spick_seast_i%u",(unsigned)state->items[i]);
+        sqlite3_stmt *s=prepare("INSERT INTO tip(key,rev,operation,value) VALUES(?1,?2,'sale',?3)");
+        int ok=s && !sqlite3_bind_text(s,1,key,-1,SQLITE_STATIC) &&
+            !sqlite3_bind_int64(s,2,head+i+1) && !sqlite3_bind_text(s,3,value,-1,SQLITE_STATIC) &&
+            sqlite3_step(s)==SQLITE_DONE;
+        sqlite3_finalize(s);
+        if (!ok) return 0;
+    }
+    return 1;
+}
 static const char *inventory(char **f,char *out) {
     if (strcmp(f[1],identity)) return "wrong-space";
     WidgetWord args[5],result;
@@ -281,8 +337,26 @@ static const char *inventory(char **f,char *out) {
         if (!number(f[i+2],&value)) return "invalid";
         args[i]=value;
     }
-    WidgetState state={{1}};
-    if (!widgets(identity,widget_station,&state,args,&result)) return "offline";
+    memset(batch,0,sizeof batch);
+    unsigned count=0;
+    for (char *line=f[7];line;) {
+        if (args[0]!=2 || count>=sizeof batch) return "invalid";
+        char *next=strchr(line,'-');
+        if (next) *next++=0;
+        sqlite3_int64 qty;
+        if (!number(line,&qty) || qty<1 || qty>100) return "invalid";
+        batch[count++]=qty;
+        line=next;
+    }
+    WidgetState state={.field={1}};
+    if (!widgets(identity,book,&state,args,&result,publish_orders)) return "offline";
+    if (result==0 && count) {
+        head+=count;
+#ifdef CADET_ORDER_CUT
+        report(0);
+        for (;;) cadet_wait();
+#endif
+    }
     // Do not expose a different holder's identity.
     sqlite3_snprintf(1400,out,"%llu %llu %llu %llu %llu",
         (unsigned long long)result,(unsigned long long)state.field[0],
@@ -313,7 +387,7 @@ unsigned reconcile(unsigned char *body,unsigned n) {
     input[n]=0;
     sqlite3_int64 cut,base;
 #ifdef CADET_WAREHOUSE
-    if (count==7 && !strcmp(f[0],"widgets")) result=inventory(f,out);
+    if (count>=7 && !strcmp(f[0],"widgets")) result=inventory(f,out);
 #endif
     if (count==3 && !strcmp(f[0],"read") && number(f[1],&cut) && number(f[2],&base))
         result=page(cut,base,out);

@@ -1,16 +1,17 @@
 // Private to the two experimental EL0 SQLite actors. A single row is both
 // the stock snapshot and the replay fence. The normal Space API cannot edit it.
 typedef uint64_t WidgetWord;
-typedef struct { WidgetWord field[7]; } WidgetState;
-_Static_assert(sizeof(WidgetState)==56,"escrow ABI");
+typedef struct { WidgetWord field[7]; unsigned char items[100]; } WidgetState;
+_Static_assert(sizeof(WidgetState)==160,"escrow ABI");
 typedef void WidgetStep(WidgetState *,WidgetWord,WidgetWord,WidgetWord,
                         WidgetWord,WidgetWord,WidgetWord *);
 static int widget_sql(const char *sql) {
     return sqlite3_exec(db,sql,NULL,NULL,NULL)==SQLITE_OK;
 }
 
+typedef int WidgetPublish(const WidgetState *,const WidgetWord *);
 static int widgets(const char *space,WidgetStep *step,WidgetState *state,
-                   const WidgetWord arg[5],WidgetWord *result) {
+                   const WidgetWord arg[5],WidgetWord *result,WidgetPublish *publish) {
     sqlite3_stmt *s=NULL;
     int ok=0;
     if (!widget_sql("BEGIN IMMEDIATE")) return 0;
@@ -37,6 +38,7 @@ static int widgets(const char *space,WidgetStep *step,WidgetState *state,
             sqlite3_step(s)!=SQLITE_DONE || sqlite3_changes(db)!=1) goto done;
         sqlite3_finalize(s);
         s=NULL;
+        if (publish && !publish(state,arg)) goto done;
         if (!widget_sql("COMMIT")) goto done;
     }
     ok=1;

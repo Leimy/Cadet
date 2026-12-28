@@ -8,5 +8,7 @@ d=build/warehouse
 mkdir -p "$d/build/display" "$d/build/storage" "$d/proof"
 cp build/storage/store "$d/build/storage/store"
 ./sql/build.sh --warehouse
+./sql/build.sh --order-cut
+./sql/build.sh --order-rollback
 ./fnl display/initial/pack.fnl --warehouse
 cmp build/display/live.img "$d/build/display/live.img"

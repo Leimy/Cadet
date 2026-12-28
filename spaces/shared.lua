@@ -70,11 +70,14 @@ if os.getenv("CADET_SHARED") then
     M.mount=M.name
     -- Read the tuple and its exact Station revision in a single snapshot.
     -- Never substitute the latest revision when sending a delayed completion.
+    local function ticket_key(key)
+        return key:match("^tuple%-%d+$") or key:match("^order%-%d+%-%d+$")
+    end
     api["ticket-view"]=function(name)
         assert(name==M.mount,"select the Station Space")
         local p,view=M.load(),{}
         for key,row in pairs(p.rows) do
-            if key:match("^tuple%-%d+$") then
+            if ticket_key(key) and (key:match("^tuple%-") or row.id=="sale" or row.id:match("^ticket%-")) then
                 local op,worker=row.id:match("^ticket%-(%a+)%-%d+%-%w+%-(%w+)$")
                 local shipment=p.rows["dispatch-"..key]
                 local tracking
@@ -89,7 +92,7 @@ if os.getenv("CADET_SHARED") then
     end
     api["ticket-step"]=function(name,op,ticket,worker,data)
         assert(name==M.mount and (op=="take" or op=="move" or op=="finish" or op=="ship"))
-        assert(ticket.space:match("^%x+$") and #ticket.space==32 and ticket.key:match("^tuple%-%d+$"))
+        assert(ticket.space:match("^%x+$") and #ticket.space==32 and ticket_key(ticket.key))
         assert(math.type(ticket.revision)=="integer" and ticket.revision>0)
         for _,who in ipairs({ticket.worker,worker}) do
             assert(#who<=24 and who:match("^[a-z0-9]+$"),"use a lowercase worker name or number")

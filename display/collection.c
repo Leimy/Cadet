@@ -118,12 +118,12 @@ static void process(word length) {
     if (q.op==17 && length==120 && !q.seen && !q.offset && q.total==40 &&
         !q.name[32] && strspn(q.name,"0123456789abcdef")==32) {
         WidgetWord args[5];
-        WidgetState state={{0}};
+        WidgetState state={0};
         memcpy(args,q.bytes,sizeof args);
         r.status=STORAGE;
-        if (widgets(q.name,widget_warehouse,&state,args,&r.revision)) {
-            memcpy(r.bytes,&state,sizeof state);
-            r.count=sizeof state;
+        if (widgets(q.name,widget_warehouse,&state,args,&r.revision,NULL)) {
+            r.count=sizeof state.field + (args[0]==4 ? sizeof state.items : 0);
+            memcpy(r.bytes,&state,r.count);
             r.status=OK;
         }
         return;
