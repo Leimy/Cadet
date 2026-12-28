@@ -204,13 +204,19 @@ How much of the benefit of 32 more CPUs survives a trip through a durable tuple 
 
 Omit the host and `--portable` for the two local cases. Use `--only 40` with a host to run just the distributed case. The default is one trial. The worker guests need 4, 10 and 34 vCPUs for one, eight and 32 workers respectively. The laptop also runs a four-vCPU Station. These are virtual CPUs. The test does not pin physical cores.
 
-Each tile contains 24 interleaved lines of a 7,680 × 5,760 Mandelbrot raster. Two [Fennel controllers](farm-node.fnl) read the same initial snapshot and search from opposite ends. Only a successful claim starts work. Since no producer adds work during this run, meeting a ticket taken from the opposite end completes the search.
+Each tile contains 24 interleaved lines of a 7,680 × 5,760 Mandelbrot raster. Two [Fennel coordinators](coordinator.fnl) read the same initial snapshot and search from opposite ends. Only a successful claim starts work. Since no producer adds work during this run, meeting a ticket taken from the opposite end completes the search.
 
-A [SPARK dispatcher](farm.adb) in each worker guest creates one child in its own address space per claimed tile. Each gets a one-second grant from the dispatcher's finite allowance, zero delegated rights and no child slots. Keel dispatches them on distinct vCPUs and returns unused time on collection. The Station accounts for its own actors separately.
+### Where the code runs
+
+The Mac [compiles Fennel to Lua bytecode](vm.sh) at build time. Each worker guest runs its own copy in a [Lua actor](vm.c) with a one-second CPU grant. This is a trusted benchmark program with integer arithmetic, strings and tables, a fixed allocation arena for one trial and no Lua standard libraries. It communicates through two message pages. It has no NIC mapping or access to the workers' private memory.
+
+A [SPARK dispatcher](farm.adb) in each worker guest accepts requests to exchange a Station datagram through the network actors, start a wave or collect its results. It creates one child in its own address space per claimed tile. Each gets a one-second grant from the dispatcher's finite allowance, zero delegated rights and no child slots. Keel dispatches them on distinct vCPUs and returns unused time on collection. The Station accounts for its own actors separately.
+
+The Macs still boot the VMs, seed the Space, relay Ethernet frames, top up the Station, time the run and check the answers. During the timed run each worker guest receives one 40-byte serial start command and returns one 96-byte summary. No reservation, tile assignment or result goes through the serial console.
 
 ### What overlaps
 
-While the current wave computes, the controller publishes the preceding wave and reserves the next. The SPARK dispatcher handles network commands between starting and collecting its children. It refuses another dispatch until collection finishes. Each host still has at most one network request outstanding. The first wave is the only cross-host barrier.
+While the current wave computes, the coordinator publishes the preceding wave and reserves the next. The dispatcher refuses another wave until collection finishes. Each guest has at most one network request outstanding. The guests start independently after the common go signal. The [hosted comparison](farm-node.fnl) also waits for both first reservations before dispatching workers.
 
 A [Linda batch](tuples.fnl) takes pairs of an observed job and a target worker or result tuple. For example, given two ready jobs in the same Station Space, the caller can inspect each receipt separately.
 
@@ -224,25 +230,28 @@ A batch fits one UDP datagram, with at most 32 distinct numbered tuple keys and 
 
 ### Measurements
 
-Run these commands to compare three modes on the same two Macs. The default overlaps communication with computation.
+Run just the distributed case and its hosted comparison. Each trial repeats the computation with six preassigned tiles per worker, using the same guests and no Station traffic.
 
 ```sh
-./fnl linda/check-farm.fnl stud1.local --portable --only 40 --trials 3 --scalar
-./fnl linda/check-farm.fnl stud1.local --portable --only 40 --trials 3 --batch-only
 ./fnl linda/check-farm.fnl stud1.local --portable --only 40 --trials 3
+./fnl linda/check-farm.fnl stud1.local --portable --only 40 --trials 3 --hosted
 ```
 
-| 8 local + 32 on stud1.local | Trials (s) | Median (s) | Speedup | Requests | Virtual disk flushes |
-|---|---|---:|---:|---:|---:|
-| Individual tickets | 6.398, 8.271, 7.628 | 7.628 | 1.00× | 482 | 3,360 |
-| Batches | 1.186, 1.206, 1.182 | 1.186 | 6.43× | 27–29 | 182–196 |
-| Batches with overlap | 0.856, 0.807, 0.823 | 0.823 | 9.27× | 27 | 182 |
+| 8 local + 32 on stud1.local | Shared Space trials (s) | Median (s) | Preassigned trials (s) | Control median (s) |
+|---|---|---:|---|---:|
+| Guest Fennel | 0.574, 0.574, 0.569 | 0.574 | 0.545, 0.553, 0.548 | 0.548 |
+| Guest Fennel, after rebuilding | 0.970, 0.605, 0.646 | 0.646 | 0.586, 0.571, 0.584 | 0.584 |
+| Hosted Fennel | 1.175, 0.874, 1.048 | 1.048 | 0.555, 0.562, 0.545 | 0.555 |
 
-Batching removed most of the round trips and flushes. Overlap contributed a further **1.44×**. In the median pipelined trial the remote guest finished 184 tiles. The peer spent 0.473 s submitting requests, 0.205 s in relay round trips including Station work and 0.022 s collecting replies. At least 0.362 s of communication overlapped all active workers on that guest. Wave times include concurrent communication, so adding them to claim and publication times would count some time twice.
+Across the six guest runs the medians were about **0.590 s with the Space and 0.562 s preassigned**, or 95% of preassigned throughput. The guest path was about 1.78× as fast as the hosted median in this sample. The comparison includes removing the first reservation barrier and changes in work distribution. It cannot isolate the cost of serial I/O alone.
 
-Timing starts after boot, seeding and the initial read. A laptop clock measures through the last completion report. The [guest harness](farm-guest.fnl) checks vCPU identities and bounds overlap using guest elapsed times, host send and receive times and a 100 µs margin. All 40 workers' first-wave lifetimes overlapped by at least 63 ms in each pipelined trial assuming the guest counters track elapsed time. This does not measure simultaneous physical core residency.
+Five guest trials took six waves, with 48 tiles here and 192 on the peer, 26 Station requests and 168 virtual disk flushes. In the 0.970 s run the peer spent 783 ms waiting for Station exchanges, compared with 200–417 ms in the others. The laptop took a seventh wave, shifting the split to 56 and 184 tiles with 27 requests and 182 flushes. The two Fennel actors together used about 1 ms of charged CPU time in each trial. The waits include concurrent computation and do not pinpoint where the delay occurred.
 
-The same guests also repeat the arithmetic with six preassigned tiles per worker and no Station traffic. The control median in the pipelined trials was 0.558 s. It gives up durable claims and publication. Each trial checks every sum against the [independent reference](reference.fnl) outside the timer. Regenerate the fixture with `./fnl linda/reference.fnl --farm`. The sum is **7,800,780,404** and the healthy final revision is 720 for 240 creations, 240 reservations and 240 results.
+For historical context, an earlier hosted comparison measured 7.628 s with individual tickets (`--scalar`), 1.186 s with batches (`--batch-only`) and 0.823 s with overlap (`--hosted`). Those are medians from a separate set of three trials per mode.
+
+Timing starts after boot, seeding and the initial read. A laptop clock measures through the last completion report. The [harness](farm-guest.fnl) and dispatcher check vCPU identities and bound overlap using guest elapsed times, host send and receive times and a 100 µs margin. All 40 workers' first-wave lifetimes overlapped by at least 19 ms in each guest trial assuming the guest counters track elapsed time. This does not measure simultaneous physical core residency.
+
+Each trial checks every sum against the [independent reference](reference.fnl) outside the timer. Regenerate the fixture with `./fnl linda/reference.fnl --farm`. The sum is **7,800,780,404** and the healthy final revision is 720 for 240 creations, 240 reservations and 240 results.
 
 ### Losing a batch
 
@@ -252,7 +261,7 @@ The same guests also repeat the arithmetic with six preassigned tiles per worker
 ./fnl linda/check-batches.fnl
 ```
 
-The fault tests split publication of a reserved 32-tile wave into two 16-row transactions. The first commits. The harness kills the remote QEMU guest after the second packet reaches its virtual NIC. The laptop finishes the available work, reads the Station and transfers only still-held revisions. No list of lost jobs comes from the peer.
+These fault tests still use the hosted coordinator. The guest coordinator currently assumes a responsive peer and Station. The fault tests split publication of a reserved 32-tile wave into two 16-row transactions. The first commits. The harness kills the remote QEMU guest after the second packet reaches its virtual NIC. The laptop finishes the available work, reads the Station and transfers only still-held revisions. No list of lost jobs comes from the peer.
 
 - With `--loss` the relay delays the second packet until all 16 abandoned tickets have moved. All 16 old completions returned `stale` at revision 720. The laptop recomputed them and reached revision 736.
 - With `--disconnect` the remote relay exits too. The controller sees EOF. An extra prefetched wave leaves 48 held tickets in all. The laptop recovered them in two transfers and reached revision 768 in 3.338 s including the recovery scan.

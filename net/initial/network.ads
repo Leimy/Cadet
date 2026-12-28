@@ -12,5 +12,11 @@ package Network with SPARK_Mode is
    --  Read the next command while servicing Ethernet interrupts.
    procedure Read_Command (Serial : in out Link; Msg : out Message);
    procedure Execute (Serial : in out Link; Msg : Message);
+   --  Headless client. Exchange one bounded CS1 datagram entirely
+   --  through the existing NIC/UDP actors, without staging it on UART.
+   subtype Packet is Words (1 .. 184);
+   procedure Exchange (Data : in out Packet; Length : in out Word)
+     with Pre => Length in 38 .. 1472,
+          Post => Length in 38 .. 1472;
    procedure Close (Serial : in out Link);
 end Network;

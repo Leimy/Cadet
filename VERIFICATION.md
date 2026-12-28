@@ -27,15 +27,19 @@ In the last full run, all **52 TLA+ models** completed their configured runs. Th
 
 The [240-tile benchmark](linda/README.md#forty-workers-and-240-tiles) proposes claims from a cached snapshot. A cached candidate carries no execution authority. The same ticket guard checks each revision at the Station. The healthy test checks 240 distinct results against an independent reference and the exact final revision of 720. Every successful transfer adds one more revision. The [recovery test](linda/check-recovery.fnl) also checks a stale competitor and an exact replay from one cached candidate.
 
-GNATprove discharged 83 checks for [Tiles](linda/tiles.ads), including runtime bounds for both rasters, termination and preservation of the existing request prefix when extending a packet. A separate focused run discharged 49 checks for the [farm dispatcher](linda/farm.adb) and [shared EL0 launch routine](display/initial/launch.adb), including initialization, array bounds and division checks. The dispatcher relies on the kernel call and timer interfaces. Overlap, correct CPU assignment and the timing measurements are experimental observations. The [user-mode adapter](net/client-service.c) enforces the input length precondition. Reproduce after `./linda/build.sh` with the following commands.
+GNATprove discharged 83 checks for [Tiles](linda/tiles.ads), including runtime bounds for both rasters, termination and preservation of the existing request prefix when extending a packet. A separate focused run discharged 243 checks for the [farm dispatcher](linda/farm.adb), [shared EL0 launch routine](display/initial/launch.adb) and [network owner](net/initial/network.adb), including initialization, array bounds, division and the 38–1,472 byte exchange contract. The dispatcher relies on the kernel call and timer interfaces. Overlap, correct CPU assignment and the timing measurements are experimental observations. The [user-mode adapter](net/client-service.c) enforces the input length precondition. Reproduce after `./linda/build.sh` with the following commands.
 
 ```sh
 . ./env.sh
 gnatprove -Plinda/tiles.gpr -j2 --mode=all --checks-as-errors=on --report=all --level=2 -U
-gnatprove -Plinda/farm.gpr -j2 --mode=all --checks-as-errors=on --report=all --level=2 -u farm.adb launch.adb
+gnatprove -Plinda/farm.gpr -j2 --mode=all --checks-as-errors=on --report=all --level=2 -u farm.adb launch.adb network.adb
 ./fnl linda/reference.fnl
 ./fnl linda/reference.fnl --farm | cmp - linda/farm-sums.txt
 ```
+
+The guest coordinator has one outstanding request at a time. The dispatcher checks the sequence at each blocking handoff and enforces one live wave per guest. It collects all children before reusing their slots. These are implementation checks. The [Fennel policy](linda/coordinator.fnl) is trusted to submit only successfully reserved work. The Station still checks every publication against the current holder and revision. The ticket models below cover that authority, independently of where the policy runs. The guest benchmark checks packet counts, worker identities, terminal revisions and tile values. Fault injection still uses the hosted policy.
+
+GNATprove does not cover the Lua VM, its [user-mode adapter](linda/vm.c), the policy or the mailbox protocol as a whole. The kernel image compared byte for byte equal before and after this experiment. The privileged link check reported three Ada units, two assembly units and zero C units.
 
 The [serial reference](linda/reference.fnl) checks the fixed workload experimentally. The proof does not establish numerical equivalence, the C ABI, progress under network loss, peer honesty or a timing bound.
 

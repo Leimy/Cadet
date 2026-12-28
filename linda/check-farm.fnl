@@ -6,13 +6,16 @@
 (local temporary (require :host.temporary))
 (local client (require :net.client))
 (local bundle (require :net.bundle))
-(local opts ((require :net.options) {:trials :value :only :value :scalar true :batch-only true :loss true :disconnect true}))
+(local opts ((require :net.options) {:trials :value :only :value :scalar true :batch-only true :loss true :disconnect true :guest true :hosted true}))
 (assert (not (and opts.loss opts.disconnect)) "choose one loss scenario")
 (local failure (or opts.loss opts.disconnect))
 (local trials (assert (math.tointeger (or opts.trials 1))))
 (assert (and (<= 1 trials 10) (= opts.accel :hvf)) "use 1..10 trials with HVF")
 (assert (not (and opts.scalar opts.batch-only)))
 (local pipeline (not (or opts.scalar opts.batch-only)))
+(local resident (and pipeline (not failure) (not opts.hosted)))
+(when opts.guest
+  (assert resident "guest mode runs the healthy pipeline and fixed control"))
 (when failure
   (assert (and opts.host pipeline (or (not opts.only) (= opts.only "40")))
           "use a peer and pipelining for loss tests"))
@@ -56,30 +59,35 @@
     (local route (message conn))
     (assert route.token "no Station route")
     (s.send proc {:address hello.server :token route.token :port route.port :space sid : name : width : total
-                  : pipeline :scalar opts.scalar :loss failure :disconnect opts.disconnect})
+                  : resident : pipeline :scalar opts.scalar :loss failure :disconnect opts.disconnect})
     (expect root proc :ready)
     (run proc)
     (s.stop proc)
     (s.send conn {:action :detach})
     (assert (= :detached (. (message conn) :status)))))
 (fn describe [name x]
-  (p.printf "  %s %d tiles, %d waves, %d overlapping, claim %.3fs wave wall %.3fs publish %.3fs, guest waves %.3fs charged %.3fs"
-            name x.tiles x.waves x.peak (/ x.take 1e9) (/ x.compute 1e9) (/ x.finish 1e9) x.guest x.charge)
-  (p.printf "    %.3fs observed overlap between communication and all workers" (/ x.overlap 1e9))
-  (p.printf "    %d requests, client submit %.3fs, relay round trips %.3fs (mean %.2fms), client collect %.3fs"
-            x.requests (/ x.submit 1e9) (/ x.waited 1e9) (/ x.waited 1e6 x.requests) (/ x.collect 1e9)))
+  (if resident
+      (p.printf "  %s %d tiles, %d waves, peak %d, %d requests, guest %.3fs, Station waits %.3fs, Fennel charged %.3fms, workers %.3fs"
+                name x.tiles x.waves x.peak x.requests x.time x.waiting (* 1000 x.policy) x.charge)
+      (do
+        (p.printf "  %s %d tiles, %d waves, %d overlapping, claim %.3fs wave wall %.3fs publish %.3fs, guest waves %.3fs charged %.3fs"
+                  name x.tiles x.waves x.peak (/ x.take 1e9) (/ x.compute 1e9) (/ x.finish 1e9) x.guest x.charge)
+        (p.printf "    %.3fs observed overlap between communication and all workers" (/ x.overlap 1e9))
+        (p.printf "    %d requests, client submit %.3fs, relay round trips %.3fs (mean %.2fms), client collect %.3fs"
+                  x.requests (/ x.submit 1e9) (/ x.waited 1e9) (/ x.waited 1e6 x.requests) (/ x.collect 1e9)))))
 (fn service [sample]
   (local account sample.ledger.accounts.application)
   (- (+ account.spent account.held) (* 1e6 sample.remaining_ms.application)))
 ;; Bound the first worker intervals using the laptop's send and receive
 ;; times and durations from the guest, allowing one 100 us tick of error.
 (fn overlap [root start a ?b]
+  (local reports {})
   (var renewal (+ start 300000000))
   (var latest 0)
   (var earliest math.huge)
   (local pending (if ?b [a ?b] [a]))
   (while (> (length pending) 0)
-    (assert (< (- (h.now) start) 10000000000) "first wave timed out")
+    (assert (< (- (h.now) start) (if resident 90000000000 10000000000)) "worker timed out")
     ;; This wave can now be waiting for a reservation while it computes.
     (when (>= (h.now) renewal)
       (station root :refuel)
@@ -88,11 +96,17 @@
       (local proc (. pending i))
       (when (proc:ready 1)
         (local x (message proc))
-        (assert (= :first x.state))
-        (set latest (math.max latest (+ (- (h.now) (* 1e9 x.span)) (* 1e5 (+ x.latest 1)))))
-        (set earliest (math.min earliest (+ start (* 1e5 (- x.earliest 1)))))
+        (tset reports proc x)
+        ;; Resident workers report first-wave offsets relative to GO
+        ;; at the very end. No host intervention during the first wave.
+        (assert (= (if resident :done :first) x.state))
+        (local span (* 1e9 (if resident x.time x.span)))
+        (local first (if resident (* 1e9 x.first) (* 1e5 (+ x.latest 1))))
+        (local last (if resident (* 1e9 x.last) (* 1e5 (- x.earliest 1))))
+        (set latest (math.max latest (+ (- (h.now) span) first)))
+        (set earliest (math.min earliest (+ start last)))
         (table.remove pending i))))
-  (math.max 0 (/ (- earliest latest) 1e6)))
+  (values (math.max 0 (/ (- earliest latest) 1e6)) (. reports a) (. reports ?b)))
 (fn control [a ?b width]
   (local start (h.now))
   (when ?b (?b:send "control\n"))
@@ -112,7 +126,7 @@
   (when ?b (verify ?b 8 32))
   seconds)
 (fn trial [width]
-  (p.printf "Starting %s" (workers width))
+  (p.printf "Starting %s with %s coordination" (workers width) (if resident :guest :hosted))
   (var (seconds fixed) (values nil nil))
   (temporary (fn [root]
     (local cfg {: root :accel :hvf})
@@ -123,12 +137,15 @@
       (local start (h.now))
       (when ?b (?b:send "go\n"))
       (a:send "go\n")
-      (expect root a :claimed)
-      (when ?b (expect root ?b :claimed))
-      (local fire (h.now))
-      (when ?b (?b:send "fire\n"))
-      (a:send "fire\n")
-      (local common (overlap root fire a ?b))
+      (var (common left right) (values nil nil nil))
+      (when resident (set (common left right) (overlap root start a ?b)))
+      (when (not resident)
+        (expect root a :claimed)
+        (when ?b (expect root ?b :claimed))
+        (local fire (h.now))
+        (when ?b (?b:send "fire\n"))
+        (a:send "fire\n")
+        (set common (overlap root fire a ?b)))
       (when failure
         (if opts.disconnect
             (do (await-input root ?b :disconnect)
@@ -148,8 +165,9 @@
               (assert (= cursor (. (station root :status) :cursor)))
               (p.printf "PASS guest killed after 16/32 publications, 16 delayed finishes stale at %d" cursor)))
         (a:send "resume\n"))
-      (local left (expect root a :done))
-      (local right (and ?b (not failure) (expect root ?b :done)))
+      (when (not resident)
+        (set left (expect root a :done))
+        (set right (and ?b (not failure) (expect root ?b :done))))
       (set seconds (/ (- (h.now) start) 1e9))
       (local after (station root :status))
       (assert (and (= after.boot initial.boot) (= (+ 720 left.moves) after.cursor)))
@@ -165,8 +183,9 @@
       (when right
         (assert (= right.tiles result.totals.peer))
         (describe opts.host right))
-      (p.printf "  First wave overlap bound %.1fms, Station application charged %.3fs, cursor %d"
-                common (/ (- (service after) (service before)) 1e9) after.cursor)
+      (when common (p.printf "  First wave overlap bound %.1fms" common))
+      (p.printf "  Station application charged %.3fs, cursor %d"
+                (/ (- (service after) (service before)) 1e9) after.cursor)
       (when fixed (p.printf "  Fixed control %.3fs" fixed))
       (p.printf "PASS %s, %.3fs, %d requests, %d flushes, all 240 sums verified"
                 (workers width) seconds (- after.frames before.frames) (- after.disk.flushes before.disk.flushes)))
@@ -191,4 +210,7 @@
                      (/ (p.median (. data (. widths 1))) median) (. widths 1))))
 (each [_ w (ipairs widths)]
   (p.printf "Median of %d, %s %s" trials (workers w) (summary times w))
-  (when (not failure) (p.printf "  Fixed control %s" (summary controls w))))
+  (when (not failure)
+    (p.printf "  Fixed control %s, shared wall time %+.1f%%"
+              (summary controls w)
+              (* 100 (- (/ (p.median (. times w)) (p.median (. controls w))) 1)))))

@@ -63,6 +63,8 @@ The [EL0 trap](el0/README.md), [synchronous IPC](ipc/README.md), [memory protect
 
 ## A language for Cadet programs
 
+The [Linda benchmark](linda/README.md#where-the-code-runs) runs a [Fennel program](linda/coordinator.fnl) inside each worker guest. The build compiles it to Lua 5.4 bytecode. A private, budgeted EL0 actor executes that one trusted program with a small message interface for Station requests and worker waves. Its [runtime](linda/vm.c) uses a fixed arena for one experiment and omits the standard libraries. It cannot evaluate interactive input.
+
 The live desktop runs Fennel on the Mac. Its [hosted compiler Space](display/README.md#edit-source-with-the-hosted-compiler) accepts an Ada procedure body under `:source` and an optional specification under `:interface`. [GNAT and the linker](display/live-build.sh) produce the AArch64 ELF on the Mac. The [SPARK actor](display/utc.adb) runs in guest user mode. A successful build checks compilation and linking. [GNATprove](display/prove.sh) is a separate step for the sources in the display project.
 
 Keep Fennel as the interactive shell while exploring an actor language. A useful first test is to express a program that takes a read-only input, writes one surface, suspends on an empty grant and resumes with its state intact. Make authority visible in the interface. Passing a smaller set of rights to a helper should be easy. Guessing another actor's local name must give it nothing.

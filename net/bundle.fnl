@@ -38,6 +38,7 @@
   (each [_ name (ipairs [:nic :ipv4 :udp :busy])] (table.insert paths (.. actors name ".elf")))
   (when opts.farm
     (p.extend paths ["build/native/initial/kernel.img" "build/linda/farm/farm.elf"
+                     "build/linda/farm/policy.elf" "build/linda/farm/policy-entry.elf"
                      "linda/tuples.fnl" "linda/farm-guest.fnl" "linda/farm-node.fnl"])
     (each [_ name (ipairs [:nic :ipv4 :udp :service])]
       (table.insert paths (.. actors "client-" name ".elf"))))

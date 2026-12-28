@@ -2,6 +2,7 @@ with Pages; use Pages;
 with Desktop_Ports; use Desktop_Ports;
 with Services; use Services;
 with Launch;
+with Receive_Image;
 with Network;
 with Tiles;
 
@@ -18,7 +19,14 @@ procedure Farm (Role, Hz, CPUs, Grant, Period : Word) with SPARK_Mode is
    Start, Dispatched : Word := 0;
    Port : Link := (others => 0);
    Msg : Network.Message;
-   V : Word;
+   V, Sample : Word;
+
+   --  Private policy endpoint. Only the owner maps both pages writable.
+   Input : constant Word := Shared + 18 * 4096;
+   Output : constant Word := Shared + 19 * 4096;
+   Policy, Sequence, Left, Width, Phase : Word := 0;
+   Began, Waves, Completed, Peak, Charge, Requests, Waiting, Overlap : Word := 0;
+   First_Start, First_End : Word := 0;
 
    procedure Work is
       First, Last, CPU, Result : Word;
@@ -42,7 +50,11 @@ procedure Farm (Role, Hz, CPUs, Grant, Period : Word) with SPARK_Mode is
    begin
       if Active /= 0 or else Count not in 1 .. 32 or else Count + Network_Group > CPUs then Fail; end if;
       for I in Word range 1 .. Count loop
-         Receive (Port, Tile);
+         if Policy = 0 then
+            Receive (Port, Tile);
+         else
+            Tile := Load (Output + 16 + 8 * I);
+         end if;
          if Tile > Word (Tiles.Stripe'Last) then Fail; end if;
          Control (1, Base + Tile, 0, 0, Hz, R);
          Require (R.Status = 0);
@@ -54,18 +66,24 @@ procedure Farm (Role, Hz, CPUs, Grant, Period : Word) with SPARK_Mode is
       end loop;
       Active := Count;
       Dispatched := Stamp;
-      Send (Port, Count);
-      Flush (Port);
+      if Policy = 0 then
+         Send (Port, Count);
+         Flush (Port);
+      end if;
    end Dispatch;
 
    --  Between Dispatch and Join the owner can serve the network. No
    --  new wave can reuse a child slot until all receipts are collected.
    procedure Join is
       R : Report;
-      Joining, Now : Word;
+      Joining, Now, Base_Time, End_Time, Low, High : Word;
+      Latest : Word := 0;
+      Earliest : Word := 32768;
+      Unit : constant Word := Hz / 10000;
    begin
       if Active not in 1 .. 32 then Fail; end if;
       Joining := Stamp;
+      Base_Time := (Start / Unit) mod 32768;
       for I in Word range 1 .. Active loop
          loop
             Control (5, Ids (I), 0, 0, 0, R);
@@ -74,23 +92,151 @@ procedure Farm (Role, Hz, CPUs, Grant, Period : Word) with SPARK_Mode is
             Call (14, Now + Hz / 10000);
          end loop;
          Require (R.Status = 0 and R.Tag in 1 .. Hz);
-         Send (Port, R.Value);
-         Send (Port, Hz - R.Tag);
+         if Policy = 0 then
+            Send (Port, R.Value);
+            Send (Port, Hz - R.Tag);
+         else
+            Require ((R.Value / 2 ** 27) mod 64 = I + 1);
+            Low := (R.Value / 2 ** 33 - Base_Time) mod 32768;
+            High := (R.Value / 2 ** 48 - Base_Time) mod 32768;
+            Require (Low < High);
+            Latest := Word'Max (Latest, Low);
+            Earliest := Word'Min (Earliest, High);
+            Charge := Charge + Hz - R.Tag;
+            Store (Input + 16 + 8 * I, R.Value mod 2 ** 27);
+         end if;
       end loop;
       Now := Stamp;
       Require (Now - Start < 3 * Hz);
-      Send (Port, (Start / (Hz / 10000)) mod 32768);
-      Send (Port, Now - Start);
-      Send (Port, Dispatched - Start);
-      Send (Port, Joining - Start);
+      if Policy = 0 then
+         Send (Port, Base_Time);
+         Send (Port, Now - Start);
+         Send (Port, Dispatched - Start);
+         Send (Port, Joining - Start);
+      else
+         End_Time := (Earliest - 1) * Unit;
+         if Earliest > Latest then Peak := Word'Max (Peak, Active); end if;
+         if Waves = 0 then
+            First_Start := Start - Began + (Latest + 1) * Unit;
+            First_End := Start - Began + End_Time;
+         end if;
+         Low := Word'Max (Dispatched - Start, (Latest + 1) * Unit);
+         High := Word'Min (Joining - Start, End_Time);
+         if High > Low then Overlap := Overlap + High - Low; end if;
+         Waves := Waves + 1;
+         Completed := Completed + Active;
+         Store (Input + 16, Active);
+      end if;
       Active := 0;
    end Join;
+
+   procedure Install is
+      PC, N, Packed : Word;
+      R : Report;
+   begin
+      Width := Msg (1);
+      if Policy /= 0 or Active /= 0 or Width not in 1 .. 32 or Width + 2 > CPUs
+        or Msg (2) not in 1 | 8 | 40 then Fail; end if;
+      Receive_Image (Port, Msg (3), PC);
+      Require (PC /= 0);
+      Store (Input, 0);
+      Store (Output, 0);
+      for I in Word range 0 .. 3 loop
+         Packed := 0;
+         for J in 0 .. 7 loop
+            Receive (Port, N);
+            Packed := Packed or N * 2 ** (J * 8);
+         end loop;
+         Store (Input + 24 + I * 8, Packed);
+      end loop;
+      Startup := (1, 48, Width, 0, Hz, Msg (2), others => 0);
+      Control (8, PC, 36, 0, 0, R);
+      Require (R.Status = 0);
+      Policy := R.Value;
+      Call (9, Policy, 18, 16#400B_3000#, 0);
+      Call (9, Policy, 19, 16#400B_2000#, 1);
+      Call (20, Policy, 1); -- private large image, no device
+      Left := Hz;
+      Call (11, Policy, Left);
+   end Install;
+
+   procedure Drive (Expected : Word) is
+      R : Report;
+      Op, N, Tick, Prior, Window : Word;
+      Data : Network.Packet := (others => 0);
+   begin
+      if Policy = 0 or Expected /= Phase + 3 then Fail; end if;
+      Began := Stamp;
+      Prior := Left;
+      Waves := 0; Completed := 0; Peak := 0; Charge := 0;
+      Requests := 0; Waiting := 0; Overlap := 0;
+      loop
+         if Sequence /= 0 then
+            Store (Input, Sequence);
+            Call (17, Policy);
+         end if;
+         loop
+            Control (4, Policy, Hz / 500, 0, 0, R);
+            if R.Status /= Paused then
+               Send (Port, Word'Last); Send (Port, R.Value); Flush (Port); Fail;
+            end if;
+            Control (12, Policy, 0, 0, 0, R);
+            Require (R.Status = 0 and R.Value in 1 .. 2 and R.Left in 1 .. Left);
+            Left := R.Left;
+            exit when R.Value = 2;
+         end loop;
+         Sequence := Sequence + 1;
+         N := Load (Output);
+         Require (N = Sequence);
+         Op := Load (Output + 8);
+         N := Load (Output + 16);
+         case Op is
+            when 2 =>
+               if Phase > 1 or N not in 38 .. 1472 then Fail; end if;
+               Tick := Stamp;
+               for I in 1 .. Natural ((N + 7) / 8) loop
+                  Data (I) := Load (Output + 16 + 8 * Word (I));
+               end loop;
+               Network.Exchange (Data, N);
+               for I in 1 .. Natural ((N + 7) / 8) loop
+                  Store (Input + 16 + 8 * Word (I), Data (I));
+               end loop;
+               Store (Input + 16, N);
+               Window := Stamp;
+               Waiting := Waiting + Window - Tick;
+               Requests := Requests + 1;
+            when 3 =>
+               Require (Phase in 1 .. 2 and N <= Width);
+               Dispatch (N);
+            when 4 => Join;
+            when 1 | 5 | 6 =>
+               Require (Active = 0 and (if Phase = 0 then Op = 1 else Op = Phase + 4));
+               exit;
+            when others => Fail;
+         end case;
+      end loop;
+      Tick := Stamp;
+      Phase := Phase + 1;
+      Send (Port, Op);
+      Send (Port, Tick - Began);
+      Send (Port, Requests);
+      Send (Port, Waiting);
+      Send (Port, Prior - Left);
+      Send (Port, Completed);
+      Send (Port, Waves);
+      Send (Port, Peak);
+      Send (Port, Charge);
+      Send (Port, Overlap);
+      Send (Port, First_Start);
+      Send (Port, First_End);
+      Flush (Port);
+   end Drive;
 
 begin
    if Hz not in 10000 .. 100_000_000 or CPUs not in 4 .. 36 then Fail; end if;
    case Role is
       when 0 =>
-         Launch (Hz, Network_Group, Grant, Period, Max_Turn, Max_Turn, 36);
+         Launch (Hz, Network_Group, Grant, Period, Max_Turn, Max_Turn, 37);
       when Driver => Serial;
       when 1 => Schedule (1, Network_Group, Hz);
       when Base .. Base + Word (Tiles.Stripe'Last) => Work;
@@ -109,15 +255,31 @@ begin
             Network.Read_Command (Port, Msg);
             exit when Msg (0) = 0;
             if Msg (0) = Start_Wave then
+               Require (Policy = 0);
                Dispatch (Msg (1));
             elsif Msg (0) = Join_Wave then
+               Require (Policy = 0);
                Join;
+            elsif Msg (0) in 3 .. 5 then
+               if Msg (0) = 3 then Install; end if;
+               Drive (Msg (0));
+            elsif Msg (0) = 6 then
+               Require (Phase = 3);
+               V := Load (Output + 16);
+               if V not in 1 .. 240 then Fail; end if;
+               Send (Port, V);
+               for I in Word range 1 .. V loop
+                  Sample := Load (Output + 16 + I * 8);
+                  Send (Port, Sample);
+               end loop;
+               Flush (Port);
             else
-               Require (Msg (0) = Network.Ticket);
+               Require ((Policy = 0 or Phase = 3) and Msg (0) = Network.Ticket);
                Network.Execute (Port, Msg);
             end if;
          end loop;
          Require (Active = 0);
+         if Policy /= 0 then Call (13, Policy); end if;
          Network.Close (Port);
          Flush (Port);
       when others => Fail;

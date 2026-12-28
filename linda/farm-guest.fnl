@@ -10,14 +10,17 @@
   (assert (uart:ready 15000) "worker UART stalled")
   (local a [(string.unpack (.. "<" (string.rep "I8" n)) (uart:read (* 8 n)))])
   (table.remove a) a)
+(fn compress [elf]
+  (elf:gsub "%z+"
+    (fn [zeros]
+      (local n (length zeros))
+      (.. (string.rep "\0\xff" (// n 255)) (if (= 0 (% n 255)) "" (string.char 0 (% n 255)))))))
 (fn boot [uart cpus]
   (local [online hz] (read uart 2))
   (assert (= online cpus))
   (each [i name (ipairs [:nic :ipv4 :udp :service])]
     (local elf (p.read (.. "build/net/initial/client-" name ".elf")))
-    (local compressed (elf:gsub "%z+" (fn [zeros]
-      (local n (length zeros))
-      (.. (string.rep "\0\xff" (// n 255)) (if (= 0 (% n 255)) "" (string.char 0 (% n 255)))))))
+    (local compressed (compress elf))
     (uart:send (.. (words (length elf)) compressed))
     (p.same (read uart 1) [i]))
   (for [i 1 4]
@@ -66,7 +69,7 @@
     (assert (= (. sample 13) n))
     (for [i 5 8] (assert (> (. sample i) 0) "network budget exhausted"))
     (if ?cut (delay n ?cut) (receive n start data)))
-  request)
+  (values request r))
 
 (fn wave [uart hz indices ?during]
   (local n (length indices))
@@ -103,20 +106,50 @@
   (local left (math.max from (+ (- received (* 1e9 (/ elapsed hz))) (* 1e5 (+ latest 1)))))
   (local right (math.min to (+ begin (* 1e5 (- earliest 1)))))
   (values result (/ elapsed hz) (/ charged hz) latest earliest (math.max 0 (- right left))))
-(fn guest [width link token run]
-  (local cpus (math.max 4 (+ width 2)))
+;; One start and one report per timed run. The Mac pumps Ethernet frames
+;; without interpreting the ticket payload or sending any wave commands.
+(fn resident [uart r hz cfg]
+  (fn run [op]
+    (local old (. r.tx 1))
+    (if (= op 3)
+        (let [elf (p.read "build/linda/farm/policy-entry.elf")]
+          (uart:send (.. (words 3 cfg.width cfg.total (length elf) 0) (compress elf) cfg.space)))
+        (uart:send (words op 0 0 0 0)))
+    (r.await uart 60000)
+    (local [status] (read uart 1))
+    (when (= status -1) (error (.. "policy actor stopped " (. (read uart 1) 1))))
+    (assert (= status (if (= op 3) 1 (+ op 1))) (.. "bad phase " status))
+    (local [span requests waiting policy tiles waves peak charge overlap first last] (read uart 11))
+    (assert (= (+ old requests) (. r.tx 1) (. r.rx 1)))
+    (when (> op 3)
+      (assert (and (= peak cfg.width) (< 0 first last span) (<= waiting span)))
+      (assert (if (= op 5) (= requests 0) (> requests 0))))
+    {:state :done : tiles : waves : peak : requests :moves 0
+     :time (/ span hz) :waiting (/ waiting hz) :policy (/ policy hz)
+     :charge (/ charge hz) :common (/ overlap hz) :first (/ first hz) :last (/ last hz)})
+  (fn sums []
+    (uart:send (words 6 0 0 0 0))
+    (local [n] (read uart 1))
+    (assert (<= 1 n 240))
+    (read uart n))
+  {: run : sums})
+(fn guest [cfg link token run]
+  (local cpus (math.max 4 (+ cfg.width 2)))
   (local (wire inherited) (h.pair))
   (local args (p.qemu :hvf true cpus))
   (tset args 3 "virt,gic-version=3,highmem=off,iommu=smmuv3")
   (p.extend args ["-serial" :stdio "-netdev" (.. "socket,id=link,fd=" (inherited:fd))
                   "-device" "virtio-net-pci,addr=1.0,netdev=link,mac=02:00:00:00:00:01,disable-legacy=on,vectors=0,iommu_platform=on"
                   "-kernel" "build/native/initial/kernel.img" "-device" "loader,file=build/linda/farm/farm.elf"])
+  (when cfg.resident (p.extend args ["-device" "loader,file=build/linda/farm/policy.elf"]))
   (each [i value (ipairs [3 47 4 0 3 16])]
     (p.extend args ["-device" (string.format "loader,addr=%#x,data=%d,data-len=8" (+ 0x400a0000 (* 8 (- i 1))) value)]))
   (with-open [conn wire pass inherited uart (h.spawn args inherited)]
     (pass:close)
     (local hz (boot uart cpus))
-    (local outcome (run (network uart conn link token) (fn [indices ?during] (wave uart hz indices ?during))))
+    (local (request r) (network uart conn link token))
+    (local outcome (run request (fn [indices ?during] (wave uart hz indices ?during))
+                        (and cfg.resident (resident uart r hz cfg))))
     (when (not= :lost outcome)
       (uart:send (words 0 0 0 0 0))
       (read uart 40)

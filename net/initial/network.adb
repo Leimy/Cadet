@@ -326,6 +326,7 @@ package body Network with SPARK_Mode is
    procedure Read_Command (Serial : in out Link; Msg : out Message) is
    begin
       Port := Serial;
+      Msg := (others => 0);
       loop
          for W of Msg loop Read (W, True); end loop;
          exit when not Platform.Apple or Msg (0) /= 16#4341_4445_5456_534B#;
@@ -404,6 +405,36 @@ package body Network with SPARK_Mode is
       Sample (Msg (1), Msg (4) = Word'Last);
       Serial := Port;
    end Execute;
+
+   procedure Exchange (Data : in out Packet; Length : in out Word) is
+      Prior, Frames : Word;
+   begin
+      if not Enabled or Volume or Offset /= 0 or Empty or Length not in 38 .. 1472
+        or (Data (1) and 16#FFFF_FFFF#) /= 16#2031_5343#
+      then
+         Fail;
+      end if;
+      Prior := Load (Status_Page + 8);
+      for I in 1 .. Natural ((Length + 7) / 8) loop
+         Store (Request + 8 + Word (I) * 8, Data (I));
+      end loop;
+      Store (Request + 8, 2 * 65536 + Length + 1);
+      Store (Request, Prior + 1);
+      Call (17, Actors (0).Id);
+      Settle;
+      loop
+         Events;
+         Require (not Empty);
+         Frames := Load (Status_Page + 8);
+         exit when Frames /= Prior;
+         Call (14, 0);
+      end loop;
+      Length := Load (Status_Page + 24);
+      if Frames /= Prior + 1 or Length not in 38 .. 1472 then Fail; end if;
+      for I in 1 .. Natural ((Length + 7) / 8) loop
+         Data (I) := Load (Status_Page + 24 + Word (I) * 8);
+      end loop;
+   end Exchange;
 
    procedure Close (Serial : in out Link) is
       V : Word;
