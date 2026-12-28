@@ -11,7 +11,7 @@ for name in ([[
     forget-receipts balance refuel reserve give surrender ledger-epoch compact-ledger
     define fund recompute formula undefine diff merge compact
 ]]):gmatch("%S+") do available[name]=true end
-if os.getenv("CADET_STATION") then available.network,available.udp=true,true end
+if os.getenv("CADET_STATION") then available.network,available.udp=true,not os.getenv("CADET_IMAGE_ID") end
 for i=#commands,1,-1 do
     local command=commands[i]
     if not available[command[1]] then table.remove(commands,i)

@@ -4,6 +4,7 @@
 #include <CommonCrypto/CommonHMAC.h>
 #include <sys/socket.h>
 #include <sys/time.h>
+#include <sys/un.h>
 
 enum { Part=1200, MaxFrame=1514, Tag=32, Header=11 };
 static NSTask *controlTask;
@@ -51,11 +52,11 @@ static ssize_t receivePacket(unsigned char *body) {
     return n-Tag;
 }
 static const char *phase="host";
-static BOOL attachStation(NSString *host) {
+static NSArray *remoteRoute(NSString *host) {
     if (!host.length || host.length>253 ||
         [host rangeOfCharacterFromSet:[NSCharacterSet characterSetWithCharactersInString:
         @"abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789.-"].invertedSet].location!=NSNotFound ||
-        [host hasPrefix:@"-"]) return NO;
+        [host hasPrefix:@"-"]) return nil;
     controlTask=[NSTask new];
     controlTask.executableURL=[NSURL fileURLWithPath:@"/usr/bin/ssh"];
     controlTask.arguments=@[@"-4",@"-T",@"-oBatchMode=yes",@"-oConnectTimeout=8",@"--",host,
@@ -64,11 +65,24 @@ static BOOL attachStation(NSString *host) {
     NSPipe *in=[NSPipe pipe],*out=[NSPipe pipe];
     controlTask.standardInput=in;
     controlTask.standardOutput=out;
-    if (![controlTask launchAndReturnError:NULL]) return NO;
+    if (![controlTask launchAndReturnError:NULL]) return nil;
     controlIn=in.fileHandleForWriting.fileDescriptor;
     controlOut=out.fileHandleForReading.fileDescriptor;
     phase="SSH attachment";
-    NSArray *address=controlLine();
+    return controlLine();
+}
+// A private Station on this Mac uses the same carrier without an SSH proxy.
+static BOOL attachStation(NSString *host) {
+    const char *local=getenv("CADET_IMAGE_SOCKET");
+    NSArray *address;
+    if (local) {
+        phase="local Station attachment";
+        struct sockaddr_un endpoint={.sun_family=AF_UNIX};
+        if (strlcpy(endpoint.sun_path,local,sizeof endpoint.sun_path)>=sizeof endpoint.sun_path) return NO;
+        controlIn=controlOut=socket(AF_UNIX,SOCK_STREAM,0);
+        if (controlIn<0 || connect(controlIn,(void *)&endpoint,sizeof endpoint)) return NO;
+        address=@[@"127.0.0.1",@"127.0.0.1"];
+    } else address=remoteRoute(host);
     if (![address isKindOfClass:NSArray.class] || address.count!=2 ||
         ![address[0] isKindOfClass:NSString.class] || ![address[1] isKindOfClass:NSString.class]) return NO;
     phase="UDP bind";
@@ -78,7 +92,7 @@ static BOOL attachStation(NSString *host) {
     if (lan<0 || inet_pton(AF_INET,[address[0] UTF8String],&src.sin_addr)!=1 ||
         inet_pton(AF_INET,[address[1] UTF8String],&dst.sin_addr)!=1 ||
         bind(lan,(void *)&src,sizeof src) || getsockname(lan,(void *)&src,&len) ||
-        dprintf(controlIn,"%u\n",ntohs(src.sin_port))<0) return NO;
+        dprintf(controlIn,local?"{\"action\":\"attach\",\"client\":\"127.0.0.1\",\"server\":\"127.0.0.1\",\"port\":%u}\n":"%u\n",ntohs(src.sin_port))<0) return NO;
     phase="route reservation";
     NSDictionary *route=controlLine();
     if (![route isKindOfClass:NSDictionary.class] || ![route[@"port"] isKindOfClass:NSNumber.class] ||
@@ -148,19 +162,27 @@ static BOOL inbound(int fd) {
     return YES;
 }
 static void forwardFrames(int fd) {
+    NSString *done=getenv("CADET_IMAGE_SOCKET")?[peerPath stringByAppendingString:@".done"]:nil;
     uint64_t last=clock_gettime_nsec_np(CLOCK_MONOTONIC);
     for (;;) @autoreleasepool {
         struct pollfd f[]={{fd,POLLIN,0},{lan,POLLIN,0},{controlOut,POLLIN,0}};
-        if (poll(f,3,30000)<0) { if (errno==EINTR) continue; break; }
+        if (done && [NSFileManager.defaultManager fileExistsAtPath:done]) {
+            close(controlIn);
+            close(lan);
+            close(fd);
+            return;
+        }
+        if (poll(f,3,done?200:30000)<0) { if (errno==EINTR) continue; break; }
         if (f[2].revents || ((f[0].revents|f[1].revents)&(POLLHUP|POLLERR|POLLNVAL)) ||
             ((f[0].revents&POLLIN) && !outbound(fd)) ||
             ((f[1].revents&POLLIN) && !inbound(fd))) break;
         uint64_t now=clock_gettime_nsec_np(CLOCK_MONOTONIC);
-        if (now-last>=30000000000ULL) {
+        if (!done && now-last>=30000000000ULL) {
             if (write(controlIn,"alive\n",6)!=6) break;
             last=now;
         }
     }
+    if (done) close(controlIn);
     reportPeer(YES);
     if (controlTask.running) [controlTask terminate];
     close(fd);

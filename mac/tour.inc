@@ -87,7 +87,7 @@
     for (NSTextCheckingResult *match in [labels matchesInString:answer options:0 range:NSMakeRange(0,answer.length)]) {
         NSString *name=[answer substringWithRange:[match rangeAtIndex:1]];
         BOOL ns=[name hasPrefix:@"ns_"];
-        BOOL liveView=[name isEqual:@"station"] || [name isEqual:@"outputs"];
+        BOOL liveView=(imageID && [name isEqual:@"mandelbrot"]) || [name isEqual:@"station"] || [name isEqual:@"outputs"];
         NSString *symbol=ns?@"person.crop.square":liveView?@"waveform":@"square.stack";
         NSMenuItem *item=[menu addItemWithTitle:name action:nil keyEquivalent:@""];
         item.image=[NSImage imageWithSystemSymbolName:symbol accessibilityDescription:
@@ -104,11 +104,13 @@
     [menu insertItem:NSMenuItem.separatorItem atIndex:0];
     NSMenuItem *example=[menu insertItemWithTitle:@"New quote example" action:@selector(quoteExample:) keyEquivalent:@"" atIndex:0];
     example.target=self;
+    [menu insertItemWithTitle:@"Open saved image…" action:@selector(openArchive:) keyEquivalent:@"" atIndex:1].target=self;
     return menu;
 }
 - (void)openSpace:(NSMenuItem *)choice {
     NSString *name=choice.representedObject;
     if ([choice.title isEqual:@"Open"]) {
+        if (imageID && [name isEqual:@"mandelbrot"]) { [self openPainting:nil]; return; }
         [self requestSpace:@[@"open",name] from:nil];
         return;
     }

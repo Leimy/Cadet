@@ -12,7 +12,7 @@
 }
 @end
 
-@class SpaceWindow;
+@class SpaceWindow, ImageWindow;
 @protocol SpaceSession
 - (void)requestSpace:(NSArray<NSString *> *)parts from:(SpaceWindow *)source;
 - (void)closedSpace:(SpaceWindow *)source;
@@ -20,6 +20,9 @@
 
 @interface Studio : NSObject <NSApplicationDelegate,NSTextFieldDelegate,NSWindowDelegate,SpaceSession> {
     BOOL replReady,documentSmoke;
+    NSString *imageRoot,*imageID;
+    ImageWindow *painting,*archive;
+    BOOL imageTest,imageReopened,imagePreview;
     NSMutableDictionary<NSString *,SpaceWindow *> *documents;
     SpaceWindow *documentSource;
     NSMutableString *documentReply;
@@ -79,6 +82,7 @@ static void stopWithError(NSString *message) {
 }
 
 #include "document.inc"
+#include "image.inc"
 @implementation Studio
 - (void)setupWindow {
     NSMenu *bar=[NSMenu new];
@@ -201,6 +205,7 @@ static void stopWithError(NSString *message) {
     [self run:[sender.title isEqual:@"Bindings"] ? @"(c.bindings :artist)" : @"(c.spaces)"];
     browsing=live;
 }
+#include "image-session.inc"
 #include "tour.inc"
 #include "document-session.inc"
 - (void)guide:(id)sender {
@@ -260,7 +265,23 @@ static void stopWithError(NSString *message) {
     if (![fm createDirectoryAtURL:session withIntermediateDirectories:NO attributes:private error:&error]) {
         stopWithError(error.localizedDescription); return;
     }
-    home=(smoke || tour)?session:[[fm URLsForDirectory:NSApplicationSupportDirectory inDomains:NSUserDomainMask].firstObject
+    NSArray *args=NSProcessInfo.processInfo.arguments;
+    NSUInteger at=[args indexOfObject:@"--mandelbrot"];
+    if (at!=NSNotFound) {
+        if (!live || tour || smoke || at+1>=args.count || [args containsObject:@"--station"]) {
+            stopWithError(@"Use --mandelbrot with the image Station directory."); return;
+        }
+        imageRoot=args[at+1];
+        imageID=[NSString stringWithContentsOfFile:[imageRoot stringByAppendingPathComponent:@"space"]
+                                         encoding:NSASCIIStringEncoding error:nil];
+        if (imageID.length!=32 || [imageID rangeOfCharacterFromSet:[NSCharacterSet
+            characterSetWithCharactersInString:@"0123456789abcdef"].invertedSet].location!=NSNotFound) {
+            stopWithError(@"Missing image Space identity."); return;
+        }
+        imageTest=[args containsObject:@"--image-test"];
+        [self openPainting:nil];
+    }
+    home=(smoke || tour || imageID)?session:[[fm URLsForDirectory:NSApplicationSupportDirectory inDomains:NSUserDomainMask].firstObject
                        URLByAppendingPathComponent:(live?@"Cadet/Desktop":@"Cadet/Studio")];
     NSURL *spaces=[home URLByAppendingPathComponent:@"Spaces"];
     if (![fm createDirectoryAtURL:home withIntermediateDirectories:YES attributes:private error:&error]) {
@@ -280,7 +301,7 @@ static void stopWithError(NSString *message) {
     } else env[@"CADET_STUDIO"]=session.path;
     repl.environment=env;
     if (!live) [self launchRepl];
-    if (smoke) dispatch_after(dispatch_time(DISPATCH_TIME_NOW,20*NSEC_PER_SEC),dispatch_get_main_queue(), ^{
+    if (smoke || imageTest) dispatch_after(dispatch_time(DISPATCH_TIME_NOW,(imageTest?55:20)*NSEC_PER_SEC),dispatch_get_main_queue(), ^{
         fprintf(stderr,"No drawing\n%s\n",self->logView.string.UTF8String);
         [NSApp terminate:nil];
     });
@@ -295,7 +316,9 @@ static void stopWithError(NSString *message) {
     repl.standardError=output;
     input=commands.fileHandleForWriting;
     if (![repl launchAndReturnError:&error]) { stopWithError(error.localizedDescription); return; }
-    initialCommand=live && smoke?
+    initialCommand=imageID?
+        @"(do (c.deposit :viewer 800 :startup) (each [_ name (ipairs [:nic :ipv4 :udp :application])] (assert (= :funded (. (c.refuel name :viewer 200) :status)))) (c.info :mandelbrot))"
+        :live && smoke?
         @"(global remembered (c.vsock))\n(assert (= :restarted (c.kill remembered)))\n"
          "(assert (= :stale (c.kill remembered)))\n"
          "(when (= (+ 1 remembered.generation) (. (c.vsock) :generation)) (print (.. :session- :survived)))\n(c.display)"
@@ -322,7 +345,9 @@ static void stopWithError(NSString *message) {
                     else if (self->tour && self->smoke) [self inspect:self->spacesButton];
                     else if (self->tour) [self showStep];
                     else {
-                        if (self->live && !self->smoke)
+                        if (self->imageID)
+                            [self append:@"\nTemporary image desktop. Try (c.info :mandelbrot), (c.get :mandelbrot :tuple-1) or (c.network). Reopen the window from Spaces → mandelbrot → Open.\n>> "];
+                        else if (self->live && !self->smoke)
                             [self append:@"\nNew here? Click Guided tour for a temporary desktop.\n"
                                           "Try Spaces → New quote example to review a stale calculation. These bindings tell the clock where to find its program, input and surface.\n>> "];
                         [self run:self->initialCommand];
@@ -330,6 +355,12 @@ static void stopWithError(NSString *message) {
                 } else if ([self->logView.string hasSuffix:@">> "]) {
                     if (self->waiting) [self finishedStep];
                     else if (self->browsing) [self showSpaces];
+                }
+                if (self->imageTest && [self->logView.string containsString:@"native-passed"]) {
+                    printf("%s\n",self->logView.string.UTF8String);
+                    puts("PASS native image Space");
+                    [NSApp terminate:nil];
+                    return;
                 }
                 if ([text containsString:@"error:"]) self->status.stringValue=@"See the REPL for details";
                 if(!self->live) [self refresh];
@@ -358,7 +389,7 @@ static void stopWithError(NSString *message) {
 }
 #include "desktop.inc"
 - (void)windowWillClose:(NSNotification *)notification {
-    if (notification.object==window && documents.count) [NSApp terminate:nil];
+    if (notification.object==window && (documents.count || painting || archive)) [NSApp terminate:nil];
 }
 - (NSApplicationTerminateReply)applicationShouldTerminate:(NSApplication *)app {
     if (!controller.running) return NSTerminateNow;
@@ -368,7 +399,7 @@ static void stopWithError(NSString *message) {
     [control.fileHandleForWriting closeFile];
     [controller waitUntilExit];
     if(controller.terminationStatus!=0) fprintf(stderr,"Desktop settlement unconfirmed\n");
-    else if(smoke) puts("PASS guest retirement and grant settlement");
+    else if(smoke || imageTest) puts("PASS guest retirement and grant settlement");
     return NSTerminateNow;
 }
 - (void)applicationWillTerminate:(NSNotification *)note {

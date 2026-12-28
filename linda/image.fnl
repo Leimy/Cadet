@@ -9,7 +9,7 @@
 (local bundle (require :net.bundle))
 (local worker (require :linda.farm-link))
 (local pixels (require :linda.pixels))
-(local opts ((require :net.options) {:reopen :value :open true :test true}))
+(local opts ((require :net.options) {:reopen :value :open true :web true :test true}))
 (assert (and (= opts.accel :hvf) (not (and opts.reopen opts.host))))
 (h.private)
 (p.run ["mkdir" "-p" ".cadet"])
@@ -25,6 +25,46 @@
 (fn html [data] (replace index (string.gsub template "@state@" (fn [] data))))
 (fn message [proc] (h.json (s.line proc 8192 90000)))
 (fn status [] (client.manage cfg :status))
+(local app "build/mac/Cadet.app")
+(when opts.open
+  (assert (= :file (h.info (.. app "/Contents/Resources/mac/image.lua"))) "build the native viewer with ./mac/build.sh first"))
+(local preview (.. root "/Native.png"))
+(var native nil)
+(fn show []
+  (when (and opts.web (not opts.reopen)) (p.run ["open" index]))
+  (when opts.open
+    (local before (. (status) :clients))
+    (p.printf "Opening :mandelbrot on a temporary Cadet desktop")
+    (if opts.test
+        (set native (h.spawn ["env" (.. "CADET_PREVIEW=" preview)
+                              (.. app "/Contents/MacOS/Cadet") "--mandelbrot" root "--image-test"]))
+        (p.run ["open" "-n" app "--args" "--mandelbrot" root]))
+    (local deadline (+ (h.now) 12000000000))
+    (while (and (< (h.now) deadline) (<= (. (status) :clients) before))
+      (h.poll [] 150))
+    (when (>= (h.now) deadline)
+      (print "Desktop did not attach in time. The export observer will still save Mandelbrot.tiles."))))
+(fn archive [id tiles]
+  (local lines [(.. "CadetImage1 " id " mandelbrot_640_480_32_40_row_ocean62\n")])
+  (each [_ row (ipairs tiles)] (table.insert lines (.. (table.concat row " ") "\n")))
+  (local data (table.concat lines))
+  (replace (.. root "/Mandelbrot.tiles") data)
+  (when native
+    (local log [])
+    (var settled false)
+    (while (not settled)
+      (local line (s.line native 4096 60000))
+      (table.insert log line)
+      (set settled (= line "PASS guest retirement and grant settlement")))
+    (assert (= 0 (native:wait 10)))
+    (local text (table.concat log "\n"))
+    (print text)
+    (assert (and (text:find "PASS native image Space") (text:find "PASS saved document")))
+    (when (not opts.reopen)
+      (assert (< (tonumber (text:match "Closed native image after (%d+)"))
+                 (tonumber (text:match "Reopened native image with (%d+)")) 240)))
+    (assert (= data (p.read (.. preview ".tiles"))) "desktop disagrees with independent guest")
+    (print "PASS native desktop matches independent observer, every owner, revision and pixel")))
 (fn observe [id ?stop]
   ;; Each observer boots fresh with a new route and no cached tiles.
   (local tiles [])
@@ -96,8 +136,7 @@
     (local blank (report.json {: id :tiles [] :cursor 241}))
     (replace (.. root "/tiles.js") (.. "accept(" blank ")"))
     (html blank)
-    (p.printf "Open %s" index)
-    (when opts.open (p.run ["open" index]))
+    (show)
     (local t (h.now))
     (when ?b (?b:send "go\n"))
     (a:send "go\n")
@@ -129,11 +168,18 @@
   (local (ok err) (xpcall (fn []
     (if opts.reopen
         (do (assert (= initial.space (p.read saved)))
+            (show)
             (observe initial.space)
-            (when opts.open (p.run ["open" index])))
+            (when opts.web (p.run ["open" index])))
         (do (p.write saved initial.space) (render initial.space)))) debug.traceback))
+  (local (verified reason) (pcall (fn []
+    (when ok (archive initial.space (. (h.json (p.read (.. root "/pixels.json"))) :tiles))))))
+  (when opts.open
+    (local limit (+ (h.now) 15000000000))
+    (while (and (< (h.now) limit) (> (. (status) :clients) 0)) (h.poll [] 150)))
   (client.finish cfg server)
-  (assert ok err))
+  (assert ok err)
+  (assert verified reason))
 (p.printf "Image directory %s" path)
 (run)
 ;; Export only once the Station has stopped. Both files are disposable.
@@ -143,5 +189,5 @@
 (p.run ["sips" "-s" "format" "png" bmp "--out" (.. root "/image.png")])
 (assert (os.remove bmp))
 (replace (.. root "/replay.gif") (pixels.animation tiles))
-(p.printf "Saved %s" index)
+(p.printf "Saved %s/Mandelbrot.tiles" root)
 (p.printf "Reopen from the guest volume with ./fnl linda/image.fnl --reopen %s --open" path)

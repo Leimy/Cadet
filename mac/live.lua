@@ -232,7 +232,11 @@ local function network(slot,value,payer,ref,op,seen,payload)
     assert(size>=0 and size<=1472)
     return "data "..(receive(size):gsub(".",function(b) return ("%02x"):format(b:byte()) end))
 end
+local image=os.getenv("CADET_IMAGE_ID")
+local follow=image and dofile("mac/image.lua").follow(network,clock_ms)
+local nextPage,ready=nil,{}
 local function request(line,bytes)
+    if image and (line:match("^udp ") or line=="collect-udp") then return "invalid" end
     if bytes and line:match("^udp ") then
         local port,size=line:match("^udp (700[01]) (%d+)$")
         if not online or not port or #bytes~=tonumber(size) then return "invalid" end
@@ -299,7 +303,12 @@ local function request(line,bytes)
             if name==actor then
                 if #p==7 and (p[6]~=boot or p[7]~="g1") then return report("stale") end
                 if #p~=5 and #p~=7 then return "invalid" end
-                return network(9+i,tonumber(p[4]),p[3],p[5],verb=="give" and 2 or 0,seen)
+                local receipt=network(9+i,tonumber(p[4]),p[3],p[5],verb=="give" and 2 or 0,seen)
+                if follow and receipt:match("^funded ") then
+                    ready[i]=true
+                    if ready[1] and ready[2] and ready[3] and ready[4] then nextPage=0 end
+                end
+                return receipt
             end
         end
     end
@@ -354,7 +363,12 @@ end
 exchange(8)
 while true do
     if due and clock_ms()>=due then tick() end
-    local line,bytes=wait_message(due and math.max(0,due-clock_ms()) or -1)
+    if nextPage and clock_ms()>=nextPage then
+        nextPage=follow()
+        if not nextPage then follow=nil end
+    end
+    local alarm=nextPage and due and math.min(nextPage,due) or nextPage or due
+    local line,bytes=wait_message(alarm and math.max(0,alarm-clock_ms()) or -1)
     if not line then break end
     if line~="" then reply(request(line,bytes)..(line:match("^volume ") and "" or "\n")) end
 end

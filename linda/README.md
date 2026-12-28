@@ -285,14 +285,15 @@ Use `./fnl linda/check-coordinator.fnl` to exercise these races without VMs. Add
 From a built Apple silicon checkout, run the eight-worker version here or add a second Mac for 32 more workers. See [the two-Mac setup](#native-workers-on-two-macs) for SSH and HVF prerequisites. Each run creates a private Station with its own persistent disk.
 
 ```sh
+./mac/build.sh
 ./linda/build.sh
 ./fnl linda/image.fnl --open
 ./fnl linda/image.fnl stud1.local --portable --open
 ```
 
-The browser opens after the workers check their starting snapshot. **Show workers** colors the tiles by host and labels the worker lanes. Select a tile for its ticket and revision. The slider lets you look back. **Latest** catches up. Publication is deliberately paced so you can see progress. Use the separate checksum benchmark for timings.
+Choose one of the last two commands. The [native Cadet desktop](../mac/README.md#watch-a-mandelbrot-space) opens after the workers check their starting snapshot. The app uses Apple Virtualization. The worker farm and private Station still use the checkout’s QEMU/HVF tools. **Show workers** colors the tiles by host and labels the worker lanes. Select a tile for its ticket and revision. The slider lets you look back. **Latest** catches up. Publication is deliberately paced so you can see progress. Use the separate checksum benchmark for timings.
 
-Close the browser whenever you like. Leave the terminal command running. Reopen the printed `index.html` during computation to see the latest tiles. After completion it becomes a standalone document with the actual pixels and revision order. The same directory contains `image.png` and `replay.gif`. Replay uses evenly spaced frames.
+Leave the terminal running. Close the image window and reopen it from **Spaces → mandelbrot → Open**. Inspect `(c.info :mandelbrot)` at the temporary desktop prompt. After completion open `Mandelbrot.tiles` with **Spaces → Open saved image…** for offline replay. The same directory contains `image.png`, `replay.gif` and a standalone `index.html`. Replay uses evenly spaced frames. Use `--web` instead of `--open` for the optional browser viewer.
 
 **Where is the Space?** The guest SQLite actor owns the Space on `.cadet/m-XXXXXXXX/shared.raw`. The printout gives the actual directory name. The `image` key describes the canvas, tile size, layout and palette. Each `tuple-N` starts as a rectangle request, becomes a claim and ends as a Linda tuple `[:pixels index data]` containing 1,280 palette indices. The index starts at zero in the top left. A successful finish stores the pixels and the worker receipt in one transaction. The Mac applies the palette.
 
@@ -302,11 +303,11 @@ After the command exits, use the printed path in place of the example below. Thi
 ./fnl linda/image.fnl --reopen .cadet/m-XXXXXXXX --open
 ```
 
-The [observer](image.fnl) reads the Space through a separate Keel guest. It starts just before the layout revision and follows revisions, including any results that arrived during the read. This works because completed tickets in this Space are immutable. The browser polls an atomically replaced local snapshot. It never participates in claiming or accepting work. The [Station](../net/space-service.c) serializes individual commits. The worker guests submit independently through their own network actors.
+The native desktop reads the Space with its own network actors. An [independent observer](image.fnl) creates the exports through a separate Keel guest, even if you quit the app. It starts just before the layout revision and follows revisions, including any results that arrived during the read. This works because completed tickets in this Space are immutable. Neither observer participates in claiming or accepting work. The [Station](../net/space-service.c) serializes individual commits. The worker guests submit independently through their own network actors.
 
 The 640 × 480 image contains 240 tiles of 32 × 40 pixels. Each [SPARK worker](tiles.adb) averages an 8 × 8 sample grid per pixel. Guest Fennel starts with expensive central tiles, then distributes the rest across the canvas. It waits 45 ms per remote publication and 100 ms per local publication. The image is indexed so each tile fits one UDP request and the saved Space fits the existing volume.
 
-Add `--test` to the live command to shut down the observer guest after 24 results, check progress while detached and reconnect from scratch. To check every pixel independently after a run, generate the slower reference once, then pass the saved directory to the test.
+Add `--test` to the live command to shut down the export observer guest after 24 results, check progress while detached and reconnect from scratch. With `--open` the test also closes and reopens the native window, verifies the Fennel mount, compares the two projections byte for byte and quits the test desktop. To check every pixel independently after a run, generate the slower reference once, then pass the saved directory to the test.
 
 ```sh
 ./fnl linda/reference.fnl --image > build/linda/farm/image-oracle

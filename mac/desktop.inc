@@ -100,6 +100,12 @@
         if (agent) env[@"SSH_AUTH_SOCK"]=agent;
         window.title=[@"Cadet    /    Station    /    " stringByAppendingString:args[route+1]];
     }
+    if (imageID) {
+        env[@"CADET_STATION"]=@"image.local";
+        env[@"CADET_IMAGE_ID"]=imageID;
+        env[@"CADET_IMAGE_SOCKET"]=[imageRoot stringByAppendingPathComponent:@"control"];
+        window.title=@"Cadet    /    Temporary image desktop";
+    }
     env[@"CADET_HOME"]=home.path;
     env[@"CADET_LIVE"]=[session URLByAppendingPathComponent:@"ctl"].path;
     env[@"CADET_IMAGES"]=session.path;

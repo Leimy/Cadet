@@ -13,6 +13,9 @@ In your regular desktop this creates saved Spaces. Use the guided tour for tempo
 
 Spaces → Open shows a document. Use Fork… in its window to start editing.
 Double-click an editable field. Edits save to the fork. Only checked fields publish.
+Spaces → Open saved image… replays a Mandelbrot.tiles export offline.
+In a temporary image desktop try (c.info :mandelbrot) or (c.get :mandelbrot :image).
+Spaces → mandelbrot → Open returns to the latest tiles.
 
 (c.display)
 (c.show :station)

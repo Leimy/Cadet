@@ -74,6 +74,27 @@ Use trusted functions of up to 120 bytes that return an integer or token. The fu
 
 The [AppKit window](document.inc) uses a [session adapter](document-session.inc) to send commands to the [existing owner session](documents.lua). It shares the REPL's serialized path to the guest collection. The hosted calculation uses the existing input tracker. Keel receives no new system calls, desktop policy or privileged code.
 
+### Watch a Mandelbrot Space
+
+This experiment needs the [source build and worker setup](../linda/README.md#live-image-space). The published Preview 4 predates the viewer. Launching with `--open` opens a **temporary Cadet desktop** alongside any saved desktop. The Apple Virtualization guest runs the clock, simulation and four network actors. A private Station guest owns the image. Its workers run in separate guests here and optionally on a second Mac.
+
+The window fills in automatically. Choose **Show workers** to see the worker number on each rectangle. Teal marks local results and orange marks the second Mac. Click a tile to see its ticket and revision. Drag the slider back, then choose **Latest**. Closing just the image window leaves the desktop subscribed. Reopen it from **Spaces → mandelbrot → Open**.
+
+Try these while it runs.
+
+```fennel
+(c.info :mandelbrot)
+(c.get :mandelbrot :image)
+(c.get :mandelbrot :tuple-1)
+(c.network)
+```
+
+`:completed` counts published tiles. `:image` describes the canvas. `:tuple-1` is the top left rectangle. It reads as `nil` until published, then contains the worker, revision, index and 1,280 palette indices. This read-only view omits pending claims. The same boot ID in `(c.display)` and `(c.network)` identifies the observing guest. The startup form deposits 800 ms into the temporary guest’s `:viewer` account and gives 200 ms each to `:nic`, `:ipv4`, `:udp` and `:application`. This desktop reserves its single outstanding UDP request for following the Space. Your regular sponsor ledger is untouched.
+
+The [controller](image.lua) issues read requests on port 7002 through the guest NIC. It pins the Space ID and records the layout and accepted results in revision order in a private session file. AppKit and Fennel both read that file. The [native window](image.inc) maps the indices to colors. No rendering or network policy lives in Keel. A stopped stream preserves the tiles already seen. Reopen the guest volume after the worker command finishes to read the final image.
+
+For an offline copy, choose **Spaces → Open saved image…** on a locally built desktop and select `Mandelbrot.tiles` from the run directory. Press Command-Shift-G in the chooser to enter the printed path. This opens a read-only replay without attaching to a Station or adding a REPL binding.
+
 ### Talk to a Station
 
 **Preview 4 connects to the Fennel Station.** The downloaded app includes the client. A Station owner can [install or upgrade the receiver](../net/PAIR.md#keep-a-station-running) on a second Mac. Preview 3 requires the older Python receiver.

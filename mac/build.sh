@@ -17,6 +17,7 @@ res="$app/Contents/Resources"
 mkdir -p "$bin" "$res"
 cp mac/Info.plist "$app/Contents/"
 cp mac/Guide.txt "$res/"
+./fnl linda/pixels.fnl --palette > "$res/ocean62.rgb"
 # The developer's cached Lua objects may target a newer macOS.
 archive=build/lua/lua-5.4.8.tar.gz
 echo "4f18ddae154e793e46eeab727c59ef1c0c0c2b744e7b94219710d76f530629ae  $archive" | shasum -a 256 -c -
@@ -32,7 +33,7 @@ cp build/vz/store "$bin/store"
 cc -O2 -Wall -Werror -fobjc-arc -framework Foundation -framework Virtualization mac/machine.m -o "$bin/machine"
 cc -O2 -Wall -Werror -fobjc-arc -framework Cocoa -framework QuartzCore mac/main.m -o "$bin/Cadet"
 cc -O2 -Wall -Werror -fobjc-arc -framework Foundation -framework Virtualization mac/vz.m -o "$bin/paint"
-for f in mac/documents.lua mac/profile.lua mac/live.lua mac/Desktop.txt mac/Tour.fnl mac/quote.fnl spaces/collection.lua display/funding.lua \
+for f in mac/documents.lua mac/profile.lua mac/live.lua mac/image.lua mac/Desktop.txt mac/Tour.fnl mac/quote.fnl spaces/collection.lua display/funding.lua \
     build/vz/desktop.img build/vz/collection.raw build/vz/sponsors.raw \
     display/live-build.sh native/link.sh build/native/actor.ld build/native/crt0.o build/native/libcadet.a \
     build/display/live/canvas.o build/display/live/space_station.o display/live/canvas.ads \

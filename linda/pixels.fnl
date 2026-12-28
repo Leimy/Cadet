@@ -13,6 +13,8 @@
   (local t (/ (- v (. a 1)) (- (. b 1) (. a 1))))
   (fcollect [i 2 4] (math.floor (+ 0.5 (* (- 1 t) (. a i)) (* t (. b i))))))
 (local colors (fcollect [i 0 63] (color i)))
+(when (and arg (= (. arg 1) "--palette"))
+  (each [_ rgb (ipairs colors)] (io.write (string.char (table.unpack rgb)))))
 (local indices (fcollect [i 1 62] (alphabet:sub i i)))
 (local lookup (collect [i char (ipairs indices)] char (- i 1)))
 (fn position [i] (values (* 32 (% i 20)) (* 40 (// i 20))))
