@@ -99,9 +99,59 @@ static const char *page(sqlite3_int64 cut,sqlite3_int64 after,char *out) {
     return rc==SQLITE_DONE ? out : "offline";
 }
 
+// A carrier order is the Linda tuple [:packed depot units cartons].
+// Only positive, canonical counts in the guest's signed integer range.
+static int positive(const char *start,const char *end) {
+    if (end<=start || *start=='0' || end-start>19) return 0;
+    for (const char *p=start;p<end;p++) if (*p<'0' || *p>'9') return 0;
+    return end-start<19 || memcmp(start,"9223372036854775807",19)<=0;
+}
+
+static int packed(const char *value) {
+    if (strncmp(value,"spacked_s",9)) return 0;
+    const char *units=strchr(value+9,'_');
+    if (!units || units==value+9 || units[1]!='i') return 0;
+    const char *boxes=strchr(units+2,'_');
+    return boxes && boxes[1]=='i' && positive(units+2,boxes) &&
+        positive(boxes+2,value+strlen(value));
+}
+
+extern Word ship_decide(Word,Word,Word,Word,Word,Word,Word,Word,Word);
+
+// Called under the same BEGIN IMMEDIATE as the ticket lookup and INSERT.
+// The manifest row *is* the simulated dispatch and its durable receipt.
+static const char *dispatch(const char *key,const char *op,const char *value,
+                            Word state,Word rev,Word seen,int same_worker,const char *old,
+                            char *out) {
+    sqlite3_stmt *s=prepare("SELECT rev,operation,value FROM tip WHERE key=?1");
+    const char *result="offline";
+    if (!s || sqlite3_bind_text(s,1,key,-1,SQLITE_STATIC)) goto done;
+    int rc=sqlite3_step(s);
+    if (rc!=SQLITE_ROW && rc!=SQLITE_DONE) goto done;
+    sqlite3_int64 tracking=0;
+    int same=0;
+    if (rc==SQLITE_ROW) {
+        tracking=sqlite3_column_int64(s,0);
+        const char *id=(const char *)sqlite3_column_text(s,1);
+        const char *order=(const char *)sqlite3_column_text(s,2);
+        same=id && order && !strcmp(id,op) && !strcmp(order,value);
+    }
+    switch (ship_decide(state,rev,seen,head,same_worker,packed(old),
+                        !strcmp(old,value),tracking,same)) {
+    case 0: result=NULL; break; // authorize one insert
+    case 1: sqlite3_snprintf(1400,out,"duplicate %lld",tracking); result=out; break;
+    case 2: result="stale"; break;
+    case 4: result="conflict"; break;
+    case 5: result="unpacked"; break;
+    }
+done:
+    sqlite3_finalize(s);
+    return result;
+}
+
 // A managed tuple uses the same tip row and revision sequence as every
 // other Space value. Its operation field is also the last request receipt.
-// ticket SPACE take|move|finish EXPECTED KEY PREVIOUS WORKER VALUE
+// ticket SPACE take|move|finish|ship EXPECTED KEY PREVIOUS WORKER VALUE
 extern Word ticket_decide(Word,Word,Word,Word,Word,Word,Word,Word,Word);
 static int worker(const char *name) {
     size_t n=strlen(name);
@@ -112,19 +162,27 @@ static const char *change(char **f,sqlite3_int64 cut,sqlite3_int64 base,char *ou
     sqlite3_int64 version=0,rev=0;
     int present=0,remove=!strcmp(f[7],"!");
     const char *op=f[6],*value=f[7];
-    char receipt[97],held[241];
+    char receipt[97],held[241],shipment[65];
+    const char *key=f[4];
+    int shipping=ticket && !strcmp(f[2],"ship");
     unsigned action=0;
     if (strcmp(f[1],identity)) return "wrong-space";
     if (strlen(f[4])>64 || strlen(f[7])>240) return "invalid";
     if (ticket) {
-        action=!strcmp(f[2],"take") ? 1 : !strcmp(f[2],"move") ? 2 : !strcmp(f[2],"finish") ? 3 : 0;
+        action=!strcmp(f[2],"take") ? 1 : !strcmp(f[2],"move") ? 2 :
+               !strcmp(f[2],"finish") ? 3 : shipping ? 4 : 0;
         if (!action || !base || strncmp(f[4],"tuple-",6) || !number(f[4]+6,&version) ||
             !worker(f[5]) || !worker(f[6]) || !strcmp(f[6],"none") ||
             (action==1)!=(!strcmp(f[5],"none")) || remove ||
-            (action!=3 && strcmp(value,"-"))) return "invalid";
-        sqlite3_snprintf(sizeof receipt,receipt,"ticket-%s-%lld-%s-%s",f[2],base,f[5],f[6]);
+            (action<3 && strcmp(value,"-")) ||
+            (shipping && (strlen(key)>55 || strcmp(f[5],f[6])))) return "invalid";
+        if (shipping) {
+            sqlite3_snprintf(sizeof shipment,shipment,"dispatch-%s",key);
+            sqlite3_snprintf(sizeof receipt,receipt,"dispatch-%lld",base);
+        } else sqlite3_snprintf(sizeof receipt,receipt,"ticket-%s-%lld-%s-%s",f[2],base,f[5],f[6]);
         op=receipt;
-    } else if (strlen(op)>96 || !strncmp(op,"ticket-",7) ||
+    } else if (!strncmp(key,"dispatch-tuple-",15) && number(key+15,&version)) return "managed";
+    else if (strlen(op)>96 || !strncmp(op,"ticket-",7) || !strncmp(op,"dispatch-",9) ||
                (f[5][0]!='0' && f[5][0]!='1') || f[5][1]!='-' || !number(f[5]+2,&version))
         return "invalid";
     if (execute("BEGIN IMMEDIATE")) return "offline";
@@ -146,27 +204,34 @@ static const char *change(char **f,sqlite3_int64 cut,sqlite3_int64 base,char *ou
         if (!present) { result="stale"; goto done; }
         unsigned state=!managed ? 0 : !strncmp(prior,"ticket-finish-",14) ? 2 : 1;
         const char *owner=managed ? strrchr(prior,'-')+1 : "";
-        Word decision=ticket_decide(state,action,rev,base,head,!strcmp(owner,f[5]),
-                                    !strcmp(f[5],f[6]),!strcmp(prior,op),action!=3 || !strcmp(old,value));
-        if (decision==1) {
-            sqlite3_snprintf(1400,out,"duplicate %lld",rev);
-            result=out;
-            goto done;
-        }
-        if (decision) {
-            result=decision==2 ? "stale" : decision==3 ? "closed" : "conflict";
-            goto done;
-        }
-        // Preserve the input until finish replaces it with the result.
-        // Copy before finalizing the SQLite statement that owns old.
-        if (action!=3) {
-            const char *prefix=action==1 ? "sworking_" : "";
-            if (strlen(prefix)+strlen(old)>240) { result="invalid"; goto done; }
-            sqlite3_snprintf(sizeof held,held,"%s%s",prefix,old);
-            value=held;
+        if (shipping) {
+            key=shipment;
+            result=dispatch(key,op,value,state,rev,base,!strcmp(owner,f[5]),old,out);
+            if (result) goto done;
+            result="offline";
+        } else {
+            Word decision=ticket_decide(state,action,rev,base,head,!strcmp(owner,f[5]),
+                                        !strcmp(f[5],f[6]),!strcmp(prior,op),action!=3 || !strcmp(old,value));
+            if (decision==1) {
+                sqlite3_snprintf(1400,out,"duplicate %lld",rev);
+                result=out;
+                goto done;
+            }
+            if (decision) {
+                result=decision==2 ? "stale" : decision==3 ? "closed" : "conflict";
+                goto done;
+            }
+            // Preserve the input until finish replaces it with the result.
+            // Copy before finalizing the SQLite statement that owns old.
+            if (action!=3) {
+                const char *prefix=action==1 ? "sworking_" : "";
+                if (strlen(prefix)+strlen(old)>240) { result="invalid"; goto done; }
+                sqlite3_snprintf(sizeof held,held,"%s%s",prefix,old);
+                value=held;
+            }
         }
     } else {
-        if (managed) { result="managed"; goto done; }
+        if (managed || !strncmp(prior,"dispatch-",9)) { result="managed"; goto done; }
         if (!strcmp(prior,op)) {
             result=(present ? !strcmp(old,value) : remove) ? "already" : "conflict";
             goto done;
@@ -182,8 +247,9 @@ static const char *change(char **f,sqlite3_int64 cut,sqlite3_int64 base,char *ou
         }
     }
     sqlite3_finalize(s);
-    s=prepare("INSERT OR REPLACE INTO tip(key,rev,operation,value) VALUES(?1,?2,?3,?4)");
-    if (!s || sqlite3_bind_text(s,1,f[4],-1,SQLITE_STATIC) ||
+    s=prepare(shipping ? "INSERT INTO tip(key,rev,operation,value) VALUES(?1,?2,?3,?4)" :
+                         "INSERT OR REPLACE INTO tip(key,rev,operation,value) VALUES(?1,?2,?3,?4)");
+    if (!s || sqlite3_bind_text(s,1,key,-1,SQLITE_STATIC) ||
         sqlite3_bind_int64(s,2,head+1) || sqlite3_bind_text(s,3,op,-1,SQLITE_STATIC) ||
         (!remove && sqlite3_bind_text(s,4,value,-1,SQLITE_STATIC)) || sqlite3_step(s)!=SQLITE_DONE)
         goto done;
@@ -191,6 +257,10 @@ static const char *change(char **f,sqlite3_int64 cut,sqlite3_int64 base,char *ou
     s=NULL;
     if (!execute("COMMIT")) {
         head++;
+#ifdef CADET_DISPATCH_CUT
+        // Test image only. Signal durable commit before constructing any reply.
+        if (shipping) { report(0); for (;;) cadet_wait(); }
+#endif
         sqlite3_snprintf(1400,out,"stored %lld",head);
         return out;
     }

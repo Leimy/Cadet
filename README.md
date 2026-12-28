@@ -41,7 +41,7 @@ Start with a document containing named values. Open **Spaces → timepiece → O
 
 **[Sell 35 widgets offline](warehouse/README.md)** · A source experiment with two Keel guests. Reserve 40, crash after a sale, lose a receipt and try to spend the same rights again.
 
-**[Pack those widgets with Linda](linda/README.md)** · Ask for any matching pick ticket and let two workers compete for it. Try the Fennel demo or [kill a packer and hand its ticket to another worker](linda/README.md#recover-a-pick-ticket) with three local Keel guests.
+**[Pack those widgets with Linda](linda/README.md)** · Ask for any matching pick ticket and let two workers compete for it. Try the Fennel demo or [kill a packer and hand its ticket to another worker](linda/README.md#recover-a-pick-ticket) with three local Keel guests. Then [crash the shipping service before it replies](linda/README.md#ship-once-after-a-crash) and recover the original tracking number.
 
 ## Which system am I running?
 

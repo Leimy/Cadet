@@ -114,6 +114,17 @@
     (assert (and (= :held job.phase) result))
     (update :finish job job.worker result))
 
+  ;; The Space and ticket identify the order. The Station checks the
+  ;; completed revision, packer and contents before issuing a tracking ID.
+  (fn t.ship [job]
+    (assert (= job.phase :done) "ship a completed ticket")
+    (local (status tracking) (c.ticket-step name :ship job job.worker (encode job.tuple)))
+    (if tracking
+        (values {:space job.space :key job.key :revision job.revision : tracking} status)
+        (values nil status)))
+  (fn t.manifest []
+    (collect [key job (pairs (t.jobs))] (when job.tracking (values key job))))
+
   (fn dispatch [jobs]
     (each [_ job (ipairs jobs)] (table.insert ready (coroutine.create job)))
     (while (> (length ready) 0)

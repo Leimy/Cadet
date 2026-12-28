@@ -11,6 +11,16 @@ mkdir -p build/verification
 
 In the last full run, all **52 TLA+ models** completed their configured runs. The suites also observed **194 expected counterexamples** in intentionally broken variants. All 21 Lean files checked. Of the 54 results queried with `#print axioms`, 46 reported no dependencies. The finite affinity, first future period boundary, LAN packet size, two return address, bounded startup and two sponsor accounting results reported propositional extensionality (`propext`). See the [run summary](build/verification/current-models.log). The models have different scopes and assumptions. A passing earlier model remains a statement about that particular design.
 
+## Shipping retries
+
+**At most one carrier acceptance per Station Space and completed ticket key.** A fresh dispatch inserts one immutable manifest row. Its revision doubles as the receipt. The [Station SQLite adapter](net/space-service.c) reads the finished ticket and manifest in the same write transaction and uses a plain insert for dispatch. A duplicate only reads the prior tracking number. The separate crash build pauses immediately after commit, before constructing the reply.
+
+- GNATprove discharged the postcondition of [Space_Guard.Ship](net/space_guard.ads). Both acceptance and replay require a matching packed result, holder and completion revision. Fresh dispatch requires an absent manifest record and room for a strictly newer revision. A duplicate requires a matching existing record.
+- [Lean](linda/model/Shipments.lean) proves exact receipt recovery, rejection of changed requests and zero further dispatches for an arbitrary finite sequence of retries against a saved row. The three results reported no axiom dependencies.
+- [TLA+](linda/model/Shipments.tla) explored 18 states for one order, two clients and two payloads. The model allows lost replies and crashes. Splitting the effect from receipt storage, forgetting a dispatch on reboot, trusting a changed destination, dispatching on replay and returning a different tracking number each produced a counterexample.
+
+[Run the crash experiment](linda/README.md#ship-once-after-a-crash) and use the focused checks below. The formal results assume a single serialized authority and durable storage. They do not prove the SQLite transaction implementation, input parsing, C comparisons, transport, eventual delivery or any external carrier's behavior. Only insertion in this simulated manifest counts as dispatch.
+
 ## Recoverable pick tickets
 
 **A ticket can publish at most one final result. Only the current holder at the exact current revision can finish it.** The [Station's user-mode SQLite adapter](net/space-service.c) reads the row, calls [Space_Guard.Ticket](net/space_guard.ads), and commits the new value, receipt and revision in a single transaction. The same key holds the input while assigned and the result after completion. Ordinary merges cannot replace a managed row. A replay reads the last receipt without writing.
@@ -25,6 +35,7 @@ The [integration test](linda/check-recovery.fnl) kills the first desktop guest, 
 . ./env.sh
 gnatprove -Pnet/net.gpr -j2 --mode=all --checks-as-errors=on --report=all --level=2 -u space_guard.ads
 build/caps/tools/lean/bin/lean linda/model/Tickets.lean
+build/caps/tools/lean/bin/lean linda/model/Shipments.lean
 ./linda/model/check.sh
 ```
 

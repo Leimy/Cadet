@@ -101,7 +101,41 @@ A successful operation returns a handle and `stored`. A retry of the same reques
 
 Worker names use 1–24 lowercase letters or digits, excluding `none`. The `:working` tag leaves 231 encoded characters for the original order. Completion replaces that order with the result. The finished record remains readable and cannot be reclaimed or edited by this protocol.
 
-**One accepted publication per ticket.** Both workers may do the calculation. These trusted owner sessions simulate the supervisor and workers. Names label attempts and do not authenticate independent principals. A disconnected worker may continue packing physical boxes. A real shipping service would also have to check the ticket and reject duplicate dispatch. For offline sales, [allocate rights before disconnecting](../warehouse/README.md). See [verification](../VERIFICATION.md#recoverable-pick-tickets).
+**One accepted publication per ticket.** Both workers may do the calculation. These trusted owner sessions simulate the supervisor and workers. Names label attempts and do not authenticate independent principals. A disconnected worker may continue packing physical boxes. The [shipping example](#ship-once-after-a-crash) shows how a receiving service checks the ticket and rejects duplicate dispatch. For offline sales, [allocate rights before disconnecting](../warehouse/README.md). See [verification](../VERIFICATION.md#recoverable-pick-tickets).
+
+## Ship once after a crash
+
+Imagine the carrier adds an order to its truck manifest. The shipping actor dies before you hear back. Silence could mean either that the order never arrived or that the reply got lost. **Retry the same completed ticket.** Its identity is the Station Space ID and ticket key, independent of the sender or boot.
+
+The simulated carrier accepts the consignment by inserting a single immutable row in the Station Space. That row is also the receipt. Its revision is the tracking number within that Space. Two orders going to the same place with the same contents still get different numbers.
+
+From the repository root, use QEMU and the [build tools](../README.md#reproduce-on-apple-silicon). The first two commands build the normal guests and Fennel console. The third builds a separate Station application that pauses only after it commits a dispatch.
+
+```sh
+./display/live-build.sh
+./spaces/repl.sh --build
+./sql/build.sh --dispatch-cut
+./fnl linda/check-shipping.fnl
+```
+
+The [test](check-shipping.fnl) uses private local guests and disposable disks. It verifies the dispatch committed with zero replies, kills the Station guest, then reopens the disks with the normal application. A replacement client and the original sender both recover tracking number 4. Two clients race on a second, identical order and both get number 8. Each order has one manifest entry.
+
+### Try it from the connected REPL
+
+On an updated Station, continue from Nia's [completed ticket](#recover-a-pick-ticket) above. The example assumes `:tuple-1` was the order key.
+
+```fennel
+(global packed (s.inspect :tuple-1))
+(s.ship packed)
+(s.ship packed)
+(s.manifest)
+```
+
+The first success returns a receipt and `stored`. The next returns the same receipt and `duplicate`. After a reconnect you can inspect the ticket again. Its `tracking` field appears once the carrier accepts the order. You can also see the protected key `:dispatch-tuple-1` in `(c.show :shared)`.
+
+Only completed tickets containing `[:packed depot units cartons]` qualify. The depot is a word token and both counts must be positive integers. The Station checks the completion revision, packer and exact contents. A stale handle gets `stale`, changed contents get `conflict`, and an unfinished or unsuitable ticket gets `unpacked`. The Station reserves `dispatch-tuple-<number>` for manifest entries. A regular merge cannot create, edit or delete them.
+
+**The experiment ends at carrier acceptance.** No physical shipment is sent. An external carrier must durably enforce the same order ID at its own dispatch point. A local receipt cannot undo two independent pickups. Creating a new ticket for an uncertain shipment would authorize another order. The prototype retains one record per shipment and assumes no rollback or cloning of the authoritative disk. See [what was verified](../VERIFICATION.md#shipping-retries).
 
 ## Scope and checks
 

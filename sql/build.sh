@@ -19,6 +19,11 @@ fetch compiler-rt.tar.xz "https://github.com/llvm/llvm-project/releases/download
     dd54ae21aee1780fac59445b51ebff601ad016b31ac3a7de3b21126fd3ccb229
 mode=${1:-}
 escrow=
+cut=
+if [ "$mode" = --dispatch-cut ]; then
+    mode=--station
+    cut=build/linda/dispatch-cut
+fi
 if [ "$mode" = --warehouse ]; then
     mode=--station
     escrow=build/warehouse/escrow.o
@@ -59,6 +64,12 @@ if [ "$mode" = --station ]; then
         mkdir -p "$out"
         board=-DAPPLE_VZ
     fi
+    if [ -n "$cut" ]; then
+        test -z "$board"
+        out=$cut
+        mkdir -p "$out"
+        set -- "$@" -DCADET_DISPATCH_CUT
+    fi
     if [ -n "$escrow" ]; then
         test -z "$board"
         out=build/warehouse/build/net/initial
@@ -84,6 +95,7 @@ if [ "$mode" = --station ]; then
             "$d/sqlite3.o" $objects build/native/libcadet.a -o "$out/space.elf"
         id=$(shasum -a 256 "$out/space.elf" | cut -d ' ' -f1)
         ./native/link.sh "$out/station.elf" sql/start.S -DSTATION_SPACE "-DENGINE_ID=\"$id\""
+        if [ -n "$cut" ]; then exit 0; fi
         aarch64-elf-gcc --RTS=build/rts -gnat2022 -mgeneral-regs-only -Os -fno-pie \
             -Inet -c net/station_grants.adb -o "$out/station_grants.o"
         aarch64-elf-ld -z max-page-size=4096 --gc-sections --defsym=book_image=1 -T sql/engine.ld \

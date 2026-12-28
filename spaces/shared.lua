@@ -76,7 +76,11 @@ if os.getenv("CADET_SHARED") then
         for key,row in pairs(p.rows) do
             if key:match("^tuple%-%d+$") then
                 local op,worker=row.id:match("^ticket%-(%a+)%-%d+%-%w+%-(%w+)$")
-                view[key]={space=p.id,key=key,revision=row.n,worker=worker or "none",
+                local shipment=p.rows["dispatch-"..key]
+                local tracking
+                if op=="finish" and shipment and shipment.id=="dispatch-"..row.n
+                   and shipment.value==row.value then tracking=shipment.n end
+                view[key]={space=p.id,key=key,revision=row.n,worker=worker or "none",tracking=tracking,
                            phase=op=="finish" and "done" or op and "held" or "ready",
                            value=row.value}
             end
@@ -84,7 +88,7 @@ if os.getenv("CADET_SHARED") then
         return view
     end
     api["ticket-step"]=function(name,op,ticket,worker,data)
-        assert(name==M.mount and (op=="take" or op=="move" or op=="finish"))
+        assert(name==M.mount and (op=="take" or op=="move" or op=="finish" or op=="ship"))
         assert(ticket.space:match("^%x+$") and #ticket.space==32 and ticket.key:match("^tuple%-%d+$"))
         assert(math.type(ticket.revision)=="integer" and ticket.revision>0)
         for _,who in ipairs({ticket.worker,worker}) do

@@ -51,4 +51,30 @@ package Space_Guard with Pure, SPARK_Mode is
               ((Action = Move and Same_Target = 0) or
                (Action = Finish and Same_Target = 1)))))
          and (if Ticket'Result = 1 then Replay = 1 and Same_Result = 1);
+
+   --  The immutable carrier manifest has one key per finished ticket.
+   --  Its revision is the tracking number. Replay can read that number
+   --  even when the Station can no longer allocate another revision.
+   function Ship
+     (State, Revision, Seen, Cursor, Same_Worker, Packed, Same_Order,
+      Tracking, Same_Manifest : Word) return Word is
+     (if State /= Done or Packed /= 1 then 5
+      elsif Seen = 0 or Seen /= Revision or Revision > Cursor or
+        Same_Worker /= 1 then 2
+      elsif Same_Order /= 1 then 4
+      elsif Tracking /= 0 then
+        (if Tracking > Revision and Tracking <= Cursor and
+           Same_Manifest = 1 then 1 else 4)
+      elsif Cursor >= Last then 4
+      else 0)
+     with Global => null, Export, Convention => C, External_Name => "ship_decide",
+       Post =>
+         (if Ship'Result in 0 .. 1 then
+            State = Done and Packed = 1 and Same_Worker = 1 and
+            Same_Order = 1 and Seen = Revision and Seen > 0 and
+            Revision <= Cursor)
+         and (if Ship'Result = 0 then
+                Tracking = 0 and Cursor + 1 > Revision and Cursor + 1 <= Last)
+         and (if Ship'Result = 1 then
+                Tracking > Revision and Tracking <= Cursor and Same_Manifest = 1);
 end Space_Guard;
