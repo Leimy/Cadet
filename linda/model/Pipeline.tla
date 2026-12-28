@@ -1,31 +1,36 @@
 --------------------------- MODULE Pipeline ---------------------------
 EXTENDS Naturals
-CONSTANTS PrematureReuse, WrongBank, ForgetTail
-\* Each lane represents a released writer group. A wave can start
-\* with two banks outstanding. It cannot copy into a bank it still owes.
+CONSTANTS PrematureReuse, WrongSlot, ForgetTail
 Lanes == 1..2
-Bank(w) == IF WrongBank THEN 0 ELSE w % 2
-Slot(w, l) == <<Bank(w), l>>
-VARIABLES wave, ready, bank, owed, retired
-Init == /\ wave = 1 /\ ready = {} /\ owed = {} /\ retired = FALSE
-        /\ bank = [slot \in (0..1) \X Lanes |-> 0]
-Copy(l) ==
-    /\ wave <= 4 /\ l \notin ready
-    /\ PrematureReuse \/ (\A row \in owed : row[1] + 2 # wave)
-    /\ bank' = [bank EXCEPT ![Slot(wave, l)] = wave]
-    /\ owed' = owed \cup {<<wave, l>>}
-    /\ ready' = ready \cup {l}
-    /\ UNCHANGED <<wave, retired>>
-Advance ==
-    /\ ready = Lanes /\ wave' = wave + 1 /\ ready' = {}
-    /\ UNCHANGED <<bank, owed, retired>>
-Ack(row) ==
-    /\ owed' = owed \ {row}
-    /\ UNCHANGED <<wave, ready, bank, retired>>
+Slots == 1..2
+Jobs == 1..4
+VARIABLES cursor, running, buffer, owed, retired
+Init == /\ cursor = 1 /\ owed = {} /\ retired = FALSE
+        /\ running = [l \in Lanes |-> 0]
+        /\ buffer = [s \in Slots |-> 0]
+Launch(l) ==
+    /\ cursor \in Jobs /\ running[l] = 0
+    /\ running' = [running EXCEPT ![l] = cursor]
+    /\ cursor' = cursor + 1
+    /\ UNCHANGED <<buffer, owed, retired>>
+\* A copy releases just this lane. The slot remains live until its receipt.
+Copy(l, s) ==
+    /\ running[l] # 0 /\ (PrematureReuse \/ buffer[s] = 0)
+    /\ buffer' = [buffer EXCEPT ![s] = running[l]]
+    /\ owed' = owed \cup {running[l]}
+    /\ running' = [running EXCEPT ![l] = 0]
+    /\ UNCHANGED <<cursor, retired>>
+Ack(s) ==
+    /\ buffer[s] \in owed
+    /\ owed' = owed \ {buffer[s]}
+    /\ buffer' = [buffer EXCEPT ![IF WrongSlot THEN 3-s ELSE s] = 0]
+    /\ UNCHANGED <<cursor, running, retired>>
 Finish ==
-    /\ wave = 5 /\ (ForgetTail \/ owed = {}) /\ retired' = TRUE
-    /\ UNCHANGED <<wave, ready, bank, owed>>
-Next == Advance \/ Finish \/ (\E l \in Lanes : Copy(l)) \/ (\E row \in owed : Ack(row))
-Intact == \A row \in owed : bank[Slot(row[1], row[2])] = row[1]
+    /\ cursor = 5 /\ (\A l \in Lanes : running[l] = 0)
+    /\ (ForgetTail \/ owed = {}) /\ retired' = TRUE
+    /\ UNCHANGED <<cursor, running, buffer, owed>>
+Next == Finish \/ (\E l \in Lanes : Launch(l))
+        \/ (\E l \in Lanes, s \in Slots : Copy(l, s)) \/ (\E s \in Slots : Ack(s))
+Intact == \A job \in owed : \E s \in Slots : buffer[s] = job
 Drained == retired => owed = {}
 ====================================================================

@@ -205,7 +205,7 @@ cd /Applications/Cadet.app/Contents/Resources
 ../MacOS/host-fnl linda/workers.fnl status stud1.local
 ```
 
-Replace `stud1.local` with your worker hostname. For upgrades, stop the old worker first as described below. For this checkout, look for `rays` equal to 4 and `paintVersion` equal to 3. Use the same host name in the app. Installation stages the worker runtime over SSH and starts the service. **Status, ordinary guest benchmarks and desktop jobs use direct connections.** No automatic SSH fallback is available for them.
+Replace `stud1.local` with your worker hostname. For upgrades, stop the old worker first as described below. For this checkout, look for `rays` equal to 4 and `paintVersion` equal to 4. Use the same host name in the app. Installation stages the worker runtime over SSH and starts the service. **Status, ordinary guest benchmarks and desktop jobs use direct connections.** No automatic SSH fallback is available for them.
 
 Alternatively, from a source checkout build and install the same worker.
 
@@ -217,7 +217,7 @@ Alternatively, from a source checkout build and install the same worker.
 
 A status reply identifies the Station session, the ready VM’s PID, 34 virtual CPUs and 32 worker slots. Open **Spaces → Paint Mandelbrot… → Both Macs**. The [service](work-station.fnl) accepts one job at a time. After each job it retires that VM and preboots a clean one. The Station identity stays the same. Another caller may time out while it is busy. Try status again after the job finishes.
 
-**What the pairing grants.** Batched images require a Station reporting `paintVersion` 3. Update an older installation using the stop and install steps below. The [desktop and service](channel.fnl) authenticate control messages with a private pairing key, fresh challenges, message direction and sequence. The second TCP connection carries authenticated Ethernet fragments for this job. The desktop initiates both connections to port 49741 on the peer’s LAN address. Guest actors still send UDP. The paired desktop can request the preinstalled image or checksum computation. It cannot supply an executable, shell command, budget or arbitrary network destination through this interface. Keep both Macs trusted. Traffic is visible and a paired user can request another job after each completion. The host listener and VM helper are trusted parts of the experiment.
+**What the pairing grants.** Batched images require a Station reporting `paintVersion` 4. Update an older installation using the stop and install steps below. The [desktop and service](channel.fnl) authenticate control messages with a private pairing key, fresh challenges, message direction and sequence. The second TCP connection carries authenticated Ethernet fragments for this job. The desktop initiates both connections to port 49741 on the peer’s LAN address. Guest actors still send UDP. The paired desktop can request the preinstalled image or checksum computation. It cannot supply an executable, shell command, budget or arbitrary network destination through this interface. Keep both Macs trusted. Traffic is visible and a paired user can request another job after each completion. The host listener and VM helper are trusted parts of the experiment.
 
 The laptop keeps the pairing in `~/.cadet-workers/HOST.key`. The worker Mac keeps its private runtime under `~/.cadet-worker/`. The listener survives logout from the setup SSH session and closing Cadet. It does not start automatically after a Mac reboot. To stop it, run `touch ~/.cadet-worker/stop` **on the worker Mac**. It finishes any current job and exits. To update or restart it, rerun install after it stops. See `~/.cadet-worker/worker.log` on the worker Mac for diagnostics. Keep the pairing files private. This capability is separate from the general Station service.
 
@@ -238,7 +238,7 @@ Each tile contains 24 interleaved lines of a 7,680 × 5,760 Mandelbrot raster. T
 
 The Mac [compiles Fennel to Lua bytecode](vm.sh) at build time. Each worker guest runs its own copy in a [Lua actor](vm.c) with a one-second CPU grant. This is a trusted benchmark program with integer arithmetic, strings and tables, a fixed allocation arena for one trial and no Lua standard libraries. It communicates through two message pages. It has no NIC mapping or access to the workers' private memory.
 
-A [SPARK dispatcher](farm.adb) in each worker guest accepts requests to exchange a Station datagram through the network actors, start a wave or collect its results. It creates one child in its own address space per claimed tile. Each gets a one-second grant from the dispatcher's finite allowance, zero delegated rights and no child slots. Keel dispatches them on distinct vCPUs and returns unused time on collection. The Station accounts for its own actors separately.
+A [SPARK dispatcher](farm.adb) in each worker guest accepts requests to exchange a Station datagram through the network actors, start workers or collect their results. It creates one child in its own address space per claimed tile. Each gets a one-second grant from the dispatcher's finite allowance, zero delegated rights and no child slots. Keel dispatches them on distinct vCPUs and returns unused time on collection. The Station accounts for its own actors separately.
 
 The Macs boot the VMs, seed the Space, relay Ethernet frames, time the run and check the answers. Each worker guest receives a 40-byte serial start command. A surviving guest returns a 104-byte summary plus eight bytes per reclaimed ticket. No reservation, tile assignment or result goes through the serial console during computation.
 
@@ -246,7 +246,7 @@ The disposable Station's [guest owner](../net/initial/network.adb) can renew exh
 
 ### What overlaps
 
-While the current wave computes, the coordinator publishes the preceding wave and reserves the next. The dispatcher refuses another wave until collection finishes. Each guest has at most one network request outstanding. The guests start independently after the common go signal. The [hosted comparison](farm-node.fnl) also waits for both first reservations before dispatching workers.
+In the checksum benchmark, while the current wave computes, the coordinator publishes the preceding wave and reserves the next. That experiment retains a barrier so the preassigned control and failure injection have the same boundaries. [Images](#independent-workers-and-projected-tiles) use independent lanes. Each guest has at most one network request outstanding. The guests start independently after the common go signal. The [hosted comparison](farm-node.fnl) also waits for both first reservations before dispatching workers.
 
 A [Linda batch](tuples.fnl) takes pairs of an observed job and a target worker or result tuple. For example, given two ready jobs in the same Station Space, the caller can inspect each receipt separately.
 
@@ -329,7 +329,7 @@ The first 240 revisions create tickets. Revision 241 holds both lights, cameras 
 
 [Farm](farm.adb) checks each panel and writes its header and codes to existing shared pages 20 and 21 during setup. A tile actor receives a read-only mapping for its panel and a separate writable output lane shared with three other trusted renderers. Each guest reads the geometry once per job. Workers check the mapped count and numeric bounds before decoding. The desktop still reads old four-field exports and single-record archives. Paired Orbit jobs require worker protocol `rays=4`. [Update the worker](#pair-a-worker-station) when switching builds.
 
-The two 320 × 480 panels share a 640 × 480 image Space. Each pair of tickets addresses the same 32 × 40 area on opposite panels. The Fennel policy permutes 120 pairs and alternates which side a lane computes. [SPARK](rays.adb) uses 16 × 16 samples per pixel for every panel, with integer arithmetic, 12 fractional bits, an area light, up to two reflections and a 62-colour palette. Every finish receives an independent revision.
+The two 320 × 480 panels share a 640 × 480 image Space. Each pair of tickets addresses the same 32 × 40 area on opposite panels. The Fennel policy permutes 120 pairs and starts each lane with assignments on opposite sides. Later assignments follow availability. [SPARK](rays.adb) uses 16 × 16 samples per pixel for every panel, with integer arithmetic, 12 fractional bits, an area light, up to two reflections and a 62-colour palette. Every finish receives an independent revision.
 
 For five or more spheres, the tile actor builds a **bounding volume hierarchy** in its private memory. It sorts object indices along the widest axis of each box and splits at the median. At most 127 boxes hold up to 256 spheres in leaves of four or fewer. A missed box skips its whole subtree using a stored next index. This keeps traversal iterative on the 16 KiB actor stack. Two ticks of padding accommodate fixed-point rounding. Equal distances prefer the original slot, shadow rays stop at the first blocker and the floor is handled separately. Small panels still use a linear scan. A dense cluster of overlapping boxes can still cost a full scan plus traversal. Tile grants remain finite.
 
@@ -345,7 +345,34 @@ The [orrery](../mac/orrery.fnl) has 217 spheres on each side. The fork changes t
 
 The full linear scan can exceed the normal one-second tile grant. The [comparison actor](ray_trial.adb) gives each worker the same finite recurring grant for both algorithms in two disposable Keel guests. It uses the same renderer object as the farm. Six waves of 40 tiles keep each assignment on the same vCPU and alternate which algorithm runs first. The [test](ray-trial.fnl) adds the slower guest duration per wave, from dispatch through publication in shared memory. This includes rebuilding each tile's tree. It excludes moving the scene and pixels between machines, Station operations and the display. No synchronized clocks are required.
 
-### Publishing while the next tiles render
+### Independent workers and projected tiles
+
+A slow tile used to hold up every other worker in its guest. Now each [SPARK dispatcher](farm.adb) can collect one child and copy its 1 KiB output slice while other children on the same page are running. Four trusted copies of the renderer share that page. Each new tile gets a fresh child and grant on the available CPU. The [guest Fennel coordinator](coordinator.fnl) feeds the lanes, so a worker needs no network capability.
+
+The image is a small experiment in **projecting a Space**. Follow one tile through the tree.
+
+1. The Station owns the image. Both guests pin the input snapshot. Each guest reserves a subset of ready tile keys in batches, up to 8 here and 32 on the peer. Each successful reservation carries its own revision.
+2. The guest assigns one key at a time to each free lane. The worker sees a read-only scene panel and produces that rectangle. Moving on to another reserved tile costs no Station exchange.
+3. The guest keeps up to 64 encoded results. It starts each packet with the oldest waiting tile and fills spare room with the largest whole rows that fit. A packet holds up to 32 rows in 1,435 bytes. A slot becomes free only after its receipt arrives.
+4. The [Station](../net/space-service.c) checks each tile's guest and revision and commits the accepted rows together. The worker number records who painted the tile. It grants no authority. A late peer cannot replace a reassigned tile. Each accepted tile still gets its own revision and can appear immediately in either viewer.
+
+These subsets live in guest memory for one render. Only the root has a durable log. This is a specialized projection, with no general mount or independent child log yet. Disjoint accepted tiles [give the same pixels in either gather order](model/Tickets.lean). Overlapping edits would need a conflict rule. More levels could combine work across a rack, but would need to cut traffic or commits enough to pay for the extra hop.
+
+**40-worker comparison.** Three consecutive desktop runs per version on the same two Macs, 217 spheres per panel, 256 samples per pixel. Timing starts at GO and includes the independent observer disconnecting and catching up. Boot, seeding, the initial snapshot and offline export are excluded. Each run matched the eight-worker reference at all 307,200 pixels and finished at revision 755.
+
+| Scheduling and publication | Seconds per run | Median | Median publication packets |
+| --- | --- | ---: | ---: |
+| Waves, two banks (b87c4d5) | 1.992, 1.922, 1.892 | 1.922 s | 111 |
+| Independent lanes, queue order | 2.021, 1.888, 1.876 | 1.888 s | 105 |
+| Independent lanes, packed gather | 1.923, 1.771, 1.668 | 1.771 s | 95 |
+
+The final median dropped 151 ms (7.9%, or 1.09× throughput). The ranges overlap. A separate packaged verification run took 2.028 s with 96 packets while host checks were running. Removing the barriers alone saved only 34 ms at the median. The change in scheduling is easier to see in the traces. Across the three runs, 581 of 600 repeat assignments started while another tile on that guest was still running, up from zero. In the median run 179 of 200 overlapped a sibling sharing the same page.
+
+In that run the laptop rendered 48 tiles and the peer rendered 192. Each guest had just one outstanding Station exchange. A blocked exchange or a full snapshot pool can still delay dispatch. The last local tile finished at 1.234 s and the guest reported completion at 1.631 s. On the peer those times were 1.106 and 1.519 s. These gaps include draining publications and coordination. Guest clocks start separately. The 1.506 s the peer spent in exchanges includes ongoing rendering.
+
+Run the paired `--orrery` comparison below. With directories from the wave build and this build, `./fnl linda/check-refill.fnl BEFORE AFTER` counts a refill only if another tile began before the previous finish and ended after the next start, using strict comparisons in 100 µs bins.
+
+### Earlier experiment with overlapping publication
 
 **The full desktop run took 2.010 s at the median**, down from 3.384 s (1.68× faster). These are three consecutive runs per build on the same two Macs, with 8 + 32 workers, both full-sampling panels and a live native viewer. The timer runs from the start signal through independent observer disconnect and catch-up. VM startup, creating the scene, the initial snapshot and offline export are outside it. Every run matched the eight-worker reference at all 307,200 pixels. The earlier eight-worker desktop took 7.443 s with the original publisher.
 
@@ -356,8 +383,6 @@ The full linear scan can exceed the normal one-second tile grant. The [compariso
 | Two banks and palette deltas | 1.800, 2.010, 2.072 | 2.010 s | 112 | 1.700 s |
 
 The small change with buffering alone is within the run-to-run variation. The larger improvement came when more tiles could share a transaction. In the 2.010 s run the peer published 192 tiles in 85 requests. Its Station exchanges took 1.789 s in aggregate, including 1.158 s spent sending earlier results while at least one later worker was active. The native window closed at 20 tiles and reopened at 43. The Station advanced from revision 436 to 526 while the independent observer was disconnected and both readers ended at 755.
-
-The [Fennel coordinator](coordinator.fnl) reserves the next wave while the current one renders. It keeps two private banks of 32 encoded tiles. When there is a backlog it polls the [SPARK dispatcher](farm.adb) between individual packets, giving older results priority. Otherwise it waits for a finished page. After the last page is copied, a new wave can launch immediately into the shared worker pages. Before copying into either private bank again, the coordinator drains that bank's outstanding receipts. It drains both banks before takeover or completion. Each row retains its original tile, holder and revision. A late result must pass the same Station guard as before.
 
 The [SPARK codec](../net/paint_codec.adb) exploits small changes between consecutive palette indices. For each tile the guest chooses the shorter of palette deltas and the original run encoding. The Station decodes before deciding whether a receipt is a duplicate. The SQLite value, desktop palette, individual revisions and saved image format are unchanged. One request is still in flight per guest. Each request includes the round trip through both guest network stacks and a serialized Station transaction. Exchange times can overlap worker time and must not be added to it.
 
@@ -415,9 +440,9 @@ export CADET_IMAGE_DIR="$HOME/Library/Application Support/Cadet/Images"
 
 The native desktop reads the Space with its own network actors. An [independent observer](image.fnl) creates the exports through a separate Keel guest, even if you quit the app. It starts just before the layout revision and follows revisions, including any results that arrived during the read. This works because completed tickets in this Space are immutable. Neither observer participates in claiming or accepting work. The [Station](../net/space-service.c) serializes individual commits. The worker guests submit independently through their own network actors.
 
-The 640 × 480 image contains 240 tiles of 32 × 40 pixels. Each [SPARK worker](tiles.adb) averages an 8 × 8 sample grid per pixel. Guest Fennel starts with expensive central tiles, then distributes the rest across the canvas. The dispatcher releases each four-lane page as soon as all its writers have exited and the coordinator collects it. Other pages can still be busy. The same two private banks used by Orbit hold each released tile. A run of five or more equal pixels takes four characters. Even incompressible data fits in one request. The coordinator packs whole tiles in completion order within each group, up to 32 rows and 1,435 bytes of request body. It can continue publishing earlier groups while the next wave runs. The Station expands each row before checking the ticket. Both observers still read individual uncompressed tiles in revision order. Several can appear in one screen refresh.
+The 640 × 480 image contains 240 tiles of 32 × 40 pixels. Each [SPARK worker](tiles.adb) averages an 8 × 8 sample grid per pixel. Guest Fennel starts with expensive central tiles, then distributes the rest across the canvas. As in Orbit, each lane can be collected and refilled individually. The guest packs tiles from its 64 private slots while other lanes continue painting. A run of five or more equal pixels takes four characters. Even incompressible data fits in one request. The Station expands each row before checking the ticket. Both observers still read individual uncompressed tiles in revision order. Several can appear in one screen refresh.
 
-**Where does the time go?** Each worker guest still has one outstanding Station exchange and waits for the slowest worker before reusing the wave. The 240 results cost less arithmetic than the checksum benchmark. A detailed region can keep more workers busy.
+**Where does the time go?** Each worker guest still has one outstanding Station exchange and can wait for receipts when all snapshot slots are full. The 240 results cost less arithmetic than the checksum benchmark. A detailed region can keep more workers busy.
 
 Before the two-bank pipeline, three runs per version of `./fnl linda/image.fnl stud1.local --open --test` gave these medians on the same two Macs. This measures from the start signal through the independent observer, including its deliberate disconnect and reboot. Guest boot and seeding precede the timer. The change includes compression, batching, earlier page release and a faster display refresh.
 
@@ -433,7 +458,7 @@ Both versions reached peaks of eight here and 32 on the peer. A separate 8× ren
 
 Overlap counts elapsed worker intervals, including any preemption. The chart uses the two guests’ separate starting points. It cannot prove physical core occupancy or simultaneous execution across hosts.
 
-The [timing export](activity.fnl) saves prior-wave exchange intervals in `Workers.json` as `spans`. Each entry gives the number of tiles completed before dispatch, then the exchange start and end in 100 µs bins from that guest's start. The `hidden` field counts seconds in the intersection of those exchanges with the union of later worker lifetimes. This is a lower bound on elapsed overlap, including any preemption. The clocks on the two Macs are independent.
+The [timing export](activity.fnl) saves paint exchange intervals with outstanding workers in `Workers.json` as `spans`. Each entry gives the number of tiles collected before the exchange, then the exchange start and end in 100 µs bins from that guest's start. The `hidden` field counts seconds in the intersection of those exchanges with the union of uncollected worker lifetimes. This is a lower bound on elapsed overlap, including any preemption. The clocks on the two Macs are independent.
 
 The [timing export](activity.fnl) cross-checks the 100 µs timestamps, ticket indices and lanes against the image owners. It counts only complete time bins for the reported overlap. `Workers.json` is optional, local metadata. Rebooting the image Station recovers the pixels without regenerating the original timing measurements.
 

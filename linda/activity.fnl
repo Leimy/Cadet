@@ -31,15 +31,15 @@
     (local mean (/ sum (* x.time 10000)))
     (p.printf "  %s peak %d, average %.2f overlapping worker lifetimes, %.3fs charged, %.3fs in Station exchanges"
               name peak mean x.charge x.waiting)
-    ;; Intersect only earlier-wave paint requests with the union of the
-    ;; new workers' lifetimes. Ignore partial bins at both boundaries.
+    ;; Spans start after "before" completions. Later records may arrive
+    ;; in any lane order, so intersect all remaining tile lifetimes. Ignore partial bins at both boundaries.
     (local spans (or x.spans []))
     (var (overlap packets last) (values 0 0 0))
     (each [_ [before lo hi] (ipairs spans)]
       (assert (and (<= 1 before (- x.tiles 1)) (<= last lo hi (+ 1 (* 10000 x.time)))))
       (set last hi)
       (local intervals [])
-      (for [i (+ 1 before) (math.min x.tiles (+ before 32))]
+      (for [i (+ 1 before) x.tiles]
         (local [_ _ start finish] (. x.trace i))
         (local left (+ 1 (math.max lo start)))
         (local right (math.min hi finish))
@@ -53,7 +53,7 @@
     (local hidden (/ overlap 10000))
     (assert (<= hidden x.waiting))
     (when x.spans
-      (p.printf "  %s %.4fs of prior-wave paint exchanges overlapped later tiles (%d packets, %d total paint packets)"
+      (p.printf "  %s %.4fs of paint exchanges overlapped rendering (%d packets, %d total paint packets)"
                 name hidden packets x.batches))
     (tset result name {: hidden : packets : spans :batches x.batches : peak : mean :seconds x.time :charge x.charge :waiting x.waiting :trace x.trace}))
   (assert (not (next owners)))

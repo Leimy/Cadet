@@ -18,7 +18,7 @@
     (local c (api.channel fd secret true))
     (local action (. (c.receive 4000) :action))
     (assert (or (= action :status) (= action :paint) (= action :sum)))
-    (c.send {:state :available :paintVersion 3 :rays 4 : station : pid :workers 32 :cpus 34})
+    (c.send {:state :available :paintVersion 4 :rays 4 : station : pid :workers 32 :cpus 34})
     (when (not= action :status)
       (assert (listener:ready 5000))
       (set link (listener:accept))

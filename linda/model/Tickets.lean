@@ -56,6 +56,21 @@ theorem delayedBatch (rows : List (Ticket × Attempt))
       | held current => exact fun ok => Nat.ne_of_lt gone ok.1.symm
     · exact ih (fun pair h => obsolete pair (List.mem_cons_of_mem _ h))
 
+-- A projection is a partial map of accepted tile values. Once the
+-- per-ticket guards succeed, disjoint projections give the same pixels
+-- in either gather order. This makes no claim about log revision order.
+def gather (parent : Nat → Nat) (patch : Nat → Option Nat) (key : Nat) : Nat :=
+  (patch key).getD (parent key)
+
+theorem disjointGather (parent : Nat → Nat) (a b : Nat → Option Nat)
+    (disjoint : ∀ k, a k = none ∨ b k = none) (key : Nat) :
+    gather (gather parent a) b key = gather (gather parent b) a key := by
+  unfold gather
+  cases disjoint key with
+  | inl absent => rw [absent]; rfl
+  | inr absent => rw [absent]; rfl
+
+#print axioms disjointGather
 #print axioms delayedBatch
 #print axioms fenced
 #print axioms wrongWorker

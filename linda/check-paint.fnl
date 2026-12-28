@@ -30,7 +30,22 @@
     (assert (= "stored 5;stored 6" (rpc (.. paint zero))))
     (assert (= "duplicate 5;duplicate 6" (rpc (.. paint "_Ke0"))))
     (assert (= "duplicate 5;conflict" (rpc (.. paint "_Ke1"))))
-    (assert (= 6 (. (client.manage cfg :status) :cursor))))
+    (assert (= 6 (. (client.manage cfg :status) :cursor)))
+    ;; The lane is provenance only. A guest can return its subset
+    ;; through different lanes, but it cannot publish another pool's row.
+    (assert (= "stored 7" (rpc (.. "commit " id " 6 6 tuple-3 0-0 seed3 srect_i2"))))
+    (assert (= "stored 8" (rpc (.. "commit " id " 7 7 tuple-4 0-0 seed4 srect_i3"))))
+    (assert (= "stored 9;stored 10" (rpc (.. batch "take 3,7,peer;4,8,peer"))))
+    (local old (.. batch "gather 3,9,peer32,_KeZ;4,10,peer1,_Ke0"))
+    (each [_ lane (ipairs ["peer0" "peer01" "peer33" "local9" "peer" "other2"])]
+      (assert (= :invalid (rpc (.. batch "gather 3,9,peer32,_KeZ;4,10," lane ",_Ke0")))))
+    (assert (= :stale (rpc (.. batch "gather 3,9,local1,_Ke0"))))
+    (assert (= "stored 11" (rpc (.. batch "move 4,10,peer,local"))))
+    (assert (= "stored 12;stale" (rpc old)))
+    (assert (= "stored 13" (rpc (.. batch "gather 4,11,local7,_KeZ"))))
+    (assert (= "duplicate 12;closed" (rpc old)))
+    (assert (= :closed (rpc (.. batch "gather 3,9,peer7,_KeZ"))))
+    (assert (= 13 (. (client.manage cfg :status) :cursor))))
   (with-open [conn (h.socket (.. root "/control")) link (h.udp "127.0.0.1")]
     (s.send conn {:action :attach :server "127.0.0.1" :client "127.0.0.1" :port (link:port)})
     (local route (h.json (s.line conn)))
@@ -44,4 +59,4 @@
     (client.finish cfg server)
     (assert ok err)))
 (temporary test)
-(print "PASS mixed paint rollback, length and padding, canonical retry and changed pixels")
+(print "PASS mixed paint rollback, length and padding, canonical retry and changed pixels, guest projections and stale gathers")

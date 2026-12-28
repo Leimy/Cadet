@@ -181,7 +181,7 @@ static int order_key(const char *key) {
     return 0;
 }
 
-static const char *stage(char **f,sqlite3_int64 cursor,sqlite3_int64 cut,sqlite3_int64 base,char *out,int ticket) {
+static const char *stage(char **f,sqlite3_int64 cursor,sqlite3_int64 cut,sqlite3_int64 base,char *out,int ticket,const char *lane) {
     sqlite3_int64 version=0,rev=0;
     int present=0,remove=!strcmp(f[7],"!");
     const char *op=f[6],*value=f[7];
@@ -214,6 +214,8 @@ static const char *stage(char **f,sqlite3_int64 cursor,sqlite3_int64 cut,sqlite3
         if (shipping) {
             sqlite3_snprintf(sizeof shipment,shipment,"dispatch-%s",key);
             sqlite3_snprintf(sizeof receipt,receipt,"dispatch-%lld",base);
+        } else if (lane) {
+            sqlite3_snprintf(sizeof receipt,receipt,"ticket-finish-%lld-%s-%s-%s",base,f[5],f[6],lane);
         } else sqlite3_snprintf(sizeof receipt,receipt,"ticket-%s-%lld-%s-%s",f[2],base,f[5],f[6]);
         op=receipt;
     } else if (order_key(key) || (!strncmp(key,"dispatch-",9) && order_key(key+9))) return "managed";
@@ -316,7 +318,7 @@ static const char *rollback(const char *why) {
 
 static const char *change(char **f,sqlite3_int64 cut,sqlite3_int64 base,char *out,int ticket) {
     if (execute("BEGIN IMMEDIATE")) return "offline";
-    const char *result=stage(f,head,cut,base,out,ticket);
+    const char *result=stage(f,head,cut,base,out,ticket,NULL);
     if (result) return rollback(result);
     if (execute("COMMIT")) return rollback("offline");
     head++;
@@ -379,7 +381,8 @@ static const char *tickets(char *space,char *out) {
     if (!row) return "invalid";
     *row++=0;
     int take=!strcmp(action,"take"),move=!strcmp(action,"move");
-    int paint=!strcmp(action,"paint");
+    int gather=!strcmp(action,"gather");
+    int paint=gather || !strcmp(action,"paint");
     if (paint) action="finish";
     if (!take && !move && strcmp(action,"finish")) return "invalid";
     if (strcmp(space,identity)) return "wrong-space";
@@ -411,12 +414,25 @@ static const char *tickets(char *space,char *out) {
             if (!expand_pixels(expanded,ids[count-1],extra)) return rollback("invalid");
             extra=expanded;
         }
+        // A projected ticket stays with the guest pool through finish.
+        // The worker suffix is provenance, never substitute authority.
+        const char *lane=NULL;
+        if (gather) {
+            sqlite3_int64 index;
+            int local=!strncmp(who,"local",5);
+            if (!local && strncmp(who,"peer",4)) return rollback("invalid");
+            char *suffix=who+(local ? 5 : 4);
+            if (!*suffix || *suffix=='0' || !number(suffix,&index) ||
+                index<1 || index>(local ? 8 : 32)) return rollback("invalid");
+            lane=who;
+            who=local ? "local" : "peer";
+        }
         char *f[]={"ticket",space,action,rev,key,take?"none":who,move?extra:who,
                    take||move?"-":extra};
         // Only duplicate receipts write to scratch. No carrier or warehouse
         // operations are legal here. A reply entry is at most 29 characters.
         static char scratch[1400];
-        const char *r=stage(f,cursor,0,base,scratch,1);
+        const char *r=stage(f,cursor,0,base,scratch,1,lane);
         if (!r) {
             sqlite3_snprintf(sizeof scratch,scratch,"stored %lld",++cursor);
             r=scratch;

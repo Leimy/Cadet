@@ -45,7 +45,7 @@ run_model RepeatWrite 'Invariant Once is violated'
 model=Pipeline
 run_model Pipeline
 run_model PrematureReuse 'Invariant Intact is violated'
-run_model WrongBank 'Invariant Intact is violated'
+run_model WrongSlot 'Invariant Intact is violated'
 run_model ForgetTail 'Invariant Drained is violated'
 
 model=Shipments

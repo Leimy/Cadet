@@ -97,53 +97,53 @@
 (snapshot :short)
 (print "PASS pinned scene read, cross-panel chunk, changed cut, wrong key and missing last object")
 
-;; Keep the wire slow enough for two banks to fill. Each harvest gets
-;; four lanes, with an occasional empty poll. Detect any reuse before ack.
+;; Leave lane 1 busy while lane 2 gets several refills. Force the guest to
+;; run out of snapshot space, then check slot ownership across receipt reuse.
 (fn pipeline [width]
   (local prefix (if (= width 32) :peer :local))
   (local slots {})
   (local claimed {})
   (local finished {})
-  (var (wave packets covered polls) (values 0 0 0 0))
-  (var active nil)
-  (var lane 0)
+  (local active {})
+  (var (turns packets polls high) (values 0 0 0 0))
   (fn dispatch [tiles]
-    (assert (not active))
-    (set wave (+ wave 1))
-    (set active tiles)
-    (set lane (length tiles)))
-  (fn release [bank busy]
-    (assert (and active (= bank (* 32 (% (- wave 1) 2)))))
+    (each [_ work (ipairs tiles)]
+      (local lane (// work 256))
+      (assert (and (<= 1 lane width) (not (. active lane))))
+      (when (= lane 2) (set turns (+ turns 1)))
+      (tset active lane (% work 256))))
+  (fn release [free poll]
     (local ready [])
-    (when busy (set polls (+ polls 1)))
-    (when (or (not busy) (not= 0 (% polls 4)))
-      (for [i 1 4]
+    (when poll (set polls (+ polls 1)))
+    (when (or (not poll) (not= 0 (% polls 4)))
+      (for [lane 1 width]
         (local tile (. active lane))
-        (local slot (+ bank lane))
-        (assert (not (. slots slot)) "snapshot overwritten before acknowledgement")
-        (tset slots slot {: tile : wave : lane})
-        (table.insert ready (+ tile (* lane 256)))
-        (set lane (- lane 1)))
-      (when (= lane 0) (set active nil)))
+        (when (and tile (or (> lane 1) (>= turns 4)) (< (length ready) (length free)))
+          (local slot (. free (- (length free) (length ready))))
+          (assert (not (. slots slot)) "snapshot overwritten before acknowledgement")
+          (tset slots slot {: tile : lane})
+          (table.insert ready (+ tile (* lane 256) (* 16384 (if (= (% tile 2) 0) 750 450))))
+          (tset active lane nil))))
+    (set high (math.max high (+ 64 (- (length ready) (length free)))))
     ready)
-  (fn station [body rows first older]
+  (fn station [body rows busy]
     (if rows
         (do
-          (assert (= body (.. "batch " space " paint ")))
+          (assert (= body (.. "batch " space " gather ")))
+          (assert (= busy (not (not (next active)))))
           (local replies [])
+          (var bytes (- (length body) 1))
           (set packets (+ packets 1))
-          (for [i first (math.min (length rows) (+ first (% packets 2)))]
-            (local [header slot rev] (. rows i))
+          (each [_ [header slot rev size] (ipairs rows)]
             (local job (assert (. slots slot)))
             (local key (+ 1 job.tile))
             (assert (= header (.. key "," rev "," prefix job.lane ",")))
             (assert (and (= rev (. claimed key)) (not (. finished key))))
-            (when older
-              (assert (and active (< job.wave wave)))
-              (set covered (+ covered 1)))
+            (set bytes (+ bytes 1 size))
             (tset finished key true)
             (tset slots slot nil)
             (table.insert replies (if (and (= width 32) (= key 50)) :closed (.. "stored " (+ 500 key)))))
+          (assert (and (<= bytes 1435) (<= 1 (length rows) 32)))
           (values (table.concat replies ";") (length replies)))
         (= body "read 0 0")
         (let [items [(.. space " 241")]]
@@ -151,15 +151,15 @@
           (table.concat items ";"))
         (= body "read 241 240") (.. space " 241;241 image layout mandelbrot_640_480_32_40_row_ocean62")
         (let [reply []]
-          (each [k (body:gmatch "(%d+),%d+,%a+%d+")]
+          (each [k owner (body:gmatch "(%d+),%d+,(%a+)")]
             (local key (tonumber k))
-            (assert (not (. claimed key)))
+            (assert (and (= owner prefix) (not (. claimed key))))
             (tset claimed key (+ 241 key))
             (table.insert reply (.. "stored " (+ 241 key))))
           (table.concat reply ";"))))
   (fn complete [moves batches]
-    (assert (and (not active) (not (next slots)) (= 0 (length moves)) (= batches packets)
-                 (> covered 0) (> polls 4)))
+    (assert (and (not (next active)) (not (next slots)) (= 0 (length moves)) (= batches packets)
+                 (= high 64) (>= turns 4) (> polls 4)))
     (for [i 1 240] (assert (. finished i)))
     (error stop))
   (local (ok why) (pcall run {: width :total width : space : split :query station
@@ -168,4 +168,4 @@
   (assert (and (not ok) (= why stop)) why))
 (pipeline 8)
 (pipeline 32)
-(print "PASS two-bank reuse, partial polls, old receipts, tail drain and 240 distinct tickets")
+(print "PASS independent refills, full snapshot pool, partial polls, fenced receipts and tail drain")

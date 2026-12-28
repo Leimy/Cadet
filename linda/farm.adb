@@ -21,7 +21,9 @@ procedure Farm (Role, Hz, CPUs, Grant, Period : Word) with SPARK_Mode is
    Scene_Page : constant Word := Paint_Page + 4096;
    Panels : Word := 0;
    View : Tiles.Viewport := (0, 0, Tiles.Grid);
-   Collected, Released : array (Word range 1 .. 32) of Boolean := (others => False);
+   subtype Lane_Id is Word range 1 .. 32;
+   Collected, Released : array (Lane_Id) of Boolean := (others => False);
+   Started : array (Lane_Id) of Word := (others => 0);
    Latest, Earliest : Word := 0;
    --  One observation per image tile. Keep this in the owner's private
    --  memory and drain only after timing ends. Timestamps are guest-local.
@@ -42,6 +44,14 @@ procedure Farm (Role, Hz, CPUs, Grant, Period : Word) with SPARK_Mode is
    Policy, Sequence, Left, Width, Phase : Word := 0;
    Began, Waves, Completed, Peak, Charge, Requests, Waiting, Overlap : Word := 0;
    First_Start, First_End : Word := 0;
+
+   --  Four copies of this trusted renderer share one output page. A
+   --  worker may store only in the 1 KiB slice selected by its role.
+   function Pixel_Address (Slot : Word; K : Natural) return Word is
+     (Paint_Page + Slot * 1024 + 8 * Word (K))
+     with Pre => Slot <= 3 and K in Tiles.Rectangle'Range,
+          Post => Pixel_Address'Result in
+            Paint_Page + Slot * 1024 .. Paint_Page + Slot * 1024 + 1016;
 
    procedure Work with
      Pre => Hz >= 10000 and then
@@ -83,7 +93,7 @@ procedure Farm (Role, Hz, CPUs, Grant, Period : Word) with SPARK_Mode is
             Fail;
          end if;
          for K in Pixels'Range loop
-            Store (Paint_Page + Lane * 1024 + Word (K) * 8, Word (Pixels (K)));
+            Store (Pixel_Address (Lane, K), Word (Pixels (K)));
          end loop;
          Result := (Role - Paint_Base) mod 240;
       else
@@ -91,7 +101,7 @@ procedure Farm (Role, Hz, CPUs, Grant, Period : Word) with SPARK_Mode is
       end if;
       Last := Stamp;
       --  Result, CPU and two 100 us timestamps in the return register.
-      --  The parent checks the wrap interval against the measured wave.
+      --  The parent checks the wrap interval against the dispatch timestamp.
       Control (2, Result + CPU * 2 ** 27 +
                ((First / (Hz / 10000)) mod 32768) * 2 ** 33 +
                ((Last / (Hz / 10000)) mod 32768) * 2 ** 48, 0, 0, 0, R);
@@ -100,35 +110,49 @@ procedure Farm (Role, Hz, CPUs, Grant, Period : Word) with SPARK_Mode is
 
    procedure Dispatch (Count : Word) is
       R : Report;
-      Tile : Word;
+      Tile, Lane, T : Word;
    begin
-      if Active /= 0 or else Count not in 1 .. 32 or else Count + Network_Group > CPUs then Fail; end if;
+      if Count not in 1 .. 32 or Count + Network_Group > CPUs
+        or (not Image and Active /= 0) then Fail; end if;
       for I in Word range 1 .. Count loop
          if Policy = 0 then
             Receive (Port, Tile);
          else
             Tile := Load (Output + 16 + 8 * I);
          end if;
+         Lane := I;
+         if Image then
+            Lane := Tile / 256;
+            Tile := Tile mod 256;
+            if Lane not in Lane_Id or else Lane > Width or else Lane + 1 >= CPUs
+              or else Ids (Lane) /= 0 or else Released (Lane) then Fail; end if;
+         end if;
          if Tile > Word (Tiles.Stripe'Last) then Fail; end if;
-         Control (1, (if Image then Paint_Base + ((I - 1) mod 4) * 240 + Tile
+         Control (1, (if Image then Paint_Base + ((Lane - 1) mod 4) * 240 + Tile
                       else Base + Tile), 0, 0, Hz, R);
          Require (R.Status = 0);
-         Ids (I) := R.Value;
-         --  Four trusted renderers share one output page in image mode.
+         Ids (Lane) := R.Value;
          if Image then
-            Call (9, R.Value, (I - 1) / 4, Paint_Page, 1);
-            Store (Shared + (I - 1) * 1024, Word (View.Left));
-            Store (Shared + (I - 1) * 1024 + 8, Word (View.Top));
-            Store (Shared + (I - 1) * 1024 + 16, Word (View.Span));
+            Call (9, R.Value, (Lane - 1) / 4, Paint_Page, 1);
+            Store (Shared + (Lane - 1) * 1024, Word (View.Left));
+            Store (Shared + (Lane - 1) * 1024 + 8, Word (View.Top));
+            Store (Shared + (Lane - 1) * 1024 + 16, Word (View.Span));
             Call (9, R.Value, 20 + (Tile mod 20) / 10, Scene_Page, 0);
+            T := Stamp;
+            Started (Lane) := T;
+            Call (7, R.Value, Lane + 1, Hz);
          end if;
       end loop;
+      if Image then
+         Active := Active + Count;
+         Waves := Waves + 1;
+         return;
+      end if;
       Start := Stamp;
       for I in Word range 1 .. Count loop
          Call (7, Ids (I), I + 1, Hz);
       end loop;
       Collected := (others => False);
-      Released := (others => False);
       Latest := 0;
       Earliest := 32768;
       Active := Count;
@@ -139,26 +163,27 @@ procedure Farm (Role, Hz, CPUs, Grant, Period : Word) with SPARK_Mode is
       end if;
    end Dispatch;
 
-   --  Between Dispatch and Join the owner can serve the network. No
-   --  new wave can reuse a child slot until all receipts are collected.
-   procedure Join (Poll : Boolean := False) with Pre => Hz >= 10000 is
+   --  Collect independent image lanes. Ownership goes from child to
+   --  coordinator at Collect, then to a private snapshot at operation 8.
+   --  The original checksum and serial fixtures still use whole waves.
+   procedure Join (Poll : Boolean := False; Limit : Word := 32) with Pre => Hz >= 10000 is
       R : Report;
-      Joining, Now, Base_Time, End_Time, Low, High, Offset : Word;
-      Ready, Finished : Boolean;
+      Joining, Now, Base_Time, End_Time, Low, High, Offset, Origin : Word;
+      Finished : Boolean;
       Count : Word := 0;
       Unit : constant Word := Hz / 10000;
    begin
-      if Active not in 1 .. 32 then Fail; end if;
+      if Active not in 1 .. 32 or Limit not in 1 .. 32 then Fail; end if;
       Joining := Stamp;
       Base_Time := (Start / Unit) mod 32768;
       loop
          Finished := True;
-         for I in Word range 1 .. Active loop
-            if not Collected (I) then
+         for I in Lane_Id loop
+            exit when (if Image then Count = Limit else I > Active);
+            if (if Image then Ids (I) /= 0 else not Collected (I)) then
                Control (5, Ids (I), 0, 0, 0, R);
                if R.Status = 7 then
                   Finished := False;
-                  --  The original serial wire expects replies in lane order.
                   exit when Policy = 0;
                else
                   Require (R.Status = 0 and R.Tag in 1 .. Hz);
@@ -168,50 +193,45 @@ procedure Farm (Role, Hz, CPUs, Grant, Period : Word) with SPARK_Mode is
                      Send (Port, Hz - R.Tag);
                   else
                      Require ((R.Value / 2 ** 27) mod 64 = I + 1);
+                     Origin := (if Image then Started (I) else Start);
+                     Base_Time := (Origin / Unit) mod 32768;
                      Low := (R.Value / 2 ** 33 - Base_Time) mod 32768;
                      High := (R.Value / 2 ** 48 - Base_Time) mod 32768;
                      Require (Low < High or (Image and Low = High));
                      if Image then
-                        Offset := Start / Unit - Began / Unit;
-                        if Offset >= 2 ** 25 - 32768 or Completed > 240 - I
-                          or R.Value mod 2 ** 27 >= 240 then Fail; end if;
-                        Trace (Completed + I) := R.Value mod 2 ** 27 + I * 2 ** 8
+                        Now := Stamp;
+                        Offset := Origin / Unit - Began / Unit;
+                        if Now - Origin >= 3 * Hz or Offset >= 2 ** 25 - 32768
+                          or Completed >= 240 or R.Value mod 2 ** 27 >= 240 then Fail; end if;
+                        Completed := Completed + 1;
+                        Trace (Completed) := R.Value mod 2 ** 27 + I * 2 ** 8
                           + (Offset + Low) * 2 ** 14 + (Offset + High) * 2 ** 39;
+                        Ids (I) := 0;
+                        Released (I) := True;
+                        Count := Count + 1;
+                        Store (Input + 16 + Count * 8, Trace (Completed));
                      else
                         Store (Input + 16 + 8 * I, R.Value mod 2 ** 27);
+                        Latest := Word'Max (Latest, Low);
+                        Earliest := Word'Min (Earliest, High);
                      end if;
-                     Latest := Word'Max (Latest, Low);
-                     Earliest := Word'Min (Earliest, High);
                      Charge := Charge + Hz - R.Tag;
                   end if;
                end if;
             end if;
          end loop;
          Now := Stamp;
-         Require (Now - Start < 3 * Hz);
          if Image then
-            --  Release a page as soon as all its writers have exited.
-            --  Other pages can still be changing. Return each lane once.
-            for I in Word range 1 .. Active loop
-               if not Released (I) then
-                  Ready := True;
-                  for K in Word range 1 .. Active loop
-                     if (I - 1) / 4 = (K - 1) / 4 and not Collected (K) then
-                        Ready := False;
-                     end if;
-                  end loop;
-                  if Ready then
-                     if Completed > 240 - I then Fail; end if;
-                     Released (I) := True;
-                     Count := Count + 1;
-                     Store (Input + 16 + Count * 8, Trace (Completed + I));
-                  end if;
-               end if;
-            end loop;
-            Store (Input + 16, Count);
-            if not Finished and (Count > 0 or Poll) then return; end if;
+            if Poll or Count > 0 then
+               Require (Count <= Active);
+               Active := Active - Count;
+               Store (Input + 16, Count);
+               return;
+            end if;
+         else
+            Require (Now - Start < 3 * Hz);
+            exit when Finished;
          end if;
-         exit when Finished;
          Call (14, Now + Hz / 10000);
       end loop;
       if Policy = 0 then
@@ -231,7 +251,7 @@ procedure Farm (Role, Hz, CPUs, Grant, Period : Word) with SPARK_Mode is
          if High > Low then Overlap := Overlap + High - Low; end if;
          Waves := Waves + 1;
          Completed := Completed + Active;
-         if not Image then Store (Input + 16, Active); end if;
+         Store (Input + 16, Active);
       end if;
       Active := 0;
    end Join;
@@ -275,8 +295,8 @@ procedure Farm (Role, Hz, CPUs, Grant, Period : Word) with SPARK_Mode is
       Op, N, Tick, Prior, Window : Word;
       pragma No_Inline (Drive);
       Data : Network.Packet := (others => 0);
-      --  After the timer stops, report older paint exchanges against
-      --  the actual next-wave worker timestamps in the same 100 us bins.
+      --  After the timer stops, report paint exchanges against the
+      --  uncollected workers in the same 100 us bins.
       Spans : array (Word range 1 .. 240) of Word := (others => 0);
       Stored : Word range 0 .. 240 := 0;
       Unit : constant Word := Hz / 10000;
@@ -332,10 +352,11 @@ procedure Farm (Role, Hz, CPUs, Grant, Period : Word) with SPARK_Mode is
             when 3 =>
                Require (Phase in 1 .. 2 and N <= Width);
                Dispatch (N);
-            when 4 => Join (Image and N = 1);
+            when 4 => Join (N mod 2 = 1, (if Image then N / 2 else 32));
             when 8 =>
                if not Image or else Phase /= 1 or else N not in 1 .. 32
                  or else not Released (N) then Fail; end if;
+               Released (N) := False;
                for I in Word range 0 .. 127 loop
                   Tick := Load (Shared + (N - 1) * 1024 + I * 8);
                   Store (Input + 24 + I * 8, Tick);

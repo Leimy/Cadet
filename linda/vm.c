@@ -109,7 +109,7 @@ static int natural(lua_State *L) {
     return 1;
 }
 // The policy owns private encodings of released lanes. Copy before
-// dispatch reuses their pages. Runs are _ + two base62 digits + colour.
+// dispatch reuses their slices. Runs are _ + two base62 digits + colour.
 extern void paint_pack(const char *,char *,Word *);
 static char snapshot[64][1280];
 static size_t sizes[64];
@@ -156,10 +156,10 @@ static int query(lua_State *L) {
     size_t count=0;
     if (lua_gettop(L)>1) {
         // Append only entire rows. Fennel checks exactly these receipts.
-        if (!painting || !lua_istable(L,2) || !lua_isinteger(L,3)) policy_fault(30);
-        Word first=lua_tointeger(L,3), last=lua_rawlen(L,2);
-        if (!first || first>last || last>32) policy_fault(30);
-        for (Word i=first;i<=last;i++) {
+        if (!painting || !lua_istable(L,2)) policy_fault(30);
+        Word last=lua_rawlen(L,2);
+        if (!last || last>32) policy_fault(30);
+        for (Word i=1;i<=last;i++) {
             lua_rawgeti(L,2,i);
             lua_rawgeti(L,-1,1);
             lua_rawgeti(L,-2,2);
@@ -168,7 +168,7 @@ static int query(lua_State *L) {
             Word lane=lua_tointeger(L,-1);
             if (!row || !lane || lane>64 || !sizes[lane-1]) policy_fault(32);
             size_t z=sizes[lane-1];
-            if (n+(count!=0)+m+z>1435) { lua_pop(L,3); break; }
+            if (n+(count!=0)+m+z>1435) policy_fault(30);
             if (count++) body[37+n++]=';';
             memcpy(body+37+n,row,m); n+=m;
             memcpy(body+37+n,snapshot[lane-1],z); n+=z;
@@ -176,7 +176,7 @@ static int query(lua_State *L) {
         }
         if (!count) policy_fault(30);
     }
-    post(count && lua_toboolean(L,4) ? 11 : 2,n+37);
+    post(count && lua_toboolean(L,3) ? 11 : 2,n+37);
     if (in[2]<=37 || in[2]>1472 || memcmp(body,in+3,37)) policy_fault(25);
     lua_pushlstring(L,(const char *)(in+3)+37,in[2]-37);
     if (count) { lua_pushinteger(L,count); return 2; }
@@ -198,12 +198,16 @@ static int scene(lua_State *L) { post(10,vector(L,258)); return 0; }
 static int viewport(lua_State *L) { post(9,vector(L,3)); return 0; }
 static int launch(lua_State *L) { post(3,vector(L,32)); return 0; }
 static int join(lua_State *L) {
-    Word bank=painting ? lua_tointeger(L,1) : 0;
-    if (bank && bank!=32) policy_fault(32);
+    // Fennel lends slots from the top of its free list. Never write
+    // more snapshots than the caller has space to retain.
+    if (painting && !lua_istable(L,1)) policy_fault(32);
+    Word available=painting ? lua_rawlen(L,1) : 32;
+    if (!available || available>64) policy_fault(32);
+    Word limit=available>32 ? 32 : available;
     int poll=painting && lua_toboolean(L,2);
-    post(4,poll);
+    post(4,painting ? 2*limit+poll : 0);
     Word count=in[2], rows[32];
-    if ((!poll && !count) || count>32) policy_fault(28);
+    if ((!poll && !count) || count>limit) policy_fault(28);
     lua_createtable(L,count,0);
     for (Word i=0;i<count;i++) {
         Word v=in[3+i];
@@ -222,8 +226,12 @@ static int join(lua_State *L) {
             Word lane=(rows[i]>>8)&63;
             if (!lane || lane>32) policy_fault(32);
             post(8,lane);
-            encode(bank+lane);
-            lua_pushinteger(L,rows[i]&16383);
+            lua_rawgeti(L,1,available-i);
+            Word slot=lua_tointeger(L,-1);
+            lua_pop(L,1);
+            if (!slot || slot>64) policy_fault(32);
+            encode(slot);
+            lua_pushinteger(L,(rows[i]&16383) + sizes[slot-1]*16384);
             lua_rawseti(L,-2,i+1);
         }
     }
