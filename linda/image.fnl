@@ -9,8 +9,10 @@
 (local bundle (require :net.bundle))
 (local worker (require :linda.farm-link))
 (local pixels (require :linda.pixels))
-(local opts ((require :net.options) {:accel :vz :reopen :value :view :value :scene :value :open true :web true :test true}))
+(local opts ((require :net.options) {:accel :vz :reopen :value :view :value :scene :value :open true :web true :test true :volatile true}))
 (local vz (= opts.accel :vz))
+(assert (or (not opts.volatile) (and opts.test vz)) "volatile projections are a benchmark control only")
+(local durable (and vz (not opts.volatile)))
 (assert (and (or vz (= opts.accel :hvf)) (not (and opts.reopen opts.host))))
 (local viewport (dofile "mac/viewport.lua"))
 (local suffix (if opts.view (.. "_" opts.view) ""))
@@ -29,7 +31,7 @@
 (when (and opts.host vz)
   ((. (require :linda.channel) :connect) opts.host :status (fn [_ _ hello]
     (when opts.scene (assert (= hello.rays 4) "Update the paired worker Station for raytracing"))
-    (assert (= hello.paintVersion 4) "Update the paired worker Station for batched painting"))))
+    (assert (= hello.paintVersion 7) "Update the paired worker Station for persistent projections"))))
 (local dir (or (os.getenv :CADET_IMAGE_DIR) ".cadet"))
 (p.run ["mkdir" "-p" dir])
 (local path (or opts.reopen (string.match (p.run ["mktemp" "-d" (.. dir "/m-XXXXXXXX")]) "^(.+)\n$")))
@@ -163,7 +165,7 @@
   (local apple (and vz (bundle.apple)))
   (fn node [name host width use]
     (local bytes (or apple (bundle.package {:initial true :farm true :portable (and host opts.portable)})))
-    (worker root host bytes {:space id :layout (and (not host) manifest) :pages (and (not host) pages) : name : width : total :resident true :image true : vz :direct vz}
+    (worker root host bytes {:volatile opts.volatile :projections (and durable (not host) (.. root "/projections")) :space id :layout (and (not host) manifest) :pages (and (not host) pages) : name : width : total :resident true :image true : vz :direct vz}
       (fn [proc] (assert (= :ready (. (message proc) :state))) (use proc))))
   (fn start [a ?b]
     (assert (= seed (. (status) :cursor)))
@@ -189,6 +191,10 @@
     (fn verify [proc key]
       (local x (message proc))
       (assert (and (= x.state :done) (= x.tiles (. counts key))))
+      (when durable
+        (assert (and (= :string (type x.projection)) (= 32 (length x.projection))
+                     (x.projection:match "^%x+$") (<= 1 x.merges x.batches)))
+        (p.printf "%s projection %s, %d parent merges" key x.projection x.merges))
       (tset reports key x)
       (p.printf "%s published %d rectangles in %d packets, %.3fs" key x.tiles x.batches x.time)
       x.moves)

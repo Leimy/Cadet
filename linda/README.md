@@ -205,7 +205,7 @@ cd /Applications/Cadet.app/Contents/Resources
 ../MacOS/host-fnl linda/workers.fnl status stud1.local
 ```
 
-Replace `stud1.local` with your worker hostname. For upgrades, stop the old worker first as described below. For this checkout, look for `rays` equal to 4 and `paintVersion` equal to 4. Use the same host name in the app. Installation stages the worker runtime over SSH and starts the service. **Status, ordinary guest benchmarks and desktop jobs use direct connections.** No automatic SSH fallback is available for them.
+Replace `stud1.local` with your worker hostname. For upgrades, stop the old worker first as described below. For this checkout, look for `rays` equal to 4 and `paintVersion` equal to 7. Use the same host name in the app. Installation stages the worker runtime over SSH and starts the service. **Status, ordinary guest benchmarks and desktop jobs use direct connections.** No automatic SSH fallback is available for them.
 
 Alternatively, from a source checkout build and install the same worker.
 
@@ -217,7 +217,7 @@ Alternatively, from a source checkout build and install the same worker.
 
 A status reply identifies the Station session, the ready VM’s PID, 34 virtual CPUs and 32 worker slots. Open **Spaces → Paint Mandelbrot… → Both Macs**. The [service](work-station.fnl) accepts one job at a time. After each job it retires that VM and preboots a clean one. The Station identity stays the same. Another caller may time out while it is busy. Try status again after the job finishes.
 
-**What the pairing grants.** Batched images require a Station reporting `paintVersion` 4. Update an older installation using the stop and install steps below. The [desktop and service](channel.fnl) authenticate control messages with a private pairing key, fresh challenges, message direction and sequence. The second TCP connection carries authenticated Ethernet fragments for this job. The desktop initiates both connections to port 49741 on the peer’s LAN address. Guest actors still send UDP. The paired desktop can request the preinstalled image or checksum computation. It cannot supply an executable, shell command, budget or arbitrary network destination through this interface. Keep both Macs trusted. Traffic is visible and a paired user can request another job after each completion. The host listener and VM helper are trusted parts of the experiment.
+**What the pairing grants.** Batched images require a Station reporting `paintVersion` 7. Update an older installation using the stop and install steps below. The [desktop and service](channel.fnl) authenticate control messages with a private pairing key, fresh challenges, message direction and sequence. The second TCP connection carries authenticated Ethernet fragments for this job. The desktop initiates both connections to port 49741 on the peer’s LAN address. Guest actors still send UDP. The paired desktop can request the preinstalled image or checksum computation. It cannot supply an executable, shell command, budget or arbitrary network destination through this interface. Keep both Macs trusted. Traffic is visible and a paired user can request another job after each completion. The host listener and VM helper are trusted parts of the experiment.
 
 The laptop keeps the pairing in `~/.cadet-workers/HOST.key`. The worker Mac keeps its private runtime under `~/.cadet-worker/`. The listener survives logout from the setup SSH session and closing Cadet. It does not start automatically after a Mac reboot. To stop it, run `touch ~/.cadet-worker/stop` **on the worker Mac**. It finishes any current job and exits. To update or restart it, rerun install after it stops. See `~/.cadet-worker/worker.log` on the worker Mac for diagnostics. Keep the pairing files private. This capability is separate from the general Station service.
 
@@ -353,10 +353,45 @@ The image is a small experiment in **projecting a Space**. Follow one tile throu
 
 1. The Station owns the image. Both guests pin the input snapshot. Each guest reserves a subset of ready tile keys in batches, up to 8 here and 32 on the peer. Each successful reservation carries its own revision.
 2. The guest assigns one key at a time to each free lane. The worker sees a read-only scene panel and produces that rectangle. Moving on to another reserved tile costs no Station exchange.
-3. The guest keeps up to 64 encoded results. It starts each packet with the oldest waiting tile and fills spare room with the largest whole rows that fit. A packet holds up to 32 rows in 1,435 bytes. A slot becomes free only after its receipt arrives.
-4. The [Station](../net/space-service.c) checks each tile's guest and revision and commits the accepted rows together. The worker number records who painted the tile. It grants no authority. A late peer cannot replace a reassigned tile. Each accepted tile still gets its own revision and can appear immediately in either viewer.
+3. On Apple Virtualization each guest opens its own **child Space** in a [SQLite actor](projection.c). Its first revision names the parent, frozen input revision and pool. Each subsequent key is a completed tile with the original reservation revision, worker lane and encoded pixels. The guest commits after collecting at least 16 tiles or reaching the end. It reads the next group of up to 32 tiles from the committed Space.
+4. The guest packs whole rows into 1,435-byte request bodies, oldest first and then largest that fits. The [parent Station](../net/space-service.c) stages the fragments in memory. Only the last fragment opens a transaction. The Station checks every original reservation against its current pool and revision, publishes the winners together and returns an individual receipt for each row. The lane records provenance. A late worker cannot displace a newer winner.
 
-These subsets live in guest memory for one render. Only the root has a durable log. This is a specialized projection, with no general mount or independent child log yet. Disjoint accepted tiles [give the same pixels in either gather order](model/Tickets.lean). Overlapping edits would need a conflict rule. More levels could combine work across a rack, but would need to cut traffic or commits enough to pay for the extra hop.
+The children are independently mountable, durable Station Spaces. Each contains just the results in its projection. The render inputs remain in the parent. The lane views are temporary. This implementation supports two named guest pools per image and one level of persistent children. Disjoint accepted tiles [give the same pixels in either gather order](model/Tickets.lean). Overlapping edits would need a conflict rule.
+
+### Reopen a child Space
+
+Use a completed run directory printed by the app or under `~/Library/Application Support/Cadet/Images`. Run these commands from the checkout after building the Mac app. Stop any guest that still owns the disk first.
+
+```sh
+parent=.cadet/m-EXAMPLE
+./fnl linda/projection.fnl --list "$parent"
+child="$parent/projections/LOCAL_ID"
+./fnl linda/projection.fnl "$child"
+./fnl linda/projection.fnl "$child" --merge "$parent"
+```
+
+Replace `LOCAL_ID` with the local ID from the first command. Add a key such as `tuple-54` to the third command to inspect that tile if present. The list comes from the parent guest's durable directory even if the viewer never saved `Workers.json`. Each child has its own random ID, independent revision sequence and private 1 MiB `shared.raw`. The remote child's directory is `~/.cadet-worker/projections/PEER_ID` on the paired Mac. Keep a stopped child's directory private when moving it. The renderer leaves completed child volumes in place until you remove them. The desktop's **Replay** uses the exported tiles and needs neither child.
+
+The [tool](projections.fnl) boots the child as a Station and reads it over the normal guest Space protocol. Mounting this way is read-only for Space operations. For `--merge`, it also boots the parent and a fresh worker guest. That guest opens the child disk, verifies its identity and lineage, and resends the committed rows over UDP without running any raytracing. This command needs both volumes accessible on the same Mac. Live paired rendering does the merge directly from each Mac.
+
+A crash can lose an uncommitted local group. It can also leave completed rows with no parent receipt. Replaying the child recovers the latter. Rows with an existing winning receipt return as duplicates. Rows reassigned or finished by someone else are counted as superseded. The [crash test](check-projection.fnl) exercises both outcomes. Replay does not schedule missing tiles. The benchmark's existing recovery policy still handles abandoned reservations while the survivor is running.
+
+### Persistent projection timings
+
+The same signed app ran both policies on eight workers here and 32 on `stud1.local`. Both versions include the live native viewer, 217 spheres per panel, 256 samples per pixel, the observer disconnect and catch-up. Timing starts at GO, after boot, snapshot verification and any child registration, and ends before offline export. Parent commit counts below cover results only. Each newly accepted tile still advances the parent by one revision.
+
+| Projection | Seconds in pair order | Median | Median result packets | Median parent commits |
+| --- | --- | ---: | ---: | ---: |
+| In memory, one commit per packet | 1.971, 1.747, 1.744, 1.752 | 1.7495 s | 96 | 96 |
+| Guest SQLite, grouped merge | 1.591, 1.639, 1.529, 1.693 | 1.615 s | 102 | 10 |
+
+All eight renders matched the reference at all 307,200 pixels, with all 40 workers contributing to both panels. The persistent path took 7.7% less time at the median and won all four pairs. It cut parent result commits by about 90% while sending six more packets at the median. The peer still waited a median 1.277 s in Station exchanges, overlapping computation. Each guest has one outstanding exchange. Gathering reduces commit frequency and also makes the viewer receive results in larger bursts.
+
+This is a small LAN experiment. A separate three-run trial of the persistent path took 3.910, 2.026 and 2.012 s. The slowest run included 3.134 s in peer exchanges. The interleaved test reduces drift between versions but does not establish a fixed speedup or isolate the cost of SQLite from that of batching.
+
+To reproduce, set `CADET_TEST_PEER=stud1.local` and `CADET_IMAGE_DIR="$PWD/.cadet"` in the environment. Run `build/mac/Cadet.app/Contents/MacOS/Cadet --farm-test --orbit --orrery`. Add `--volatile` for the previous in-memory policy. We ran four pairs, reversing order every pair. Verify the printed directories with `./fnl linda/check-orbit.fnl --orrery LOCAL8 PAIRED40`. Inspect `Workers.json` for each child ID, packet count, merge count and trace. The [Fennel fault test](check-projection.fnl) runs separately with `./fnl linda/check-projection.fnl`.
+
+### Earlier experiment with independent lanes
 
 **40-worker comparison.** Three consecutive desktop runs per version on the same two Macs, 217 spheres per panel, 256 samples per pixel. Timing starts at GO and includes the independent observer disconnecting and catching up. Boot, seeding, the initial snapshot and offline export are excluded. Each run matched the eight-worker reference at all 307,200 pixels and finished at revision 755.
 
@@ -440,9 +475,9 @@ export CADET_IMAGE_DIR="$HOME/Library/Application Support/Cadet/Images"
 
 The native desktop reads the Space with its own network actors. An [independent observer](image.fnl) creates the exports through a separate Keel guest, even if you quit the app. It starts just before the layout revision and follows revisions, including any results that arrived during the read. This works because completed tickets in this Space are immutable. Neither observer participates in claiming or accepting work. The [Station](../net/space-service.c) serializes individual commits. The worker guests submit independently through their own network actors.
 
-The 640 × 480 image contains 240 tiles of 32 × 40 pixels. Each [SPARK worker](tiles.adb) averages an 8 × 8 sample grid per pixel. Guest Fennel starts with expensive central tiles, then distributes the rest across the canvas. As in Orbit, each lane can be collected and refilled individually. The guest packs tiles from its 64 private slots while other lanes continue painting. A run of five or more equal pixels takes four characters. Even incompressible data fits in one request. The Station expands each row before checking the ticket. Both observers still read individual uncompressed tiles in revision order. Several can appear in one screen refresh.
+The 640 × 480 image contains 240 tiles of 32 × 40 pixels. Each [SPARK worker](tiles.adb) averages an 8 × 8 sample grid per pixel. Guest Fennel starts with expensive central tiles, then distributes the rest across the canvas. As in Orbit, each lane can be collected and refilled individually. The guest can pack a group of 32 committed tiles while the remaining snapshot slots accept new results. A run of five or more equal pixels takes four characters. Even incompressible data fits in one request. The Station expands each row before checking the ticket. Both observers still read individual uncompressed tiles in revision order. Several can appear in one screen refresh.
 
-**Where does the time go?** Each worker guest still has one outstanding Station exchange and can wait for receipts when all snapshot slots are full. The 240 results cost less arithmetic than the checksum benchmark. A detailed region can keep more workers busy.
+**Where does the time go?** Each worker guest still has one outstanding Station exchange and can still wait on publication while the rest of the guest finishes painting. The 240 results cost less arithmetic than the checksum benchmark. A detailed region can keep more workers busy.
 
 Before the two-bank pipeline, three runs per version of `./fnl linda/image.fnl stud1.local --open --test` gave these medians on the same two Macs. This measures from the start signal through the independent observer, including its deliberate disconnect and reboot. Guest boot and seeding precede the timer. The change includes compression, batching, earlier page release and a faster display refresh.
 

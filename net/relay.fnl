@@ -18,6 +18,7 @@
         (let [n (string.unpack ">I4" (if (= (length prefix) 4) prefix (.. prefix (wire:read (- 4 (length prefix))))))]
           (assert (<= 60 n 1514))
           (local frame (wire:read n))
+          (when opts.observe (opts.observe frame))
           (local index (record frame true))
           (each [_ packet (ipairs (if opts.station (c.pieces index frame) [frame]))]
             (c.put link opts.framed (if opts.resident (c.signed token :request packet) (.. token packet)))))))

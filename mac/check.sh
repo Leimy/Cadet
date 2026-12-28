@@ -124,6 +124,12 @@ env -u CADET_TEST_PEER CADET_IMAGE_DIR="$tmp" PATH=/usr/bin:/bin:/usr/sbin:/sbin
 grep 'PASS Cadet desktop farm launcher' "$tmp/orrery.log" || { cat "$tmp/orrery.log"; exit 1; }
 grep 'PASS native desktop matches independent observer' "$tmp/orrery.log"
 orrery=$(sed -n 's/^Image directory //p' "$tmp/orrery.log")
+../MacOS/host-fnl linda/projection.fnl --list "$orrery" >"$tmp/children"
+child=$(awk '$1=="local" {print $2}' "$tmp/children")
+test -n "$child"
+../MacOS/host-fnl linda/projection.fnl "$orrery/projections/$child" --merge "$orrery" >"$tmp/replay"
+grep 'parent revision 755 -> 755, 0 tiles rendered' "$tmp/replay"
+grep '0 stored, 240 duplicates, 0 superseded' "$tmp/replay"
 cd "$root"
 ./fnl linda/check-orbit.fnl --orrery "$orrery"
 ./fnl linda/check-orbit.fnl "$orbit" --objects "$fourth"

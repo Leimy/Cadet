@@ -112,6 +112,14 @@ if [ "$mode" = --station ]; then
         "$out/station-book.o" "$out/station_grants.o" "$out/vfs.o" "$out/libc.o" \
         "$out/virtblk.o" "$out/local_block.o" "$out/registers.o" \
         "$d/sqlite3.o" $objects build/native/libcadet.a -o "$out/book.elf"
+    if [ -n "$board" ]; then
+        clang "$@" -Wall -Wextra -Werror -DSTATION_SPACE -c linda/projection.c -o "$out/projection.o"
+        aarch64-elf-ld -z max-page-size=4096 --gc-sections --defsym=book_image=1 -T sql/engine.ld \
+            "$out/projection.o" "$out/vfs.o" "$out/libc.o" "$out/virtblk.o" "$out/local_block.o" "$out/registers.o" \
+            "$d/sqlite3.o" $objects build/native/libcadet.a -o "$out/projection.elf"
+        id=$(shasum -a 256 "$out/projection.elf" | cut -d ' ' -f1)
+        ./native/link.sh "$out/projection-entry.elf" sql/start.S -DSTATION_BOOK "-DENGINE_ID=\"$id\""
+    fi
     id=$(shasum -a 256 "$out/book.elf" | cut -d ' ' -f1)
     ./native/link.sh "$out/book-entry.elf" sql/start.S -DSTATION_BOOK "-DENGINE_ID=\"$id\""
     for unit in grants reconciliation receipt_store desk_receipts; do

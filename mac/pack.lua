@@ -46,7 +46,7 @@ end
 boot("desktop","desktop",3,{{entry="desktop-entry",path=dir.."sql/desktop-book.elf"},
                             {entry="collection-entry",path=dir.."sql/collection.elf"}})
 boot("station","desktop",7,{{path=dir.."sql/space.elf"},{path=dir.."sql/book.elf"}})
-boot("farm","farm",7,{{path=dir.."policy.elf"}})
+boot("farm","farm",7,{{path=dir.."policy.elf"},{path=dir.."sql/projection.elf"}})
 
 local sql=assert(io.popen("/usr/bin/sqlite3 -bail :memory:","w"))
 sql:write([[PRAGMA page_size=1024;

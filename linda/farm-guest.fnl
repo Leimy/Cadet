@@ -24,8 +24,8 @@
     (local sample (read uart 16))
     (assert (and (= ticket (. sample 2)) (< 0 (. sample (+ i 4))))))
   hz)
-(fn network [uart wire link token framed]
-  (local r (relay wire link token {: framed :role :client :station true :resident true}))
+(fn network [uart wire link token framed ?observe]
+  (local r (relay wire link token {: framed :observe ?observe :role :client :station true :resident true}))
   (fn delay [n cut]
     ;; Hold the actual Ethernet frame in the private NIC socket. Close
     ;; only this worker guest, leaving the relay available.
@@ -129,7 +129,12 @@
     (local old (. r.tx 1))
     (if (= op 3)
         (let [elf (p.read (if cfg.vz "build/vz/policy-entry.elf" "build/linda/farm/policy-entry.elf"))]
-          (uart:send (.. (words 3 cfg.width cfg.total (length elf) (if cfg.image 3 fault)) (stream.compress elf) cfg.space)))
+          (local durable (and cfg.image (not cfg.volatile) cfg.projection))
+          (local extra (if durable (let [entry (p.read "build/vz/sql/projection-entry.elf")]
+                                      (.. cfg.projection (string.pack "<I2" (length entry)) (stream.compress entry))) ""))
+          (uart:send (.. (words 3 cfg.width cfg.total (length elf)
+                                 (if durable (if cfg.resume 5 4) cfg.image 3 fault))
+                         (stream.compress elf) cfg.space extra)))
         (uart:send (words op 0 0 0 0)))
     (if (and (= op 4) (> fault 0))
         (do (crash cfg.disconnect) :lost)
@@ -149,8 +154,15 @@
           (local reclaimed (if (> n 0) (read uart n) []))
           (local trace [])
           (local spans [])
-          (local batches (if (and cfg.image (= op 4)) (. (read uart 1) 1) 0))
-          (assert (<= 0 batches tiles))
+          (local packed (if (and cfg.image (= op 4)) (. (read uart 1) 1) 0))
+          (local batches (% packed 256))
+          (local merges (band 255 (rshift packed 8)))
+          (local stored (band 255 (rshift packed 16)))
+          (local duplicates (band 255 (rshift packed 24)))
+          (local fenced (rshift packed 32))
+          (when (and cfg.image (= op 4) (not cfg.resume))
+            (assert (= tiles (+ stored duplicates fenced))))
+          (assert (<= 0 merges batches (if cfg.resume 240 tiles)))
           (when (and cfg.image (= op 4) (> tiles 0))
             (assert (<= tiles 240))
             (each [_ v (ipairs (read uart tiles))]
@@ -165,7 +177,7 @@
             (when (> m 0)
               (each [_ v (ipairs (read uart m))]
                 (table.insert spans [(rshift v 50) (band 0x1ffffff v) (band 0x1ffffff (rshift v 25))]))))
-          {:state :done : spans : batches : trace : tiles : waves : peak : requests :moves n : reclaimed
+          {:state :done : stored : duplicates : fenced :projection (and cfg.image (not cfg.volatile) cfg.projection) : merges : spans : batches : trace : tiles : waves : peak : requests :moves n : reclaimed
            :time (/ span hz) :waiting (/ waiting hz) :policy (/ policy hz)
            :charge (/ charge hz) :common (/ overlap hz) :first (/ first hz) :last (/ last hz)})))
   (fn sums []
@@ -186,22 +198,41 @@
   args)
 (fn guest [cfg link token run]
   (local cpus (math.max 4 (+ cfg.width 2)))
-  (local (wire inherited) (h.pair))
-  (local args (if cfg.vz
-                  ["build/vz/machine" (tostring cpus) "build/vz/farm.img" "-" "-" (tostring (inherited:fd))]
-                  (qemu cfg cpus inherited)))
-  (with-open [conn wire pass inherited uart (h.spawn args inherited)]
-    (pass:close)
-    (local hz (boot uart cpus cfg.vz))
-    ;; The resident peer parks here after boot, before accepting a Space.
-    (local route (if cfg.accept (cfg.accept (uart:pid)) token))
-    (local outcome
-      (when route
-        (local (request r crash) (network uart conn (or cfg.socket link) route cfg.framed))
-        (run request (fn [indices ?during] (wave uart hz indices ?during))
-             (and cfg.resident (resident uart r hz cfg crash)))))
-    (when (not= :lost outcome)
-      (uart:send (words 0 0 0 0 0))
-      (read uart 40)
-      (assert (= 0 (uart:wait 10))))))
+  (when (and cfg.vz cfg.projections)
+    (local id (or cfg.projection (stream.hex (h.key))))
+    (assert (and (= (length id) 32) (id:match "^%x+$")))
+    (local root (.. cfg.projections "/" id))
+    (if cfg.resume (assert (= :file (h.info (.. root "/shared.raw"))))
+        (do (p.run ["mkdir" "-p" cfg.projections]) (p.run ["mkdir" root])))
+    (set cfg.projection id)
+    (set cfg.disk-root root))
+  (fn boot-worker []
+    (local (wire inherited) (h.pair))
+    (when cfg.disk-root (set cfg.volume ((require :net.shared) cfg.disk-root false)))
+    (local args (if cfg.vz
+                    ["build/vz/machine" (tostring cpus) "build/vz/farm.img" "-" (or cfg.volume "-") (tostring (inherited:fd))]
+                    (qemu cfg cpus inherited)))
+    (with-open [conn wire pass inherited uart (h.spawn args inherited)]
+      (pass:close)
+      (local hz (boot uart cpus cfg.vz))
+      ;; The resident peer parks here after boot, before accepting a Space.
+      (local route (if cfg.accept (cfg.accept (uart:pid)) token))
+      (local outcome
+        (when route
+          (local (request r crash) (network uart conn (or cfg.socket link) route cfg.framed cfg.observe))
+          (run request (fn [indices ?during] (wave uart hz indices ?during))
+               (and cfg.resident (resident uart r hz cfg crash)))))
+      (when (not= :lost outcome)
+        (uart:send (words 0 0 0 0 0))
+        (read uart 40)
+        (assert (= 0 (uart:wait 10))))))
+  (if cfg.disk-root
+      (with-open [lock (h.lock (.. cfg.disk-root "/running.lock"))] (boot-worker))
+      (boot-worker))
+  ;; A prebooted checksum worker or an unused standby never opened its disk.
+  (when (and cfg.accept cfg.disk-root (or (not cfg.image) cfg.volatile) (not cfg.resume))
+    (assert (os.remove cfg.volume))
+    (assert (os.remove (.. cfg.disk-root "/shared.provisioned")))
+    (assert (os.remove (.. cfg.disk-root "/running.lock")))
+    (assert (os.remove cfg.disk-root))))
 guest

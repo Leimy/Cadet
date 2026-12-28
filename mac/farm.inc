@@ -34,7 +34,10 @@
     if (peer.length) [args addObject:peer];
     if (scene) [args addObjectsFromArray:@[@"--scene",scene]];
     if (view) [args addObjectsFromArray:@[@"--view",view]];
-    if (farmTest) [args addObject:@"--test"];
+    if (farmTest) {
+        [args addObject:@"--test"];
+        if ([NSProcessInfo.processInfo.arguments containsObject:@"--volatile"]) [args addObject:@"--volatile"];
+    }
     NSMutableDictionary *env=[@{@"PATH":@"/usr/bin:/bin:/usr/sbin:/sbin",
         @"TMPDIR":NSTemporaryDirectory(),@"HOME":NSHomeDirectory(),
         @"CADET_IMAGE_APP":app.bundlePath,@"CADET_IMAGE_DIR":folder.path} mutableCopy];

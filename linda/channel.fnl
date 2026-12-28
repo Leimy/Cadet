@@ -57,7 +57,7 @@
         (s.send owner {:action :attach : client :workerKey (s.hex c.token)})
         (local route (h.json (s.line owner)))
         (assert (= route.token (s.hex c.token)))
-        (c.send {:space cfg.space})
+        (c.send {:space cfg.space :volatile cfg.volatile})
         (run {:message (fn [] (c.receive 90000))
               :ready (fn [_ ms] (fd:ready ms))
               :send (fn [_ text] (c.send {:action (assert (text:match "^(%a+)\n$"))}))})

@@ -143,6 +143,38 @@ static void encode(Word lane) {
     if (length && length<n) { memcpy(p,delta,length); n=length; }
     sizes[lane-1]=n;
 }
+// Operation 12 switches from policy to the disk actor. It has no access
+// to these private snapshots. A merge reads only committed child rows.
+static int project(lua_State *L) {
+    size_t a,b;
+    const char *child=lua_tolstring(L,1,&a), *parent=lua_tolstring(L,2,&b);
+    if (!child || !parent || a!=32 || b!=32) policy_fault(41);
+    out[3]=lua_tointeger(L,3); out[4]=lua_tointeger(L,4); out[5]=lua_toboolean(L,5);
+    memcpy(out+6,child,32); memcpy(out+10,parent,32);
+    post(12,1);
+    lua_pushinteger(L,in[2]); return 1;
+}
+static int append(lua_State *L) {
+    Word slot=lua_tointeger(L,1);
+    if (!slot || slot>64 || !sizes[slot-1]) policy_fault(42);
+    out[3]=lua_tointeger(L,2); out[4]=lua_tointeger(L,3); out[5]=lua_tointeger(L,4);
+    out[6]=sizes[slot-1]; memcpy(out+7,snapshot[slot-1],out[6]);
+    post(12,2); return 0;
+}
+static int seal(lua_State *L) {
+    post(12,3);
+    lua_pushinteger(L,in[2]); return 1;
+}
+static int fetch(lua_State *L) {
+    Word slot=lua_tointeger(L,1);
+    if (!slot || slot>64) policy_fault(43);
+    out[3]=lua_tointeger(L,2);
+    post(12,4);
+    if (in[5]<1 || in[5]>1280) policy_fault(44);
+    sizes[slot-1]=in[5]; memcpy(snapshot[slot-1],in+6,in[5]);
+    for (int i=2;i<=5;i++) lua_pushinteger(L,in[i]);
+    return 4;
+}
 static int query(lua_State *L) {
     size_t n;
     const char *data=lua_tolstring(L,1,&n);
@@ -243,7 +275,15 @@ static int sleep_ms(lua_State *L) {
     return 0;
 }
 static int done(lua_State *L) {
-    if (painting) out[243]=lua_tointeger(L,2);
+    if (painting) {
+        Word stats=0;
+        for (int i=6;i>=2;i--) {
+            Word v=lua_tointeger(L,i);
+            if (v>240) policy_fault(45);
+            stats=stats*256+v;
+        }
+        out[243]=stats;
+    }
     post(5,lua_rawlen(L,1) ? vector(L,240) : 0);
     return 0;
 }
@@ -261,7 +301,11 @@ void sql_main(const Startup *start) {
     METHOD(sleep_ms); METHOD(ready); METHOD(launch); METHOD(join); METHOD(done); METHOD(report);
     lua_pushlstring(L,(const char *)(in+3),32); lua_setfield(L,-2,"space");
     lua_pushinteger(L,start->ticket); lua_setfield(L,-2,"width");
-    painting=in[7]==3;
+    painting=in[7]>=3;
+    if (in[7]>=4) {
+        METHOD(project); METHOD(append); METHOD(seal); METHOD(fetch);
+        lua_pushlstring(L,(const char *)(in+8),32); lua_setfield(L,-2,"child");
+    }
     lua_pushinteger(L,in[7]); lua_setfield(L,-2,"split_wave");
     lua_pushinteger(L,start->work); lua_setfield(L,-2,"total");
     lua_call(L,1,0);

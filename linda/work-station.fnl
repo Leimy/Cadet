@@ -12,13 +12,13 @@
 (local station (s.hex (h.key)))
 (fn stop [] (h.info "../stop"))
 (fn serve [listener]
-  (local cfg {:vz true :framed true :resident true :name :peer :width 32 :total 40})
+  (local cfg {:projections "../projections" :vz true :framed true :resident true :name :peer :width 32 :total 40})
   (var (owner channel link) (values nil nil nil))
   (fn offer [fd pid]
     (local c (api.channel fd secret true))
     (local action (. (c.receive 4000) :action))
     (assert (or (= action :status) (= action :paint) (= action :sum)))
-    (c.send {:state :available :paintVersion 4 :rays 4 : station : pid :workers 32 :cpus 34})
+    (c.send {:state :available :paintVersion 7 :rays 4 : station : pid :workers 32 :cpus 34})
     (when (not= action :status)
       (assert (listener:ready 5000))
       (set link (listener:accept))
@@ -30,6 +30,7 @@
       (assert (= client source))
       (set cfg.space job.space)
       (set cfg.image (= action :paint))
+      (set cfg.volatile (= true job.volatile))
       (set channel c)))
   (fn cfg.accept [pid]
     (p.printf "Ready %s guest %d" station pid)

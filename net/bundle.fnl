@@ -35,7 +35,7 @@
           "spaces/inputs.lua" "spaces/records.lua" "spaces/shared.lua" "linda/tuples.fnl"
           "linda/farm-guest.fnl" "linda/farm-node.fnl" "build/vz/machine" "build/vz/farm.img"
           "build/vz/client-nic.elf" "build/vz/client-ipv4.elf" "build/vz/client-udp.elf"
-          "build/vz/client-service.elf" "build/vz/policy-entry.elf"])
+          "build/vz/client-service.elf" "build/vz/policy-entry.elf" "build/vz/sql/projection-entry.elf" "net/shared.fnl"])
   (when ?pairing
     (p.extend files ["linda/channel.fnl" "linda/work-station.fnl" "linda/work-install.fnl" "-C" ?pairing "pair"]))
   (p.run files 30))

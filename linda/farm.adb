@@ -41,7 +41,7 @@ procedure Farm (Role, Hz, CPUs, Grant, Period : Word) with SPARK_Mode is
    --  Private policy endpoint. Only the owner maps both pages writable.
    Input : constant Word := Shared + 18 * 4096;
    Output : constant Word := Shared + 19 * 4096;
-   Policy, Sequence, Left, Width, Phase : Word := 0;
+   Policy, Journal, Sequence, Left, Width, Phase : Word := 0;
    Began, Waves, Completed, Peak, Charge, Requests, Waiting, Overlap : Word := 0;
    First_Start, First_End : Word := 0;
 
@@ -267,16 +267,16 @@ procedure Farm (Role, Hz, CPUs, Grant, Period : Word) with SPARK_Mode is
       Require (PC /= 0);
       Store (Input, 0);
       Store (Output, 0);
-      for I in Word range 0 .. 3 loop
+      for I in Word range 0 .. (if Msg (4) >= 4 then 7 else 3) loop
          Packed := 0;
          for J in 0 .. 7 loop
             Receive (Port, N);
             Packed := Packed or N * 2 ** (J * 8);
          end loop;
-         Store (Input + 24 + I * 8, Packed);
+         Store (Input + (if I < 4 then 24 else 32) + I * 8, Packed);
       end loop;
       --  Only the remote test actor can be asked to split a publication.
-      Image := Msg (4) = 3;
+      Image := Msg (4) in 3 .. 5;
       Require (Image or Msg (4) = 0 or (Width = 32 and Msg (4) in 1 .. 2));
       Store (Input + 56, Msg (4));
       Startup := (1, 48, Width, 0, Hz, Msg (2), others => 0);
@@ -288,6 +288,22 @@ procedure Farm (Role, Hz, CPUs, Grant, Period : Word) with SPARK_Mode is
       Call (20, Policy, 1); -- private large image, no device
       Left := Hz;
       Call (11, Policy, Left);
+      if Msg (4) >= 4 then
+         --  Second private image and disk. Only this server gets the
+         --  device. It reads policy requests and replies while policy sleeps.
+         Receive (Port, N);
+         Receive (Port, Packed);
+         Receive_Image (Port, N + Packed * 256, PC);
+         Require (PC /= 0);
+         Control (8, PC, 38, 0, 0, R);
+         Require (R.Status = 0);
+         Journal := R.Value;
+         Call (9, Journal, 19, 16#400B_3000#, 0);
+         Call (9, Journal, 18, 16#400B_2000#, 1);
+         Call (20, Journal, 3);
+         Call (20, Journal, 4);
+         Call (11, Journal, Hz);
+      end if;
    end Install;
 
    procedure Drive (Expected : Word) with Pre => Hz >= 10000 is
@@ -327,6 +343,18 @@ procedure Farm (Role, Hz, CPUs, Grant, Period : Word) with SPARK_Mode is
          Op := Load (Output + 8);
          N := Load (Output + 16);
          case Op is
+            when 12 =>
+               Require (Journal /= 0 and Phase <= 1 and N in 1 .. 4);
+               Call (17, Journal);
+               loop
+                  Control (4, Journal, Hz / 500, 0, 0, R);
+                  Require (R.Status = Paused);
+                  Control (12, Journal, 0, 0, 0, R);
+                  Require (R.Status = 0 and R.Value in 1 .. 2);
+                  exit when R.Value = 2;
+               end loop;
+               N := Load (Input + 8);
+               Require (N = Sequence);
             when 2 | 11 =>
                if Phase > 1 or N not in 38 .. 1472 then Fail; end if;
                Tick := Stamp;
@@ -446,7 +474,7 @@ begin
    if Hz not in 10000 .. 100_000_000 or CPUs not in 4 .. 36 then Fail; end if;
    case Role is
       when 0 =>
-         Launch (Hz, Network_Group, Grant, Period, Max_Turn, Max_Turn, 37);
+         Launch (Hz, Network_Group, Grant, Period, Max_Turn, Max_Turn, 38);
       when Driver => Serial;
       when 1 => Schedule (1, Network_Group, Hz);
       when Base .. Base + Word (Tiles.Stripe'Last) | Paint_Base .. Paint_Base + 959 => Work;
@@ -494,6 +522,7 @@ begin
             end if;
          end loop;
          Require (Active = 0);
+         if Journal /= 0 then Call (13, Journal); end if;
          if Policy /= 0 then Call (13, Policy); end if;
          Network.Close (Port);
          Flush (Port);

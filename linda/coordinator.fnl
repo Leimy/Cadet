@@ -2,10 +2,13 @@
 ;; are bounded Station exchanges, starting/collecting lanes and reporting.
 (fn [io]
   (local {: width : total : space : check : split : natural} io)
-  (local peer (= width 32))
+  (local peer (or (= width 32) (and (= io.split_wave 5) (= total 40))))
+  (local source-width (if peer 32 width))
   (local name (if peer "peer" "local"))
   (local count 240)
-  (local image (= io.split_wave 3))
+  (local image (>= io.split_wave 3))
+  (local resume (= io.split_wave 5))
+  (local child io.child)
   (var seed count)
   (local input (if image "srect_i" "stile_i"))
   ;; Give each CPU substantial work on initial dispatch. Later claims
@@ -31,7 +34,7 @@
   (var cursor (if peer count 1))
   ;; This benchmark starts from a frozen, freshly seeded Space. Verify
   ;; every input in the guest before the timed boundary.
-  (var last 0)
+  (var last (if resume count 0))
   (while (< last count)
     (local rows (split (io.query (.. "read " (if (= last 0) 0 seed) " " last)) ";"))
     (when (and image (= last 0))
@@ -46,7 +49,7 @@
                   (= (. row 3) (.. "seed-" last))
                   (= (. row 4) (.. input (- last 1)))))))
   (check (= last count))
-  (when image
+  (when (and image (not resume))
     ;; The first 240 rows are tickets. Freeze the manifest and its ordered
     ;; sphere records at the same cut, before either guest starts claiming.
     (fn page [after]
@@ -137,7 +140,14 @@
   ;; A guest holds a projection of the parent image. Its keys are exactly
   ;; the granted tickets, pinned to their take/move revisions. The per-lane
   ;; projections contain at most one tile each. Only the guest can gather.
-  (var batches 0)
+  (var (stored duplicates fenced) (values 0 0 0))
+  (var (batches merges written sealed sent) (values 0 0 0 0 0))
+  (when child
+    (set sealed (io.project child space seed source-width resume))
+    (check (and (<= 0 sealed 240) (or resume (= 0 sealed))))
+    (when (not resume)
+      (check (= :linked (io.query (.. "project " space " " child " " name " " seed)))))
+    (set written sealed))
   (fn render [initial refill]
     (local revisions {})
     (local leaves {})
@@ -146,6 +156,7 @@
     (local rows {})
     (local free (fcollect [i 1 64] i))
     (local header (.. "batch " space " gather "))
+    (var (group part receipts) (values 0 0 []))
     (var (next serial active reserved) (values 1 0 0 0))
     (var more refill)
     (fn project [jobs]
@@ -174,7 +185,7 @@
       (when (> (length work) 0) (io.launch work)))
     (fn pending [] (- 64 (length free)))
     (fn harvest []
-      (local poll (>= (pending) 4))
+      (local poll (>= (pending) (if child 1 4)))
       (local ready (io.join free poll))
       (check (and (<= (length ready) active) (<= (length ready) (length free))
                   (or poll (> (length ready) 0))))
@@ -182,20 +193,44 @@
         (local v (. ready i))
         (local lane (% (// v 256) 64))
         (local tile (% v 256))
-        (local slot (. free (length free)))
+        (local slot (. free (if child (+ (- (length free) i) 1) (length free))))
         (check (and (= tile (. leaves lane)) (not (. rows slot))))
         (local base (. revisions tile))
-        (local prefix (.. (+ tile 1) "," base "," name lane ","))
-        (tset free (length free) nil)
         (tset leaves lane nil)
         (set active (- active 1))
         (set serial (+ serial 1))
-        (tset rows slot [prefix slot base (+ (length prefix) (// v 16384)) serial])))
+        (if child
+            (do (io.append slot tile lane base)
+                (set written (+ written 1)))
+            (let [prefix (.. (+ tile 1) "," base "," name lane ",")]
+              (tset free (length free) nil)
+              (tset rows slot [prefix slot base (+ (length prefix) (// v 16384)) serial])))))
+    ;; Only committed revisions can be projected back into the parent.
+    ;; Keep at most 32 immutable merge rows, leaving 32 harvest slots.
+    (fn prepare [tail]
+      (when (and (> written sealed) (or tail (>= (- written sealed) 16)))
+        (set sealed (io.seal))
+        (check (= sealed written)))
+      (when (and (= (pending) 0) (> sealed sent))
+        (set group (+ sent 1))
+        (set part 0)
+        (set receipts [])
+        (local limit (if (> sealed (+ sent 32)) (+ sent 32) sealed))
+        (for [index group limit]
+          (local slot (. free (length free)))
+          (local (tile lane base size) (io.fetch slot index))
+          (check (and (<= 0 tile 239) (<= 1 lane source-width) (> base 0) (<= 1 size 1280)))
+          (local prefix (.. (+ tile 1) "," base "," name lane ","))
+          (tset free (length free) nil)
+          (tset rows slot [prefix slot base (+ (length prefix) size) index]))
+        (set sent limit)))
     (fn gather []
       ;; Start with the oldest result to bound delay. Fill remaining space
       ;; with the largest complete rows that fit, regardless of worker.
       (local packet [])
-      (var room (- 1435 (length header)))
+      (set part (+ part 1))
+      (local path (if child (.. "merge " space " " child " " name " " group " " part " ") ""))
+      (var room (- 1435 (if child (+ (length path) 5) (length header))))
       (var choose true)
       (while (and choose (< (length packet) 32))
         (var best nil)
@@ -212,19 +247,31 @@
                 (set room (- room (. best 4) 1)))
             (set choose false)))
       (check (> (length packet) 0))
-      (local (raw n) (io.query header packet (> active 0)))
-      (local reply (split raw ";"))
-      (check (= n (length packet) (length reply)))
+      (local final (or (not child) (= (length packet) (pending))))
+      (local request (if child (.. path (if final "last " "more ")) header))
+      (local (raw n) (io.query request packet (> active 0)))
+      (check (= n (length packet)))
       (for [i 1 n]
-        (local r (split (. reply i) " "))
-        (local base (. packet i 3))
-        (check (or (and (= :stored (. r 1)) (> (natural (. r 2)) base))
-                   (and peer (or (= :closed (. r 1)) (= :stale (. r 1))))))
+        (tset receipts (+ (length receipts) 1) (. packet i 3))
         (tset free (+ 1 (length free)) (. packet i 2)))
+      (if final
+          (let [reply (split raw ";")]
+            (check (= (length receipts) (length reply)))
+            (for [i 1 (length receipts)]
+              (local r (split (. reply i) " "))
+              (check (or (and (or (= :stored (. r 1)) (= :duplicate (. r 1)))
+                              (> (natural (. r 2)) (. receipts i)))
+                         (and (or resume peer) (or (= :closed (. r 1)) (= :stale (. r 1))))))
+              (if (= :stored (. r 1)) (set stored (+ stored 1))
+                  (= :duplicate (. r 1)) (set duplicates (+ duplicates 1))
+                  (set fenced (+ fenced 1))))
+            (set receipts [])
+            (set merges (+ merges 1)))
+          (check (= raw :staged)))
       (set batches (+ batches 1)))
     (project initial)
     (fill)
-    (while (or more (> active 0) (> (pending) 0))
+    (while (or more (> active 0) (> (pending) 0) (< sent written))
       ;; A slow packet can backpressure this guest but no other lane
       ;; has to finish for an idle CPU to be dispatched.
       (when (and more (< (- (+ (length queue) 1) next) (// width 2)))
@@ -233,7 +280,8 @@
       (when (and (> active 0) (< (pending) 64))
         (harvest)
         (fill))
-      (when (or (>= (pending) 4) (and (= active 0) (> (pending) 0)))
+      (when child (prepare (= active 0)))
+      (when (or (>= (pending) (if child 1 4)) (and (= active 0) (> (pending) 0)))
         (gather)))
     (check (and (> next (length queue)) (= (pending) 0))))
 
@@ -323,8 +371,8 @@
     (check (= cut (+ terminal (length moved)))))
 
   (io.ready)
-  (if image
-      (render (take) true)
+  (if resume (render {:tiles [] :revs []} false)
+      image (render (take) true)
       (do
         ;; Checksums retain the matched-wave and lost-peer experiments.
         (var wave (take))
@@ -344,8 +392,8 @@
           (set previous wave)
           (set wave pending))
         (when previous (publish-sums previous 1 (length previous.tiles)))))
-  (when (and (not peer) (= total 40)) (recover))
-  (io.done moved batches)
+  (when (and (not resume) (not peer) (= total 40)) (recover))
+  (io.done moved batches merges stored duplicates fenced)
 
   ;; Matched fixed-assignment control. Keep the results in this actor
   ;; until the timer has stopped, then return them for independent checks.

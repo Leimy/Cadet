@@ -36,7 +36,7 @@ int main(int argc, char **argv) {
     @autoreleasepool {
         BOOL node=argc==6;
         if (argc!=5 && !node) return 2;
-        BOOL worker=node && !strcmp(argv[3],"-") && !strcmp(argv[4],"-");
+        BOOL worker=node && !strcmp(argv[3],"-");
         VZVirtualMachineConfiguration *c = [VZVirtualMachineConfiguration new];
         c.CPUCount = atoi(argv[1]);
         if (c.CPUCount<4 || c.CPUCount>(node?36:16) || c.CPUCount>VZVirtualMachineConfiguration.maximumAllowedCPUCount)
@@ -65,18 +65,18 @@ int main(int argc, char **argv) {
         c.socketDevices=@[[[VZVirtioSocketDeviceConfiguration alloc] init]];
         NSMutableArray *disks = [NSMutableArray new];
         NSError *error = nil;
-        // Keep the existing slot assignment for vsock. The farm has
-        // no storage actors and only receives empty read-only devices.
+        // Keep PCI slots fixed. Image workers own just the second disk.
         NSMutableArray<NSURL *> *blanks=[NSMutableArray array];
         for (int i=3;i<=4;i++) {
             NSURL *url=[NSURL fileURLWithPath:@(argv[i])];
-            if (worker) {
+            BOOL blank=worker && !strcmp(argv[i],"-");
+            if (blank) {
                 url=[boot URLByAppendingPathExtension:@(i).stringValue];
                 if (![[NSMutableData dataWithLength:1048576] writeToURL:url options:NSDataWritingWithoutOverwriting error:&error]) check(error);
                 [blanks addObject:url];
             }
             VZDiskImageStorageDeviceAttachment *disk = [[VZDiskImageStorageDeviceAttachment alloc]
-                initWithURL:url readOnly:worker
+                initWithURL:url readOnly:blank
                 cachingMode:VZDiskImageCachingModeAutomatic
                 synchronizationMode:VZDiskImageSynchronizationModeFsync error:&error];
             check(error);

@@ -10,6 +10,8 @@ static _Alignas(16) unsigned char heap[1536*1024];
 static sqlite3 *db;
 static char identity[33];
 static sqlite3_int64 head;
+static char children[2][33];
+static int child_disk;
 uint64_t epoch;
 
 static int execute(const char *sql) {
@@ -42,6 +44,7 @@ static int open_space(void) {
     rc=execute("PRAGMA synchronous=FULL; PRAGMA journal_mode=DELETE;"
                "BEGIN IMMEDIATE;"
                "CREATE TABLE IF NOT EXISTS identity(id TEXT PRIMARY KEY);"
+               "CREATE TABLE IF NOT EXISTS projections(pool INTEGER PRIMARY KEY,child TEXT UNIQUE NOT NULL);"
                "CREATE TABLE IF NOT EXISTS tip(key TEXT PRIMARY KEY,rev INTEGER UNIQUE NOT NULL,"
                "operation TEXT NOT NULL,value TEXT)");
     if (rc) return rc;
@@ -58,6 +61,19 @@ static int open_space(void) {
     rc=sqlite3_step(s);
     sqlite3_finalize(s);
     if (rc!=SQLITE_DONE || head<0) return SQLITE_CORRUPT;
+    s=prepare("SELECT pool,child FROM projections");
+    if (!s) return SQLITE_ERROR;
+    while ((rc=sqlite3_step(s))==SQLITE_ROW) {
+        int i=sqlite3_column_int(s,0);
+        if (i<0 || i>1 || sqlite3_column_bytes(s,1)!=32) return SQLITE_CORRUPT;
+        memcpy(children[i],sqlite3_column_text(s,1),32);
+    }
+    sqlite3_finalize(s);
+    if (rc!=SQLITE_DONE) return rc;
+    s=prepare("PRAGMA application_id");
+    if (!s || sqlite3_step(s)!=SQLITE_ROW) return SQLITE_ERROR;
+    child_disk=sqlite3_column_int(s,0)==0x43445031;
+    sqlite3_finalize(s);
     s=prepare("PRAGMA quick_check");
     if (!s || sqlite3_step(s)!=SQLITE_ROW || strcmp((const char *)sqlite3_column_text(s,0),"ok"))
         return SQLITE_CORRUPT;
@@ -373,7 +389,7 @@ static int expand_pixels(char *out,sqlite3_int64 key,const char *p) {
 // batch SPACE ACTION number,revision,worker[,target or value];...
 // A single commit publishes all winners. Each rejected proposal has its
 // own status. A malformed row or storage error cancels the entire packet.
-static const char *tickets(char *space,char *out) {
+static const char *tickets(char *space,char *out,const char *pool) {
     char *action=strchr(space,' ');
     if (!action) return "invalid";
     *action++=0;
@@ -420,7 +436,7 @@ static const char *tickets(char *space,char *out) {
         if (gather) {
             sqlite3_int64 index;
             int local=!strncmp(who,"local",5);
-            if (!local && strncmp(who,"peer",4)) return rollback("invalid");
+            if ((pool && strcmp(pool,local?"local":"peer")) || (!local && strncmp(who,"peer",4))) return rollback("invalid");
             char *suffix=who+(local ? 5 : 4);
             if (!*suffix || *suffix=='0' || !number(suffix,&index) ||
                 index<1 || index>(local ? 8 : 32)) return rollback("invalid");
@@ -518,15 +534,81 @@ static const char *inventory(char **f,char *out) {
 }
 #endif
 
+// Directory entries are metadata, independent of the image revision
+// stream. Only a newly seeded render can register its two child volumes.
+static const char *project(char **f,sqlite3_int64 cut) {
+    int pool=!strcmp(f[3],"local");
+    if (strcmp(identity,f[1]) || (!pool && strcmp(f[3],"peer")) ||
+        strlen(f[2])!=32 || strspn(f[2],"0123456789abcdef")!=32 || !strcmp(f[2],identity))
+        return "invalid";
+    if (*children[pool]) return !strcmp(children[pool],f[2]) ? "linked" : "conflict";
+    if (cut!=head || cut<241 || cut>281 || !strcmp(children[!pool],f[2])) return "stale";
+    sqlite3_stmt *s=prepare("INSERT INTO projections SELECT ?1,?2 FROM tip WHERE key='image' AND rev=241 AND operation='layout'");
+    int ok=s && !sqlite3_bind_int(s,1,pool) && !sqlite3_bind_text(s,2,f[2],32,SQLITE_STATIC)
+        && sqlite3_step(s)==SQLITE_DONE && sqlite3_changes(db)==1;
+    sqlite3_finalize(s);
+    if (!ok) return "offline";
+    memcpy(children[pool],f[2],33);
+    return "linked";
+}
+
+// One bounded staging area per guest. A staged fragment grants no
+// authority, advances no revision and holds no database lock. A retry
+// restarts at fragment one, even after the entire Station has rebooted.
+typedef struct {
+    char child[33];
+    sqlite3_int64 group,part;
+    unsigned used;
+    char rows[32*1436+48];
+} Merge;
+static Merge pending[2];
+static const char *merge(char *text,char *out) {
+    char *fields[6];
+    for (int i=0;i<6;i++) {
+        fields[i]=text;
+        char *end=strchr(text,' ');
+        if (!end || end==text) return "invalid";
+        *end=0; text=end+1;
+    }
+    if (strcmp(fields[0],identity)) return "wrong-space";
+    int local=!strcmp(fields[2],"local");
+    sqlite3_int64 group,part;
+    if ((!local && strcmp(fields[2],"peer")) || strlen(fields[1])!=32 ||
+        strspn(fields[1],"0123456789abcdef")!=32 || !strcmp(fields[1],identity) ||
+        !number(fields[3],&group) || group<1 || group>240 ||
+        !number(fields[4],&part) || part<1 || part>32 ||
+        (strcmp(fields[5],"more") && strcmp(fields[5],"last")) || !*text) return "invalid";
+    if (strcmp(children[local],fields[1])) return "wrong-child";
+    Merge *m=&pending[local];
+    if (part==1) {
+        memcpy(m->child,fields[1],33);
+        m->group=group; m->part=0;
+        sqlite3_snprintf(sizeof m->rows,m->rows,"%s gather ",identity);
+        m->used=strlen(m->rows);
+    }
+    if (strcmp(m->child,fields[1]) || group!=m->group || part!=m->part+1) return "retry";
+    unsigned n=strlen(text);
+    if (m->used+1+n>=sizeof m->rows) return "invalid";
+    if (m->part++) m->rows[m->used++]=';';
+    memcpy(m->rows+m->used,text,n+1); m->used+=n;
+    if (!strcmp(fields[5],"more")) return "staged";
+    m->group=0;
+    return tickets(m->rows,out,fields[2]);
+}
+
 unsigned reconcile(unsigned char *body,unsigned n) {
     char input[1436],out[1400],*f[8]={input};
     unsigned count=1;
     const char *result="invalid";
-    if (n>=6 && n<sizeof input && !memcmp(body,"batch ",6)) {
+    if (child_disk && !(n>=5 && !memcmp(body,"read ",5)) && !(n>=7 && !memcmp(body,"follow ",7))) {
+        result="read-only";
+        goto done;
+    }
+    if (n>=6 && n<sizeof input && (!memcmp(body,"batch ",6) || !memcmp(body,"merge ",6))) {
         for (unsigned i=6;i<n;i++) if (body[i]<32 || body[i]>126) goto done;
         memcpy(input,body,n);
         input[n]=0;
-        result=tickets(input+6,out);
+        result=input[0]=='m' ? merge(input+6,out) : tickets(input+6,out,NULL);
         goto done;
     }
     if (!n || n>600) goto done;
@@ -548,6 +630,11 @@ unsigned reconcile(unsigned char *body,unsigned n) {
 #ifdef CADET_WAREHOUSE
     if (count>=7 && !strcmp(f[0],"widgets")) result=inventory(f,out);
 #endif
+    if (count==5 && !strcmp(f[0],"project") && number(f[4],&cut)) result=project(f,cut);
+    if (count==2 && !strcmp(f[0],"children") && !strcmp(f[1],identity)) {
+        sqlite3_snprintf(sizeof out,out,"local %s;peer %s",*children[1]?children[1]:"-",*children[0]?children[0]:"-");
+        result=out;
+    }
     if (count==3 && !strcmp(f[0],"read") && number(f[1],&cut) && number(f[2],&base))
         result=page(cut,base,out,0);
     if (count==3 && !strcmp(f[0],"follow") && !strcmp(f[1],identity) && number(f[2],&base))

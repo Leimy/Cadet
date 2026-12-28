@@ -55,7 +55,7 @@
     (when x.spans
       (p.printf "  %s %.4fs of paint exchanges overlapped rendering (%d packets, %d total paint packets)"
                 name hidden packets x.batches))
-    (tset result name {: hidden : packets : spans :batches x.batches : peak : mean :seconds x.time :charge x.charge :waiting x.waiting :trace x.trace}))
+    (tset result name {:projection x.projection :merges x.merges : hidden : packets : spans :batches x.batches : peak : mean :seconds x.time :charge x.charge :waiting x.waiting :trace x.trace}))
   (assert (not (next owners)))
   result)
 activity
