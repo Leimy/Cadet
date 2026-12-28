@@ -58,6 +58,49 @@ package body Tiles with SPARK_Mode is
       return Total;
    end Render;
 
+   --  64 samples per pixel. Zero denotes an interior pixel.
+   function Colour (X, Y : Natural) return Word
+     with Pre => X < 640 and Y < 480, Post => Colour'Result <= 61
+   is
+      Total : Natural := 0;
+      Mean : Natural;
+      A, B : Axis;
+   begin
+      for J in 0 .. 7 loop
+         pragma Loop_Invariant (Total <= J * 8 * Step'Last);
+         B := Number (8 * Y + J) * Scale / 1920 - Scale;
+         for I in 0 .. 7 loop
+            pragma Loop_Invariant (Total <= (J * 8 + I) * Step'Last);
+            A := Number (8 * X + I) * Scale / 1920 - 2 * Scale;
+            Total := Total + Escape (A, B);
+         end loop;
+      end loop;
+      Mean := Total / 64;
+      return (if Mean = 600 then 0
+              elsif Mean <= 40 then Word (Mean)
+              else 41 + Word ((Mean - 41) / 27));
+   end Colour;
+
+   procedure Paint (Index : Stripe; Pixels : out Rectangle) is
+      Position : constant Natural := Index;
+      X : constant Natural := (Position mod 20) * 32;
+      Y : constant Natural := (Position / 20) * 40;
+      V : Word;
+      P : Natural;
+   begin
+      Pixels := (others => 0);
+      for K in Pixels'Range loop
+         V := 0;
+         for J in reverse 0 .. 9 loop
+            P := 10 * K + J;
+            V := V * 64 + Colour (X + P mod 32, Y + P / 32);
+         end loop;
+         Pixels (K) := V;
+         pragma Loop_Invariant
+           (for all I in Pixels'First .. K => Pixels (I) < 2 ** 60);
+      end loop;
+   end Paint;
+
    procedure Complete (Data : in out Packet; Length : Word; Used : out Word) is
       Marker : constant String := " sresult_i";
       N, Last : Natural;

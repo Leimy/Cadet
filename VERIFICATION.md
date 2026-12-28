@@ -27,7 +27,7 @@ In the last full run, all **52 TLA+ models** completed their configured runs. Th
 
 The [240-tile benchmark](linda/README.md#forty-workers-and-240-tiles) proposes claims from a cached snapshot. A cached candidate carries no execution authority. The same ticket guard checks each revision at the Station. The healthy test checks 240 distinct results against an independent reference and the exact final revision of 720. Every successful transfer adds one more revision. The [recovery test](linda/check-recovery.fnl) also checks a stale competitor and an exact replay from one cached candidate.
 
-GNATprove discharged 83 checks for [Tiles](linda/tiles.ads), including runtime bounds for both rasters, termination and preservation of the existing request prefix when extending a packet. A separate focused run discharged 316 checks for the [farm dispatcher](linda/farm.adb), [shared EL0 launch routine](display/initial/launch.adb) and [network owner](net/initial/network.adb), including initialization, array bounds, division and the 38–1,472 byte exchange contract. The dispatcher relies on the kernel call and timer interfaces. Overlap, correct CPU assignment and the timing measurements are experimental observations. The [user-mode adapter](net/client-service.c) enforces the input length precondition. Reproduce after `./linda/build.sh` with the following commands.
+GNATprove discharged 132 checks for [Tiles](linda/tiles.ads), including runtime bounds for both rasters, termination and preservation of the existing request prefix when extending a packet. A separate focused run discharged 328 checks for the [farm dispatcher](linda/farm.adb), [shared EL0 launch routine](display/initial/launch.adb) and [network owner](net/initial/network.adb), including initialization, array bounds, division and the 38–1,472 byte exchange contract. The dispatcher relies on the kernel call and timer interfaces. Overlap, correct CPU assignment and the timing measurements are experimental observations. The [user-mode adapter](net/client-service.c) enforces the input length precondition. Reproduce after `./linda/build.sh` with the following commands.
 
 ```sh
 . ./env.sh
@@ -44,6 +44,14 @@ The timer indicates a possible failure. **Only a successful move at the exact ob
 GNATprove does not cover the Lua VM, its [user-mode adapter](linda/vm.c), the policy or the mailbox protocol as a whole. The kernel image compared byte for byte equal before and after this experiment. The privileged link check reported three Ada units, two assembly units and zero C units.
 
 The [serial reference](linda/reference.fnl) checks the fixed workload experimentally. The proof does not establish numerical equivalence, the C ABI, progress under network loss, peer honesty or a timing bound.
+
+### Live image Space
+
+**A rectangle has one final value, tied to its ticket, revision and worker.** The [image run](linda/README.md#live-image-space) uses the same SPARK ticket guard and the same Lean and TLA+ fencing rules as the checksum run. Each terminal value holds 1,280 palette indices. The [Station tests](linda/check-batches.fnl) check length, key, revision, displaced holder, exact retry, changed retry and a full read. The observer can advance through a changing head because this workload has a fixed layout at revision 241 and retains each finished tile unchanged. This cursor cannot provide a consistent snapshot of arbitrary mutable keys.
+
+[Paint](linda/tiles.adb) packs ten six-bit samples per word into a 1 KiB lane. The dispatcher grants one existing writable page per group of four trusted user-mode workers for their output. The mapping isolates groups, but a writer can address all four lanes on its page. Workers have a one-second CPU grant each and receive no device capability. The dispatcher exposes lanes to guest Fennel only after collecting every exit in the wave. The coordinator waits for publication before reusing the pages. The GNATprove counts above cover SPARK checks. The page assignment, protocol, C adapters, SQLite, Fennel and browser remain outside the ticket proofs.
+
+In a two-Mac test the eight local lanes published 80 rectangles and the 32 remote lanes published 160. With the observer guest shut down, revision 356 advanced to 423. A fresh observer recovered all 240 results at revision 721. A separate Station reboot reproduced the same Space ID, owners, revisions and pixels without workers. The [reference test](linda/check-image.fnl) compared all 307,200 indices with a separate integer implementation. These are experimental checks. Publication is deliberately paced for viewing.
 
 ### Batched tickets
 

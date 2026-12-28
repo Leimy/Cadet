@@ -134,7 +134,7 @@
     (local old (. r.tx 1))
     (if (= op 3)
         (let [elf (p.read "build/linda/farm/policy-entry.elf")]
-          (uart:send (.. (words 3 cfg.width cfg.total (length elf) fault) (compress elf) cfg.space)))
+          (uart:send (.. (words 3 cfg.width cfg.total (length elf) (if cfg.image 3 fault)) (compress elf) cfg.space)))
         (uart:send (words op 0 0 0 0)))
     (if (and (= op 4) (> fault 0))
         (do (crash cfg.disconnect) :lost)
@@ -146,7 +146,8 @@
           (local [span requests waiting policy tiles waves peak charge overlap first last] (read uart 11))
           (assert (= (+ old requests) (. r.tx 1) (. r.rx 1)))
           (when (> op 3)
-            (assert (and (= peak cfg.width) (< 0 first last span) (<= waiting span)))
+            (assert (and (or cfg.image (and (= peak cfg.width) (< 0 first last span))) (<= waiting span))
+                  (string.format "peak %d/%d, first wave %d..%d, elapsed %d" peak cfg.width first last span))
             (assert (if (= op 5) (= requests 0) (> requests 0))))
           (local n (if (= op 4) (. (read uart 1) 1) 0))
           (assert (<= 0 n 240))

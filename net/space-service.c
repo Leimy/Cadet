@@ -81,8 +81,10 @@ static int number(const char *p,sqlite3_int64 *out) {
     return 1;
 }
 
-static const char *page(sqlite3_int64 cut,sqlite3_int64 after,char *out) {
-    if (after && (cut!=head || after>head)) return "retry";
+// Ordinary reads require a stable cut. Followers of an immutable result
+// stream can advance over intervening claims, since finish gets a new rev.
+static const char *page(sqlite3_int64 cut,sqlite3_int64 after,char *out,int follow) {
+    if (after && ((!follow && cut!=head) || after>head)) return "retry";
     sqlite3_stmt *s=prepare("SELECT rev,key,operation,coalesce(value,'!') FROM tip "
                             "WHERE rev>?1 ORDER BY rev LIMIT 3");
     if (!s) return "offline";
@@ -90,8 +92,15 @@ static const char *page(sqlite3_int64 cut,sqlite3_int64 after,char *out) {
     int rc=sqlite3_bind_int64(s,1,after);
     if (!rc) while ((rc=sqlite3_step(s))==SQLITE_ROW) {
         size_t n=strlen(out);
-        if (n+423>=1400 || sqlite3_column_bytes(s,1)>64 || sqlite3_column_bytes(s,2)>96 ||
-            sqlite3_column_bytes(s,3)>240) { rc=SQLITE_CORRUPT; break; }
+        int key=sqlite3_column_bytes(s,1),op=sqlite3_column_bytes(s,2),value=sqlite3_column_bytes(s,3);
+        if (key>64 || op>96 || value>1296) { rc=SQLITE_CORRUPT; break; }
+        // Include four separators, the decimal revision and trailing NUL.
+        size_t digits=1;
+        for (sqlite3_int64 v=sqlite3_column_int64(s,0);v>=10;v/=10) digits++;
+        if (n+digits+key+op+value+5>1400) {
+            rc=n>52 ? SQLITE_DONE : SQLITE_TOOBIG;
+            break;
+        }
         sqlite3_snprintf(1400-n,out+n,";%lld %s %s %s",sqlite3_column_int64(s,0),
             sqlite3_column_text(s,1),sqlite3_column_text(s,2),sqlite3_column_text(s,3));
     }
@@ -181,7 +190,7 @@ static const char *stage(char **f,sqlite3_int64 cursor,sqlite3_int64 cut,sqlite3
     int shipping=ticket && !strcmp(f[2],"ship");
     unsigned action=0;
     if (strcmp(f[1],identity)) return "wrong-space";
-    if (strlen(f[4])>64 || strlen(f[7])>240) return "invalid";
+    if (strlen(f[4])>64 || (strlen(f[7])>240 && !ticket)) return "invalid";
     if (ticket) {
         action=!strcmp(f[2],"take") ? 1 : !strcmp(f[2],"move") ? 2 :
                !strcmp(f[2],"finish") ? 3 : shipping ? 4 : 0;
@@ -190,6 +199,18 @@ static const char *stage(char **f,sqlite3_int64 cursor,sqlite3_int64 cut,sqlite3
             (action==1)!=(!strcmp(f[5],"none")) || remove ||
             (action<3 && strcmp(value,"-")) ||
             (shipping && (strlen(key)>55 || strcmp(f[5],f[6])))) return "invalid";
+        if (strlen(value)>240) {
+            // Single-packet, indexed image. The ticket number fixes the
+            // position and the maximum holder length keeps reads bounded.
+            if (action!=3 || strncmp(key,"tuple-",6) || version<1 || version>240 ||
+                strlen(f[5])>8 || strlen(f[6])>8) return "invalid";
+            char prefix[32];
+            sqlite3_snprintf(sizeof prefix,prefix,"spixels_i%lld_s",version-1);
+            if (strncmp(value,prefix,strlen(prefix)) ||
+                strlen(value+strlen(prefix))!=1280 ||
+                strspn(value+strlen(prefix),"0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz")!=1280)
+                return "invalid";
+        }
         if (shipping) {
             sqlite3_snprintf(sizeof shipment,shipment,"dispatch-%s",key);
             sqlite3_snprintf(sizeof receipt,receipt,"dispatch-%lld",base);
@@ -234,6 +255,11 @@ static const char *stage(char **f,sqlite3_int64 cursor,sqlite3_int64 cut,sqlite3
             if (decision) {
                 result=decision==2 ? "stale" : decision==3 ? "closed" : "conflict";
                 goto done;
+            }
+            if (action==3) {
+                char expected[40];
+                sqlite3_snprintf(sizeof expected,expected,"sworking_srect_i%lld",version-1);
+                if ((strlen(value)>240) != (!strcmp(old,expected))) { result="conflict"; goto done; }
             }
             if (action==3 && order_key(key)) {
                 const char prefix[]="sworking_spick_seast_i";
@@ -463,7 +489,9 @@ unsigned reconcile(unsigned char *body,unsigned n) {
     if (count>=7 && !strcmp(f[0],"widgets")) result=inventory(f,out);
 #endif
     if (count==3 && !strcmp(f[0],"read") && number(f[1],&cut) && number(f[2],&base))
-        result=page(cut,base,out);
+        result=page(cut,base,out,0);
+    if (count==3 && !strcmp(f[0],"follow") && !strcmp(f[1],identity) && number(f[2],&base))
+        result=page(0,base,out,1);
     if (count==8 && !strcmp(f[0],"commit") && number(f[2],&cut) && number(f[3],&base))
         result=change(f,cut,base,out,0);
     if (count==8 && !strcmp(f[0],"ticket") && number(f[3],&base))

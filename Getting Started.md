@@ -146,6 +146,7 @@ The last line gives the new actor 50 milliseconds of CPU time from `:time`. Watc
 
 ## Pick your next experiment
 
+- [Watch parallel workers paint a Mandelbrot Space](linda/README.md#live-image-space) (source checkout)
 - [Give two packers a shared pile of work with Linda](linda/README.md) (source checkout)
 - [Make the total recalculate when the rate changes](spaces/SPACES.md#make-the-total-follow-the-rate)
 - [Build a UTC clock alongside the original](mac/README.md#keep-an-edited-clock-across-boots)

@@ -1,0 +1,12 @@
+;; The independent reference is used only by this test, never the viewer.
+(local h (require :host))
+(local p (require :host.probe))
+(local pixels (require :linda.pixels))
+(local path (assert (. arg 1) "supply the .cadet/m-... directory"))
+(local state (h.json (p.read (.. path "/pixels.json"))))
+(assert (= state.id (p.read (.. path "/space"))))
+(local raster (pixels.raster state.tiles))
+(local oracle (p.read "build/linda/farm/image-oracle"))
+(assert (= (length raster) (length oracle) 307200))
+(assert (= raster oracle) "different guest pixels")
+(print "PASS all 307,200 pixel indices match the independent integer oracle")

@@ -8,9 +8,13 @@ with Tiles;
 
 --  Alternative EL0 boot policy for the headless network guest. CPU 0 owns
 --  the serial actor, CPU 1 runs the NIC stack. Each remaining CPU receives
---  one independent, finite, rights-free child per wave of claimed tiles.
+--  one finite child per claimed tile. Image workers share output pages.
 procedure Farm (Role, Hz, CPUs, Grant, Period : Word) with SPARK_Mode is
    Base : constant Word := 64;
+   Paint_Base : constant Word := 512;
+   Paint_Page : constant Word := 16#400B_0000#;
+   Image : Boolean := False;
+   Joined : Word := 0;
    Network_Group : constant Word := 2;
    Start_Wave : constant Word := 1;
    Join_Wave : constant Word := 2;
@@ -29,12 +33,22 @@ procedure Farm (Role, Hz, CPUs, Grant, Period : Word) with SPARK_Mode is
    First_Start, First_End : Word := 0;
 
    procedure Work is
-      First, Last, CPU, Result : Word;
+      First, Last, CPU, Result, Lane : Word;
+      Pixels : Tiles.Rectangle;
       R : Report;
    begin
       CPU := Core;
       First := Stamp;
-      Result := Word (Tiles.Render (Natural (Role - Base)));
+      if Role >= Paint_Base then
+         Lane := (Role - Paint_Base) / 240;
+         Tiles.Paint (Natural ((Role - Paint_Base) mod 240), Pixels);
+         for K in Pixels'Range loop
+            Store (Paint_Page + Lane * 1024 + Word (K) * 8, Word (Pixels (K)));
+         end loop;
+         Result := (Role - Paint_Base) mod 240;
+      else
+         Result := Word (Tiles.Render (Natural (Role - Base)));
+      end if;
       Last := Stamp;
       --  Result, CPU and two 100 us timestamps in the return register.
       --  The parent checks the wrap interval against the measured wave.
@@ -56,14 +70,18 @@ procedure Farm (Role, Hz, CPUs, Grant, Period : Word) with SPARK_Mode is
             Tile := Load (Output + 16 + 8 * I);
          end if;
          if Tile > Word (Tiles.Stripe'Last) then Fail; end if;
-         Control (1, Base + Tile, 0, 0, Hz, R);
+         Control (1, (if Image then Paint_Base + ((I - 1) mod 4) * 240 + Tile
+                      else Base + Tile), 0, 0, Hz, R);
          Require (R.Status = 0);
          Ids (I) := R.Value;
+         --  Four trusted renderers share one output page in image mode.
+         if Image then Call (9, R.Value, (I - 1) / 4, Paint_Page, 1); end if;
       end loop;
       Start := Stamp;
       for I in Word range 1 .. Count loop
          Call (7, Ids (I), I + 1, Hz);
       end loop;
+      Joined := 0;
       Active := Count;
       Dispatched := Stamp;
       if Policy = 0 then
@@ -125,6 +143,7 @@ procedure Farm (Role, Hz, CPUs, Grant, Period : Word) with SPARK_Mode is
          if High > Low then Overlap := Overlap + High - Low; end if;
          Waves := Waves + 1;
          Completed := Completed + Active;
+         Joined := Active;
          Store (Input + 16, Active);
       end if;
       Active := 0;
@@ -150,7 +169,8 @@ procedure Farm (Role, Hz, CPUs, Grant, Period : Word) with SPARK_Mode is
          Store (Input + 24 + I * 8, Packed);
       end loop;
       --  Only the remote test actor can be asked to split a publication.
-      Require (Msg (4) = 0 or (Width = 32 and Msg (4) in 1 .. 2));
+      Image := Msg (4) = 3;
+      Require (Image or Msg (4) = 0 or (Width = 32 and Msg (4) in 1 .. 2));
       Store (Input + 56, Msg (4));
       Startup := (1, 48, Width, 0, Hz, Msg (2), others => 0);
       Control (8, PC, 36, 0, 0, R);
@@ -212,6 +232,14 @@ procedure Farm (Role, Hz, CPUs, Grant, Period : Word) with SPARK_Mode is
                Require (Phase in 1 .. 2 and N <= Width);
                Dispatch (N);
             when 4 => Join;
+            when 8 =>
+               if not Image or Phase /= 1 or Active /= 0 or N not in 1 .. Joined
+               then Fail; end if;
+               --  Only expose a complete lane after every writer has exited.
+               for I in Word range 0 .. 127 loop
+                  Tick := Load (Shared + (N - 1) * 1024 + I * 8);
+                  Store (Input + 24 + I * 8, Tick);
+               end loop;
             when 7 =>
                --  Sleep until the requested deadline, even on early IRQs.
                if Phase /= 1 or Active /= 0 or N not in 1 .. 1000 then Fail; end if;
@@ -260,7 +288,7 @@ begin
          Launch (Hz, Network_Group, Grant, Period, Max_Turn, Max_Turn, 37);
       when Driver => Serial;
       when 1 => Schedule (1, Network_Group, Hz);
-      when Base .. Base + Word (Tiles.Stripe'Last) => Work;
+      when Base .. Base + Word (Tiles.Stripe'Last) | Paint_Base .. Paint_Base + 959 => Work;
       when Coordinator =>
          Connect (Network_Group);
          Port.Id := Load (Queues);

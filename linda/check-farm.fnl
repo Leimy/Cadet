@@ -46,27 +46,14 @@
   (local result (message proc))
   (assert (= state result.state) (.. "expected " state))
   result)
+(local link (require :linda.farm-link))
 (fn node [root sid name width total run]
   (local host (and (= name :peer) opts.host))
   (local bytes (if host there here))
-  (local entry (bundle.bootstrap (length bytes) "linda/farm-node.fnl"))
-  (local args (if host (bundle.ssh host (.. "export CADET_SHARED=1; " entry))
-                  ["env" "-u" "SSH_CONNECTION" "CADET_SHARED=1" "sh" "-c" entry]))
-  (with-open [proc (h.spawn args) conn (h.socket (.. root "/control"))]
-    (proc:send bytes)
-    (local hello (message proc))
-    (set hello.action :attach)
-    (s.send conn hello)
-    (local route (message conn))
-    (assert route.token "no Station route")
-    (s.send proc {:address hello.server :token route.token :port route.port :space sid : name : width : total
-                  : resident : pipeline :scalar opts.scalar
-                  :loss (and failure (or (not resident) (= name :peer))) :disconnect (and opts.disconnect (= name :peer))})
-    (expect root proc :ready)
-    (run proc)
-    (s.stop proc)
-    (s.send conn {:action :detach})
-    (assert (= :detached (. (message conn) :status)))))
+  (link root host bytes
+        {:space sid : name : width : total : resident : pipeline :scalar opts.scalar
+         :loss (and failure (or (not resident) (= name :peer))) :disconnect (and opts.disconnect (= name :peer))}
+        (fn [proc] (expect root proc :ready) (run proc))))
 (fn describe [name x]
   (if resident
       (p.printf "  %s %d tiles, %d waves, peak %d, %d requests, guest %.3fs, Station waits %.3fs, Fennel charged %.3fms, workers %.3fs"

@@ -280,9 +280,44 @@ The timeout only triggers a proposal. The Station checks each observed holder an
 
 Use `./fnl linda/check-coordinator.fnl` to exercise these races without VMs. Add `--hosted` to the two fault commands to try the older host-directed recovery path.
 
-### See the Mandelbrot
+## Live image Space
 
-After either guest fault run, render the picture and replay the completed tickets in order. The first command computes the 44 million pixels once on the Mac and writes an 84 MiB cache in the build directory.
+From a built Apple silicon checkout, run the eight-worker version here or add a second Mac for 32 more workers. See [the two-Mac setup](#native-workers-on-two-macs) for SSH and HVF prerequisites. Each run creates a private Station with its own persistent disk.
+
+```sh
+./linda/build.sh
+./fnl linda/image.fnl --open
+./fnl linda/image.fnl stud1.local --portable --open
+```
+
+The browser opens after the workers check their starting snapshot. **Show workers** colors the tiles by host and labels the worker lanes. Select a tile for its ticket and revision. The slider lets you look back. **Latest** catches up. Publication is deliberately paced so you can see progress. Use the separate checksum benchmark for timings.
+
+Close the browser whenever you like. Leave the terminal command running. Reopen the printed `index.html` during computation to see the latest tiles. After completion it becomes a standalone document with the actual pixels and revision order. The same directory contains `image.png` and `replay.gif`. Replay uses evenly spaced frames.
+
+**Where is the Space?** The guest SQLite actor owns the Space on `.cadet/m-XXXXXXXX/shared.raw`. The printout gives the actual directory name. The `image` key describes the canvas, tile size, layout and palette. Each `tuple-N` starts as a rectangle request, becomes a claim and ends as a Linda tuple `[:pixels index data]` containing 1,280 palette indices. The index starts at zero in the top left. A successful finish stores the pixels and the worker receipt in one transaction. The Mac applies the palette.
+
+After the command exits, use the printed path in place of the example below. This boots the saved Station and a fresh observer without any workers. It regenerates the viewer from the Space and works without the second Mac.
+
+```sh
+./fnl linda/image.fnl --reopen .cadet/m-XXXXXXXX --open
+```
+
+The [observer](image.fnl) reads the Space through a separate Keel guest. It starts just before the layout revision and follows revisions, including any results that arrived during the read. This works because completed tickets in this Space are immutable. The browser polls an atomically replaced local snapshot. It never participates in claiming or accepting work. The [Station](../net/space-service.c) serializes individual commits. The worker guests submit independently through their own network actors.
+
+The 640 × 480 image contains 240 tiles of 32 × 40 pixels. Each [SPARK worker](tiles.adb) averages an 8 × 8 sample grid per pixel. Guest Fennel starts with expensive central tiles, then distributes the rest across the canvas. It waits 45 ms per remote publication and 100 ms per local publication. The image is indexed so each tile fits one UDP request and the saved Space fits the existing volume.
+
+Add `--test` to the live command to shut down the observer guest after 24 results, check progress while detached and reconnect from scratch. To check every pixel independently after a run, generate the slower reference once, then pass the saved directory to the test.
+
+```sh
+./fnl linda/reference.fnl --image > build/linda/farm/image-oracle
+./fnl linda/check-image.fnl .cadet/m-XXXXXXXX
+```
+
+The reference plays no part in the live display. See [verification and isolation limits](../VERIFICATION.md#live-image-space).
+
+## See the Mandelbrot
+
+For the older checksum benchmark, after either guest fault run, render the picture and replay the completed tickets in order. The first command computes the 44 million pixels once on the Mac and writes an 84 MiB cache in the build directory.
 
 ```sh
 ./fnl linda/reference.fnl --farm --raster
@@ -294,7 +329,7 @@ For the other experiment, substitute `disconnect` for `loss` in the last two com
 
 ## Scope and checks
 
-[The library](tuples.fnl) implements a subset of [Linda's tuple operations](https://lindaspaces.com/book/chap3.html). There is no process-generating `eval`. It scans a small Space and matches fixed-length vectors of integers and word tokens with optional hyphens within Cadet's 240-character encoded value limit. Reserve keys of the form `tuple-1` for the library. On the warehouse Station, `order-<generation>-<sale>` and its `dispatch-` record are managed. Use `jobs`, `inspect` and `reserve` to work with those orders. Match order is unspecified. Use `(c.compact :main)` if the practice journal's eight-event tail fills.
+[The library](tuples.fnl) implements a subset of [Linda's tuple operations](https://lindaspaces.com/book/chap3.html). There is no process-generating `eval`. It scans a small Space and matches fixed-length vectors of integers and word tokens with optional hyphens within the normal 240-character encoded value limit. Only a guarded rectangle finish admits the larger fixed pixel payload. Reserve keys of the form `tuple-1` for the library. On the warehouse Station, `order-<generation>-<sale>` and its `dispatch-` record are managed. Use `jobs`, `inspect` and `reserve` to work with those orders. Match order is unspecified. Use `(c.compact :main)` if the practice journal's eight-event tail fills.
 
 The wait queue belongs to one open handle in one hosted Fennel process. If all tasks are waiting, the run reports a missing producer. In the guest test, matching and packing still run in hosted Fennel. Guest storage and network actors handle the forks, UDP and the authoritative commit. Keel has no tuple operations.
 

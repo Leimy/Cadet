@@ -7,6 +7,12 @@ package Tiles with Pure, SPARK_Mode is
    subtype Checksum is Natural range 0 .. 7680 * 24 * 600;
    function Render (Index : Stripe) return Checksum with Global => null;
 
+   --  Ten 6-bit palette indices per word. One tile fits one 1 KiB lane.
+   type Rectangle is array (0 .. 127) of Word;
+   procedure Paint (Index : Stripe; Pixels : out Rectangle)
+     with Global => null,
+          Post => (for all I in Pixels'Range => Pixels (I) < 2 ** 60);
+
    procedure Complete (Data : in out Packet; Length : Word; Used : out Word)
      with Export, Convention => C, External_Name => "complete_tile",
           Global => null, Pre => Length <= Packet'Length,

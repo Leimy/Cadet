@@ -112,12 +112,29 @@ static int query(lua_State *L) {
     size_t n;
     const char *data=lua_tolstring(L,1,&n);
     if (!data || !n || n>1435) policy_fault(24);
+    // Fetch only a joined output lane. Pack directly into the datagram
+    // so Lua's fixed arena never accumulates copies of the image.
+    int pixels=lua_gettop(L)==2;
+    if (pixels) {
+        if (!lua_isinteger(L,2) || n>1435-1280) policy_fault(30);
+        post(8,lua_tointeger(L,2));
+    }
     char *body=(char *)(out+3);
     memcpy(body,"CS1 ",4);
     Word id=serial+1;
     for (int i=35;i>=4;i--,id>>=4) body[i]="0123456789abcdef"[id&15];
     body[36]=' ';
     memcpy(body+37,data,n);
+    if (pixels) {
+        static const char alphabet[]="0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz";
+        for (int i=0;i<128;i++) {
+            Word v=in[3+i];
+            for (int j=0;j<10;j++,v>>=6) {
+                if ((v&63)>=sizeof alphabet-1) policy_fault(31);
+                body[37+n++]=alphabet[v&63];
+            }
+        }
+    }
     post(2,n+37);
     if (in[2]<=37 || in[2]>1472 || memcmp(body,in+3,37)) policy_fault(25);
     lua_pushlstring(L,(const char *)(in+3)+37,in[2]-37);

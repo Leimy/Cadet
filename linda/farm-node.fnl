@@ -31,9 +31,12 @@
     (assert (and (= root.id cfg.space) (= 0 root.n)))
     (for [i 1 count]
       (local result (parent.commit root root (.. "tuple-" i)
-                                   {:fork (.. "stile_i" (- i 1)) :id (.. "seed-" i)}))
+                                   {:fork (.. (if cfg.image "srect_i" "stile_i") (- i 1)) :id (.. "seed-" i)}))
       (assert (= result (.. "stored " i)) result)
-      (set root.n i)))
+      (set root.n i))
+    (when cfg.image
+      (assert (= "stored 241" (parent.commit root root :image
+        {:fork "mandelbrot_640_480_32_40_row_ocean62" :id :layout})))))
   (fn reduce []
     (when (not peer)
       (command :reduce)
@@ -196,13 +199,13 @@
         (if (= :lost report) :lost
             (do
               (s.output report)
-              (when (= report.moves 0)
+              (when (and (not cfg.image) (= report.moves 0))
                 (command :control)
                 (policy.run 5)
                 (s.output {:state :computed})
                 (command :report)
                 (s.output {:state :control :sums (policy.sums)}))
-              (reduce))))
+              (when (not cfg.image) (reduce)))))
       (hosted)))
 (local [server client] (s.addresses))
 (with-open [link (h.udp client)]
