@@ -2,12 +2,17 @@
 ;; raster in row order. Correct Lua's floor division for negative operands.
 (local scale 67108864)
 (local limit (* 4 scale scale))
-(local sums [0 0 0 0 0 0])
-(for [row 0 1439]
-  (local cy (- (// (* row scale) 720) scale))
+(assert (or (not (. arg 1)) (= (. arg 1) "--farm")))
+(local farm (= (. arg 1) "--farm"))
+(local height (if farm 5760 1440))
+(local half (// height 2))
+(local tiles (if farm 240 6))
+(local sums (fcollect [i 1 tiles] 0))
+(for [row 0 (- height 1)]
+  (local cy (- (// (* row scale) half) scale))
   (var sum 0)
-  (for [col 0 1919]
-    (local cx (- (// (* col scale) 720) (* 2 scale)))
+  (for [col 0 (- (if farm 7680 1920) 1)]
+    (local cx (- (// (* col scale) half) (* 2 scale)))
     (var (x y count) (values 0 0 0))
     (while (and (< count 600) (<= (+ (* x x) (* y y)) limit))
       (local u (- (* x x) (* y y)))
@@ -16,6 +21,6 @@
       (set y (+ cy (// (if (< v 0) (+ v 67108863) v) scale)))
       (set count (+ count 1)))
     (set sum (+ sum count)))
-  (local k (+ (% row 6) 1))
+  (local k (+ (% row tiles) 1))
   (tset sums k (+ (. sums k) sum)))
 (print (table.concat sums " "))

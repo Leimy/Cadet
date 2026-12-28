@@ -193,6 +193,47 @@ In the halfway test, the laptop published five results and the peer published on
 
 This tests losing a worker while its Station remains reachable. Loss of the Station itself would stop new authoritative claims and commits until recovery.
 
+## Forty workers and 240 tiles
+
+How much of the benefit of 32 more CPUs survives a trip through a durable tuple Space? Run the [benchmark](check-farm.fnl) from the same Apple silicon checkout. It uses private QEMU/HVF guests and leaves any existing Station alone.
+
+```sh
+./linda/build.sh
+./fnl linda/check-farm.fnl stud1.local --portable --trials 3
+```
+
+Omit the host and `--portable` for the two local cases. Use `--only 40` with a host to run just the distributed case. The default is one trial. The worker guests need 4, 10 and 34 vCPUs for one, eight and 32 workers respectively. The laptop also runs a four-vCPU Station. These are virtual CPUs. The test does not pin physical cores.
+
+Each tile contains 24 interleaved lines of a 7,680 × 5,760 Mandelbrot raster. The two [Fennel controllers](farm-node.fnl) read the same initial snapshot. One searches from the first ticket, the other from the last. Each calls `try-reserve` with the observed revision. Only a successful claim starts work. Since no producer adds work during this run, meeting a ticket taken from the opposite end completes the search.
+
+A [SPARK dispatcher](farm.adb) in each worker guest creates one child in its own address space per claimed tile. Each gets a one-second grant from the dispatcher's finite allowance, zero delegated rights and no child slots. Keel dispatches them on distinct vCPUs and returns unused time on collection. The Station accounts for its own actors separately. Scheduling, tile selection and publication all stay in user space.
+
+Timing starts after boot, seeding and the initial read. Each host claims a wave, computes it in parallel and publishes the results before claiming again. Only the first wave waits for both hosts to finish claiming. One laptop clock measures through the last completion report. The harness then repeats the arithmetic with a fixed split and no Station traffic, using the same dispatch and collection path. In that control, each of 40 workers gets six tiles. This gives up durable claims, dynamic load balancing and persistent publication.
+
+### Measurements
+
+On the laptop and `stud1.local`, adding the peer made the fixed split **4.90× faster** than eight local workers. The shared run was effectively tied. Its 33 ms median difference is much smaller than the variation between trials. Speedups below compare each mode with its own one-worker median.
+
+| Workers | Shared trials (s) | Median (s) | Speedup | Fixed median (s) | Fixed speedup |
+|---|---|---:|---:|---:|---:|
+| 1 local | 19.711, 19.552, 20.416 | 19.711 | 1.00× | 15.829 | 1.00× |
+| 8 local | 7.822, 7.439, 7.376 | 7.439 | 2.65× | 2.766 | 5.72× |
+| 8 + 32 | 7.689, 7.472, 6.987 | 7.472 | 2.64× | 0.565 | 28.02× |
+
+**The limiting step is the serial claim and publication path.** In all three distributed trials the laptop finished 144 tiles and the peer finished 96. In the median run the peer spent 4.180 s claiming, 0.309 s computing and 2.965 s publishing. Each of its three full waves needed 32 successive claims before dispatch and 32 successive completions before the next wave. The laptop waited at the first barrier while the peer filled its wave.
+
+The distributed trials each sent 482 requests, including two unsuccessful claims where the searches met. The Station reported 3,360 virtual disk flushes. The median run charged 1.049 s to its application actor. The remote relay measured 3.015 s between sending requests and receiving replies, including transit, queuing and Station work. Those times overlap. Neither measures pure SQLite or LAN latency.
+
+A separate instrumented 40-worker run took 7.284 s. Of the peer's 193 requests, submission through the guest UART and network actors took 3.625 s in total before the relay picked up the outbound frames. Round trips took 2.804 s and guest reply collection took 0.522 s. The client spent more time submitting requests than waiting on the relay.
+
+The first improvement to test is batching or pipelining requests in user space while keeping a separate revision check and durable result for every ticket.
+
+Each trial checks all 240 individual sums in both modes against the [serial Fennel reference](reference.fnl). Their sum is **7,800,780,404**. Regenerate the fixture with `./fnl linda/reference.fnl --farm`. The final shared snapshot must contain every completed ticket at cursor 720, accounting for 240 creations, 240 claims and 240 completions. Verification runs outside the timer.
+
+The [guest harness](farm-guest.fnl) checks each worker's CPU and measures overlap from its start and finish counters. For the first wave the laptop bounds the latest start and earliest finish using its own send and receive times, guest durations and a 100 µs quantization margin. The three distributed runs gave lower bounds of 43.6, 64.5 and 62.9 ms. A positive bound means all worker lifetimes overlapped assuming the guest counters track elapsed time. Zero is inconclusive. No clock synchronization between Macs is required.
+
+This is a healthy-run throughput test. Each host has one outstanding ticket request at a time. A timeout aborts the trial. The [six-tile failure test](#losing-the-remote-worker) separately exercises takeover and stale results. See the [proof scope](../VERIFICATION.md#native-linda-workers).
+
 ## Scope and checks
 
 [The library](tuples.fnl) implements a subset of [Linda's tuple operations](https://lindaspaces.com/book/chap3.html). There is no process-generating `eval`. It scans a small Space and matches fixed-length vectors of integers and word tokens with optional hyphens within Cadet's 240-character encoded value limit. Reserve keys of the form `tuple-1` for the library. On the warehouse Station, `order-<generation>-<sale>` and its `dispatch-` record are managed. Use `jobs`, `inspect` and `reserve` to work with those orders. Match order is unspecified. Use `(c.compact :main)` if the practice journal's eight-event tail fills.

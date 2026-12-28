@@ -42,6 +42,22 @@ package body Tiles with SPARK_Mode is
       return Total;
    end Compute;
 
+   --  Interleave the rows of the 7680 x 5760 raster across 240 jobs.
+   function Render (Index : Stripe) return Checksum is
+      Total : Checksum := 0;
+      B : Axis;
+   begin
+      for J in 0 .. 23 loop
+         pragma Loop_Invariant (Total <= J * 7680 * Step'Last);
+         B := Number (240 * J + Index) * Scale / 2880 - Scale;
+         for I in 0 .. 7679 loop
+            pragma Loop_Invariant (Total <= (J * 7680 + I) * Step'Last);
+            Total := Total + Escape (Number (I) * Scale / 2880 - 2 * Scale, B);
+         end loop;
+      end loop;
+      return Total;
+   end Render;
+
    procedure Complete (Data : in out Packet; Length : Word; Used : out Word) is
       Marker : constant String := " sresult_i";
       N, Last : Natural;

@@ -25,12 +25,16 @@ In the last full run, all **52 TLA+ models** completed their configured runs. Th
 
 **Each tile has one accepted result even when two machines compute it.** The [two-host run](linda/README.md#native-workers-on-two-macs) uses the same Station guard, Lean fencing and terminal-state theorems, and TLA+ ticket model described below. A local timeout proposes a move of one observed revision. The serialized Station determines the winner. The test retains the emitted UDP frame across a real worker guest kill and delivers it after recomputation. It checks the final cursor as well as all six results.
 
-GNATprove discharged 63 checks for [Tiles](linda/tiles.ads), including runtime bounds, termination and preservation of the existing request prefix when extending a packet. The [user-mode adapter](net/client-service.c) enforces the input length precondition. Reproduce after `./linda/build.sh` with the following commands.
+The [240-tile benchmark](linda/README.md#forty-workers-and-240-tiles) proposes claims from a cached snapshot. A cached candidate carries no execution authority. The same ticket guard checks each revision at the Station. The test checks 240 distinct results against an independent reference and the exact final revision of 720. The [recovery test](linda/check-recovery.fnl) also checks a stale competitor and an exact replay from one cached candidate.
+
+GNATprove discharged 83 checks for [Tiles](linda/tiles.ads), including runtime bounds for both rasters, termination and preservation of the existing request prefix when extending a packet. A separate focused run discharged 47 checks for the [farm dispatcher](linda/farm.adb) and [shared EL0 launch routine](display/initial/launch.adb), including initialization, array bounds and division checks. The dispatcher relies on the kernel call and timer interfaces. Overlap, correct CPU assignment and the timing measurements are experimental observations. The [user-mode adapter](net/client-service.c) enforces the input length precondition. Reproduce after `./linda/build.sh` with the following commands.
 
 ```sh
 . ./env.sh
 gnatprove -Plinda/tiles.gpr -j2 --mode=all --checks-as-errors=on --report=all --level=2 -U
+gnatprove -Plinda/farm.gpr -j2 --mode=all --checks-as-errors=on --report=all --level=2 -u farm.adb launch.adb
 ./fnl linda/reference.fnl
+./fnl linda/reference.fnl --farm | cmp - linda/farm-sums.txt
 ```
 
 The [serial reference](linda/reference.fnl) checks the fixed workload experimentally. The proof does not establish numerical equivalence, the C ABI, progress under network loss, peer honesty or a timing bound.

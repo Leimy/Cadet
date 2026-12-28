@@ -36,6 +36,11 @@
       (p.extend paths ["build/native/guest.img" "build/native/clerk.elf"]))
   (local actors (if opts.initial "build/net/initial/" "build/net/stack/"))
   (each [_ name (ipairs [:nic :ipv4 :udp :busy])] (table.insert paths (.. actors name ".elf")))
+  (when opts.farm
+    (p.extend paths ["build/native/initial/kernel.img" "build/linda/farm/farm.elf"
+                     "linda/tuples.fnl" "linda/farm-guest.fnl" "linda/farm-node.fnl"])
+    (each [_ name (ipairs [:nic :ipv4 :udp :service])]
+      (table.insert paths (.. actors "client-" name ".elf"))))
   (when opts.tiles
     (p.extend paths ["display/live.fnl" "display/install.fnl" "display/volume.fnl" "mac/live.lua"
                      "linda/node.fnl" "linda/tuples.fnl" "build/display/desktop.img"

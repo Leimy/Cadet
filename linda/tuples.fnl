@@ -101,13 +101,18 @@
         (values {:space job.space :key job.key :revision rev : worker
                  :phase (if ?result :done :held) :tuple (or ?result job.tuple)} status)
         (values nil status)))
+  ;; A cached match is only a proposal. A concurrent winner invalidates
+  ;; this exact revision, even if the tuple is later replaced in place.
+  (fn t.try-reserve [job worker]
+    (assert (= :ready job.phase))
+    (update :take job worker))
   (fn t.reserve [pattern worker]
     (check pattern true)
     (var found nil)
     (each [_ job (pairs (tickets)) &until found]
       (when (and (= :ready job.phase) (matches pattern (. (unpack-job job) :tuple)))
         (set found job)))
-    (if found (update :take found worker) (values nil :missing)))
+    (if found (t.try-reserve found worker) (values nil :missing)))
   (fn t.handoff [job worker]
     (assert (= :held job.phase))
     (update :move job worker))

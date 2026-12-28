@@ -1,7 +1,8 @@
 with Pages; use Pages;
 with Services; use Services;
 with Desktop_Ports; use Desktop_Ports;
-procedure Launch (Hz, CPUs, Grant, Period, Limit, Window : Word) with SPARK_Mode is
+procedure Launch (Hz, CPUs, Grant, Period, Limit, Window : Word;
+                  Reservations : Word := 10) with SPARK_Mode is
    Scheduler_Time : constant Word := Hz / 250;
    Scheduler_Period : constant Word := Hz / 100;
    Owner, Child : Word;
@@ -17,7 +18,7 @@ procedure Launch (Hz, CPUs, Grant, Period, Limit, Window : Word) with SPARK_Mode
 begin
    if CPUs not in 2 .. 36 then Fail; end if;
    for K in Word range 0 .. 1023 loop Store (Serial_Page + 8 * K, 0); end loop;
-   Create (Coordinator, 1, 10, Owner);
+   Create (Coordinator, 1, Reservations, Owner);
    Call (18, Owner, Limit, Window, 1);
    Create (Driver, 2, 0, Child);
    Call (9, Child, 16, Serial_Page, 1);

@@ -3,6 +3,10 @@
 package Tiles with Pure, SPARK_Mode is
    type Word is mod 2 ** 64 with Size => 64;
    type Packet is array (1 .. 1472) of Character with Convention => C;
+   subtype Stripe is Natural range 0 .. 239;
+   subtype Checksum is Natural range 0 .. 7680 * 24 * 600;
+   function Render (Index : Stripe) return Checksum with Global => null;
+
    procedure Complete (Data : in out Packet; Length : Word; Used : out Word)
      with Export, Convention => C, External_Name => "complete_tile",
           Global => null, Pre => Length <= Packet'Length,
