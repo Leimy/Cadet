@@ -16,8 +16,11 @@ procedure Farm (Role, Hz, CPUs, Grant, Period : Word) with SPARK_Mode is
    Paint_Page : constant Word := 16#400B_0000#;
    Image : Boolean := False;
    --  A zero camera selects the original fractal renderer.
-   type Panel is record Light, Camera : Word; end record;
-   Scenes : array (Word range 0 .. 1) of Panel := (others => (0, 0));
+   type Panel is record
+      Light, Camera, Count : Word := 0;
+      Codes : Rays.Object_List := (others => 0);
+   end record;
+   Scenes : array (Word range 0 .. 1) of Panel := (others => <>);
    View : Tiles.Viewport := (0, 0, Tiles.Grid);
    Collected, Released : array (Word range 1 .. 32) of Boolean := (others => False);
    Latest, Earliest : Word := 0;
@@ -46,6 +49,8 @@ procedure Farm (Role, Hz, CPUs, Grant, Period : Word) with SPARK_Mode is
        Role in Base .. Base + Word (Tiles.Stripe'Last) | Paint_Base .. Paint_Base + 959
    is
       First, Last, CPU, Result, Lane, Address, X, Y, Span, Light, Camera : Word;
+      Count, V : Word;
+      Codes : Rays.Object_List := (others => 0);
       Pixels : Tiles.Rectangle;
       R : Report;
    begin
@@ -65,8 +70,16 @@ procedure Farm (Role, Hz, CPUs, Grant, Period : Word) with SPARK_Mode is
          if Camera = 0 then
             Tiles.Paint (Natural ((Role - Paint_Base) mod 240), View, Pixels);
          elsif Camera in 7 .. 12 and Light <= 12 then
+            Count := Load (Address + 40);
+            if Count > Rays.Max_Objects then Fail; end if;
+            for J in Codes'Range loop
+               exit when Word (J) > Count;
+               V := Load (Address + 40 + 8 * Word (J));
+               if V > Word (Rays.Code'Last) then Fail; end if;
+               Codes (J) := Rays.Code (V);
+            end loop;
             Rays.Paint (Natural ((Role - Paint_Base) mod 240),
-                        Natural (Light), Natural (Camera), Pixels);
+                        Natural (Light), Natural (Camera), Codes, Natural (Count), Pixels);
          else
             Fail;
          end if;
@@ -108,8 +121,18 @@ procedure Farm (Role, Hz, CPUs, Grant, Period : Word) with SPARK_Mode is
             Store (Shared + (I - 1) * 1024, Word (View.Left));
             Store (Shared + (I - 1) * 1024 + 8, Word (View.Top));
             Store (Shared + (I - 1) * 1024 + 16, Word (View.Span));
-            Store (Shared + (I - 1) * 1024 + 24, Scenes ((Tile mod 20) / 10).Light);
-            Store (Shared + (I - 1) * 1024 + 32, Scenes ((Tile mod 20) / 10).Camera);
+            declare
+               S : constant Panel := Scenes ((Tile mod 20) / 10);
+               A : constant Word := Shared + (I - 1) * 1024;
+            begin
+               Store (A + 24, S.Light);
+               Store (A + 32, S.Camera);
+               Store (A + 40, S.Count);
+               for J in S.Codes'Range loop
+                  exit when Word (J) > S.Count;
+                  Store (A + 40 + 8 * Word (J), Word (S.Codes (J)));
+               end loop;
+            end;
          end if;
       end loop;
       Start := Stamp;
@@ -316,12 +339,28 @@ procedure Farm (Role, Hz, CPUs, Grant, Period : Word) with SPARK_Mode is
                   Store (Input + 24 + I * 8, Tick);
                end loop;
             when 10 =>
-               if not Image or Phase /= 0 or N /= 4 then Fail; end if;
-               for I in Scenes'Range loop
-                  Scenes (I).Light := Load (Output + 24 + 16 * I);
-                  Scenes (I).Camera := Load (Output + 32 + 16 * I);
-                  if Scenes (I).Light > 12 or Scenes (I).Camera not in 7 .. 12 then Fail; end if;
-               end loop;
+               if not Image or Phase /= 0 or N not in 6 .. 6 + 2 * Rays.Max_Objects then Fail; end if;
+               declare
+                  K : Word := 6;
+                  Code : Word;
+               begin
+                  for I in Scenes'Range loop
+                     Scenes (I).Light := Load (Output + 24 + 16 * I);
+                     Scenes (I).Camera := Load (Output + 32 + 16 * I);
+                     Scenes (I).Count := Load (Output + 56 + 8 * I);
+                     if Scenes (I).Light > 12 or Scenes (I).Camera not in 7 .. 12
+                       or Scenes (I).Count > Rays.Max_Objects then Fail; end if;
+                     for J in Scenes (I).Codes'Range loop
+                        exit when Word (J) > Scenes (I).Count;
+                        if K >= N then Fail; end if;
+                        Code := Load (Output + 24 + K * 8);
+                        if Code > Word (Rays.Code'Last) then Fail; end if;
+                        Scenes (I).Codes (J) := Rays.Code (Code);
+                        K := K + 1;
+                     end loop;
+                  end loop;
+                  if K /= N then Fail; end if;
+               end;
             when 9 =>
                if not Image or Phase /= 0 or N /= 3 then Fail; end if;
                declare

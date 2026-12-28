@@ -187,7 +187,7 @@ static size_t vector(lua_State *L,size_t max) {
     return n;
 }
 static int ready(lua_State *L) { (void)L; post(1,0); return 0; }
-static int scene(lua_State *L) { post(10,vector(L,4)); return 0; }
+static int scene(lua_State *L) { post(10,vector(L,16)); return 0; }
 static int viewport(lua_State *L) { post(9,vector(L,3)); return 0; }
 static int launch(lua_State *L) { post(3,vector(L,32)); return 0; }
 static int join(lua_State *L) {

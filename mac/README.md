@@ -76,29 +76,46 @@ The [AppKit window](document.inc) uses a [session adapter](document-session.inc)
 
 ### Raytrace Orbit
 
-Choose **Spaces → Raytrace Orbit…** on the regular desktop. Leave the fork name as `relit`. **This Mac** runs eight SPARK workers in a 10-vCPU guest. **Both Macs** adds 32 on a [paired Station](../linda/README.md#pair-a-worker-station). Both views progress together in one window. A teal or orange overlay identifies the worker when you select **Show workers**. The timeline becomes available after completion.
+Choose **Spaces → Raytrace Orbit…** on the regular desktop. In the current source build, choose **fourth** to add a sphere. Choose **relit** to move the light instead. Preview 5 supports only the lighting and camera controls. **This Mac** uses eight SPARK workers. **Both Macs** adds 32 on a [paired Station](../linda/README.md#pair-a-worker-station). Upgrade that worker once from the same build for the new scene format.
 
-On an empty desktop the first run does the equivalent of these commands. Existing settings are reused on subsequent runs.
-
-```fennel
-(c.new :scene)
-(c.put :scene :stage :orbit)
-(c.put :scene :camera 8)
-(c.put :scene :light 2)
-(c.fork :scene :relit)
-(c.put :relit :light 10)
-```
-
-The regular desktop owns those two persistent Spaces. To move the light, type `(c.put :relit :light 6)` there and run **Raytrace Orbit…** again. Or double-click **light** in **Spaces → relit → Open** and edit it. **Publish selected** would change the parent. Leave it alone to preserve the comparison.
-
-To compare two camera distances with the same lighting, enter these commands and type `closeup` in **Scene fork**.
+The first run creates `:scene` and a saved fork under the chosen name. Later runs use your edits. The left image shows the fork's immediate parent. The right shows the fork. Try these on the **original desktop** after rendering `fourth`.
 
 ```fennel
-(c.fork :relit :closeup)
-(c.put :closeup :camera 7)
+(c.show :scene)
+(c.diff :fourth)
+(c.show (c.get :fourth :object-moon))
 ```
 
-The left panel uses the immediate parent, the right its fork. Light positions run from 0 (left) through 6 (center) to 12 (right). Camera distances run from 7 (close) to 12 (far). Use whole numbers. The SPARK program provides the fixed Orbit stage with three spheres and a reflective floor. If the starter names are occupied by unrelated data, create the two Spaces under fresh names and enter the name of your fork.
+Each `object-*` entry names another ordinary Space. The new sphere has its own coordinates, radius and material. Here's how to make your own comparison with a silver sphere. Pick unused names for the two new Spaces.
+
+```fennel
+(c.fork :scene :extra)
+(c.sphere :moon 2650 8450 0 1536 :ice)
+(c.put :extra :object-moon :moon)
+```
+
+Enter `extra` in **Scene fork** and render. Try `(c.put :moon :x 5000)` and render again. To remove it from this scene, use `(c.remove :extra :object-moon)`. The Space `:moon` survives. To share the addition, publish the link with `(c.merge :extra [:object-moon])` before removing it.
+
+**Forking a scene copies its links.** Editing a shared sphere changes every scene that names it on the next render. To change the brass sphere only on the right, fork the sphere too and replace one link.
+
+```fennel
+(c.fork (c.get :scene :object-1) :silver)
+(c.put :silver :material :ice)
+(c.put :extra :object-1 :silver)
+```
+
+`c.sphere` creates an ordinary Space with `:kind :sphere` and the five fields below. See `(c.describe :sphere)`. All lengths use 4096 ticks per world unit. The starter brass sphere has radius 4096.
+
+| Argument | Values |
+| --- | --- |
+| x, z | −8192 through 8191. Positive x goes right. Positive z goes away from the camera. |
+| y | 0 through 16383, measured up from the floor |
+| radius | 1 through 4096 |
+| material | `:brass`, `:lagoon` or the more reflective `:ice` |
+
+Use integers and up to five object links per scene. The floor and sky are built in. Colors, reflections and shadows are computed in the guest. For lighting, try `(c.put :relit :light 6)` after creating `relit`. Light positions run from 0 (left) to 12 (right). Camera distances run from 7 (near) to 12 (far).
+
+The first time an older Orbit scene is rendered, the desktop fills in the missing starter slots, preserves any added links and marks the scene `:objects :linked`. Keep the marker when removing all the links to leave the stage empty. If you create a scene by hand, set `:stage :orbit`, `:light`, `:camera` and `:objects :linked` before forking.
 
 Each run copies both sets of settings into a fresh image Space. Later edits cannot change an in-flight render. Try `(c.get :render :image)` on the **temporary** desktop to see its frozen settings. Reopen **Spaces → render → Open** to catch up. Choose **Open saved image…** and select `Orbit.tiles` in the run directory for offline playback. Keep `Workers.json` with it for the timeline. The desktop saves each run under `~/Library/Application Support/Cadet/Images`.
 

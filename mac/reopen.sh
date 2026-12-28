@@ -66,8 +66,14 @@ if [ "${2:-}" = --documents ]; then
 (print "PASS saved Fennel ran after reboot with a new grant")
 (print "PASS independent drafts and selected edits survived reboot")
 (assert (= :scene (. (c.info :relit) :parent)))
-(assert (= "2_8_6_8" (. (c.document :orbit :relit) :scene)))
+(assert (string.match (. (c.document :orbit :relit) :scene) "^2_8_6_8_3_3_"))
+(assert (= :moon (c.get :extra :object-moon)))
+(assert (= :ice (c.get :silver :material)))
+(assert (= :brass (c.get (c.get :scene :object-1) :material)))
+(assert (string.match (. (c.document :orbit :extra) :scene) "^2_8_2_8_3_4_"))
+(assert (string.match (. (c.document :orbit :empty) :scene) "^2_8_2_8_3_0_"))
 (print "PASS persistent Orbit fork and light after desktop reboot")
+(print "PASS persistent fourth sphere, material edit and empty scene")
 END
     ../MacOS/live-repl "$CADET_HOME" "$tmp/reopen.fnl"
     finish

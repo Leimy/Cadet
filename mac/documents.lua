@@ -153,10 +153,18 @@ local function example()
     return seed(api,fresh("sample-prices"),fresh("sample-quote"))
 end
 
+local orbit
+local function renderer()
+    if not orbit then orbit=require("fennel").dofile("mac/orbit.fnl")(api,exists,label,fresh) end
+    return orbit
+end
+function api.sphere(...) return renderer().sphere(...) end
+bridge.available.sphere=true
+
 function api.document(action,name,stamp,...)
     if action=="orbit" then
         label(name)
-        return require("fennel").dofile("mac/orbit.fnl")(api,exists,name)
+        return renderer().pair(name)
     end
     if action=="example" then return inspect(example()) end
     local doc=inspect(name)

@@ -98,7 +98,8 @@
     if ([state[@"scene"] isKindOfClass:NSString.class] && scenePeer) {
         NSString *peer=scenePeer;
         scenePeer=nil;
-        if (orbitTest && ![state[@"scene"] isEqual:@"2_8_10_8"]) {
+        if (orbitTest && ![state[@"scene"] hasPrefix:
+            [NSProcessInfo.processInfo.arguments containsObject:@"--fourth"]?@"2_8_2_8_3_4_":@"2_8_10_8_3_3_"]) {
             [self finishFarm:NO output:@"Unexpected scene or fork"]; return;
         }
         [self append:[NSString stringWithFormat:@"\nRaytracing :%@ and :%@. Edit the fork with (c.put :%@ :light 6), then render again.\n>> ",

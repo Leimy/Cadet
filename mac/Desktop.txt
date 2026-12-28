@@ -13,8 +13,11 @@ In your regular desktop this creates saved Spaces. Use the guided tour for tempo
 
 Spaces → Open shows a document. Use Fork… in its window to start editing.
 Double-click an editable field. Edits save to the fork. Only checked fields publish.
-Spaces → Raytrace Orbit… renders :scene beside its fork :relit. Try (c.put :relit :light 6) and render again.
-Choose light 0–12 or camera 7–12. Open Orbit.tiles later to replay without workers.
+Spaces → Raytrace Orbit… compares a scene and a fork. Try fourth for another sphere or relit for a change of lighting.
+(c.show :scene) lists object links. (c.show (c.get :fourth :object-moon)) shows the new sphere.
+(c.fork :scene :extra) then (c.sphere :moon 2650 8450 0 1536 :ice) then (c.put :extra :object-moon :moon)
+Choose extra in Raytrace Orbit. Edit (c.put :moon :x 5000) and render again. Replay uses saved tiles.
+A fork shares its linked Spaces. Fork an object and change its link for a private edit. Try (c.describe :sphere).
 Spaces → Paint Mandelbrot… starts 8 workers here. Choose Both Macs for 32 more on a paired worker Station.
 The image opens on a temporary desktop. Choose Show workers to see who painted each tile.
 Drag on Mandelbrot to render a closer view in a new Space. Replay only reads stored tiles.

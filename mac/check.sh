@@ -114,5 +114,9 @@ env -u CADET_TEST_PEER CADET_IMAGE_DIR="$tmp" PATH=/usr/bin:/bin:/usr/sbin:/sbin
 grep 'PASS Cadet desktop farm launcher' "$tmp/orbit.log"
 grep 'PASS native desktop matches independent observer' "$tmp/orbit.log"
 orbit=$(sed -n 's/^Image directory //p' "$tmp/orbit.log")
+env -u CADET_TEST_PEER CADET_IMAGE_DIR="$tmp" PATH=/usr/bin:/bin:/usr/sbin:/sbin \
+    ../MacOS/Cadet --farm-test --orbit --fourth >"$tmp/fourth.log" || { cat "$tmp/fourth.log"; exit 1; }
+grep 'PASS native desktop matches independent observer' "$tmp/fourth.log"
+fourth=$(sed -n 's/^Image directory //p' "$tmp/fourth.log")
 cd "$root"
-./fnl linda/check-orbit.fnl "$orbit"
+./fnl linda/check-orbit.fnl "$orbit" --objects "$fourth"

@@ -62,3 +62,22 @@
                           "_0_16760833_16384" "_0_-1_16384" "_0_0_016384" "_0_0_16384_more"])]
   (assert (not (pcall viewport (.. base suffix)))))
 (print "PASS legacy layout, maximum zoom and invalid viewport rejection")
+
+(local geometry (dofile "mac/geometry.lua"))
+(local rays "rays_640_480_32_40_row_orbit62_")
+(local original-pair (viewport (.. rays "2_8_10_8")))
+(assert (= :brass (. original-pair.parent.objects 1 :material)))
+(local largest (.. "12_12_12_12_5_5" (string.rep "_54043195528445951" 10)))
+(assert (<= (length (.. rays largest)) 240))
+(local pair (viewport (.. rays largest)))
+(local b (. pair.fork.objects 5))
+(assert (and (= b.x b.z 8191) (= b.y 16383) (= b.radius 4096) (= b.material :lagoon)))
+(assert (= (geometry.encode pair.parent pair.fork) largest))
+(local smallest (viewport (.. rays "0_7_0_7_0_1_0")))
+(local s (. smallest.fork.objects 1))
+(assert (and (= 0 (length smallest.parent.objects)) (= s.x s.z -8192)
+             (= s.y 0) (= s.radius 1) (= s.material :ice)))
+(each [_ suffix (ipairs ["0_0_1" "0_6" "1_0" "-1_0" "1_0_00" "1_0_54043195528445952"
+                          "1_0_2.5" "1_0_-1" "1__0_1" "0_1_1_" "6_0_1_2_3_4_5_6"])]
+  (assert (not (pcall viewport (.. rays "2_8_10_8_" suffix)))))
+(print "PASS archived Orbit, exact 56-bit sphere codes, empty/full scenes and malformed snapshot rejection")

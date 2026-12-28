@@ -14,11 +14,13 @@ The app includes the guest, Fennel prompt and starter programs. **The tour runs 
 
 ## Move a light without disturbing the original
 
-Choose **Spaces → Raytrace Orbit… → This Mac**. The desktop saves a scene, forks it, then moves the light in the fork. Eight native SPARK workers paint both views together. [Pair another Mac](linda/README.md#pair-a-worker-station) to use 40.
+Choose **Spaces → Raytrace Orbit…**, enter `relit` and click **This Mac**. The desktop saves a scene, forks it, then moves the light in the fork. Eight native SPARK workers paint both views together. [Pair another Mac](linda/README.md#pair-a-worker-station) to use 40.
 
 ![Replay of 40 workers publishing the original scene on the left and its fork on the right](mac/orbit.gif)
 
-In the **original desktop**, enter `(c.put :relit :light 6)` and choose the same menu item again. Compare the shadows. The parent still has light 2 and the previous render remains available offline. [Try a camera change and inspect the result](mac/README.md#raytrace-orbit).
+In the **original desktop**, enter `(c.put :relit :light 6)` and render `relit` again. Compare the shadows. The parent still has light 2 and the previous render remains available offline. [Try a camera change and inspect the result](mac/README.md#raytrace-orbit).
+
+**In the [source build](#build-the-mac-app)**, try `fourth` instead. Each sphere has its own Space. [Add one to a fork](mac/README.md#raytrace-orbit) and watch the reflections change without compiling anything. Preview 5 has a fixed set of spheres.
 
 ## Try a Space in a document window
 
@@ -38,7 +40,7 @@ Start with a document containing named values. Open **Spaces → timepiece → O
 
 - **Safety.** Keel is a [small SPARK microkernel](kernel/initial/README.md). The clock, simulation and drivers run in separate guest address spaces with limited CPU grants. The scheduler and storage services run in user space. Fennel runs on your Mac with your account's authority.
 - **Evidence.** [Compare plain file replacement and a tracked merge](WHY.md#try-the-same-edit-two-ways). Files also work if the application tracks dependencies. Cadet makes that check part of publishing tracked results.
-- **Proofs.** The Apple build passed 797 GNATprove checks. TLA+ and Lean cover specific invariants. [Check what those results mean](VERIFICATION.md#apple-desktop), including the assumptions about hardware, DMA and the remaining C code.
+- **Proofs.** The Apple build passed 816 GNATprove checks. TLA+ and Lean cover specific invariants. [Check what those results mean](VERIFICATION.md#apple-desktop), including the assumptions about hardware, DMA and the remaining C code.
 - **Speed.** A warm desktop status query took [105–113 µs at the median](WHY.md#is-it-fast-enough-to-interact-with) across five four-CPU boots on one Apple M5. This measures one round trip. Larger workloads need separate tests.
 
 ## What to try next

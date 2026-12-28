@@ -105,14 +105,14 @@
     if (farm || documentReply) { NSBeep(); return; }
     if (orbitTest) {
         scenePeer=NSProcessInfo.processInfo.environment[@"CADET_TEST_PEER"] ?: @"";
-        [self requestSpace:@[@"orbit",@"relit"] from:nil];
+        [self requestSpace:@[@"orbit",[NSProcessInfo.processInfo.arguments containsObject:@"--fourth"]?@"fourth":@"relit"] from:nil];
         return;
     }
     NSAlert *panel=[NSAlert new];
     panel.messageText=@"Raytrace Orbit";
-    panel.informativeText=@"Compare a scene on the left with its fork on the right. The first run creates scene, forks it as relit and moves the light from 2 to 10. Later runs read your saved values.";
+    panel.informativeText=@"Compare a scene with a saved fork. Try fourth to add a sphere or relit to move the light. Each example is created once. Edit its object Spaces in the REPL and render again.";
     NSView *form=[[NSView alloc] initWithFrame:NSMakeRect(0,0,320,70)];
-    NSTextField *draft=[NSTextField textFieldWithString:@"relit"];
+    NSTextField *draft=[NSTextField textFieldWithString:@"fourth"];
     NSTextField *peer=[NSTextField textFieldWithString:@"stud1.local"];
     draft.frame=NSMakeRect(100,40,215,24);
     peer.frame=NSMakeRect(100,6,215,24);

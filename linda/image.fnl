@@ -14,7 +14,11 @@
 (assert (and (or vz (= opts.accel :hvf)) (not (and opts.reopen opts.host))))
 (local viewport (dofile "mac/viewport.lua"))
 (local suffix (if opts.view (.. "_" opts.view) ""))
-(local layout-name (if opts.scene (.. "rays_640_480_32_40_row_orbit62_" opts.scene)
+;; Expand legacy command-line shorthand before publishing. Saved images
+;; retain their original header and need no worker to reopen.
+(local geometry (dofile "mac/geometry.lua"))
+(local pair (and opts.scene (geometry.decode opts.scene)))
+(local layout-name (if opts.scene (.. "rays_640_480_32_40_row_orbit62_" (geometry.encode pair.parent pair.fork))
                         (.. "mandelbrot_640_480_32_40_row_ocean62" suffix)))
 (assert (not (or (and opts.scene opts.view) (and (or opts.scene opts.view) opts.reopen)))
         "choose a scene, a viewport or a saved image")
@@ -22,7 +26,7 @@
 (h.private)
 (when (and opts.host vz)
   ((. (require :linda.channel) :connect) opts.host :status (fn [_ _ hello]
-    (when opts.scene (assert (= hello.rays 1) "Update the paired worker Station for raytracing"))
+    (when opts.scene (assert (= hello.rays 2) "Update the paired worker Station for raytracing"))
     (assert (= hello.paintVersion 2) "Update the paired worker Station for batched painting"))))
 (local dir (or (os.getenv :CADET_IMAGE_DIR) ".cadet"))
 (p.run ["mkdir" "-p" dir])

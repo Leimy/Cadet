@@ -11,13 +11,18 @@ package body Rays with SPARK_Mode is
    type Hue is (Ice, Brass, Lagoon);
    type Colour is record Tint : Hue; Power : Level; end record;
    type Ball is record Centre : Vec; Radius : Level range 1 .. Q; Tint : Hue; end record;
-   type Stage is array (1 .. 3) of Ball;
-   Objects : constant Stage :=
-     (((-1560, 4750, 1700), 4096, Brass),
-      ((3380, 2590, -1680), 2590, Lagoon),
-      ((-3920, 1610, -3380), 1610, Ice));
-   --  0 is the sky, 4 the polished floor.
-   subtype Surface is Natural range 0 .. 4;
+   type Stage is array (1 .. Max_Objects) of Ball;
+   Floor_Id : constant := Max_Objects + 1;
+   subtype Surface is Natural range 0 .. Floor_Id;
+
+   function Decode (V : Code) return Ball is
+      S : constant Int := V / 3;
+      P : constant Int := S / Q;
+   begin
+      return ((P / 2 ** 28 - 8192, (P / 2 ** 14) mod 16384,
+               P mod 16384 - 8192), S mod Q + 1, Hue'Val (V mod 3));
+   end Decode;
+
    function Clip (N : Int) return Coord is
      (Int'Max (Coord'First, Int'Min (Coord'Last, N)));
    function Lit (N : Int) return Level is (Int'Max (0, Int'Min (Q, N)));
@@ -66,7 +71,8 @@ package body Rays with SPARK_Mode is
       end;
    end Intersection;
 
-   function Sample (Eye, Direction, Lamp : Vec) return Colour is
+   function Sample (Eye, Direction, Lamp : Vec; Objects : Stage;
+                    Count : Object_Count) return Colour is
       O : Vec := Eye;
       D : Vec := Direction;
       Tint : Hue := Ice;
@@ -82,14 +88,14 @@ package body Rays with SPARK_Mode is
          pragma Loop_Invariant (Total <= Q and Gain <= Q);
          T := Far;
          Hit := 0;
-         for I in Objects'Range loop
+         for I in 1 .. Count loop
             Dist := Intersection (O, D, Objects (I));
             if Dist < T then Hit := I; T := Dist; end if;
          end loop;
          if D.Y < 0 then
             Floor_Distance := O.Y * Q / (-D.Y);
             if Floor_Distance in 8 .. T - 1 then
-               Hit := 4;
+               Hit := Floor_Id;
                T := Floor_Distance;
             end if;
          end if;
@@ -100,7 +106,7 @@ package body Rays with SPARK_Mode is
             exit;
          end if;
          P := Along (O, D, T);
-         if Hit = 4 then
+         if Hit = Floor_Id then
             N := (0, Q, 0);
          else
             N := Unit (Minus (P, Objects (Hit).Centre));
@@ -114,7 +120,7 @@ package body Rays with SPARK_Mode is
          L := Unit (To_Light);
          Diffuse := Lit (Dot (L, N) / Q);
          Shine := Lit (Dot (L, R) / Q);
-         for I in Objects'Range loop
+         for I in 1 .. Count loop
             if Hit /= I then
                Dist := Intersection (O, L, Objects (I));
                if Dist < Far and then Dist * Dist < Dot (To_Light, To_Light) then
@@ -128,7 +134,7 @@ package body Rays with SPARK_Mode is
             pragma Loop_Invariant (Glint <= Q);
             Glint := Glint * Glint / Q;
          end loop;
-         if Hit = 4 then
+         if Hit = Floor_Id then
             declare
                A : constant Int := (P.X + 40 * Q) mod (4 * Q);
                B : constant Int := (P.Z + 40 * Q) mod (4 * Q);
@@ -139,7 +145,7 @@ package body Rays with SPARK_Mode is
                Mirror := Lit (1000 + 1600 * (Q - abs D.Y) / Q);
             end;
          else
-            Mirror := (if Hit = 3 then 3050 else 1320);
+            Mirror := (if Objects (Hit).Tint = Ice then 3050 else 1320);
             Power := Lit (200 + 2550 * Diffuse / Q + 2 * Glint +
                           650 * (Q - Lit (-Dot (D, N) / Q)) / Q);
          end if;
@@ -151,7 +157,8 @@ package body Rays with SPARK_Mode is
    end Sample;
 
    Samples : constant := 16;
-   function Pixel (X, Y : Natural; Light : Light_Position; Camera : Camera_Distance)
+   function Pixel (X, Y : Natural; Light : Light_Position; Camera : Camera_Distance;
+                   Objects : Stage; Count : Object_Count)
                    return Tiles.Word
      with Pre => X < 320 and Y < 480, Post => Tiles.Word'Pos (Pixel'Result) <= 61
    is
@@ -172,7 +179,7 @@ package body Rays with SPARK_Mode is
          Ray := Unit ((Dx, Dy - 1360, 8600 + Dy * 680 / 4300));
          Lamp := ((Int (Light) - 6) * Q + (Int ((I * 103) mod 256) - 128) * 26,
                   6 * Q, (-3 * Q) + (Int ((I * 47) mod 256) - 128) * 26);
-         C := Sample (Eye, Ray, Lamp);
+         C := Sample (Eye, Ray, Lamp, Objects, Count);
          Total := Total + C.Power;
          Votes (C.Tint) := Votes (C.Tint) + 1;
       end loop;
@@ -192,19 +199,24 @@ package body Rays with SPARK_Mode is
    end Pixel;
 
    procedure Paint (Index : Tiles.Stripe; Light : Light_Position;
-                    Camera : Camera_Distance; Pixels : out Tiles.Rectangle)
+                    Camera : Camera_Distance; Codes : Object_List;
+                    Count : Object_Count; Pixels : out Tiles.Rectangle)
    is
       use type Tiles.Word;
       V : Tiles.Word;
       P : Natural;
+      Objects : Stage;
    begin
+      for I in Objects'Range loop
+         Objects (I) := Decode (Codes (I));
+      end loop;
       Pixels := (others => 0);
       for K in Pixels'Range loop
          V := 0;
          for J in reverse 0 .. 9 loop
             P := 10 * K + J;
             V := V * 64 + Pixel ((Index mod 10) * 32 + P mod 32,
-                                 (Index / 20) * 40 + P / 32, Light, Camera);
+                                 (Index / 20) * 40 + P / 32, Light, Camera, Objects, Count);
          end loop;
          Pixels (K) := V;
          pragma Loop_Invariant (for all I in Pixels'First .. K => Pixels (I) < 2 ** 60);

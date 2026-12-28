@@ -16,7 +16,7 @@ Click **Spaces → timepiece → Open**. This time the document describes the cl
 
 ### Move one light
 
-Choose **Spaces → Raytrace Orbit… → This Mac**. The left picture uses `:scene`. The right uses `:relit`, a saved fork with the light moved. Try these in the **original** desktop.
+Choose **Spaces → Raytrace Orbit…**, enter `relit` and click **This Mac**. The left picture uses `:scene`. The right uses `:relit`, a saved fork with the light moved. Try these in the **original** desktop.
 
 ```fennel
 (c.show :scene)
@@ -25,7 +25,20 @@ Choose **Spaces → Raytrace Orbit… → This Mac**. The left picture uses `:sc
 (c.get :scene :light)
 ```
 
-The last line still returns 2. Choose **Raytrace Orbit…** again and watch the highlights and shadows change on the right. **Replay** just shows saved tiles. [Try your own fork](mac/README.md#raytrace-orbit).
+The last line still returns 2. Render `relit` again and watch the highlights and shadows change on the right. **Replay** just shows saved tiles. [Try your own fork](mac/README.md#raytrace-orbit).
+
+### Give a fork its own sphere
+
+With the [source build](README.md#build-the-mac-app) after Preview 5, try this on the same desktop. Make a fork, create a sphere, then tell the fork where to find it.
+
+```fennel
+(c.fork :scene :extra)
+(c.sphere :moon 2650 8450 0 1536 :lagoon)
+(c.put :extra :object-moon :moon)
+(c.diff :extra)
+```
+
+Choose **Raytrace Orbit…**, enter `extra` and click **This Mac**. Look for the little teal sphere reflected in the brass one. Now try `(c.put :moon :x 5000)` and render `extra` again. The scene still points at the same object. [Fork an object too](mac/README.md#raytrace-orbit) if you want to change just one copy.
 
 ### Prefer a document window?
 

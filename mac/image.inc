@@ -244,7 +244,12 @@ static NSColor *hostColor(BOOL remote) {
         NSString *prefix=@"rays_640_480_32_40_row_orbit62_";
         if ([parts[2] hasPrefix:prefix]) {
             NSArray<NSString *> *v=[[parts[2] substringFromIndex:prefix.length] componentsSeparatedByString:@"_"];
-            if (v.count!=4) return NO;
+            if (v.count!=4 && (v.count<6 || v.count>16)) return NO;
+            for (NSUInteger i=4;i<v.count;i++) {
+                NSInteger n=v[i].integerValue;
+                if (n<0 || n>(i<6?5:3*(1LL<<54)-1) || ![v[i] isEqual:@(n).stringValue]) return NO;
+            }
+            if (v.count>=6 && v.count!=6+(NSUInteger)(v[4].integerValue+v[5].integerValue)) return NO;
             for (NSUInteger i=0;i<4;i++) {
                 NSInteger n=v[i].integerValue;
                 if (n<(i%2?7:0) || n>12 || ![v[i] isEqual:@(n).stringValue]) return NO;
@@ -256,10 +261,15 @@ static NSColor *hostColor(BOOL remote) {
             _canvas.toolTip=@"Click a tile to inspect its ticket, worker and revision.";
             self.window.title=@"Orbit    /    Raytraced scene comparison";
             heading.frame=NSMakeRect(24,573,300,27);
-            heading.font=[NSFont systemFontOfSize:18 weight:NSFontWeightSemibold];
-            heading.stringValue=[NSString stringWithFormat:@"Parent   ·   Light %@",v[0]];
-            second=label(self.window.contentView,NSMakeRect(348,573,150,27),
-                         [NSString stringWithFormat:@"Fork   ·   Light %@",v[2]],heading.font);
+            NSString *(^caption)(NSString *,NSUInteger)=^NSString *(NSString *title, NSUInteger i) {
+                NSInteger count=v.count==4?3:v[4+i].integerValue;
+                return [NSString stringWithFormat:@"%@ · %ld %@ · Light %@",title,(long)count,
+                        count==1?@"sphere":@"spheres",v[2*i]];
+            };
+            timeline.frame=NSMakeRect(522,570,143,32);
+            heading.font=[NSFont systemFontOfSize:14 weight:NSFontWeightSemibold];
+            heading.stringValue=caption(@"Parent",0);
+            second=label(self.window.contentView,NSMakeRect(348,573,174,27),caption(@"Fork",1),heading.font);
         } else if (!parseView(parts[2],&view)) return NO;
         _canvas.view=view;
         _identity=parts[1];

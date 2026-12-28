@@ -323,11 +323,13 @@ Use `./fnl linda/check-coordinator.fnl` to exercise these races without VMs. The
 
 ## Orbit
 
-[Raytrace a scene and a fork](../mac/README.md#raytrace-orbit) with the same workers, guest SQLite Station, ticket rules and observers as Mandelbrot. [The starter](../mac/orbit.fnl) creates ordinary guest-backed Spaces and reads the requested fork and its immediate parent in one serialized REPL turn. The image layout at revision 241 pins the Orbit stage and both light and camera settings. It stores the four input values, not links back to the owner's collection. Workers receive no access to that collection.
+[Raytrace a scene and a fork](../mac/README.md#raytrace-orbit) with the same workers, guest SQLite Station, ticket rules and observers as Mandelbrot. [The starter](../mac/orbit.fnl) creates ordinary guest-backed Spaces and reads the requested fork and its immediate parent in one serialized REPL turn. For each panel it resolves up to five sphere Spaces in slot-name order. The image layout at revision 241 freezes both lights, cameras, counts and lists of geometry in one record. Workers receive no access to the owner's collection. A later edit affects the next render.
+
+[The codec](../mac/geometry.lua) packs three 14-bit coordinates, a 12-bit radius minus one and a base-three material digit into each integer. The entire layout stays within the existing 240-byte value limit. The [guest coordinator](coordinator.fnl) forwards the integers to [Farm](farm.adb), which checks the counts, lengths and values and passes only the selected panel to a tile. The worker checks its lane again before decoding it. The floor and sky are renderer primitives. The desktop still reads old four-field exports and expands the command-line shorthand before creating new images. Paired Orbit jobs require worker protocol `rays=2` on both Macs. [Update the worker](#pair-a-worker-station) when switching builds.
 
 The two 320 × 480 panels share a 640 × 480 image Space. Each pair of tickets addresses the same 32 × 40 area on opposite panels. The Fennel policy permutes 120 pairs and alternates which side a lane computes. [SPARK](rays.adb) traces 16 × 16 samples per pixel using integer arithmetic with 12 fractional bits, sphere and plane intersections, area-light shadow rays and up to two reflections. A deterministic dither maps the result to a 62-colour palette. Dithering limits run-length compression. In one run 240 results needed 239 packets. Every finish still receives an independent revision.
 
-A local menu run took 4.787 seconds and a paired run took 2.572 seconds, timed from the start signal through the export observer's deliberate disconnect and catch-up. All 40 worker labels appeared in **both** panels. Peak overlaps reached 8 and 32, but the averages were 3.50 and 2.36. The peer spent 2.451 seconds in Station exchanges, some concurrent with rendering. These are single observations with separate guest clocks, not a scaling guarantee. [Verification scope](../VERIFICATION.md#live-image-space).
+In a three-versus-four sphere test, a local menu run took 4.190 seconds and a paired run took 2.477 seconds from start signal through the observer's deliberate disconnect and catch-up. All 40 worker labels appeared in **both** panels. The laptop supplied 104 tiles and stud1.local supplied 136. Peak overlaps reached 8 and 32. Average overlaps were 3.74 and 2.91. The peer spent 2.291 seconds in Station exchanges, some concurrent with rendering. These are single observations with separate guest clocks. [Verification scope](../VERIFICATION.md#live-image-space).
 
 To reproduce from a built checkout, run the commands below and pass the three printed image directories in order. The command line supplies the frozen values directly. The desktop menu additionally exercises scene creation and fork selection.
 
@@ -337,6 +339,8 @@ To reproduce from a built checkout, run the commands below and pass the three pr
 ./fnl linda/image.fnl --scene 2_8_6_8
 ./fnl linda/check-orbit.fnl .cadet/m-LOCAL .cadet/m-PAIRED .cadet/m-EDITED
 ```
+
+For the object comparison, `mac/check.sh` runs the packaged app with `--farm-test --orbit` and again with `--fourth` appended. To check a paired run too, repeat the latter with `CADET_TEST_PEER=stud1.local`. Run `./fnl linda/check-orbit.fnl RELIT8 --objects FOURTH8 FOURTH40` with the printed directories. An optional final directory compares a saved eight-worker Preview 5 lighting render.
 
 The same `--reopen` command below recovers either kind of image using only the private Station disk.
 

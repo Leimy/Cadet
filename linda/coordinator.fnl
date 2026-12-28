@@ -49,10 +49,11 @@
     (check (and (or rays (= (. layout 1) (.. space " 241;241 image layout mandelbrot")))
                 (= (. layout 2) "640") (= (. layout 3) "480") (= (. layout 4) "32")
                 (= (. layout 5) "40") (= (. layout 6) :row)
-                (if rays (and (= (. layout 7) :orbit62) (= (length layout) 11))
+                (if rays (and (= (. layout 7) :orbit62) (<= 13 (length layout) 23))
                     (and (= (. layout 7) :ocean62) (or (= (length layout) 7) (= (length layout) 10))))))
-    (if rays (io.scene [(natural (. layout 8)) (natural (. layout 9))
-                        (natural (. layout 10)) (natural (. layout 11))])
+    (if rays (let [scene []]
+               (for [i 8 (length layout)] (tset scene (- i 7) (natural (. layout i))))
+               (io.scene scene))
         (= (length layout) 10)
         (io.viewport [(natural (. layout 8)) (natural (. layout 9)) (natural (. layout 10))])))
 
