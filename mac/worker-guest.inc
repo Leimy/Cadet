@@ -9,7 +9,9 @@ typedef struct {
     BOOL disposable;
 } Guest;
 static NSString *root,*resources;
-static NSData *identitySeed,*parentPin;
+static NSData *parentPin;
+static NSString *identityVolume;
+static BOOL creating,fixture;
 static NSString *stationID;
 static void status(NSString *text);
 static int privateLock(NSString *path) {
@@ -119,7 +121,8 @@ static void boot(Guest *g,NSString *saved,int cpus) {
     NSString *image=[resources stringByAppendingPathComponent:@"paired.img"];
     char count[8]; snprintf(count,sizeof count,"%d",cpus);
     char *args[]={(char *)program.fileSystemRepresentation,count,(char *)image.fileSystemRepresentation,
-                  "-",(char *)volume.fileSystemRepresentation,"3",NULL};
+                  "-",(char *)volume.fileSystemRepresentation,"3",(char *)identityVolume.fileSystemRepresentation,
+                  fixture?(creating?"test-create":"test"):(creating?"create":"open"),NULL};
     char *env[]={"PATH=/usr/bin:/bin",NULL};
     pid_t pid;
     int rc=posix_spawn(&pid,args[0],&actions,&attr,args,env);
@@ -141,13 +144,11 @@ static void boot(Guest *g,NSString *saved,int cpus) {
         transmit(g->uart,&size,8);
         sendImage(g->uart,data);
         if (udp) {
-            unsigned char seed[32];
-            arc4random_buf(seed,sizeof seed);
-            transmit(g->uart,seed,sizeof seed);
-            memset_s(seed,sizeof seed,0,sizeof seed);
-            require(identitySeed.length==32 && parentPin.length==32,@"Missing Station identity");
-            sendData(g->uart,identitySeed);
+            require(word(g)==0x4341444554494431ULL,@"Missing identity request");
+            require(parentPin.length==32,@"Missing peer pin");
             sendData(g->uart,parentPin);
+            Word mode=creating;
+            transmit(g->uart,&mode,8);
         }
         require(word(g)==++i,@"Guest network actor failed");
     }
@@ -160,7 +161,9 @@ static void boot(Guest *g,NSString *saved,int cpus) {
     // Read the public key computed by the same actor that opens the link.
     for (int attempt=0;attempt<100;attempt++) {
         words(g,7,0,0,0,0);
-        if (word(g)==1) {
+        Word ready=word(g);
+        require(ready!=2,@"Guest refused the identity Space");
+        if (ready==1) {
             uint8_t publicKey[32];
             receiveBytes(g->uart,publicKey,32,nowMS()+5000);
             NSString *name=hex([NSData dataWithBytes:publicKey length:32]);

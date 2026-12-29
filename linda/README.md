@@ -210,16 +210,27 @@ Quit any previous worker. From the desktop checkout, run
 
 The matching desktop bundle also includes the installer. From its `Contents/Resources` directory run `../MacOS/host-fnl linda/workers.fnl install stud1.local`. Replace the hostname with the one you intend to use in the app. This one-time SSH transfer requires noninteractive IPv4 SSH access. It stages the app under `~/Applications`, preserves the projections and records the LAN address. Reinstall if that address changes. Open the app on the worker Mac and allow local network access if prompted.
 
-**Enrollment** runs a temporary Keel guest on each Mac. Each derives its own X25519 public key. The installer prints both public keys and exchanges them over the existing SSH setup connection. This is when you decide which two Stations to trust. The desktop can select a worker by its paired name. The worker accepts one pinned desktop. The app never learns a replacement key from a job. A mismatch stops pairing. Keep the original files when updating.
+**Enrollment** runs a temporary Keel guest on each Mac. Each guest generates its own X25519 key pair inside its UDP actor. Both Macs need a logged-in desktop session for automatic Keychain access. The installer prints both public keys and exchanges them over the existing SSH setup connection. This is when you decide which two Stations to trust. The desktop can select a worker by its paired name. The worker accepts one pinned desktop. The app never learns a replacement key from a job. A mismatch stops pairing. Keep the original files when updating.
+
+### The identity Space
+
+This Station has one durable revision. Its public view gives you the algorithm, revision and public key. The [private interface](../net/identity.h) lets the transport use the key in its handshake. There is no operation for reading the private key, publishing edits or forking a second Station with the same identity. The Space lives in the UDP actor’s address space. This is a specialized sealed record, outside the general SQLite collection and the REPL.
 
 | File | Meaning |
 | --- | --- |
-| `~/.cadet-worker/runtime/identity` on each Mac | That Station's private 32-byte seed. It stays on that Mac across boots, app upgrades and projection changes. |
-| `~/.cadet-workers/HOST.key.pub` on the desktop | Expected worker public key |
-| `~/.cadet-worker/runtime/desktop.pub` on the worker | Expected desktop public key |
+| `~/.cadet-worker/runtime/identity.raw` on each Mac | A dedicated 1 MiB VirtIO block volume. Sector zero holds the authenticated public view and encrypted private key. |
+| Login Keychain, `com.leimy.cadet.station.volume.v1` | Independent local unlock value used by the VM helper |
+| `~/.cadet-workers/HOST.key.v2.pub` on the desktop | Expected worker public key |
+| `~/.cadet-worker/runtime/desktop-v2.pub` on the worker | Expected desktop public key |
 | `~/.cadet-workers/HOST.key` and `~/.cadet-worker/runtime/pair` | Separate shared secret for host resource admission and carrier integrity |
 
-Run `./fnl linda/workers.fnl status stud1.local` to check connectivity. Compare `station` with the public key shown in the worker window. It stays the same when `instance` (app launch) or `pid` (guest process) changes. Status checks the management connection. Running a paired job also exercises the guest handshake. Expect `permitVersion` 3, `paintVersion` 7, `mergeVersion` 2 and `rejoinVersion` 2. The worker Mac needs 34 available virtual CPUs to offer 32 rendering slots. A Mac supporting 10–33 can offer recovery only for disks it already owns.
+Run `./fnl linda/workers.fnl status stud1.local` to check connectivity. Compare `station` with the public key shown in the worker window. It stays the same when `instance` (app launch) or `pid` (guest process) changes. Status checks the management connection. Running a paired job also exercises the guest handshake. Expect `permitVersion` 4, `paintVersion` 7, `mergeVersion` 2 and `rejoinVersion` 2. The worker Mac needs 34 available virtual CPUs to offer 32 rendering slots. A Mac supporting 10–33 can offer recovery only for disks it already owns.
+
+**First pairing and restart.** Only enrollment can create a blank volume. The guest [reads entropy](../mac/board/entropy.adb), generates the key, seals it with Monocypher XChaCha20-Poly1305, flushes and verifies the record. The app publishes the new volume with an exclusive rename. Normal boots attach it read-only. A locked Keychain, missing volume, invalid record or changed pin stops the paired operation. If macOS asks for access after an app update, verify which helper is requesting it. Losing either the volume or its unlock value requires deliberate new enrollment and exchanging new public keys with peers.
+
+**Upgrading from version 3.** The matching installer pairs two new guest identities without importing the earlier Mac seeds. Check the two printed public keys, restart the Station and run a paired job before retiring the old `~/.cadet-worker/runtime/identity` files. Keep the host pairing files and projection disks. Later installs with an existing v2 public pin reopen the volumes and check the saved pins.
+
+**Portability.** [The 512-byte record](../net/identity.c) uses byte offsets and a versioned schema, independent of CPU word layout. The transport needs three [device operations](../net/identity.h) for reading, committing and obtaining entropy, plus a 32-byte unlock grant. Apple’s [VirtIO adapter](../mac/board/identity-device.c) and [Keychain adapter](../mac/unlock.inc) implement those boundaries here. The build check cross-compiles the portable parts to freestanding Linux AMD64 ELF objects. A Linux VM launcher, unlock provider and AMD64 kernel port remain future work.
 
 ### What the app can do
 
@@ -231,13 +242,13 @@ The **Both Macs** option encrypts the Space requests, scene data, published pixe
 
 **Who authenticates what?** The [Mac controls](channel.fnl) use HMAC-SHA-256 for job setup and a separate key for frame fragments. They protect host resources such as VM launches and disk attachment. The worker guest checks a [SPARK permit](authorize.adb) covering the session, operation and parent ID, plus the child ID on replay. Even a valid host permit cannot open a guest Space connection by itself.
 
-1. The [SPARK launcher](../net/initial/network.adb) places fresh randomness, the local identity seed and exactly one pinned peer key in the UDP actor's startup page. A local-only parent receives none of them.
+1. The [SPARK launcher](../net/initial/network.adb) grants the dedicated devices, unlock value, enrollment mode and one peer pin only for a paired UDP launch. Fresh session entropy comes from the guest driver. A local-only parent receives none of these grants.
 2. The [worker](../net/client-udp.c) and [parent](../net/udp.c) perform a two-message [Noise KK handshake](https://noiseprotocol.org/noise.html) in EL0. Both already know the other Station's static public key. They combine their static and fresh ephemeral X25519 keys using the `Noise_KK_25519_ChaChaPoly_BLAKE2b` pattern. Neither handshake message carries work. The parent waits for a valid first data record under the fresh keys before replacing an active session.
 3. The [record code](../net/paired.c) uses separate ChaCha20-Poly1305 keys for requests and replies. The record header authenticates direction and sequence. The request ID is packed into 16 bytes to keep the 1,472-byte UDP limit. The paired virtual port is 7003. The encrypted transport runs on the UDP actors' existing grants. The kernel only maps pages and delivers notifications as before.
 
 **If either guest reboots**, the connection ends. Fresh guests negotiate new keys before replaying saved work. An old packet cannot complete a new request. The [recovery actor](#recover-a-paired-workers-tiles) resends committed rows under the new keys. The parent checks the original reservations, including any that changed hands while disconnected. Work still in RAM can be lost. A render does not resume at the interrupted instruction.
 
-**Trust boundary.** The relays forward opaque Space bodies. Addresses, lengths, timing, public keys and authenticated control messages remain visible, including Space IDs, progress, timing traces and the checksum benchmark's comparison results. Private seeds live in owner-only host files outside the apps and are supplied through the trusted VM console. The Macs control identity storage, boot entropy, pairing, VM images and disks. This experiment provides no protection against a compromised host. Local observers can still read the image. Disks, the separate REPL network demo and local-only links get no encryption from this feature.
+**Trust boundary.** The relays forward opaque Space bodies. Addresses, lengths, timing, public keys and authenticated control messages remain visible, including Space IDs, progress, timing traces and the checksum benchmark's comparison results. The guest never sends its private key over the console. Each Mac controls the unlock grant, VM memory, virtual entropy device, pairing, boot image and disks. Someone controlling the host could recover the key. Copying the disk alone does not supply the unlock value. This experiment provides no protection against a compromised host. Local observers can still read the image. Ordinary data disks, the separate REPL network demo and local-only links get no encryption from this feature.
 
 ## Forty workers and 240 tiles
 

@@ -15,10 +15,7 @@
   (assert (and (= kind :file) (= n 32) private)
           "No private worker pairing. From the checkout run ./fnl linda/workers.fnl install HOST first.")
   (p.read file))
-(fn pin [host] (.. (path host) ".pub"))
-(fn credentials [host]
-  ;; A route chooses a configured peer by name, never by a network key.
-  (.. (key (.. (os.getenv :HOME) "/.cadet-worker/runtime/identity")) (key (pin host))))
+(fn pin [host] (.. (path host) ".v2.pub"))
 (fn nonce [fd]
   (local text (s.line fd 33 5000))
   (assert (and (= 32 (length text)) (text:match "^%x+$")) "invalid Station challenge")
@@ -54,7 +51,7 @@
     (local c (channel fd secret false))
     (c.send (if (= :table (type action)) action {: action}))
     (local hello (c.receive 5000))
-    (assert (and (= hello.state :available) (= hello.permitVersion 3))
+    (assert (and (= hello.state :available) (= hello.permitVersion 4))
             "update the paired Mac to Cadet Station.app and enroll both Station identities")
     (assert (= hello.station (s.hex (key (pin host)))) "unexpected Station public identity")
     (local operation (if (= (type action) :table) action.action action))
@@ -153,4 +150,4 @@
         (when ?verify (?verify result))
         (close-job root c ?job result))))
   result)
-{: path : pin : credentials : key : channel : connect : port : work : replay : publication}
+{: path : pin : key : channel : connect : port : work : replay : publication}

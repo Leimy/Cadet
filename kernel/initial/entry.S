@@ -42,14 +42,20 @@ boot:
     b 1b
 2:  bl setup_gic
 #ifdef APPLE_VZ
-    // PCI slot 7, INTx 71. Route the console wake to PE 0.
+    // The board selects one of two console INTx lines, 71 or 72.
     mov x0,#0x10000000
+    ldr x2,=boot_grant
+    ldr x2,[x2,#56]
+    and x2,x2,#1
     mov w1,#128
+    lsl w1,w1,w2
     str w1,[x0,#0x88]
-    mov w2,#0xc0
-    strb w2,[x0,#0x447]
-    mov x2,#0x6238
-    str xzr,[x0,x2]
+    mov w3,#0xc0
+    add x4,x0,#0x447
+    strb w3,[x4,x2]
+    mov x4,#0x6238
+    add x4,x0,x4
+    str xzr,[x4,x2,lsl #3]
     str w1,[x0,#0x108]
     // Optional slot 1, INTx 65. Leave masked until its owner rearms it.
     ldr x2,=boot_grant

@@ -67,7 +67,8 @@ static int datagram(Message *segment,unsigned *calls) {
 
 long actor(const Startup *start) {
 #ifdef CADET_PAIRED
-    copy((u8 *)&server.keys,(const u8 *)(start+1),sizeof server.keys);
+    const IdentityGrant *grant=(const IdentityGrant *)(start+1);
+    if (grant->attached && !station_mount(&server.keys,grant)) __builtin_trap();
 #else
     (void)start;
 #endif

@@ -1,5 +1,5 @@
 ;; Private farm Station. The Mac loads user programs and relays frames.
-;; The guest owns both disks, the ticket guard and all grant decisions.
+;; The guest owns the disks, the ticket guard and all grant decisions.
 (local h (require :host))
 (local p (require :host.probe))
 (local stream (require :host.stream))
@@ -7,10 +7,18 @@
 (fn row [...] (table.concat [...] "\t"))
 (fn owner [_ cfg use]
   (local peer (os.getenv :CADET_PINNED_WORKER))
-  (local credentials (when peer ((. (require :linda.channel) :credentials) peer)))
+  (local pin (when peer
+               (local channel (require :linda.channel))
+               (channel.key (channel.pin peer))))
   (local (wire inherited) (h.pair))
-  (local args ["build/vz/machine" (tostring cfg.cpus) "build/vz/station.img"
+  (local args [(if peer "build/vz/identity-machine" "build/vz/machine") (tostring cfg.cpus) "build/vz/station.img"
                cfg.env.CADET_STATION_VOLUME cfg.env.CADET_STATION_BOOK (tostring (inherited:fd))])
+  (when pin
+    (local disk (.. (os.getenv :HOME) "/.cadet-worker/runtime/identity.raw"))
+    (local (kind size private) (h.info disk))
+    (assert (and (= kind :file) (= size 1048576) private) "Missing private Station identity Space")
+    (table.insert args disk)
+    (table.insert args :open))
   (with-open [link wire pass inherited vm (h.spawn args pass)]
     (pass:close)
     (fn read [n]
@@ -25,9 +33,11 @@
     (each [i name (ipairs [:nic :ipv4 :udp "sql/station" "sql/book-entry"])]
       (local elf (p.read (.. "build/vz/" name ".elf")))
       (assert (<= 1 (length elf) 65536))
-      (when (and credentials (= name :udp)) (vm:send (words 0)))
+      (when (and pin (= name :udp)) (vm:send (words 0)))
       (vm:send (.. (words (length elf)) (stream.compress elf)))
-      (when (and credentials (= name :udp)) (vm:send (.. (h.key) (h.key) credentials)))
+      (when (and pin (= name :udp))
+        (p.same (read 1) [(tonumber "4341444554494431" 16)])
+        (vm:send (.. pin (words 0))))
       (when (< i 5) (p.same (read 1) [i])))
     (vm:send (words (if (os.getenv :CADET_TEST_FARM) 2 0)))
     (p.same (read 4) [(tonumber "43414445544e02" 16) 0x43414445540f hz 183])

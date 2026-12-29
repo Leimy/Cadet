@@ -77,11 +77,16 @@ fi
 echo "40904ada5c7ee4f7741733e38b69a30a4b0561cbffba5ffe7c2dce16136d540251ec0d9056ff606510d3b5b708fb8a40db7e0870d4a0b2dc17ba2bfb880f8965  $archive" | shasum -a 512 -c -
 tar -xzf "$archive" -C "$d"
 crypto="$d/monocypher-4.0.3/src"
+compile mac/board/entropy.adb
+"$gcc" -DCADET_VOLUME -c disk/registers.S -o "$d/volume.o"
 for role in udp client-udp; do
     out=$role
     if [ "$role" = client-udp ]; then out=paired-udp; fi
     ./native/link.sh "$d/$out.elf" "net/$role.c" "$d/datagrams.o" -DCADET_PAIRED \
-        -ffunction-sections -fdata-sections -Wl,--gc-sections -I"$crypto" net/paired.c "$crypto/monocypher.c"
+        -ffunction-sections -fdata-sections -Wl,--gc-sections -I"$crypto" -Inet net/paired.c net/identity.c mac/board/identity-device.c \
+        "$d/entropy.o" "$d/volume.o" "$d/sql/virtblk.o" "$d/sql/local_block.o" "$crypto/monocypher.c"
+    # The block driver reserves the private scratch range starting at +1312.
+    aarch64-elf-size "$d/$out.elf" | awk 'NR==2 && $2+$3>1280 {exit 1}'
 done
 "$gcc" --RTS=build/rts -gnat2022 -mgeneral-regs-only -O3 -fno-pie -Ilinda -c linda/tiles.adb -o "$d/tiles.o"
 compile linda/rays.adb

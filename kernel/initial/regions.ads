@@ -107,7 +107,8 @@ package Regions with Pure, SPARK_Mode is
    Board_Base : constant Pages.Slot := 1024 + 16#170#; -- VA 0x40170000
    subtype Setup is Pages.Slot range Board_Base - 5 .. Board_Base + 13;
    --  Independent, boot-pinned image and polled device windows.
-   type Extension is (Large_Image, Second_Device, Other_Image, Third_Device);
+   type Extension is (Large_Image, Second_Device, Other_Image, Third_Device,
+                      Fourth_Device, Fifth_Device);
    function Executable (Kind : Extension; J : Pages.Slot) return Boolean is
      ((Kind = Large_Image and J = 517) or (Kind = Other_Image and J = 519));
    function Extra (Kind : Extension; J : Pages.Slot) return Word

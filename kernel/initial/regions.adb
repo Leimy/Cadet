@@ -93,8 +93,9 @@ package body Regions with SPARK_Mode is
       J : constant Pages.Slot := Board_Base;
    begin
       if Apple then
-         for N in 0 .. 3 loop
-            T (J + N) := ((if N = 3 then 16#4000_8000# else 16#4002_8000# + 32768 * Word (N))) or User_RW or 4;
+         --  Fixed Apple PCI configuration pages, visible to init only.
+         for N in 0 .. 5 loop
+            T (J + N) := ((if N = 5 then 16#4000_8000# else 16#4002_8000# + 32768 * Word (N))) or User_RW or 4;
          end loop;
          return;
       end if;
@@ -144,11 +145,19 @@ package body Regions with SPARK_Mode is
       elsif Kind = Other_Image then
          if J = 519 then return (Bias + 16#40E0_0000#) or (User_RX - 2); end if;
          if J = 520 then return (Bias + 16#4100_0000#) or (User_RW - 2); end if;
+      elsif Kind = Fifth_Device then
+         if not Apple then return 0; end if;
+         if J = Leaf (2) then return 16#7041_C000# or User_RW; end if;
+         if J in Leaf_At (16#400C_8000#) .. Leaf_At (16#400C_A000#) then
+            return (16#5500_0000# + (case J - Leaf_At (16#400C_8000#) is
+              when 0 => 0, when 1 => 4096, when others => 16384)) or User_RW or 4;
+         end if;
+      elsif Kind = Fourth_Device and not Apple then return 0;
       elsif J in Leaf (0) .. Leaf (1) then
-         return (Bias + (if Kind = Third_Device then 16#4041_8000# else 16#4041_3000#) + Word (J - Leaf (0)) * 4096) or User_RW;
+         return (Bias + (if Kind = Fourth_Device then 16#4041_A000# elsif Kind = Third_Device then 16#4041_8000# else 16#4041_3000#) + Word (J - Leaf (0)) * 4096) or User_RW;
       elsif J in Leaf (8) .. Leaf (11) then
          if Apple then
-            return ((if Kind = Third_Device then 16#5200_0000# else 16#5100_0000#)
+            return ((if Kind = Fourth_Device then 16#5400_0000# elsif Kind = Third_Device then 16#5200_0000# else 16#5100_0000#)
                     + (case J - Leaf (8) is when 0 => 0, when 1 => 4096,
                          when 2 => 32768, when others => 16384)) or User_RW or 4;
          end if;
@@ -160,6 +169,7 @@ package body Regions with SPARK_Mode is
    procedure Attach_Extra (T : in out Pages.Tables; Kind : Extension; Success : out Boolean) is
    begin
       Success := False;
+      if not Apple and Kind in Fourth_Device | Fifth_Device then return; end if;
       for J in Pages.Slot loop
          if Extra (Kind, J) /= 0 and T (J) /= 0 then return; end if;
          pragma Loop_Invariant (for all K in 0 .. J => Extra (Kind, K) = 0 or T (K) = 0);

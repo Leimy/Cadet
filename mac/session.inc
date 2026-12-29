@@ -47,6 +47,21 @@ static void session(int fd) {
             if (memcmp(&q,&previous,16+n)) exit(2);
         } else {
             if (q.sequence!=previous.sequence+1) exit(2);
+#ifdef CADET_ONLY_WORKER
+            // The guest requests its one unlock grant at the UDP launch
+            // boundary. Preserve exactly-once console retries. No host
+            // interpreter, argument, temporary file or log sees this word.
+            if (!unlockSent && n==8 && q.data[0]==0x4341444554494431ULL) {
+                if (write(1,q.data,8)!=8) exit(1);
+                unlockRequested=YES;
+                answer.size=0;
+            } else if (unlockRequested && !n) {
+                volumeUnlock(answer.data);
+                answer.size=32;
+                unlockRequested=NO;
+                unlockSent=YES;
+            } else
+#endif
             if (n) {
                 // Finish delivery to the worker even if the socket retires.
                 const char *p=(const char *)q.data;

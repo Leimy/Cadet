@@ -36,9 +36,10 @@ static void hkdf(const Handshake *h,const uint8_t *input,unsigned n,
     crypto_wipe(one,65);
     crypto_wipe(two,64);
 }
-static int mix_dh(Handshake *h,const uint8_t local[32],const uint8_t peer[32]) {
+static int mix_dh(Handshake *h,const Credentials *k,int ephemeral,const uint8_t peer[32]) {
     uint8_t shared[32];
-    crypto_x25519(shared,local,peer);
+    if (ephemeral) crypto_x25519(shared,k->seed,peer);
+    else identity_agree(k->local,shared,peer);
     if (!crypto_verify32(shared,zero)) return 0;
     hkdf(h,shared,32,h->chain,64,h->key);
     crypto_wipe(shared,32);
@@ -52,10 +53,10 @@ static void mix_hash(Handshake *h,const uint8_t *data,unsigned n) {
     crypto_blake2b_final(&ctx,h->hash);
 }
 static int begin(Handshake *h,const Credentials *k,int responder,const uint8_t *context,unsigned n) {
-    uint8_t local[32];
-    if (!crypto_verify32(k->seed,zero) || !crypto_verify32(k->local,zero) ||
+    const uint8_t *local;
+    if (!crypto_verify32(k->seed,zero) || !k->local ||
         !crypto_verify32(k->peer,zero)) return 0;
-    crypto_x25519_public_key(local,k->local);
+    local=identity_public(k->local);
     if (!crypto_verify32(local,k->peer)) return 0;
     copy_bytes(h->chain,protocol,64);
     copy_bytes(h->hash,protocol,64);
@@ -89,15 +90,15 @@ static int payload(Handshake *h,int writing,uint8_t *p,unsigned n) {
 static int first_message(Handshake *h,const Credentials *k,int writing,uint8_t *p,unsigned n) {
     if (writing) crypto_x25519_public_key(p,k->seed);
     mix_hash(h,p,32);
-    return mix_dh(h,writing?k->seed:k->local,writing?k->peer:p) &&
-           mix_dh(h,k->local,k->peer) && payload(h,writing,p+32,n);
+    return mix_dh(h,k,writing,writing?k->peer:p) &&
+           mix_dh(h,k,0,k->peer) && payload(h,writing,p+32,n);
 }
 static int second_message(Handshake *h,const Credentials *k,const uint8_t *remote_e,
                           int writing,uint8_t *p,unsigned n,Session *s) {
     if (writing) crypto_x25519_public_key(p,k->seed);
     mix_hash(h,p,32);
-    if (!mix_dh(h,k->seed,writing?remote_e:p) ||
-        !mix_dh(h,writing?k->seed:k->local,writing?k->peer:p) ||
+    if (!mix_dh(h,k,1,writing?remote_e:p) ||
+        !mix_dh(h,k,writing,writing?k->peer:p) ||
         !payload(h,writing,p+32,n)) return 0;
     hkdf(h,zero,0,s->request,32,s->reply);
     s->count=0;

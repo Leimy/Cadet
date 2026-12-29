@@ -44,10 +44,16 @@ package body Virtblk with SPARK_Mode is
       W8 (BAR+20, 3);
       W32 (BAR, 0);
       V := R32 (BAR+4);
-      -- Require a writable device supporting explicit cache flushes.
-      if (V and 16#220#) /= 16#200# then return; end if;
-      W32 (BAR+8, 0);
-      W32 (BAR+12, 16#200#);
+      -- The optional third volume may be physically read-only. Other
+      -- endpoints still require a writable device with explicit flush.
+      if Local and IOVA = 16#7041_A000# and (V and 32) /= 0 then
+         W32 (BAR+8, 0);
+         W32 (BAR+12, 32);
+      else
+         if (V and 16#220#) /= 16#200# then return; end if;
+         W32 (BAR+8, 0);
+         W32 (BAR+12, 16#200#);
+      end if;
       W32 (BAR, 1);
       V := R32 (BAR+4);
       if (V and Features) /= Features then return; end if;

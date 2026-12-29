@@ -5,7 +5,7 @@ out=$PWD/build/linda/model
 java=${JAVA:-$PWD/build/caps/tools/jre/Contents/Home/bin/java}
 jar=${TLA_JAR:-$PWD/build/caps/tools/tla2tools.jar}
 mkdir -p "$out"
-cp linda/model/Station.* linda/model/Admission.* linda/model/Delivery.* linda/model/Projection.* linda/model/Pipeline.* linda/model/Batches.* linda/model/Tickets.* linda/model/Shipments.* "$out/"
+cp linda/model/Identity.* linda/model/Station.* linda/model/Admission.* linda/model/Delivery.* linda/model/Projection.* linda/model/Pipeline.* linda/model/Batches.* linda/model/Tickets.* linda/model/Shipments.* "$out/"
 cd "$out"
 model=Station
 run_model() {
@@ -29,6 +29,9 @@ run_model() {
     fi
 }
 run_model Station
+model=Identity
+run_model Identity
+run_model Replace 'Invariant Stable is violated'
 model=Tickets
 run_model Tickets
 run_model OldRevision 'Invariant Current is violated'

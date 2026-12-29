@@ -18,14 +18,22 @@ done
 crypto=build/vz/monocypher-4.0.3/src
 cc -std=c17 -O2 -Wall -Werror -I"$crypto" net/check-paired.c "$crypto/monocypher.c" -o "$tmp/records"
 "$tmp/records"
+# Keep the portable EL0 code free of Apple SDK and AArch64 dependencies.
+for src in net/identity.c net/paired.c "$crypto/monocypher.c"; do
+    clang -target x86_64-unknown-linux-gnu -ffreestanding -std=c17 -O2 -Wall -Werror \
+        -I"$crypto" -c "$src" -o "$tmp/$(basename "$src").amd64.o"
+done
+echo "PASS freestanding Linux AMD64 object build for identity, paired transport and Monocypher"
 cd "$app/Contents/Resources"
 test -s build/vz/reconcile.elf
+test -x build/vz/identity-machine
+if find "$app" \( -name identity -o -name identity.raw -o -name '*.pub' -o -name pair \) | grep .; then exit 1; fi
 test ! -e linda/station-service.fnl
 if grep -E 'launchctl|LaunchAgents|nohup' linda/*.fnl; then exit 1; fi
 ditto -x -k build/mac/Cadet-Station-arm64.zip "$tmp"
 station="$tmp/Cadet Station.app"
 codesign --verify --deep --strict "$station"
-if find "$station" \( -name '*.fnl' -o -name host-fnl -o -name pair -o -name identity -o -name desktop.pub -o -name '*.raw' \) | grep .; then exit 1; fi
+if find "$station" \( -name '*.fnl' -o -name host-fnl -o -name pair -o -name identity -o -name '*.pub' -o -name '*.raw' \) | grep .; then exit 1; fi
 for executable in "$station"/Contents/MacOS/*; do
     if strings "$executable" | grep -E 'host-fnl|/usr/bin/ssh|launchctl'; then exit 1; fi
 done

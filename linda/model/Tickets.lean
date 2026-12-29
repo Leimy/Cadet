@@ -96,4 +96,15 @@ theorem authenticatedButFenced (pin record : Channel) (old : Attempt)
 #print axioms fenced
 #print axioms wrongWorker
 #print axioms terminal
+-- For an already published identity, mounting cannot mint a new name.
+-- Authentication and the devices are abstract inputs.
+def reopen (sealedId : Option Nat) (unlocked valid : Bool) : Option Nat :=
+  if unlocked && valid then sealedId else none
+
+theorem sameIdentity (sealedId : Option Nat) (unlocked valid : Bool) (id : Nat)
+    (mounted : reopen sealedId unlocked valid = some id) :
+    sealedId = some id ∧ unlocked = true ∧ valid = true := by
+  cases unlocked <;> cases valid <;> simp_all [reopen]
+
+#print axioms sameIdentity
 end Tickets

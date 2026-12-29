@@ -1,12 +1,14 @@
 // One pinned peer per EL0 transport. Only public keys cross at enrollment.
 #pragma once
-#include <stdint.h>
+#include "identity.h"
 
 enum { PAIRED_PORT=7003, KEY_OFFER=52, KEY_ACCEPT=52 };
 typedef struct {
-    uint8_t seed[32],local[32],peer[32];
+    uint8_t seed[32],peer[32];
+    const Identity *local;
 } Credentials;
-_Static_assert(sizeof(Credentials)==96,"UDP startup page");
+_Static_assert(sizeof(IdentityGrant)==80,"UDP startup page");
+int station_mount(Credentials *keys,const IdentityGrant *grant);
 typedef struct {
     uint8_t request[32],reply[32];
     uint32_t count;

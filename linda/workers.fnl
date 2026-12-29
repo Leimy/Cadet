@@ -22,12 +22,13 @@
     (when (not (h.info file)) (p.write file (.. (h.key) (h.key))))
     (local archive "build/mac/Cadet-Station-arm64.zip")
     (local zip (p.read archive))
+    (local pin (api.pin host))
+    (local prior (when (h.info pin) (api.key pin)))
+    (local mode (if prior "--public" "--identity"))
     (var desktop nil)
     ((require :host.temporary) (fn [tmp]
       (p.run ["ditto" "-x" "-k" archive tmp])
-      (set desktop (public-key (p.run [(.. tmp "/Cadet Station.app/Contents/MacOS/Cadet Station") "--identity"] 40)))))
-    (local pin (api.pin host))
-    (local prior (when (h.info pin) (api.key pin)))
+      (set desktop (public-key (p.run [(.. tmp "/Cadet Station.app/Contents/MacOS/Cadet Station") mode] 40)))))
     ;; Keep the pairing off the command line and out of the app. Refuse
     ;; to change an existing pairing, even if this laptop lost its key.
     (local setup
@@ -38,16 +39,18 @@
          "tmp=$(mktemp -d \"$base/install.XXXXXXXX\")"
          "trap 'rm -rf \"$tmp\"' EXIT"
          "dd bs=1 count=32 2>/dev/null > \"$tmp/pair\""
-         "dd bs=1 count=32 2>/dev/null > \"$tmp/desktop.pub\""
-         "test $(wc -c < \"$tmp/desktop.pub\") -eq 32"
+         "dd bs=1 count=32 2>/dev/null > \"$tmp/desktop-v2.pub\""
+         "test $(wc -c < \"$tmp/desktop-v2.pub\") -eq 32"
          "cat > \"$tmp/app.zip\""
          "ditto -x -k \"$tmp/app.zip\" \"$tmp\""
          "codesign --verify --deep --strict \"$tmp/Cadet Station.app\""
          "pair=$base/runtime/pair"
          "if test -e \"$pair\"; then cmp -s \"$tmp/pair\" \"$pair\" || { echo 'Pairing mismatch. Existing pairing preserved.' >&2; exit 1; }; else mv \"$tmp/pair\" \"$pair\"; fi"
-         "pin=$base/runtime/desktop.pub"
-         "if test -e \"$pin\"; then cmp -s \"$tmp/desktop.pub\" \"$pin\" || { echo 'Desktop identity changed. Existing pin preserved.' >&2; exit 1; }; else mv \"$tmp/desktop.pub\" \"$pin\"; fi"
-         "\"$tmp/Cadet Station.app/Contents/MacOS/Cadet Station\" --identity"
+         "pin=$base/runtime/desktop-v2.pub"
+         "if test -e \"$pin\"; then cmp -s \"$tmp/desktop-v2.pub\" \"$pin\" || { echo 'Desktop identity changed. Existing pin preserved.' >&2; exit 1; }; else mv \"$tmp/desktop-v2.pub\" \"$pin\"; fi"
+         (.. "open -n -W -g --stdout \"$tmp/public\" --stderr \"$tmp/report\" \"$tmp/Cadet Station.app\" --args " mode)
+         "test -s \"$tmp/public\" || { cat \"$tmp/report\" >&2; exit 1; }"
+         "cat \"$tmp/public\""
          "dst=\"$HOME/Applications/Cadet Station.app\""
          "if test -e \"$dst\"; then test \"$(/usr/libexec/PlistBuddy -c 'Print :CFBundleIdentifier' \"$dst/Contents/Info.plist\")\" = com.leimy.cadet.station || exit 1; fi"
          "ditto \"$tmp/Cadet Station.app\" \"$dst\""

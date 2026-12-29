@@ -45,18 +45,26 @@ package body Network with SPARK_Mode is
    begin
       Require (PC /= 0);
       Startup := (1, 48, Offset + Word (I + 1), 0, Hz, Offset + Word (I + 1), others => 0);
-      --  Boot randomness, local identity and peer pin after the headless
-      --  UDP image. Only that actor gets the extension to its launch page.
+      --  Private bootstrap. The local unlock provider supplies four
+      --  words on demand. Peer pin and enrollment mode follow on stdin.
       if Platform.Apple and then Seeded then
-         for J in 6 .. 17 loop
+         Put (16#4341_4445_5449_4431#);
+         Flush (Port);
+         for J in 6 .. 14 loop
             Read (N);
             Startup (J) := N;
          end loop;
+         Startup (15) := 1;
       end if;
       Control (8, PC, 20 + 2 * (Offset + Word (I)), 0, 0, R);
       Require (R.Status = 0);
       Id := R.Value;
       Actors (I).Id := Id;
+      if Platform.Apple and then Seeded then
+         Startup := (others => 0);
+         Call (20, Id, 5);
+         Call (20, Id, 6);
+      end if;
       if I = 0 then
          Call (9, Id, 14, 16#400C_4000#, 1);
          Call (9, Id, 15, 16#400C_5000#, 0);

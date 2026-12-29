@@ -4,8 +4,8 @@ with Vsock;
 with Services; use Services;
 with Desktop_Ports; use Desktop_Ports;
 
---  First-actor-only PCI pages. The two polled disks use slots 5,6.
---  Slot 7 carries vsock. Slot 1 is present on the networked board.
+--  The Apple board enumerates optional devices before or after vsock.
+--  Keep device selection and BAR programming in init, outside Keel.
 procedure Network_Start (Role, Hz, CPUs, Grant, Period : Word) with SPARK_Mode is
    function Read (A : Word) return Word with Import, Convention => C,
      External_Name => "read_word", Volatile_Function, Global => (Input => Environment);
@@ -15,7 +15,8 @@ procedure Network_Start (Role, Hz, CPUs, Grant, Period : Word) with SPARK_Mode i
      External_Name => "write_word", Global => (In_Out => Environment), Always_Terminates;
    procedure Barrier with Import, Convention => C, External_Name => "barrier",
      Global => (In_Out => Environment), Always_Terminates;
-   Device : Word;
+   Device, Page : Word;
+   Disks : Natural range 0 .. 3 := 0;
    procedure Configure (Page, Id, BAR, Flags : Word) is
       Value : Word;
    begin
@@ -29,13 +30,25 @@ procedure Network_Start (Role, Hz, CPUs, Grant, Period : Word) with SPARK_Mode i
    end Configure;
 begin
    if Role = 0 then
-      Configure (16#4017_0000#, 16#1042_1AF4#, 16#5100_0000#, 16#406#);
-      Configure (16#4017_1000#, 16#1042_1AF4#, 16#5200_0000#, 16#406#);
-      Configure (16#4017_2000#, 16#1053_1AF4#, 16#5000_0000#, 6);
-      Device := Read (16#4017_3000#);
-      if Device = 16#1041_1AF4# then
-         Configure (16#4017_3000#, Device, 16#5300_0000#, 6);
-      end if;
+      for Slot in Word range 0 .. 5 loop
+         Page := 16#4017_0000# + Slot * 4096;
+         Device := Read (Page);
+         case Device is
+            when 16#1042_1AF4# =>
+               case Disks is
+                  when 0 => Configure (Page, Device, 16#5100_0000#, 16#406#);
+                  when 1 => Configure (Page, Device, 16#5200_0000#, 16#406#);
+                  when 2 => Configure (Page, Device, 16#5400_0000#, 16#406#);
+                  when others => Fail;
+               end case;
+               Disks := Disks + 1;
+            when 16#1053_1AF4# => Configure (Page, Device, 16#5000_0000#, 6);
+            when 16#1041_1AF4# => Configure (Page, Device, 16#5300_0000#, 6);
+            when 16#1044_1AF4# => Configure (Page, Device, 16#5500_0000#, 16#406#);
+            when others => null;
+         end case;
+      end loop;
+      Require (Disks >= 2);
    end if;
    if Role = Driver then
       declare

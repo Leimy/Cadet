@@ -79,6 +79,8 @@ done
 for f in host-fnl cadet-repl live-repl controller store; do codesign --force --sign - "$bin/$f"; done
 codesign --force --sign - --entitlements mac/virtualization.plist "$bin/machine"
 codesign --force --sign - --entitlements mac/virtualization.plist "$bin/paint"
+cp build/vz/identity-machine "$bin/identity-machine"
+ln -s ../../../MacOS/identity-machine "$res/build/vz/identity-machine"
 ln -s ../../../MacOS/machine "$res/build/vz/machine"
 ln -s ../../../MacOS/host-fnl "$res/build/policy/host-fnl"
 codesign --force --sign - "$app"

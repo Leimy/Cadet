@@ -82,7 +82,7 @@ static void job(Guest *g,Wire *w,int server,struct sockaddr_in client,BOOL *used
     require(query || replay || [action isEqual:@"paint"] || [action isEqual:@"sum"],@"Unknown operation");
     NSMutableDictionary *reply=[@{@"state":@"available",@"station":stationID,@"pid":@(g->pid),
         @"workers":@(cpus==34?32:0),@"cpus":@(cpus),@"paintVersion":@7,@"rays":@4,
-        @"mergeVersion":@2,@"rejoinVersion":@2,@"permitVersion":@3,@"instance":instance} mutableCopy];
+        @"mergeVersion":@2,@"rejoinVersion":@2,@"permitVersion":@4,@"instance":instance} mutableCopy];
     if (query && request[@"projection"]) {
         require(identifier(request[@"space"]),@"Invalid parent");
         reply[@"publication"]=offer(request[@"space"],request[@"projection"])?:@"missing";
@@ -180,37 +180,57 @@ static NSData *loadPrivate(NSString *name) {
     require(key.length==32,@"Cannot read pairing");
     return key;
 }
-// Only the explicit installation command can create a new Station.
-// An ordinary restart must never silently rotate a missing identity.
-static void enroll(void) {
-    privateDirectory(root,YES);
+// Only an explicit enrollment can attach a new writable volume. Normal
+// starts fail closed and open the existing identity Space read-only.
+static NSString *finalVolume;
+static void publishVolume(void) {
+    if (!creating) return;
+    require(!renamex_np(identityVolume.fileSystemRepresentation,finalVolume.fileSystemRepresentation,RENAME_EXCL),
+            @"Could not publish identity Space");
+    identityVolume=finalVolume;
+    creating=NO;
+}
+static void volume(BOOL enroll) {
     NSString *runtime=[root stringByAppendingPathComponent:@"runtime"];
-    privateDirectory(runtime,YES);
-    NSString *path=[runtime stringByAppendingPathComponent:@"identity"];
-    if (![[NSFileManager defaultManager] fileExistsAtPath:path]) {
-        uint8_t seed[32];
-        arc4random_buf(seed,sizeof seed);
-        NSData *data=[NSData dataWithBytes:seed length:32];
-        memset_s(seed,sizeof seed,0,sizeof seed);
-        require([data writeToFile:path options:NSDataWritingWithoutOverwriting error:nil],@"Cannot create Station identity");
-        int fd=open(path.fileSystemRepresentation,O_RDONLY|O_NOFOLLOW|O_CLOEXEC);
-        require(fd>=0 && fsync(fd)==0,@"Cannot persist identity");
+    privateDirectory(runtime,enroll);
+    identityVolume=[runtime stringByAppendingPathComponent:@"identity.raw"];
+    creating=NO;
+    struct stat st;
+    if (lstat(identityVolume.fileSystemRepresentation,&st)<0 && errno==ENOENT && enroll) {
+        creating=YES;
+        finalVolume=identityVolume;
+        identityVolume=[finalVolume stringByAppendingPathExtension:NSUUID.UUID.UUIDString];
+        int fd=open(identityVolume.fileSystemRepresentation,O_CREAT|O_EXCL|O_WRONLY|O_NOFOLLOW,0600);
+        require(fd>=0,@"Cannot provision identity volume");
+        BOOL ok=!ftruncate(fd,1048576) && !fsync(fd);
         close(fd);
+        if (!ok) unlink(identityVolume.fileSystemRepresentation);
+        require(ok,@"Cannot flush identity volume");
     }
-    identitySeed=loadPrivate(@"identity");
+    require(!lstat(identityVolume.fileSystemRepresentation,&st) && S_ISREG(st.st_mode) &&
+            st.st_uid==getuid() && !(st.st_mode&077) && st.st_size==1048576,@"Missing identity Space");
+}
+static void enroll(BOOL allowCreate) {
+    privateDirectory(root,YES);
+    volume(allowCreate);
     parentPin=[NSMutableData dataWithLength:32]; // enrollment has no peer
     Guest g={.lock=-1};
     @try {
         boot(&g,nil,10);
+        retire(&g);
+        publishVolume();
         puts(stationID.UTF8String);
-    } @finally { retire(&g); }
+    } @finally {
+        retire(&g);
+        if (creating) unlink(identityVolume.fileSystemRepresentation);
+    }
 }
 static void serve(void) {
     privateDirectory(root,YES);
     privateDirectory([root stringByAppendingPathComponent:@"runtime"],NO);
     NSData *key=loadPrivate(@"pair");
-    identitySeed=loadPrivate(@"identity");
-    parentPin=loadPrivate(@"desktop.pub");
+    volume(NO);
+    parentPin=loadPrivate(@"desktop-v2.pub");
     address=localAddress();
     instance=nonce();
     int guard=privateLock([root stringByAppendingPathComponent:@"running.lock"]),server=-1;
@@ -257,7 +277,7 @@ static void serve(void) {
 static void exercise(void) {
     root=[NSTemporaryDirectory() stringByAppendingPathComponent:NSUUID.UUID.UUIDString];
     privateDirectory(root,YES);
-    identitySeed=tagBytes(@"e61ef9919cde45dd5f82166404bd08e38bceb5dfdfded0a34c8df7ed542214d1");
+    fixture=YES;
     parentPin=bytes(nonce());
     NSString *space=nonce(),*challenge=[nonce() stringByAppendingString:nonce()];
     NSData *key=bytes(nonce());
@@ -265,9 +285,9 @@ static void exercise(void) {
     for (int trial=0;trial<5;trial++) @autoreleasepool {
         Guest g={.lock=-1};
         @try {
+            volume(trial==0);
             boot(&g,nil,10);
-            require([stationID isEqual:@"6bc3822a2aa7f4e6981d6538692b3cdf3e6df9eea6ed269eb41d93c22757b75a"],
-                    @"Guest returned the wrong public identity");
+            require(stationID.length==64,@"Missing public key");
             Wire w={.key=key,.challenges=challenge};
             NSData *tag=mac(trial==4?bytes(nonce()):key,prefix,bytes([space stringByAppendingString:g.child]));
             if (trial==3) w.challenges=[nonce() stringByAppendingString:nonce()];
@@ -275,10 +295,25 @@ static void exercise(void) {
             BOOL allowed=admit(&g,&w,5,trial==1?nonce():space,tag,asset(@"reconcile.elf"));
             require(allowed==(trial==0),@"Permit check failed");
         } @finally { retire(&g); }
+        publishVolume();
     }
+    int fd=open(identityVolume.fileSystemRepresentation,O_RDWR|O_NOFOLLOW);
+    unsigned char b;
+    require(fd>=0 && pread(fd,&b,1,480)==1,@"Read disposable Space");
+    b ^= 1;
+    require(pwrite(fd,&b,1,480)==1 && !fsync(fd),@"Change disposable Space");
+    close(fd);
+    Guest broken={.lock=-1};
+    BOOL rejected=NO;
+    @try { boot(&broken,nil,10); }
+    @catch (NSException *err) { rejected=[err.reason isEqual:@"Guest refused the identity Space"]; }
+    @finally { retire(&broken); }
+    require(rejected,@"Damaged Space did not fail closed");
+    unlink(identityVolume.fileSystemRepresentation);
+    rmdir([root stringByAppendingPathComponent:@"runtime"].fileSystemRepresentation);
     rmdir([root stringByAppendingPathComponent:@"projections"].fileSystemRepresentation);
     rmdir(root.fileSystemRepresentation);
-    puts("PASS stable X25519 identity across five paired Keel boots, HMAC interoperability, wrong parent, child, session and key rejected");
+    puts("PASS stable X25519 identity across five paired Keel boots, corrupt Space rejected, HMAC interoperability, wrong parent, child, session and key rejected");
 }
 
 @interface Station : NSObject<NSApplicationDelegate>
@@ -341,8 +376,8 @@ int main(int argc,char **argv) {
         root=[NSHomeDirectory() stringByAppendingPathComponent:@".cadet-worker"];
         resources=NSBundle.mainBundle.resourcePath;
         cpus=VZVirtualMachineConfiguration.maximumAllowedCPUCount>=34?34:10;
-        if (argc==2 && !strcmp(argv[1],"--identity")) {
-            @try { enroll(); } @catch(NSException *e) { fprintf(stderr,"%s\n",e.reason.UTF8String); return 1; }
+        if (argc==2 && (!strcmp(argv[1],"--identity") || !strcmp(argv[1],"--public"))) {
+            @try { enroll(!strcmp(argv[1],"--identity")); } @catch(NSException *e) { fprintf(stderr,"%s\n",e.reason.UTF8String); return 1; }
             return 0;
         }
         if (argc==2 && !strcmp(argv[1],"--check")) {

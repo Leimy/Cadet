@@ -15,8 +15,13 @@ long actor(const Startup *start) {
     // Expose only the public identity to the private enrollment console.
     // Keep it beyond both ring cells on the UDP -> IPv4 reply page.
     _Static_assert(CAPACITY*sizeof(Cell)<=STRIDE-40,"no space for public identity");
-    const Credentials *keys=(const Credentials *)(start+1);
-    crypto_x25519_public_key((u8 *)(BELOW_OUT+STRIDE-32),keys->local);
+    Credentials local_keys;
+    const Credentials *keys=&local_keys;
+    if (!station_mount(&local_keys,(const IdentityGrant *)(start+1))) {
+        __atomic_store_n((u64 *)(BELOW_OUT+STRIDE-40),2,__ATOMIC_RELEASE);
+        for (;;) cadet_wait();
+    }
+    copy((u8 *)(BELOW_OUT+STRIDE-32),identity_public(keys->local),32);
     __atomic_store_n((u64 *)(BELOW_OUT+STRIDE-40),1,__ATOMIC_RELEASE);
 #else
     (void)start;

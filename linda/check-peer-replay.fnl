@@ -98,12 +98,13 @@
             (s.send owner {:action :attach : client :workerKey (s.hex c.token)})
             (assert (= (s.hex c.token) (. (h.json (s.line owner)) :token)))
             (c.send {:space state.space :volatile true})
-            (assert (= :failed (. (c.receive 20000) :state)))
-            (s.send owner {:action :detach})
-            (assert (= :detached (. (h.json (s.line owner)) :status)))
-            (local now (status))
-            (assert (and (= state.cursor now.cursor) (= (+ state.frames 1) now.frames)))
-            (print "PASS valid host permit, unpaired guest refused before any Space request" hello.station)))))))
+            ;; On failure either endpoint can observe EOF first. Closing
+            ;; the owner releases the route even if the worker already did.
+            (assert (= :failed (. (c.receive 20000) :state))))
+          (local now (status))
+          (assert (and (= 0 now.clients) (= state.boot now.boot)
+                       (= state.cursor now.cursor) (= (+ state.frames 1) now.frames)))
+          (print "PASS valid host permit, unpaired guest refused before any Space request" hello.station))))))
 (fn manual [root]
   (unpaired root)
   (local lost (lose root))

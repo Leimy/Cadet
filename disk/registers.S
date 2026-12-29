@@ -2,7 +2,9 @@
 .text
 .global block_bus_address
 block_bus_address:
-#ifdef APPLE_VZ
+#ifdef CADET_VOLUME
+    ldr x0,=0x7041a000
+#elif defined(APPLE_VZ)
     adr x0,block_bus_address
     ldr x1,=0x40e00000
     cmp x0,x1

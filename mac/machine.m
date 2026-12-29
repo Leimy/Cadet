@@ -12,6 +12,9 @@ static VZVirtioSocketListener *listener;
 static VZVirtioSocketConnection *channel;
 #include "dma-peer.inc"
 #else
+#ifdef CADET_ONLY_WORKER
+#include "unlock.inc"
+#endif
 #include "session.inc"
 #ifndef CADET_ONLY_WORKER
 #include "station.inc"
@@ -39,7 +42,15 @@ static Machine *owner;
 static VZVirtualMachine *machine;
 int main(int argc, char **argv) {
     @autoreleasepool {
+#ifdef CADET_ONLY_WORKER
+        if (argc!=8) return 2;
+        BOOL node=YES;
+        createVolume=!strcmp(argv[7],"create") || !strcmp(argv[7],"test-create");
+        fixtureVolume=!strcmp(argv[7],"test") || !strcmp(argv[7],"test-create");
+        if (!createVolume && !fixtureVolume && strcmp(argv[7],"open")) return 2;
+#else
         BOOL node=argc==6;
+#endif
         if (argc!=5 && !node) return 2;
         BOOL worker=node && !strcmp(argv[3],"-");
         VZVirtualMachineConfiguration *c = [VZVirtualMachineConfiguration new];
@@ -53,7 +64,9 @@ int main(int argc, char **argv) {
         ((uint64_t *)image.mutableBytes)[0x20000/8+6]=c.CPUCount;
 #ifndef CADET_DMA_TRIAL
 #ifdef CADET_ONLY_WORKER
-        if (!worker || !nodeNIC(c,atoi(argv[5]),NO)) return 2;
+        if (!nodeNIC(c,atoi(argv[5]),!worker)) return 2;
+        ((uint64_t *)image.mutableBytes)[0x20000/8+7]=1; // vsock follows disk three
+        c.entropyDevices=@[[[VZVirtioEntropyDeviceConfiguration alloc] init]];
 #else
         const char *station=getenv("CADET_STATION");
         if (node) {
@@ -74,7 +87,7 @@ int main(int argc, char **argv) {
         c.socketDevices=@[[[VZVirtioSocketDeviceConfiguration alloc] init]];
         NSMutableArray *disks = [NSMutableArray new];
         NSError *error = nil;
-        // Keep PCI slots fixed. Image workers own just the second disk.
+        // Image workers have a blank first disk and a projection on disk two.
         NSMutableArray<NSURL *> *blanks=[NSMutableArray array];
         for (int i=3;i<=4;i++) {
             NSURL *url=[NSURL fileURLWithPath:@(argv[i])];
@@ -91,6 +104,14 @@ int main(int argc, char **argv) {
             check(error);
             [disks addObject:[[VZVirtioBlockDeviceConfiguration alloc] initWithAttachment:disk]];
         }
+#ifdef CADET_ONLY_WORKER
+        NSURL *volume=[NSURL fileURLWithPath:@(argv[6])];
+        VZDiskImageStorageDeviceAttachment *identity=[[VZDiskImageStorageDeviceAttachment alloc]
+            initWithURL:volume readOnly:!createVolume cachingMode:VZDiskImageCachingModeAutomatic
+            synchronizationMode:VZDiskImageSynchronizationModeFsync error:&error];
+        check(error);
+        [disks addObject:[[VZVirtioBlockDeviceConfiguration alloc] initWithAttachment:identity]];
+#endif
         c.storageDevices = disks;
         if (![c validateWithError:&error]) check(error);
         owner = [Machine new];

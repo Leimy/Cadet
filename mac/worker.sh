@@ -16,7 +16,7 @@ sed -e 's/com.leimy.cadet.studio/com.leimy.cadet.station/' -e 's/>Cadet</>Cadet 
 ' mac/Info.plist > "$app/Contents/Info.plist"
 cc -O2 -Wall -Werror -fobjc-arc -fobjc-arc-exceptions -framework Cocoa -framework Virtualization \
     mac/worker.m -o "$bin/Cadet Station"
-cc -O2 -Wall -Werror -fobjc-arc -DCADET_ONLY_WORKER -framework Foundation -framework Virtualization \
+cc -O2 -Wall -Werror -fobjc-arc -DCADET_ONLY_WORKER -framework Security -framework Foundation -framework Virtualization \
     mac/machine.m -o "$bin/machine"
 cp build/vz/paired.img build/vz/client-nic.elf build/vz/client-ipv4.elf \
     build/vz/client-service.elf build/vz/reconcile.elf build/vz/policy-entry.elf \
@@ -24,6 +24,7 @@ cp build/vz/paired.img build/vz/client-nic.elf build/vz/client-ipv4.elf \
 cp build/vz/paired-udp.elf "$res/client-udp.elf"
 cp build/vz/monocypher-4.0.3/LICENCE.md "$res/Monocypher.md"
 codesign --force --sign - --entitlements mac/virtualization.plist "$bin/machine"
+cp "$bin/machine" build/vz/identity-machine
 codesign --force --sign - "$app"
 codesign --verify --deep --strict "$app"
 ditto -c -k --keepParent "$app" "$tmp/Cadet-Station-arm64.zip"
