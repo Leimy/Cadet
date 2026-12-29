@@ -128,7 +128,8 @@
   (fn run [op]
     (local old (. r.tx 1))
     (if (= op 3)
-        (let [elf (p.read (if cfg.vz "build/vz/policy-entry.elf" "build/linda/farm/policy-entry.elf"))]
+        (let [elf (p.read (if cfg.resume "build/vz/reconcile.elf"
+                              cfg.vz "build/vz/policy-entry.elf" "build/linda/farm/policy-entry.elf"))]
           (local durable (and cfg.image (not cfg.volatile) cfg.projection))
           (local extra (if durable (let [entry (p.read "build/vz/sql/projection-entry.elf")]
                                       (.. cfg.projection (string.pack "<I2" (length entry)) (stream.compress entry))) ""))
@@ -141,7 +142,7 @@
         (do
           (r.await uart 60000)
           (local [status] (read uart 1))
-          (when (= status -1) (error (.. "policy actor stopped " (. (read uart 1) 1))))
+          (when (= status -1) (error (.. "policy actor stopped " (. (read uart 1) 1) " in phase " op " after " (. r.tx 1) " requests")))
           (assert (= status (if (= op 3) 1 (+ op 1))) (.. "bad phase " status))
           (local [span requests waiting policy tiles waves peak charge overlap first last] (read uart 11))
           (assert (= (+ old requests) (. r.tx 1) (. r.rx 1)))
@@ -159,10 +160,13 @@
           (local merges (band 255 (rshift packed 8)))
           (local stored (band 255 (rshift packed 16)))
           (local duplicates (band 255 (rshift packed 24)))
-          (local fenced (rshift packed 32))
+          (local fenced (band 255 (rshift packed 32)))
+          (local retried (rshift packed 56))
           (when (and cfg.resume (= op 4))
-            (assert (and (= 0 tiles waves charge n) (= batches requests)
-                         (<= 0 (+ stored duplicates fenced) 240))
+            (assert (and (= 0 tiles waves charge n) (= (+ 1 batches retried) requests)
+                         (<= retried 32) (= 1 (band 255 (rshift packed 48)))
+                         (<= 0 merges batches (+ stored duplicates fenced) 240)
+                         (= (band 255 (rshift packed 40)) (+ stored duplicates fenced)))
                     "unexpected work during projection replay"))
           (when (and cfg.image (= op 4) (not cfg.resume))
             (assert (= tiles (+ stored duplicates fenced))))
@@ -181,7 +185,7 @@
             (when (> m 0)
               (each [_ v (ipairs (read uart m))]
                 (table.insert spans [(rshift v 50) (band 0x1ffffff v) (band 0x1ffffff (rshift v 25))]))))
-          {:state :done : stored : duplicates : fenced :projection (and cfg.image (not cfg.volatile) cfg.projection) : merges : spans : batches : trace : tiles : waves : peak : requests :moves n : reclaimed
+          {:state :done :engine (when cfg.resume :spark) : retried : stored : duplicates : fenced :projection (and cfg.image (not cfg.volatile) cfg.projection) : merges : spans : batches : trace : tiles : waves : peak : requests :moves n : reclaimed
            :time (/ span hz) :waiting (/ waiting hz) :policy (/ policy hz)
            :charge (/ charge hz) :common (/ overlap hz) :first (/ first hz) :last (/ last hz)})))
   (fn sums []

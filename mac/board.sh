@@ -71,6 +71,8 @@ CADET_VZ=1 ./sql/build.sh --station
 ./native/link.sh "$d/udp.elf" net/udp.c "$d/datagrams.o"
 "$gcc" --RTS=build/rts -gnat2022 -mgeneral-regs-only -O3 -fno-pie -Ilinda -c linda/tiles.adb -o "$d/tiles.o"
 compile linda/rays.adb
+compile linda/reconcile.adb
+./native/link.sh "$d/reconcile.elf" "$d/reconcile.o" -Wl,--defsym=actor=_ada_reconcile
 compile linda/farm.adb
 (cd "$d" && "$ld" -z max-page-size=4096 --gc-sections -T actor.ld \
     --defsym=bootstrap_entries=0x40103000 --defsym=elf_file=0x40110000 --defsym=segments=0x40140000 --defsym=startup_page=0x40150000 \

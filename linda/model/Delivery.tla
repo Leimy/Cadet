@@ -9,7 +9,8 @@ Init == /\ winners = {} /\ moved = {} /\ writes = 0
         /\ reply = FALSE /\ receipt = FALSE /\ settled = FALSE /\ pending = TRUE
 Move == /\ moved = {} /\ 2 \notin winners /\ moved' = {2}
         /\ UNCHANGED <<winners, writes, reply, receipt, settled, pending>>
-Merge == /\ pending /\ ~settled
+\* Losing the last confirmation can replay even a settled delivery.
+Merge == /\ pending
          /\ LET allowed == IF OldOwner THEN Keys ELSE Keys \ moved
             IN /\ winners' = winners \cup allowed
                /\ writes' = writes + Cardinality(IF ChargeRetry THEN allowed ELSE allowed \ winners)

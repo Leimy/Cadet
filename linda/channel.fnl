@@ -52,7 +52,7 @@
   (var state nil)
   (connect job.host {:action :status :space job.space :projection job.projection}
     (fn [_ _ hello]
-      (assert (= hello.rejoinVersion 1) "update the paired worker for automatic reconciliation")
+      (assert (= hello.rejoinVersion 2) "update the paired worker for automatic reconciliation")
       (set state hello.publication)))
   state)
 (fn close-job [root c job result]
@@ -75,7 +75,7 @@
         (s.send owner {:action :attach : client :workerKey (s.hex c.token)})
         (local route (h.json (s.line owner)))
         (assert (= route.token (s.hex c.token)))
-        (when cfg.track (assert (= 1 hello.rejoinVersion)))
+        (when cfg.track (assert (= 2 hello.rejoinVersion)))
         (var (job result) (values nil nil))
         (fn message []
           (local m (c.receive 90000))
@@ -97,7 +97,7 @@
   (var result nil)
   (connect host :merge
     (fn [fd c hello]
-      (assert (= 1 hello.mergeVersion) "update the paired worker for UDP replay")
+      (assert (= 2 hello.mergeVersion) "stage the paired worker with SPARK replay support")
       (local (server client) (h.addresses fd))
       (with-open [owner (h.socket (.. root "/control"))]
         (s.send owner {:action :attach : client : server :port hello.port
@@ -116,7 +116,7 @@
           (assert (not= report.state :failed) "replay interrupted, retry the same parent and worker")
           (assert (and (= report.state :done) (= report.projection projection)
                        (= 0 report.charge report.tiles report.waves report.moves)
-                       (= report.requests report.batches)) "invalid worker replay report")
+                       (= report.engine :spark) (= report.requests (+ report.batches 1 report.retried))) "invalid worker replay report")
           (assert (= :retired (. (c.receive 15000) :state)))
           (s.send owner {:action :sample})
           (local stats (h.json (s.line owner)))

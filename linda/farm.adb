@@ -282,13 +282,17 @@ procedure Farm (Role, Hz, CPUs, Grant, Period : Word) with SPARK_Mode is
       Replaying := Msg (4) = 5;
       Require (Image or Msg (4) = 0 or (Width = 32 and Msg (4) in 1 .. 2));
       Store (Input + 56, Msg (4));
+      if Replaying then
+         Require (Msg (2) in 8 | 40);
+         Store (Input + 96, Msg (2));
+      end if;
       Startup := (1, 48, Width, 0, Hz, Msg (2), others => 0);
       Control (8, PC, 36, 0, 0, R);
       Require (R.Status = 0);
       Policy := R.Value;
       Call (9, Policy, 18, 16#400B_3000#, 0);
       Call (9, Policy, 19, 16#400B_2000#, 1);
-      Call (20, Policy, 1); -- private large image, no device
+      if not Replaying then Call (20, Policy, 1); end if; -- VM arena
       Left := Hz;
       Call (11, Policy, Left);
       if Msg (4) >= 4 then
@@ -333,6 +337,7 @@ procedure Farm (Role, Hz, CPUs, Grant, Period : Word) with SPARK_Mode is
          loop
             Control (4, Policy, Hz / 500, 0, 0, R);
             if R.Status /= Paused then
+               if Replaying then R.Value := Load (Output + 244 * 8); end if;
                Send (Port, Word'Last); Send (Port, R.Value); Flush (Port); Fail;
             end if;
             Control (12, Policy, 0, 0, 0, R);
@@ -345,6 +350,7 @@ procedure Farm (Role, Hz, CPUs, Grant, Period : Word) with SPARK_Mode is
          Require (N = Sequence);
          Op := Load (Output + 8);
          N := Load (Output + 16);
+         if Replaying and Op not in 1 | 2 | 5 | 12 then Fail; end if;
          case Op is
             when 12 =>
                --  Replay can open the projection and fetch committed rows.

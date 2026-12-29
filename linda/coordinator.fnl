@@ -2,12 +2,12 @@
 ;; are bounded Station exchanges, starting/collecting lanes and reporting.
 (fn [io]
   (local {: width : total : space : check : split : natural} io)
-  (local peer (or (= width 32) (and (= io.split_wave 5) (= total 40))))
+  (local peer (= width 32))
   (local source-width (if peer 32 width))
   (local name (if peer "peer" "local"))
   (local count 240)
   (local image (>= io.split_wave 3))
-  (local resume (= io.split_wave 5))
+  (check (< io.split_wave 5))
   (local child io.child)
   (var seed count)
   (local input (if image "srect_i" "stile_i"))
@@ -34,7 +34,7 @@
   (var cursor (if peer count 1))
   ;; This benchmark starts from a frozen, freshly seeded Space. Verify
   ;; every input in the guest before the timed boundary.
-  (var last (if resume count 0))
+  (var last 0)
   (while (< last count)
     (local rows (split (io.query (.. "read " (if (= last 0) 0 seed) " " last)) ";"))
     (when (and image (= last 0))
@@ -49,7 +49,7 @@
                   (= (. row 3) (.. "seed-" last))
                   (= (. row 4) (.. input (- last 1)))))))
   (check (= last count))
-  (when (and image (not resume))
+  (when image
     ;; The first 240 rows are tickets. Freeze the manifest and its ordered
     ;; sphere records at the same cut, before either guest starts claiming.
     (fn page [after]
@@ -143,10 +143,9 @@
   (var (stored duplicates fenced) (values 0 0 0))
   (var (batches merges written sealed sent) (values 0 0 0 0 0))
   (when child
-    (set sealed (io.project child space seed source-width resume))
-    (check (and (<= 0 sealed 240) (or resume (= 0 sealed))))
-    (when (not resume)
-      (check (= :linked (io.query (.. "project " space " " child " " name " " seed)))))
+    (set sealed (io.project child space seed source-width false))
+    (check (= 0 sealed))
+    (check (= :linked (io.query (.. "project " space " " child " " name " " seed))))
     (set written sealed))
   (fn render [initial refill]
     (local revisions {})
@@ -261,7 +260,7 @@
               (local r (split (. reply i) " "))
               (check (or (and (or (= :stored (. r 1)) (= :duplicate (. r 1)))
                               (> (natural (. r 2)) (. receipts i)))
-                         (and (or resume peer) (or (= :closed (. r 1)) (= :stale (. r 1))))))
+                         (and peer (or (= :closed (. r 1)) (= :stale (. r 1))))))
               (if (= :stored (. r 1)) (set stored (+ stored 1))
                   (= :duplicate (. r 1)) (set duplicates (+ duplicates 1))
                   (set fenced (+ fenced 1))))
@@ -371,8 +370,7 @@
     (check (= cut (+ terminal (length moved)))))
 
   (io.ready)
-  (if resume (render {:tiles [] :revs []} false)
-      image (render (take) true)
+  (if image (render (take) true)
       (do
         ;; Checksums retain the matched-wave and lost-peer experiments.
         (var wave (take))
@@ -392,9 +390,7 @@
           (set previous wave)
           (set wave pending))
         (when previous (publish-sums previous 1 (length previous.tiles)))))
-  (when (and (not resume) (not peer) (= total 40)) (recover))
-  (when resume
-    (check (and (= sealed (+ stored duplicates fenced)) (= 0 (length moved)))))
+  (when (and (not peer) (= total 40)) (recover))
   (io.done moved batches merges stored duplicates fenced)
 
   ;; Matched fixed-assignment control. Keep the results in this actor

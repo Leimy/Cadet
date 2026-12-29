@@ -57,10 +57,11 @@
   (assert (= :file (h.info (.. parent "/shared.raw"))) "expected a saved image Space")
   (station parent
     (fn [state _ read status root]
-      (local links (directory state read))
+      ;; The replay actor checks the directory over UDP before sending any rows.
+      (local links (if ?job {:id state.space :peer ?job.projection} (directory state read)))
       (local id (assert links.peer "parent has no registered peer projection"))
       (when ?job
-        (assert (and (= host ?job.host) (= links.id ?job.space) (= id ?job.projection))
+        (assert (and (= host ?job.host) (= links.id ?job.space))
                 "pending publication no longer matches the parent directory"))
       (fn verify [r]
         (set r.before state.cursor)
@@ -106,5 +107,5 @@
         (fn [_ _ policy] (policy.run 3) (set report (policy.run 4))))
       (assert (and (= report.tiles 0) (= (> report.merges 0) (> child.head 1))))
       (assert (= (- child.head 1) (+ report.stored report.duplicates report.fenced)))
-      {:stored report.stored :duplicates report.duplicates :fenced report.fenced :before state.cursor :after (. (status) :cursor) :merges report.merges :rendered report.tiles})))
+      {:engine report.engine :stored report.stored :duplicates report.duplicates :fenced report.fenced :before state.cursor :after (. (status) :cursor) :merges report.merges :rendered report.tiles})))
 {: station : children : mount : merge : remote}

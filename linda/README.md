@@ -197,47 +197,24 @@ This tests losing a worker while its Station remains reachable. Loss of the Stat
 
 The laptop owns a private image Space per job. A second Apple silicon Mac offers 32 workers. Both need macOS 15 or later and a trusted LAN. Apple Virtualization must allow a 10-vCPU guest here and a 34-vCPU guest there. The desktop and the two guests for storage and observation also need memory. A pre-existing general Station on the peer can keep running.
 
-**Run without the desktop.** With this source build, install the two [per-user Station services](station-service.fnl) once. Sign in to the graphical session on both Macs. Use a paired hostname reachable over IPv4 and an account with noninteractive SSH for setup. From the checkout on the laptop, run
-
-```sh
-./mac/build.sh
-./fnl linda/workers.fnl install stud1.local --service
-./fnl linda/workers.fnl status stud1.local
-```
-
-With a matching app build you can instead run
+**This checkout uses a foreground session.** No login item starts on either Mac. Use noninteractive IPv4 SSH access to stage a matching build once. With the app built from this checkout, run
 
 ```sh
 cd /Applications/Cadet.app/Contents/Resources
-../MacOS/host-fnl linda/workers.fnl install stud1.local --service
-../MacOS/host-fnl linda/workers.fnl status stud1.local
+../MacOS/host-fnl linda/workers.fnl install stud1.local
 ```
 
-Replace `stud1.local` with the hostname you'll use in **Both Macs**. Older previews lack the service option. If macOS asks whether to allow `host-fnl` to find devices on local networks, this is Cadet's Fennel runner. Allow it on your trusted LAN for the paired connection. Until then the background service may report “No route to host” even if status works from Terminal. Outstanding work stays queued.
+Or, from the checkout, use `./mac/build.sh` and `./fnl linda/workers.fnl install stud1.local`. Installation preserves the pairing and staged Spaces and leaves the worker stopped. It prints the next command. Run it in a separate terminal when you want to offer workers.
 
-Look for `managed` on the worker and `reconciliation.loaded` on the laptop, both true. The current versions are `rays` 4, `paintVersion` 7, `mergeVersion` 1 and `rejoinVersion` 1. The installer replaces the standalone worker, preserving the pairing and child disks. It copies the required runtime into each user's private directory. Moving the app or closing Terminal leaves the services running. Repeat installation after a runtime update or a change to the worker’s LAN address.
+```sh
+ssh -4 -T stud1.local 'cd ~/.cadet-worker/runtime && exec build/policy/host-fnl linda/work-station.fnl'
+```
 
-A status reply identifies the Station session, the ready VM’s PID, 34 virtual CPUs and 32 worker slots. Open **Spaces → Paint Mandelbrot… → Both Macs**. The [service](work-station.fnl) accepts one job at a time. After each job it retires that VM and preboots a clean one. The Station identity stays the same. Another caller may time out while it is busy. Try status again after the job finishes.
+Wait for **Ready**. **Press Return to stop** after the current job. Closing the SSH session also ends the foreground worker. To restart it, repeat just the SSH command. Use the same paired hostname throughout. From the checkout, `./fnl linda/workers.fnl status stud1.local` should show 34 virtual CPUs, 32 worker slots, `rays` 4, `paintVersion` 7, `mergeVersion` 2 and `rejoinVersion` 2. If you built the app locally, you can also run the status command with `../MacOS/host-fnl` from its Resources directory.
 
-**What the pairing grants.** New persistent images require a Station reporting `paintVersion` 7 and `rejoinVersion` 1. Update both services from the same build. The [desktop and service](channel.fnl) authenticate control messages with a private pairing key, fresh challenges, message direction and sequence. For new renders and checksum jobs, a second TCP connection carries authenticated Ethernet fragments. The desktop initiates both connections to port 49741 on the peer’s LAN address. Guest actors still send UDP. The paired desktop can request the preinstalled image or checksum computation. It can also [replay a saved peer projection](#recover-a-paired-workers-tiles) by supplying its ID and parent ID. Recovery uses one TCP control connection and a separate authenticated UDP exchange between the same two Macs. It cannot supply an executable, shell command, budget or arbitrary network destination through this interface. Keep both Macs trusted. Traffic is visible and a paired user can request another job after each completion. The host listener and VM helper are trusted parts of the experiment.
+Open **Spaces → Paint Mandelbrot… → Both Macs**. The [worker](work-station.fnl) handles one job at a time and prepares a clean guest after each. An unrelated general Station need not stop.
 
-The laptop keeps the pairing in `~/.cadet-workers/HOST.key`. The worker Mac keeps its private runtime under `~/.cadet-worker/`. Keep these directories private. This pairing is separate from the general Station service.
-
-### Manage the Station services
-
-The installer registers `org.cadet.station.reconcile` on the laptop and `org.cadet.station.worker` on the worker under each user's `~/Library/LaunchAgents`. They load at sign-in, including the next sign-in after reboot. The worker keeps a guest ready. The laptop runs on demand, so a loaded service with no running process is normal. Neither service runs before login. The worker needs its configured LAN address.
-
-| From the checkout on the laptop | Effect |
-| --- | --- |
-| `./fnl linda/workers.fnl status` | Check the local registration and log location |
-| `./fnl linda/workers.fnl status stud1.local` | Check both ends through the paired connection |
-| `./fnl linda/workers.fnl stop stud1.local` | Stop both services until started again or the next login |
-| `./fnl linda/workers.fnl start stud1.local` | Load both services and check the queue |
-| `./fnl linda/workers.fnl uninstall stud1.local` | Unregister both, preserving runtimes, pairing and data |
-
-Omit the hostname to manage just the laptop. Remote installation, start, stop and uninstall use SSH. Status, rendering and reconciliation use the paired connection. The laptop log lives at `~/Library/Application Support/Cadet/Station/reconcile.log`. The worker log lives at `~/.cadet-worker/worker.log`.
-
-For a standalone worker without login services, omit `--service` during initial pairing. This retains the desktop helper. To stop a standalone worker, run `touch ~/.cadet-worker/stop` on the worker Mac. Reinstall to restart it.
+**What you are running.** The foreground host interpreter is trusted Mac code with your account's privileges. Keep this to trusted Macs and a trusted LAN. The [paired link](channel.fnl) authenticates messages but leaves their contents visible. SSH holds the terminal session. Job data uses direct connections to the peer on TCP port 49741, with a separate UDP path for recovery. The desktop can request a preinstalled render, checksum job or replay by Space IDs. It supplies no executable or disk path. The laptop keeps its pairing in `~/.cadet-workers/HOST.key`. The peer keeps its runtime and projections under `~/.cadet-worker/`.
 
 ## Forty workers and 240 tiles
 
@@ -254,7 +231,7 @@ Each tile contains 24 interleaved lines of a 7,680 × 5,760 Mandelbrot raster. T
 
 ### Where the code runs
 
-The Mac [compiles Fennel to Lua bytecode](vm.sh) at build time. Each worker guest runs its own copy in a [Lua actor](vm.c) with a one-second CPU grant. This is a trusted benchmark program with integer arithmetic, strings and tables, a fixed allocation arena for one trial and no Lua standard libraries. It communicates through two message pages. It has no NIC mapping or access to the workers' private memory.
+The Mac [compiles Fennel to Lua bytecode](vm.sh) at build time. During rendering each worker guest runs its own copy in a [Lua actor](vm.c) with a one-second CPU grant. This is a trusted benchmark program with integer arithmetic, strings and tables, a fixed allocation arena for one trial and no Lua standard libraries. It communicates through two message pages. It has no NIC mapping or access to the workers' private memory.
 
 A [SPARK dispatcher](farm.adb) in each worker guest accepts requests to exchange a Station datagram through the network actors, start workers or collect their results. It creates one child in its own address space per claimed tile. Each gets a one-second grant from the dispatcher's finite allowance, zero delegated rights and no child slots. Keel dispatches them on distinct vCPUs and returns unused time on collection. The Station accounts for its own actors separately.
 
@@ -372,7 +349,7 @@ The image is a small experiment in **projecting a Space**. Follow one tile throu
 1. The Station owns the image. Both guests pin the input snapshot. Each guest reserves a subset of ready tile keys in batches, up to 8 here and 32 on the peer. Each successful reservation carries its own revision.
 2. The guest assigns one key at a time to each free lane. The worker sees a read-only scene panel and produces that rectangle. Moving on to another reserved tile costs no Station exchange.
 3. On Apple Virtualization each guest opens its own **child Space** in a [SQLite actor](projection.c). Its first revision names the parent, frozen input revision and pool. Each subsequent key is a completed tile with the original reservation revision, worker lane and encoded pixels. The guest commits after collecting at least 16 tiles or reaching the end. It reads the next group of up to 32 tiles from the committed Space.
-4. The guest packs whole rows into 1,435-byte request bodies, oldest first and then largest that fits. The [parent Station](../net/space-service.c) stages the fragments in memory. Only the last fragment opens a transaction. The Station checks every original reservation against its current pool and revision, publishes the winners together and returns an individual receipt for each row. The lane records provenance. A late worker cannot displace a newer winner.
+4. The live renderer packs whole rows into 1,435-byte request bodies, oldest first and then largest that fits. Recovery packs rows in journal order. The [parent Station](../net/space-service.c) stages the fragments in memory. Only the last fragment opens a transaction. The Station checks every original reservation against its current pool and revision, publishes the winners together and returns an individual receipt for each row. The lane records provenance. A late worker cannot displace a newer winner.
 
 The children are independently mountable, durable Station Spaces. Each contains just the results in its projection. The render inputs remain in the parent. The lane views are temporary. This implementation supports two named guest pools per image and one level of persistent children. Disjoint accepted tiles [give the same pixels in either gather order](model/Tickets.lean). Overlapping edits would need a conflict rule.
 
@@ -394,17 +371,17 @@ The [tool](projections.fnl) boots the child as a Station and reads it over the n
 
 ### Recover a paired worker's tiles
 
-**With the [Station services](#pair-a-worker-station) installed, you can quit Cadet on both Macs.** Leave the image directory on the laptop and its child on the paired worker. When the paired Station becomes reachable, it offers the outstanding child and boots a Keel guest to send the saved results. The laptop may already have reassigned some of its tickets. Every row still needs its original reservation to win.
+**For a new Both Macs render, leave the child disk on the worker and keep the regular Cadet desktop open.** If you quit Cadet, open it again. When the paired Station becomes reachable, it boots a Keel guest with the saved child. The laptop may already have reassigned some of its tickets. Every row still needs its original reservation to win.
 
-Before a paired render starts, the laptop writes a durable delivery record and signals the user’s Station through `Station/Queue/scan`. The [reconciler](reconnect.fnl) removes that signal before scanning `~/Library/Application Support/Cadet/Images`. A new signal arriving during the scan wakes it again. A service restart also scans the saved markers, even if the signal is gone. An active renderer keeps its image lock. Pending images retry with delays from one to 30 seconds, and the helper exits once the queue drains. The laptop opens no new listening port.
+The [desktop helper](reconnect.fnl) checks the app's Images directory at launch and after a render. While jobs are pending it retries with delays from one to 30 seconds. A busy image waits its turn. With no work it sleeps on the desktop pipe. No listening port on the laptop or login daemon is required. Automatic recovery pauses when the desktop closes or the [foreground session](#pair-a-worker-station) ends. A pending job survives both.
 
-Without the login services the regular desktop starts a helper at launch and signals it after renders. Keep that desktop open or reopen it to resume pending deliveries.
+A small [native SPARK actor](reconcile.adb) runs in the worker guest at EL0. It has two mailbox pages and a finite CPU grant. The [dispatcher](farm.adb) grants no rendering arena or device and permits only open and fetch operations on the SQLite journal. The actor checks the parent's directory over UDP, reads sealed rows in groups of up to 32 and submits the original reservations. A `staged` reply means only that a fragment arrived. If the parent loses its staging area and asks for a retry, the actor can restart one group once per boot. It requires a final receipt for each row. The parent guest decides which tickets still belong to this child. No kernel changes are involved.
 
 The two hosts keep small [delivery records](delivery.fnl) next to their disks. The worker records the parent and child before signalling readiness. The laptop saves the same IDs and paired host in `peer.pending` before giving the go-ahead. These files contain no pixels. The parent guest checks the registered child and each ticket's owner and revision. The worker guest checks its disk's identity and parent.
 
 - After receiving all the outcomes the laptop saves `peer.receipt` and acknowledges the exact child. The worker records settlement before confirming it. Only then can the laptop remove `peer.pending`.
-- If the acknowledgement goes missing, the same rows can arrive again. If only the last confirmation goes missing, the next connection checks settlement and clears the matching pending record without another merge.
-- The helper updates the parent Space. It does not schedule unfinished reservations, regenerate exported files or reopen a viewer. Missing disks, broken pairings and mismatched identities require attention. The pending record stays in place.
+- If the acknowledgement goes missing, the same rows can arrive again. Even if only the last confirmation goes missing, the next connection asks the guest for fresh receipts. An old settlement record alone cannot clear a pending delivery.
+- The guest updates the parent Space. Recovery does not schedule unfinished reservations, regenerate exported files or reopen a viewer. Missing disks, broken pairings and mismatched identities require attention. The pending record stays in place.
 
 **Older images and command-line runs.** Earlier builds did not save the pairing with the image. Use the manual command for those runs or for an image outside the desktop's Images directory. Stop any run that still owns the parent disk. In the checkout, set `parent` to the **laptop's image directory** and use the original [paired worker](#pair-a-worker-station).
 
@@ -414,11 +391,11 @@ parent=.cadet/m-EXAMPLE
 ./fnl linda/projection.fnl --remote stud1.local "$parent"
 ```
 
-Look for `mergeVersion` 1 in the status reply. With a matching app you can also run this from `Cadet.app/Contents/Resources` using `../MacOS/host-fnl` in place of `./fnl` and an absolute parent path.
+Look for `mergeVersion` 2 in the status reply. With a matching app you can also run this from `Cadet.app/Contents/Resources` using `../MacOS/host-fnl` in place of `./fnl` and an absolute parent path.
 
 1. A fresh Station guest opens the parent and looks up its registered `peer` child. The paired service takes a Space ID. It accepts no disk path from the laptop.
-2. The service retires its blank standby and boots a new Keel guest with the saved disk under an exclusive lock. Its SQLite actor checks the child, parent and pool. The guest coordinator reads the committed tiles with their original reservation revisions. This works even if the viewer never exported a file.
-3. The laptop initiates the UDP path. Authenticated datagrams carry the guest frames over the LAN, including tile proposals and per-row receipts. Paired TCP handles setup and the final report. Allow ephemeral UDP ports between these Macs. Once paired, recovery needs neither SSH nor a disk transfer.
+2. The service retires its blank standby and boots a new Keel guest with the saved disk under an exclusive lock. Its SQLite actor checks the child, parent and pool. The SPARK replay actor reads the committed tiles with their original reservation revisions. This works even if the viewer never exported a file.
+3. The laptop initiates the UDP path. Authenticated datagrams carry the guest frames over the LAN, including tile proposals and per-row receipts. Paired TCP handles setup and the final report. Allow ephemeral UDP ports between these Macs. No disk or tile data passes through the SSH terminal.
 4. Read the receipt. Only `stored` advances the parent revision. `duplicates` were already accepted and `superseded` lost their reservation. If the connection drops or the final receipt is lost, repeat the same command. This manual command makes a single attempt. The service prepares a new standby afterward.
 
 Run the [two-Mac tests](check-peer-replay.fnl) from a built checkout with an idle worker. The temporary parents are removed afterward. Each test child occupies 1 MiB on the worker.
@@ -426,10 +403,9 @@ Run the [two-Mac tests](check-peer-replay.fnl) from a built checkout with an idl
 ```sh
 ./fnl linda/check-peer-replay.fnl stud1.local --auto
 ./fnl linda/check-peer-replay.fnl stud1.local --auto --app
-./fnl linda/check-peer-replay.fnl stud1.local --service
 ```
 
-The first test interrupts two publications, keeps one parent busy and drops the acknowledgement of a successful merge. It checks that the helper retries both, preserves the laptop's replacement pixels and resolves a lost settlement confirmation. The second uses the signed desktop's startup path with a temporary Images directory. The third requires the installed services. Quit both desktops first. It creates two temporary image directories in the normal Images location and waits for the services to reconcile them. The test starts no desktop or helper.
+The first test interrupts two publications, keeps one parent busy and drops the acknowledgement of a successful merge. It checks that the helper retries both, preserves the laptop's replacement pixels and resolves a lost settlement confirmation. The second uses the signed desktop's startup path with a temporary Images directory.
 
 In the manual test, the client broke the connection as the first merge left the guest. After one ticket changed hands, the remote guest recovered 15 tiles and the parent advanced from 306 to 321. A second reboot returned 15 duplicates, rejected the same displaced tile and left revision 321 intact. Both replays charged zero renderer time. Storage, networking and coordination still use CPU. Run `./fnl linda/check-peer-replay.fnl stud1.local` to repeat this with a temporary parent.
 

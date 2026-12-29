@@ -2,7 +2,7 @@
 (local p (require :host.probe))
 (local [path action target] arg)
 (fn receipt [r]
-  (p.printf "%d merges, parent revision %d -> %d, %d tiles rendered" r.merges r.before r.after r.rendered)
+  (p.printf "%s guest, %d merges, parent revision %d -> %d, %d tiles rendered" (string.upper r.engine) r.merges r.before r.after r.rendered)
   (p.printf "%d stored, %d duplicates, %d superseded" r.stored r.duplicates r.fenced))
 (when (= path "--remote")
   (assert (and action target) "usage: --remote HOST PARENT")

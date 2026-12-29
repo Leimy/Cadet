@@ -16,6 +16,9 @@ for binary in "$app"/Contents/MacOS/*; do
     if grep -E 'qemu-system-|python3' "$tmp/strings"; then exit 1; fi
 done
 cd "$app/Contents/Resources"
+test -s build/vz/reconcile.elf
+test ! -e linda/station-service.fnl
+if grep -E 'launchctl|LaunchAgents|nohup' linda/*.fnl; then exit 1; fi
 # Only the user-mode boot profiles differ after the privileged prefix.
 for role in desktop station farm; do
     head -c 131072 "build/vz/$role.img" > "$tmp/$role.kernel"
@@ -128,7 +131,7 @@ orrery=$(sed -n 's/^Image directory //p' "$tmp/orrery.log")
 child=$(awk '$1=="local" {print $2}' "$tmp/children")
 test -n "$child"
 ../MacOS/host-fnl linda/projection.fnl "$orrery/projections/$child" --merge "$orrery" >"$tmp/replay"
-grep 'parent revision 755 -> 755, 0 tiles rendered' "$tmp/replay"
+grep 'SPARK guest, .*parent revision 755 -> 755, 0 tiles rendered' "$tmp/replay"
 grep '0 stored, 240 duplicates, 0 superseded' "$tmp/replay"
 cd "$root"
 ./fnl linda/check-orbit.fnl --orrery "$orrery"

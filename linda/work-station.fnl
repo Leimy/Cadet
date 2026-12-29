@@ -8,10 +8,12 @@
 (local guest (require :linda.farm-guest))
 (local delivery (require :linda.delivery))
 (h.private)
-(local address (assert (. arg 1)))
+(local [_ _ address] (s.words (assert (os.getenv :SSH_CONNECTION) "use the foreground SSH session")))
 (local secret (api.key "pair"))
 (local station (s.hex (h.key)))
-(fn stop [] (h.info "../stop"))
+;; Foreground session only. Closing the terminal or typing Return retires
+;; the standby. An active transfer can finish before the next accept.
+(fn stop [] (> (length (h.poll [0] 0)) 0))
 (fn serve [listener]
   (local cfg {:projections "../projections" :vz true :framed true :resident true :name :peer :width 32 :total 40})
   (var (owner channel link replay pid-used) (values nil nil nil nil nil))
@@ -31,7 +33,7 @@
     (when (and (= action :status) request.projection)
       (assert (and (id request.space) (id request.projection)))
       (set publication (or (delivery.offer (.. cfg.projections "/" request.projection) request) :missing)))
-    (c.send {:state :available :managed (= (. arg 2) "--service") :rejoinVersion 1 : publication :paintVersion 7 :mergeVersion 1 :rays 4 : station : pid
+    (c.send {:state :available :rejoinVersion 2 : publication :paintVersion 7 :mergeVersion 2 :rays 4 : station : pid
              :workers 32 :cpus 34 :port (when recovery (link:port))})
     (when (not= action :status)
       (when (not recovery)
@@ -55,7 +57,7 @@
             (when (not (and (= kind :dir) private (= file :file) (= size 1048576)))
               (c.send {:state :missing})
               (error "unknown projection"))
-            (when tracking (assert (= :pending (delivery.offer dir job)) "no outstanding publication"))
+            (when tracking (assert (delivery.offer dir job) "no matching delivery"))
             (link:connect client job.port)
             (when (not (and (link:ready 3000)
                             (= :open (carrier.verified c.token :reply (carrier.get link false)))))

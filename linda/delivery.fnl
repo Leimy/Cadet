@@ -28,7 +28,9 @@
   (local row (read dir :delivery))
   (when (same job row) row.state))
 (fn mark [dir job state]
-  (when (= state :settled) (assert (= :pending (offer dir job))))
+  (when (= state :settled)
+    (local previous (offer dir job))
+    (assert (or (= :pending previous) (= :settled previous))))
   (save dir :delivery {:space job.space :projection job.projection : state}))
 ;; The desktop records the binding before GO. Hold the per-image lock
 ;; across receipt persistence and the final paired acknowledgement.
@@ -36,20 +38,13 @@
   (local job {: host : space : projection})
   (assert (not (read root :peer.pending)))
   (save root :peer.pending job)
-  ;; The queue contains only a wakeup. launchd never supplies a path,
-  ;; pairing or child ID. The durable marker is authoritative for retry.
-  (local base (.. (os.getenv :HOME) "/Library/Application Support/Cadet"))
-  (local queue (.. base "/Station/Queue"))
-  (when (and (= (root:match "^(.+)/m%-%w+$") (.. base "/Images"))
-             (= :dir (h.info queue)))
-    (with-open [wake (h.lock (.. queue "/scan") true)] (h.sync queue)))
   job)
 (fn record [root job result]
   (assert (and (= result.projection job.projection) (same job (read root :peer.pending))))
   (save root :peer.receipt
         {:host job.host :space job.space :projection job.projection :stored result.stored
          :duplicates result.duplicates :fenced result.fenced :rendered result.tiles
-         :charge result.charge :before result.before :after result.after :pid result.pid}))
+         :engine result.engine :charge result.charge :before result.before :after result.after :pid result.pid}))
 (fn retire [root job]
   (assert (and (same job (read root :peer.pending)) (same job (read root :peer.receipt)))
           "missing matching publication receipt")

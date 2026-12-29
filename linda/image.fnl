@@ -31,7 +31,7 @@
 (when (and opts.host vz)
   ((. (require :linda.channel) :connect) opts.host :status (fn [_ _ hello]
     (when opts.scene (assert (= hello.rays 4) "Update the paired worker Station for raytracing"))
-    (when durable (assert (= hello.rejoinVersion 1) "Update the paired worker Station for automatic reconciliation"))
+    (when durable (assert (= hello.rejoinVersion 2) "Update the paired worker Station for automatic reconciliation"))
     (assert (= hello.paintVersion 7) "Update the paired worker Station for persistent projections"))))
 (local dir (or (os.getenv :CADET_IMAGE_DIR) ".cadet"))
 (p.run ["mkdir" "-p" dir])
