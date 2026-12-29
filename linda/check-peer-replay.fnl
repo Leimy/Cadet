@@ -8,7 +8,8 @@
 (local temp (require :host.temporary))
 (local delivery (require :linda.delivery))
 (local p (require :host.probe))
-(local automatic (= (. arg 2) "--auto"))
+(local managed (= (. arg 2) "--service"))
+(local automatic (or managed (= (. arg 2) "--auto")))
 (local host (assert (. arg 1) "supply a paired worker host"))
 (h.private)
 
@@ -86,12 +87,8 @@
   (assert (not (h.info (.. root "/projections"))))
   (print "PASS remote crash, new guests, UDP recovery, displaced ticket and stable retry"
          lost.child lost.pid first.pid retry.pid first.stored first.fenced first.before first.after retry.after))
-;; Exercise the same background helper that the desktop starts. No
-;; recovery command, host name or child ID goes to the helper.
-(fn background [dir]
-  (local a (.. dir "/m-first"))
-  (local b (.. dir "/m-second"))
-  (p.run ["mkdir" a b])
+;; Both locks stand in for live renderers while we create the faults.
+(fn prepare [a b]
   (local lost (lose a))
   (local other (lose b true))
   (local original (delivery.read a :peer.pending))
@@ -113,7 +110,20 @@
   (when (= (. arg 3) "--pause")
     (p.printf "Pending on both disks")
     (assert (io.read :l)))
-  (when (= (. arg 3) "--app")
+  [lost other original pending head])
+(fn drained [root]
+  (local limit (+ (h.now) 100000000000))
+  (while (delivery.read root :peer.pending)
+    (assert (< (h.now) limit) "Station did not drain the image queue")
+    (h.poll [] 100))
+  ;; Wait until the parent VM has released its volume.
+  (with-open [lock (h.lock (.. root "/delivery.lock") true)] true))
+(fn background [dir a b]
+  (local [lost other original pending head]
+    (with-open [one (h.lock (.. a "/delivery.lock")) two (h.lock (.. b "/delivery.lock"))]
+      (prepare a b)))
+  (when managed (drained a) (drained b))
+  (when (and (not managed) (= (. arg 3) "--app"))
     ;; An unrelated, local-only test render gives the signed desktop a
     ;; temporary Images directory with two interrupted paired renders.
     (local output (p.run ["env" "-u" "CADET_TEST_PEER" (.. "CADET_IMAGE_DIR=" dir)
@@ -122,7 +132,7 @@
     (assert (not (or (delivery.read a :peer.pending) (delivery.read b :peer.pending))) output)
     (print "PASS signed app reopened both pending images at launch"))
   (fn watcher [] (h.spawn ["build/policy/host-fnl" "linda/reconnect.fnl" dir]))
-  (when (not= (. arg 3) "--app")
+  (when (and (not managed) (not= (. arg 3) "--app"))
     (with-open [watch (watcher)]
       (local limit (+ (h.now) 90000000000))
       ;; Temporarily keep one image busy. The other must still make progress.
@@ -155,12 +165,13 @@
   ;; Model loss of SETTLED after the worker recorded it. Restart the
   ;; helper with the old marker. No new guest or UDP merge is necessary.
   (delivery.enroll a host original.space original.projection)
-  (with-open [watch (watcher)]
-    (local line (s.line watch 4096 15000))
-    (assert (string.find line (.. "Confirmed " lost.child) 1 true) line)
-    (watch:send "scan\n")
-    (assert (not (watch:ready 500)))
-    (s.stop watch))
+  (if managed (drained a)
+      (with-open [watch (watcher)]
+        (local line (s.line watch 4096 15000))
+        (assert (string.find line (.. "Confirmed " lost.child) 1 true) line)
+        (watch:send "scan\n")
+        (assert (not (watch:ready 500)))
+        (s.stop watch)))
   (assert (not (delivery.read a :peer.pending)))
   (assert (= first.after (api.station a (fn [state] state.cursor))))
   ;; The local worker's exact result is still the winner after both
@@ -170,5 +181,23 @@
       (assert (= head state.cursor))
       (read (fn [rpc] (assert (= (.. "duplicate " other.cursor) (rpc other.winner)))))
       (assert (= head (. (status) :cursor)))))
-  (print "PASS background reconnect, busy image, lost publication and settlement replies, no new rendering"))
-(temp (if automatic background manual))
+  (print (if managed "PASS Station services" "PASS background reconnect")
+         "lost publication and settlement replies, superseded tickets, no new rendering"))
+;; Use only fresh test directories in the installed service's normal
+;; Images location. Never tell the service which host or IDs to use.
+(fn image [dir use]
+  (local path (assert (string.match (p.run ["mktemp" "-d" (.. dir "/m-XXXXXXXX")]) "^(.+)\n$")))
+  (assert (= dir (path:match "^(.+)/m%-%w+$")))
+  (local (ok err) (xpcall use debug.traceback path))
+  (p.run ["rm" "-rf" "--" path])
+  (assert ok err))
+(fn exercise [dir]
+  (p.run ["mkdir" "-p" dir])
+  (image dir (fn [a] (image dir (fn [b] (background dir a b))))))
+(if managed
+    (do
+      (local service ((require :linda.station-service) :reconcile))
+      (assert (. (service.status) :loaded))
+      (channel.connect host :status (fn [_ _ hello] (assert hello.managed)))
+      (exercise (.. (os.getenv :HOME) "/Library/Application Support/Cadet/Images")))
+    (temp (if automatic exercise manual)))

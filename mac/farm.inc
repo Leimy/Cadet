@@ -6,11 +6,13 @@
     return [[NSFileManager.defaultManager URLsForDirectory:NSApplicationSupportDirectory
              inDomains:NSUserDomainMask].firstObject URLByAppendingPathComponent:@"Cadet/Images"];
 }
-// The app pipe wakes the Fennel helper and closes with this desktop.
-// A pending publication survives either process exiting mid-exchange.
+// A paired Station owns its own queue. Preserve the desktop-only
+// fallback for installations without a login service.
 - (void)checkPublications {
     if (!live || tour || smoke || imageID) return;
     if (farmTest && !NSProcessInfo.processInfo.environment[@"CADET_IMAGE_DIR"]) return;
+    if (!farmTest && [NSFileManager.defaultManager fileExistsAtPath:
+        [NSHomeDirectory() stringByAppendingPathComponent:@"Library/LaunchAgents/org.cadet.station.reconcile.plist"]]) return;
     NSError *error=nil;
     if (reconnect.running && [wakePublications writeData:[@"scan\n" dataUsingEncoding:NSASCIIStringEncoding]
                                                    error:&error]) return;

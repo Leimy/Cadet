@@ -197,29 +197,47 @@ This tests losing a worker while its Station remains reachable. Loss of the Stat
 
 The laptop owns a private image Space per job. A second Apple silicon Mac offers 32 workers. Both need macOS 15 or later and a trusted LAN. Apple Virtualization must allow a 10-vCPU guest here and a 34-vCPU guest there. The desktop and the two guests for storage and observation also need memory. A pre-existing general Station on the peer can keep running.
 
-Preview 5 includes the installer. To set up a new worker on a trusted second Mac, use your usual account with noninteractive IPv4 SSH access. On the Mac with the app installed, run these commands once.
-
-```sh
-cd /Applications/Cadet.app/Contents/Resources
-../MacOS/host-fnl linda/workers.fnl install stud1.local
-../MacOS/host-fnl linda/workers.fnl status stud1.local
-```
-
-Replace `stud1.local` with your worker hostname. For upgrades, stop the old worker first as described below. For this checkout, look for `rays` equal to 4, `paintVersion` equal to 7, `mergeVersion` equal to 1 and `rejoinVersion` equal to 1. Use the same host name in the app. Installation stages the worker runtime over SSH and starts the service. **Status, ordinary guest benchmarks and desktop jobs use direct connections.** No automatic SSH fallback is available for them.
-
-Alternatively, from a source checkout build and install the same worker.
+**Run without the desktop.** With this source build, install the two [per-user Station services](station-service.fnl) once. Sign in to the graphical session on both Macs. Use a paired hostname reachable over IPv4 and an account with noninteractive SSH for setup. From the checkout on the laptop, run
 
 ```sh
 ./mac/build.sh
-./fnl linda/workers.fnl install stud1.local
+./fnl linda/workers.fnl install stud1.local --service
 ./fnl linda/workers.fnl status stud1.local
 ```
 
+With a matching app build you can instead run
+
+```sh
+cd /Applications/Cadet.app/Contents/Resources
+../MacOS/host-fnl linda/workers.fnl install stud1.local --service
+../MacOS/host-fnl linda/workers.fnl status stud1.local
+```
+
+Replace `stud1.local` with the hostname you'll use in **Both Macs**. Older previews lack the service option. If macOS asks whether to allow `host-fnl` to find devices on local networks, this is Cadet's Fennel runner. Allow it on your trusted LAN for the paired connection. Until then the background service may report “No route to host” even if status works from Terminal. Outstanding work stays queued.
+
+Look for `managed` on the worker and `reconciliation.loaded` on the laptop, both true. The current versions are `rays` 4, `paintVersion` 7, `mergeVersion` 1 and `rejoinVersion` 1. The installer replaces the standalone worker, preserving the pairing and child disks. It copies the required runtime into each user's private directory. Moving the app or closing Terminal leaves the services running. Repeat installation after a runtime update or a change to the worker’s LAN address.
+
 A status reply identifies the Station session, the ready VM’s PID, 34 virtual CPUs and 32 worker slots. Open **Spaces → Paint Mandelbrot… → Both Macs**. The [service](work-station.fnl) accepts one job at a time. After each job it retires that VM and preboots a clean one. The Station identity stays the same. Another caller may time out while it is busy. Try status again after the job finishes.
 
-**What the pairing grants.** New persistent images require a Station reporting `paintVersion` 7 and `rejoinVersion` 1. Update an older installation using the stop and install steps below. The [desktop and service](channel.fnl) authenticate control messages with a private pairing key, fresh challenges, message direction and sequence. For new renders and checksum jobs, a second TCP connection carries authenticated Ethernet fragments. The desktop initiates both connections to port 49741 on the peer’s LAN address. Guest actors still send UDP. The paired desktop can request the preinstalled image or checksum computation. It can also [replay a saved peer projection](#recover-a-paired-workers-tiles) by supplying its ID and parent ID. Recovery uses one TCP control connection and a separate authenticated UDP exchange between the same two Macs. It cannot supply an executable, shell command, budget or arbitrary network destination through this interface. Keep both Macs trusted. Traffic is visible and a paired user can request another job after each completion. The host listener and VM helper are trusted parts of the experiment.
+**What the pairing grants.** New persistent images require a Station reporting `paintVersion` 7 and `rejoinVersion` 1. Update both services from the same build. The [desktop and service](channel.fnl) authenticate control messages with a private pairing key, fresh challenges, message direction and sequence. For new renders and checksum jobs, a second TCP connection carries authenticated Ethernet fragments. The desktop initiates both connections to port 49741 on the peer’s LAN address. Guest actors still send UDP. The paired desktop can request the preinstalled image or checksum computation. It can also [replay a saved peer projection](#recover-a-paired-workers-tiles) by supplying its ID and parent ID. Recovery uses one TCP control connection and a separate authenticated UDP exchange between the same two Macs. It cannot supply an executable, shell command, budget or arbitrary network destination through this interface. Keep both Macs trusted. Traffic is visible and a paired user can request another job after each completion. The host listener and VM helper are trusted parts of the experiment.
 
-The laptop keeps the pairing in `~/.cadet-workers/HOST.key`. The worker Mac keeps its private runtime under `~/.cadet-worker/`. The listener survives logout from the setup SSH session and closing Cadet. It does not start automatically after a Mac reboot. To stop it, run `touch ~/.cadet-worker/stop` **on the worker Mac**. It finishes any current job and exits. To update or restart it, rerun install after it stops. See `~/.cadet-worker/worker.log` on the worker Mac for diagnostics. Keep the pairing files private. This capability is separate from the general Station service.
+The laptop keeps the pairing in `~/.cadet-workers/HOST.key`. The worker Mac keeps its private runtime under `~/.cadet-worker/`. Keep these directories private. This pairing is separate from the general Station service.
+
+### Manage the Station services
+
+The installer registers `org.cadet.station.reconcile` on the laptop and `org.cadet.station.worker` on the worker under each user's `~/Library/LaunchAgents`. They load at sign-in, including the next sign-in after reboot. The worker keeps a guest ready. The laptop runs on demand, so a loaded service with no running process is normal. Neither service runs before login. The worker needs its configured LAN address.
+
+| From the checkout on the laptop | Effect |
+| --- | --- |
+| `./fnl linda/workers.fnl status` | Check the local registration and log location |
+| `./fnl linda/workers.fnl status stud1.local` | Check both ends through the paired connection |
+| `./fnl linda/workers.fnl stop stud1.local` | Stop both services until started again or the next login |
+| `./fnl linda/workers.fnl start stud1.local` | Load both services and check the queue |
+| `./fnl linda/workers.fnl uninstall stud1.local` | Unregister both, preserving runtimes, pairing and data |
+
+Omit the hostname to manage just the laptop. Remote installation, start, stop and uninstall use SSH. Status, rendering and reconciliation use the paired connection. The laptop log lives at `~/Library/Application Support/Cadet/Station/reconcile.log`. The worker log lives at `~/.cadet-worker/worker.log`.
+
+For a standalone worker without login services, omit `--service` during initial pairing. This retains the desktop helper. To stop a standalone worker, run `touch ~/.cadet-worker/stop` on the worker Mac. Reinstall to restart it.
 
 ## Forty workers and 240 tiles
 
@@ -376,9 +394,11 @@ The [tool](projections.fnl) boots the child as a Station and reads it over the n
 
 ### Recover a paired worker's tiles
 
-**For a new Both Macs render, leave the child disk on the worker and keep the regular Cadet desktop open.** If you quit Cadet, open it again. When the paired Station becomes reachable, it offers the outstanding child and boots a Keel guest to send the saved results. The laptop may already have reassigned some of its tickets. Every row still needs its original reservation to win.
+**With the [Station services](#pair-a-worker-station) installed, you can quit Cadet on both Macs.** Leave the image directory on the laptop and its child on the paired worker. When the paired Station becomes reachable, it offers the outstanding child and boots a Keel guest to send the saved results. The laptop may already have reassigned some of its tickets. Every row still needs its original reservation to win.
 
-The [desktop helper](reconnect.fnl) checks the app's Images directory at launch and after a render. While jobs are pending it retries with delays from one to 30 seconds. A busy image waits its turn. With no work it sleeps on the desktop pipe. No listening port on the laptop or login daemon is required. After a **physical Mac reboot** the worker service still needs to be [started again](#pair-a-worker-station).
+Before a paired render starts, the laptop writes a durable delivery record and signals the user’s Station through `Station/Queue/scan`. The [reconciler](reconnect.fnl) removes that signal before scanning `~/Library/Application Support/Cadet/Images`. A new signal arriving during the scan wakes it again. A service restart also scans the saved markers, even if the signal is gone. An active renderer keeps its image lock. Pending images retry with delays from one to 30 seconds, and the helper exits once the queue drains. The laptop opens no new listening port.
+
+Without the login services the regular desktop starts a helper at launch and signals it after renders. Keep that desktop open or reopen it to resume pending deliveries.
 
 The two hosts keep small [delivery records](delivery.fnl) next to their disks. The worker records the parent and child before signalling readiness. The laptop saves the same IDs and paired host in `peer.pending` before giving the go-ahead. These files contain no pixels. The parent guest checks the registered child and each ticket's owner and revision. The worker guest checks its disk's identity and parent.
 
@@ -406,9 +426,10 @@ Run the [two-Mac tests](check-peer-replay.fnl) from a built checkout with an idl
 ```sh
 ./fnl linda/check-peer-replay.fnl stud1.local --auto
 ./fnl linda/check-peer-replay.fnl stud1.local --auto --app
+./fnl linda/check-peer-replay.fnl stud1.local --service
 ```
 
-The first test interrupts two publications, keeps one parent busy and drops the acknowledgement of a successful merge. It checks that the helper retries both, preserves the laptop's replacement pixels and resolves a lost settlement confirmation. The second uses the signed desktop's startup path with a temporary Images directory.
+The first test interrupts two publications, keeps one parent busy and drops the acknowledgement of a successful merge. It checks that the helper retries both, preserves the laptop's replacement pixels and resolves a lost settlement confirmation. The second uses the signed desktop's startup path with a temporary Images directory. The third requires the installed services. Quit both desktops first. It creates two temporary image directories in the normal Images location and waits for the services to reconcile them. The test starts no desktop or helper.
 
 In the manual test, the client broke the connection as the first merge left the guest. After one ticket changed hands, the remote guest recovered 15 tiles and the parent advanced from 306 to 321. A second reboot returned 15 duplicates, rejected the same displaced tile and left revision 321 intact. Both replays charged zero renderer time. Storage, networking and coordination still use CPU. Run `./fnl linda/check-peer-replay.fnl stud1.local` to repeat this with a temporary parent.
 

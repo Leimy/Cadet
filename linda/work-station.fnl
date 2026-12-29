@@ -31,7 +31,7 @@
     (when (and (= action :status) request.projection)
       (assert (and (id request.space) (id request.projection)))
       (set publication (or (delivery.offer (.. cfg.projections "/" request.projection) request) :missing)))
-    (c.send {:state :available :rejoinVersion 1 : publication :paintVersion 7 :mergeVersion 1 :rays 4 : station : pid
+    (c.send {:state :available :managed (= (. arg 2) "--service") :rejoinVersion 1 : publication :paintVersion 7 :mergeVersion 1 :rays 4 : station : pid
              :workers 32 :cpus 34 :port (when recovery (link:port))})
     (when (not= action :status)
       (when (not recovery)

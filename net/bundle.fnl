@@ -25,7 +25,7 @@
   (p.write (.. dir "/bin/qemu-system-aarch64")
            "#!/bin/sh\ndir=$(cd \"$(dirname \"$0\")\"/.. && pwd)\nexport DYLD_LIBRARY_PATH=\"$dir/lib\"\nexec \"$dir/qemu-system-aarch64\" -L \"$dir/share\" \"$@\"\n")
   (p.run ["chmod" "755" (.. dir "/bin/qemu-system-aarch64")]))
-(fn apple [?pairing]
+(fn apple [?pairing ?station]
   ;; Only the worker boot image, its sealed entries and Fennel transport
   ;; travel to the other Mac. The Station volumes remain with their owner.
   (local files ["env" "COPYFILE_DISABLE=1" "tar" "-czhf" "-"
@@ -37,7 +37,13 @@
           "build/vz/client-nic.elf" "build/vz/client-ipv4.elf" "build/vz/client-udp.elf"
           "build/vz/client-service.elf" "build/vz/policy-entry.elf" "build/vz/sql/projection-entry.elf" "net/shared.fnl"])
   (when ?pairing
-    (p.extend files ["linda/channel.fnl" "linda/delivery.fnl" "linda/work-station.fnl" "linda/work-install.fnl" "-C" ?pairing "pair"]))
+    (p.extend files ["linda/channel.fnl" "linda/delivery.fnl" "linda/work-station.fnl" "linda/work-install.fnl" "linda/station-service.fnl" "-C" ?pairing "pair"]))
+  (when ?station
+    (p.extend files ["host/temporary.fnl" "linda/reconnect.fnl" "linda/delivery.fnl" "linda/channel.fnl"
+                     "linda/projections.fnl" "net/owner.fnl" "net/resident.fnl" "net/client.fnl"
+                     "net/bundle.fnl" "mac/station.fnl" "build/vz/station.img" "build/vz/nic.elf"
+                     "build/vz/ipv4.elf" "build/vz/udp.elf" "build/vz/sql/station.elf"
+                     "build/vz/sql/book-entry.elf"]))
   (p.run files 30))
 (fn package [opts]
   (local paths ["build/policy/host-fnl" "build/policy/fennel" "build/spaces/cadet" "build/storage/store"

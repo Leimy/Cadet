@@ -36,6 +36,13 @@
   (local job {: host : space : projection})
   (assert (not (read root :peer.pending)))
   (save root :peer.pending job)
+  ;; The queue contains only a wakeup. launchd never supplies a path,
+  ;; pairing or child ID. The durable marker is authoritative for retry.
+  (local base (.. (os.getenv :HOME) "/Library/Application Support/Cadet"))
+  (local queue (.. base "/Station/Queue"))
+  (when (and (= (root:match "^(.+)/m%-%w+$") (.. base "/Images"))
+             (= :dir (h.info queue)))
+    (with-open [wake (h.lock (.. queue "/scan") true)] (h.sync queue)))
   job)
 (fn record [root job result]
   (assert (and (= result.projection job.projection) (same job (read root :peer.pending))))
