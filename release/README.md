@@ -16,7 +16,9 @@ The tour runs offline. The app bundles Keel, its starter programs and Fennel. Yo
 
 Choose **Spaces → Raytrace Orbit… → This Mac**. Eight SPARK workers paint the saved scene and a fork with a different light. In the original desktop, try `(c.put :relit :light 6)` and render again. [Explore Orbit](../mac/README.md#raytrace-orbit) or [zoom into Mandelbrot](../mac/README.md#watch-a-mandelbrot-space). Local rendering works offline and needs enough CPUs for a 10-vCPU guest. The regular desktop, image viewer, observer and Station use additional VMs.
 
-**Both Macs** adds a 34-vCPU guest with 32 workers. The [worker installer](../linda/README.md#pair-a-worker-station) is in the app. Setup uses SSH once. Normal renders connect directly to the paired worker over authenticated, unencrypted TCP on a trusted LAN. This service is separate from the Fennel Station below.
+**Both Macs in Preview 5** adds a 34-vCPU guest with 32 workers. Follow the [Preview 5 pairing instructions](https://github.com/Leimy/Cadet/blob/v0.1.0-alpha.5/linda/README.md#pair-a-worker-station) using the installer bundled with the download. Setup uses SSH once. Normal renders use authenticated, unencrypted TCP on a trusted LAN. This service is separate from the Fennel Station below.
+
+**Building from source?** Use [matching builds of Cadet and Cadet Station](../linda/README.md#pair-a-worker-station) for encrypted guest traffic and [automatic recovery of saved tiles](../linda/README.md#recover-a-paired-workers-tiles). Preview 5 and the standalone Station use different pairing protocols.
 
 ### Try a document
 

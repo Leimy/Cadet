@@ -201,7 +201,9 @@ The laptop owns a private image Space per job. A second Apple silicon Mac offers
 
 ### First pairing or update
 
-Quit any previous worker. From the desktop checkout, run
+Quit **Cadet Station** if it is running. If you still have the [Preview 5 worker](https://github.com/Leimy/Cadet/blob/v0.1.0-alpha.5/linda/README.md#pair-a-worker-station) running in the background, run `touch ~/.cadet-worker/stop` on the worker Mac and let its current job finish. Both versions listen on port 49741.
+
+Sign in to both Macs so the VM helpers can use the login Keychain. From the desktop checkout, run
 
 ```sh
 ./mac/build.sh
@@ -210,7 +212,7 @@ Quit any previous worker. From the desktop checkout, run
 
 The matching desktop bundle also includes the installer. From its `Contents/Resources` directory run `../MacOS/host-fnl linda/workers.fnl install stud1.local`. Replace the hostname with the one you intend to use in the app. This one-time SSH transfer requires noninteractive IPv4 SSH access. It stages the app under `~/Applications`, preserves the projections and records the LAN address. Reinstall if that address changes. Open the app on the worker Mac and allow local network access if prompted.
 
-**Enrollment** runs a temporary Keel guest on each Mac. Each guest generates its own X25519 key pair inside its UDP actor. Both Macs need a logged-in desktop session for automatic Keychain access. The installer prints both public keys and exchanges them over the existing SSH setup connection. This is when you decide which two Stations to trust. The desktop can select a worker by its paired name. The worker accepts one pinned desktop. The app never learns a replacement key from a job. A mismatch stops pairing. Keep the original files when updating.
+**Enrollment** runs a temporary Keel guest on each Mac. Each guest generates its own X25519 key pair inside its UDP actor. The installer prints both public keys and exchanges them over the existing SSH setup connection. This is when you decide which two Stations to trust. The desktop can select a worker by its paired name. The worker accepts one pinned desktop. The app never learns a replacement key from a job. A mismatch stops pairing. Keep the original files when updating.
 
 ### The identity Space
 
@@ -425,7 +427,7 @@ parent=.cadet/m-EXAMPLE
 ./fnl linda/projection.fnl --remote stud1.local "$parent"
 ```
 
-Look for `mergeVersion` 2 in the status reply. With a matching app you can also run this from `Cadet.app/Contents/Resources` using `../MacOS/host-fnl` in place of `./fnl` and an absolute parent path.
+Check for `permitVersion` 4 and `mergeVersion` 2 in the status reply. With a matching app you can also run this from `Cadet.app/Contents/Resources` using `../MacOS/host-fnl` in place of `./fnl` and an absolute parent path.
 
 1. A fresh Station guest opens the parent and looks up its registered `peer` child. The paired service takes a Space ID. It accepts no disk path from the laptop.
 2. The service retires its blank standby and boots a new Keel guest with the saved disk under an exclusive lock. Its SQLite actor checks the child, parent and pool. The SPARK replay actor reads the committed tiles with their original reservation revisions. This works even if the viewer never exported a file.
