@@ -1,6 +1,6 @@
 # Cadet for Apple silicon
 
-**[Download Cadet.app · Preview 5](https://github.com/Leimy/Cadet/releases/download/v0.1.0-alpha.5/Cadet-arm64.zip)** · [Install and verify](release/README.md) · [Take the tour](Getting%20Started.md) · [Read the evidence](WHY.md) · [How Keel and IPC work](ARCHITECTURE.md)
+**[Download Cadet.app · Preview 6](https://github.com/Leimy/Cadet/releases/download/v0.1.0-alpha.6/Cadet-arm64.zip)** · [Cadet Station.app](https://github.com/Leimy/Cadet/releases/download/v0.1.0-alpha.6/Cadet-Station-arm64.zip) · [Install and verify](release/README.md) · [Take the tour](Getting%20Started.md) · [Read the evidence](WHY.md) · [How Keel and IPC work](ARCHITECTURE.md)
 
 **Seven units at six each cost 42. While your colleague works offline, you raise the price to eight. Should their answer still be accepted?**
 
@@ -20,7 +20,9 @@ Choose **Spaces → Raytrace Orbit…**, enter `relit` and click **This Mac**. T
 
 In the **original desktop**, enter `(c.put :relit :light 6)` and render `relit` again. Compare the shadows. The parent still has light 2 and the previous render remains available offline. [Try a camera change and inspect the result](mac/README.md#raytrace-orbit).
 
-**In the [source build](#build-the-mac-app)**, try `fourth` instead. Each sphere has its own Space. [Add one to a fork](mac/README.md#raytrace-orbit) and watch the reflections change without compiling anything. Enter `orrery` to see 217 spheres in each panel. The [SPARK raytracer](linda/README.md#how-much-faster) now renders all 256 samples per pixel. The worker guests read the frozen scene directly from the image Station. Preview 5 has a fixed set of spheres.
+**New in Preview 6.** Try `fourth` instead. Each sphere has its own Space. [Add one to a fork](mac/README.md#raytrace-orbit) and watch the reflections change without compiling anything. Enter `orrery` to see 217 spheres in each panel. The [SPARK raytracer](linda/README.md#how-much-faster) now renders all 256 samples per pixel. The worker guests read the frozen scene directly from the image Station.
+
+**Using two Macs?** Cadet includes the [pairing installer](release/README.md#pair-a-second-mac) and a copy of Cadet Station. The separate Station download is for an already paired worker. The guests encrypt render data and [recover saved tiles](linda/README.md#recover-a-paired-workers-tiles) when both apps reconnect.
 
 ## Try a Space in a document window
 

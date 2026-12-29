@@ -197,13 +197,13 @@ This tests losing a worker while its Station remains reachable. Loss of the Stat
 
 The laptop owns a private image Space per job. A second Apple silicon Mac offers 32 workers. Both need macOS 15 or later and a trusted LAN. Apple Virtualization must allow a 10-vCPU guest here and a 34-vCPU guest there. The desktop and the two guests for storage and observation also need memory. A pre-existing general Station on the peer can keep running.
 
-**Use matching source builds of Cadet and Cadet Station.** Preview 5 predates the standalone app. On a paired Mac, open `~/Applications/Cadet Station.app`. When the window says **Ready**, choose **Spaces → Paint Mandelbrot… → Both Macs** on the desktop. Quit Station to stop listening and retire the guest. Neither Mac needs a terminal or a login item while you work.
+**Use matching versions of Cadet and Cadet Station.** For the downloads, follow the [Preview 6 pairing steps](../release/README.md#pair-a-second-mac). Preview 5 predates the standalone app. On a paired Mac, open `~/Applications/Cadet Station.app`. When the window says **Ready**, choose **Spaces → Paint Mandelbrot… → Both Macs** on the desktop. Quit Station to stop listening and retire the guest. Neither Mac needs a terminal or a login item while you work.
 
 ### First pairing or update
 
 Quit **Cadet Station** if it is running. If you still have the [Preview 5 worker](https://github.com/Leimy/Cadet/blob/v0.1.0-alpha.5/linda/README.md#pair-a-worker-station) running in the background, run `touch ~/.cadet-worker/stop` on the worker Mac and let its current job finish. Both versions listen on port 49741.
 
-Sign in to both Macs so the VM helpers can use the login Keychain. From the desktop checkout, run
+Sign in to both Macs so the VM helpers can use the login Keychain. If you are building from source, run these commands in the desktop checkout.
 
 ```sh
 ./mac/build.sh

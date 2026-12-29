@@ -29,7 +29,7 @@ The last line still returns 2. Render `relit` again and watch the highlights and
 
 ### Give a fork its own sphere
 
-With the [source build](README.md#build-the-mac-app) after Preview 5, try this on the same desktop. Make a fork, create a sphere, then tell the fork where to find it.
+In Preview 6, try this on the same desktop. Make a fork, create a sphere, then tell the fork where to find it.
 
 ```fennel
 (c.fork :scene :extra)
@@ -42,7 +42,7 @@ Choose **Raytrace Orbit…**, enter `extra` and click **This Mac**. Look for the
 
 ### Try a much larger scene
 
-In the same source build, enter `orrery` in **Raytrace Orbit…**. The first run saves 217 separate sphere Spaces and forks the center sphere. The right panel has a silver center. You can turn it teal without touching the original.
+Enter `orrery` in **Raytrace Orbit…**. The first run saves 217 separate sphere Spaces and forks the center sphere. The right panel has a silver center. You can turn it teal without touching the original.
 
 ```fennel
 (c.get :orrery :object-001)
@@ -183,7 +183,7 @@ The last line gives the new actor 50 milliseconds of CPU time from `:time`. Watc
 
 ## Pick your next experiment
 
-- [Watch a Mandelbrot Space fill in](mac/README.md#watch-a-mandelbrot-space) with **Spaces → Paint Mandelbrot… → This Mac** for eight workers. For 40 workers, choose **Both Macs** after pairing with the instructions for [Preview 5](release/README.md#try-the-parallel-renderer) or the [current source build](linda/README.md#pair-a-worker-station). Click **Show workers** to see who painted each tile. Drag a rectangle on the picture to compute that region in a new Space. **Replay** reads the existing tiles without starting workers. **Worker timeline** shows when the calculations overlapped.
+- [Watch a Mandelbrot Space fill in](mac/README.md#watch-a-mandelbrot-space) with **Spaces → Paint Mandelbrot… → This Mac** for eight workers. For 40 workers, choose **Both Macs** after [pairing a second Mac](release/README.md#pair-a-second-mac). Click **Show workers** to see who painted each tile. Drag a rectangle on the picture to compute that region in a new Space. **Replay** reads the existing tiles without starting workers. **Worker timeline** shows when the calculations overlapped.
 - [Give two packers a shared pile of work with Linda](linda/README.md) (source checkout)
 - [Make the total recalculate when the rate changes](spaces/SPACES.md#make-the-total-follow-the-rate)
 - [Build a UTC clock alongside the original](mac/README.md#keep-an-edited-clock-across-boots)

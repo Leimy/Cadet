@@ -5,7 +5,7 @@ cd "$(dirname "$0")/.."
 root=$PWD
 tmp=$(mktemp -d "${TMPDIR:-/tmp}/Cadet Studio.XXXXXX")
 trap 'rm -rf "$tmp"' EXIT
-(cd build/mac && shasum -a 256 -c Cadet-arm64.zip.sha256)
+(cd build/mac && shasum -a 256 -c Cadet-arm64.zip.sha256 Cadet-Station-arm64.zip.sha256)
 ditto -x -k build/mac/Cadet-arm64.zip "$tmp"
 app="$tmp/Cadet.app"
 codesign --verify --deep --strict "$app"
@@ -30,9 +30,17 @@ test -x build/vz/identity-machine
 if find "$app" \( -name identity -o -name identity.raw -o -name '*.pub' -o -name pair \) | grep .; then exit 1; fi
 test ! -e linda/station-service.fnl
 if grep -E 'launchctl|LaunchAgents|nohup' linda/*.fnl; then exit 1; fi
-ditto -x -k build/mac/Cadet-Station-arm64.zip "$tmp"
+cmp build/mac/Cadet-Station-arm64.zip "$root/build/mac/Cadet-Station-arm64.zip"
+ditto -x -k "$root/build/mac/Cadet-Station-arm64.zip" "$tmp"
 station="$tmp/Cadet Station.app"
 codesign --verify --deep --strict "$station"
+for bundle in "$app" "$station"; do
+    for field in CFBundleVersion CFBundleShortVersionString; do
+        expected=$(plutil -extract "$field" raw "$root/mac/Info.plist")
+        test "$(plutil -extract "$field" raw "$bundle/Contents/Info.plist")" = "$expected"
+    done
+done
+echo "PASS published Station matches desktop installer and both bundle versions match the build"
 if find "$station" \( -name '*.fnl' -o -name host-fnl -o -name pair -o -name identity -o -name '*.pub' -o -name '*.raw' \) | grep .; then exit 1; fi
 for executable in "$station"/Contents/MacOS/*; do
     if strings "$executable" | grep -E 'host-fnl|/usr/bin/ssh|launchctl'; then exit 1; fi

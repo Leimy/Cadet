@@ -1,12 +1,12 @@
 # Cadet for Apple silicon
 
-[Download the Mac app](https://github.com/Leimy/Cadet/releases/download/v0.1.0-alpha.5/Cadet-arm64.zip) · [Verify and install](../release/README.md)
+[Cadet.app · Preview 6](https://github.com/Leimy/Cadet/releases/download/v0.1.0-alpha.6/Cadet-arm64.zip) · [Cadet Station.app](https://github.com/Leimy/Cadet/releases/download/v0.1.0-alpha.6/Cadet-Station-arm64.zip) · [Verify and install](../release/README.md)
 
 Double-click `Cadet.app` on an Apple silicon Mac running macOS 15 or later. The clock and simulation run inside one Keel VM. Click **Guided tour**. A second app window opens a fresh guest with its own temporary disks. Press Return with an empty prompt or click **Run step**. You can type other Fennel forms between steps. **Finish tour** closes that guest and discards its edits. Closing the window also works. The regular desktop saves changes.
 
 **Spaces** lists the names visible to your prompt. Choose **Open** to read the values, **Info** for details such as a fork's parent, or **Fork…** where available to prepare a command. Replace the selected name and press Return. **Actors** inspects the running drawings. **Guide** prints examples. Up and Down recall commands.
 
-The [15 steps in Preview 5](Tour.fnl) use the real Fennel prompt. You can also open the temporary guest directly with `/Applications/Cadet.app/Contents/MacOS/Cadet --tour`. A separate guest isolates the example data. Fennel still runs as your Mac user.
+The [15 steps in Preview 6](Tour.fnl) use the real Fennel prompt. You can also open the temporary guest directly with `/Applications/Cadet.app/Contents/MacOS/Cadet --tour`. A separate guest isolates the example data. Fennel still runs as your Mac user.
 
 Try these in the regular desktop.
 
@@ -76,7 +76,7 @@ The [AppKit window](document.inc) uses a [session adapter](document-session.inc)
 
 ### Raytrace Orbit
 
-Choose **Spaces → Raytrace Orbit…** on the regular desktop. In the current source build, choose **fourth** to add a sphere. Choose **relit** to move the light instead. Preview 5 supports only the lighting and camera controls. **This Mac** uses eight SPARK workers. **Both Macs** adds 32 on a [paired Station](../linda/README.md#pair-a-worker-station). Upgrade that worker once from the same build for the new scene format.
+Choose **Spaces → Raytrace Orbit…** on the regular desktop. Choose **fourth** to add a sphere. Choose **relit** to move the light instead. **This Mac** uses eight SPARK workers. **Both Macs** adds 32 on a [paired Station](../linda/README.md#pair-a-worker-station). Upgrade that worker once from the same build for the new scene format.
 
 The first run creates `:scene` and a saved fork under the chosen name. Later runs use your edits. The left image shows the fork's immediate parent. The right shows the fork. Try these on the **original desktop** after rendering `fourth`.
 
@@ -139,9 +139,9 @@ Each run copies both sets of settings into a fresh image Space. The worker guest
 Use the [current build](../linda/README.md#live-image-space). In the regular desktop choose **Spaces → Paint Mandelbrot…**.
 
 - **This Mac** starts eight SPARK workers. No network setup is needed.
-- **Both Macs** adds 32 workers. With the Preview 5 download, follow the [Preview 5 worker instructions](../release/README.md#try-the-parallel-renderer). The current source build uses a [paired worker Station](../linda/README.md#pair-a-worker-station). Use its paired name, for example `stud1.local`. The app uses direct TCP for live rendering and UDP for reconnecting guest data on a trusted LAN. The UDP actors [authenticate each other and encrypt Space data](../linda/README.md#encrypted-guest-traffic). On first pairing, sign in to both Macs so the VM helpers can use the login Keychain. Each guest creates its own [encrypted identity Space](../linda/README.md#the-identity-space). The public key in the Station window stays the same across guest restarts. Compare it with the installer’s worker identity. Job control, size and timing remain visible. Update both apps together. A reboot opens a fresh session and can recover saved tiles. This applies only to the paired worker path.
+- **Both Macs** adds 32 workers. [Pair a second Mac](../release/README.md#pair-a-second-mac) with the installer in Cadet.app. Use its paired name, for example `stud1.local`. The app uses direct TCP for live rendering and UDP for reconnecting guest data on a trusted LAN. The UDP actors [authenticate each other and encrypt Space data](../linda/README.md#encrypted-guest-traffic). On first pairing, sign in to both Macs so the VM helpers can use the login Keychain. Each guest creates its own [encrypted identity Space](../linda/README.md#the-identity-space). The public key in the Station window stays the same across guest restarts. Compare it with the installer’s worker identity. Job control, size and timing remain visible. Update both apps together. A reboot opens a fresh session and can recover saved tiles. This applies only to the paired worker path.
 
-A temporary Cadet desktop opens beside yours. Each run gets a private SQLite Station on this Mac. Apple Virtualization runs every guest. The separate **Cadet Station** app boots the worker guest. For the source build, [pair the two apps](../linda/README.md#pair-a-worker-station) once over SSH. The worker guest verifies a job permit before loading a job. Each guest checks its peer against the key saved at installation. The Mac control channel still gates access to the VM and its disks. The desktop supplies the image Space ID and an authenticated return route. It needs no SSH access to start work.
+A temporary Cadet desktop opens beside yours. Each run gets a private SQLite Station on this Mac. Apple Virtualization runs every guest. The separate **Cadet Station** app boots the worker guest. [Pairing](../linda/README.md#pair-a-worker-station) uses SSH once. The worker guest verifies a job permit before loading a job. Each guest checks its peer against the key saved at installation. The Mac control channel still gates access to the VM and its disks. The desktop supplies the image Space ID and an authenticated return route. It needs no SSH access to start work.
 
 The window fills in automatically. Choose **Show workers** to see the worker number on each rectangle. Teal marks local results and orange marks the second Mac. Click a tile to see its ticket and revision. Drag the slider back, then choose **Latest**. Closing just the image window leaves the desktop subscribed. Reopen it from **Spaces → mandelbrot → Open**.
 
@@ -326,7 +326,7 @@ From the project root with Apple command line tools installed, run the following
 open build/mac/Cadet.app
 ```
 
-The build also writes `build/mac/Cadet-arm64.zip` and its SHA-256 file. It signs the bundle ad hoc before moving it into the workspace. Use the ZIP to preserve the bundle if a synchronized folder adds Finder metadata. This local developer build has no Developer ID or notarization.
+The build writes `Cadet-arm64.zip`, `Cadet-Station-arm64.zip` and their SHA-256 files under `build/mac/`. It signs both apps ad hoc. Use the ZIPs to preserve the bundles if a synchronized folder adds Finder metadata. This local developer build has no Developer ID or notarization.
 
 ```sh
 ./mac/check.sh
