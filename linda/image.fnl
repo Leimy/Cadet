@@ -31,6 +31,7 @@
 (when (and opts.host vz)
   ((. (require :linda.channel) :connect) opts.host :status (fn [_ _ hello]
     (when opts.scene (assert (= hello.rays 4) "Update the paired worker Station for raytracing"))
+    (when durable (assert (= hello.rejoinVersion 1) "Update the paired worker Station for automatic reconciliation"))
     (assert (= hello.paintVersion 7) "Update the paired worker Station for persistent projections"))))
 (local dir (or (os.getenv :CADET_IMAGE_DIR) ".cadet"))
 (p.run ["mkdir" "-p" dir])
@@ -165,7 +166,7 @@
   (local apple (and vz (bundle.apple)))
   (fn node [name host width use]
     (local bytes (or apple (bundle.package {:initial true :farm true :portable (and host opts.portable)})))
-    (worker root host bytes {:volatile opts.volatile :projections (and durable (not host) (.. root "/projections")) :space id :layout (and (not host) manifest) :pages (and (not host) pages) : name : width : total :resident true :image true : vz :direct vz}
+    (worker root host bytes {:track (and durable host true) :volatile opts.volatile :projections (and durable (not host) (.. root "/projections")) :space id :layout (and (not host) manifest) :pages (and (not host) pages) : name : width : total :resident true :image true : vz :direct vz}
       (fn [proc] (assert (= :ready (. (message proc) :state))) (use proc))))
   (fn start [a ?b]
     (assert (= seed (. (status) :cursor)))

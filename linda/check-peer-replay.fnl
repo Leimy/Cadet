@@ -6,6 +6,9 @@
 (local h (require :host))
 (local s (require :host.stream))
 (local temp (require :host.temporary))
+(local delivery (require :linda.delivery))
+(local p (require :host.probe))
+(local automatic (= (. arg 2) "--auto"))
 (local host (assert (. arg 1) "supply a paired worker host"))
 (h.private)
 
@@ -24,14 +27,17 @@
         (local route (h.json (s.line owner)))
         (link:connect "127.0.0.1" route.port)
         (assert (and (link:ready 3000) (= :open (carrier.verified c.token :reply (link:recv)))))
-        (c.send {: space})
+        (c.send {: space :track automatic})
         (local assembly (carrier.assembly))
         (while (not proposal)
           (local inputs (h.poll [wire link fd] 15000))
           (assert (> (length inputs) 0) "no committed merge from worker")
           (each [_ input (ipairs inputs)]
             (if (= input fd)
-                (do (assert (= :ready (. (c.receive 3000) :state))) (c.send {:action :go}))
+                (let [ready (c.receive 3000)]
+                  (assert (= :ready ready.state))
+                  (when automatic (delivery.enroll root host space ready.projection))
+                  (c.send {:action :go}))
                 (= input link) (carrier.put wire true (link:recv 2048))
                 (let [packet (carrier.get wire true)
                       body (assert (carrier.verified c.token :request packet))
@@ -45,7 +51,7 @@
   (assert child proposal)
   {: pid : child : key : base})
 
-(fn test [root]
+(fn lose [root ?finish]
   (local lost
     (api.station root
       (fn [state _ read status path]
@@ -59,9 +65,16 @@
         (set job.cursor (+ 1 (. (status) :cursor)))
         (read (fn [rpc]
           (assert (= (.. "stored " job.cursor)
-                     (rpc (.. "batch " state.space " move " job.key "," job.base ",peer,local"))))))
+                     (rpc (.. "batch " state.space " move " job.key "," job.base ",peer,local"))))
+          (when ?finish
+            (set job.winner (.. "batch " state.space " gather " job.key "," job.cursor ",local7,_KeZ"))
+            (set job.cursor (+ job.cursor 1))
+            (assert (= (.. "stored " job.cursor) (rpc job.winner))))))
         job)))
   (assert (= lost.child (. (api.children root) :peer)))
+  lost)
+(fn manual [root]
+  (local lost (lose root))
   (local first (api.remote host root))
   (assert (and (= first.projection lost.child) (not= lost.pid first.pid)
                (= first.before lost.cursor) (> first.stored 0) (= first.duplicates 0)
@@ -73,4 +86,89 @@
   (assert (not (h.info (.. root "/projections"))))
   (print "PASS remote crash, new guests, UDP recovery, displaced ticket and stable retry"
          lost.child lost.pid first.pid retry.pid first.stored first.fenced first.before first.after retry.after))
-(temp test)
+;; Exercise the same background helper that the desktop starts. No
+;; recovery command, host name or child ID goes to the helper.
+(fn background [dir]
+  (local a (.. dir "/m-first"))
+  (local b (.. dir "/m-second"))
+  (p.run ["mkdir" a b])
+  (local lost (lose a))
+  (local other (lose b true))
+  (local original (delivery.read a :peer.pending))
+  (local pending (delivery.read b :peer.pending))
+  (assert (= :pending (channel.publication original) (channel.publication pending)))
+  ;; Crash after the second parent's commit but before CLOSED. The worker
+  ;; must offer the same child again even though every row is now terminal.
+  (local cut {})
+  (local head
+    (api.station b
+      (fn [state _ _ status path]
+        (fn disconnect [report]
+          (assert (and (> report.stored 0) (= 1 report.fenced)))
+          (error cut))
+        (local (ok why) (pcall channel.replay path host state.space other.child pending disconnect))
+        (assert (and (not ok) (= why cut)) why)
+        (. (status) :cursor))))
+  (assert (and (> head other.cursor) (= :pending (channel.publication pending))))
+  (when (= (. arg 3) "--pause")
+    (p.printf "Pending on both disks")
+    (assert (io.read :l)))
+  (when (= (. arg 3) "--app")
+    ;; An unrelated, local-only test render gives the signed desktop a
+    ;; temporary Images directory with two interrupted paired renders.
+    (local output (p.run ["env" "-u" "CADET_TEST_PEER" (.. "CADET_IMAGE_DIR=" dir)
+                          "build/mac/Cadet.app/Contents/MacOS/Cadet" "--farm-test"] 120))
+    (assert (output:find "PASS Cadet desktop farm launcher") output)
+    (assert (not (or (delivery.read a :peer.pending) (delivery.read b :peer.pending))) output)
+    (print "PASS signed app reopened both pending images at launch"))
+  (fn watcher [] (h.spawn ["build/policy/host-fnl" "linda/reconnect.fnl" dir]))
+  (when (not= (. arg 3) "--app")
+    (with-open [watch (watcher)]
+      (local limit (+ (h.now) 90000000000))
+      ;; Temporarily keep one image busy. The other must still make progress.
+      (with-open [lock (h.lock (.. a "/delivery.lock"))]
+        (var ready false)
+        (while (not ready)
+          (assert (< (h.now) limit) "reconnect timed out")
+          (local line (s.line watch 4096 60000))
+          (print line)
+          (set ready (string.find line (.. "Reconciled " other.child) 1 true)))
+        (assert (delivery.read a :peer.pending)))
+      (var done false)
+      (while (not done)
+        (assert (< (h.now) limit) "reconnect timed out")
+        (local line (s.line watch 4096 60000))
+        (print line)
+        (set done (string.find line (.. "Reconciled " lost.child) 1 true)))
+      (s.stop watch)))
+  (local first (delivery.read a :peer.receipt))
+  (local second (delivery.read b :peer.receipt))
+  (assert (and (= first.projection lost.child) (not= lost.pid first.pid)
+               (= first.before lost.cursor) (> first.stored 0) (= first.duplicates 0)
+               (= first.after (+ first.before first.stored))))
+  (assert (and (= second.projection other.child) (= second.duplicates (- head other.cursor))
+               (= second.stored 0) (= second.before head second.after)))
+  (assert (= first.fenced second.fenced 1))
+  (assert (= first.rendered second.rendered first.charge second.charge 0))
+  (assert (not (or (delivery.read a :peer.pending) (delivery.read b :peer.pending))))
+  (assert (= :settled (channel.publication original) (channel.publication pending)))
+  ;; Model loss of SETTLED after the worker recorded it. Restart the
+  ;; helper with the old marker. No new guest or UDP merge is necessary.
+  (delivery.enroll a host original.space original.projection)
+  (with-open [watch (watcher)]
+    (local line (s.line watch 4096 15000))
+    (assert (string.find line (.. "Confirmed " lost.child) 1 true) line)
+    (watch:send "scan\n")
+    (assert (not (watch:ready 500)))
+    (s.stop watch))
+  (assert (not (delivery.read a :peer.pending)))
+  (assert (= first.after (api.station a (fn [state] state.cursor))))
+  ;; The local worker's exact result is still the winner after both
+  ;; deliveries of the late remote tile. It consumes no new revision.
+  (api.station b
+    (fn [state _ read status]
+      (assert (= head state.cursor))
+      (read (fn [rpc] (assert (= (.. "duplicate " other.cursor) (rpc other.winner)))))
+      (assert (= head (. (status) :cursor)))))
+  (print "PASS background reconnect, busy image, lost publication and settlement replies, no new rendering"))
+(temp (if automatic background manual))

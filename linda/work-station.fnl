@@ -6,6 +6,7 @@
 (local api (require :linda.channel))
 (local carrier (require :net.carrier))
 (local guest (require :linda.farm-guest))
+(local delivery (require :linda.delivery))
 (h.private)
 (local address (assert (. arg 1)))
 (local secret (api.key "pair"))
@@ -14,15 +15,23 @@
 (fn serve [listener]
   (local cfg {:projections "../projections" :vz true :framed true :resident true :name :peer :width 32 :total 40})
   (var (owner channel link replay pid-used) (values nil nil nil nil nil))
-  (fn id [x] (and (= :string (type x)) (= 32 (length x)) (x:match "^[a-f0-9]+$")))
+  (local id delivery.id)
+  (var tracking false)
   (fn offer [fd pid]
     (local c (api.channel fd secret true))
-    (local action (. (c.receive 4000) :action))
+    (local request (c.receive 4000))
+    (local action request.action)
     (assert (or (= action :status) (= action :paint) (= action :sum) (= action :merge)))
     (local (here client) (h.addresses fd))
     (local recovery (= action :merge))
     (when recovery (set link (h.udp here)))
-    (c.send {:state :available :paintVersion 7 :mergeVersion 1 :rays 4 : station : pid
+    ;; A reconnect is scoped to one pair of IDs. Never enumerate the
+    ;; other projections or trust a client-supplied disk path.
+    (var publication nil)
+    (when (and (= action :status) request.projection)
+      (assert (and (id request.space) (id request.projection)))
+      (set publication (or (delivery.offer (.. cfg.projections "/" request.projection) request) :missing)))
+    (c.send {:state :available :rejoinVersion 1 : publication :paintVersion 7 :mergeVersion 1 :rays 4 : station : pid
              :workers 32 :cpus 34 :port (when recovery (link:port))})
     (when (not= action :status)
       (when (not recovery)
@@ -32,6 +41,8 @@
         (assert (= client source)))
       (local job (c.receive 5000))
       (assert (id job.space))
+      (set tracking (= true job.track))
+      (when tracking (assert (or recovery (and (= action :paint) (not job.volatile)))))
       (if recovery
           (do
             ;; Only a saved child of this service, never a supplied path.
@@ -44,6 +55,7 @@
             (when (not (and (= kind :dir) private (= file :file) (= size 1048576)))
               (c.send {:state :missing})
               (error "unknown projection"))
+            (when tracking (assert (= :pending (delivery.offer dir job)) "no outstanding publication"))
             (link:connect client job.port)
             (when (not (and (link:ready 3000)
                             (= :open (carrier.verified c.token :reply (carrier.get link false)))))
@@ -86,7 +98,8 @@
     ;; Phase 3 opens the saved projection on replay. Only a new render
     ;; reads the scene and acquires reservations.
     (policy.run 3)
-    (channel.send {:state :ready :pid pid-used :projection (and replay replay.projection)})
+    (when (and tracking (not replay)) (delivery.mark cfg.disk-root cfg :pending))
+    (channel.send {:state :ready :pid pid-used :projection (when (or tracking replay) (. (or replay cfg) :projection))})
     (command :go)
     (local result (policy.run 4))
     (channel.send result)
@@ -109,8 +122,17 @@
   (when owner
     (when (and replay (not ok)) (pcall channel.send {:state :failed}))
     (when ok
-      (pcall channel.send {:state :retired})
-      (pcall channel.receive 5000))
+      (fn confirm []
+        (channel.send {:state :retired})
+        (local ack (channel.receive 5000))
+        (when tracking
+          (local job (or replay cfg))
+          (assert (and (= ack.action :closed) (delivery.same job ack)))
+          (delivery.mark job.disk-root job :settled)
+          (channel.send {:state :settled :projection job.projection :space job.space})))
+      ;; Loss before acknowledgement leaves a pending offer. Loss of
+      ;; SETTLED is resolved by the next authenticated status exchange.
+      (pcall confirm))
     (owner:close))
   (when link (link:close))
   (when (not ok)

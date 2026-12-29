@@ -53,18 +53,21 @@
 (fn children [parent]
   (assert (= :file (h.info (.. parent "/shared.raw"))) "expected a saved image Space")
   (station parent (fn [state _ read] (directory state read))))
-(fn remote [host parent]
+(fn remote [host parent ?job]
   (assert (= :file (h.info (.. parent "/shared.raw"))) "expected a saved image Space")
   (station parent
     (fn [state _ read status root]
       (local links (directory state read))
       (local id (assert links.peer "parent has no registered peer projection"))
-      (local r ((. (require :linda.channel) :replay) root host links.id id))
-      (set r.before state.cursor)
-      (set r.after (. (status) :cursor))
-      (assert (= r.after (+ r.before r.stored)) "unexpected parent revision")
-      (set r.rendered r.tiles)
-      r)))
+      (when ?job
+        (assert (and (= host ?job.host) (= links.id ?job.space) (= id ?job.projection))
+                "pending publication no longer matches the parent directory"))
+      (fn verify [r]
+        (set r.before state.cursor)
+        (set r.after (. (status) :cursor))
+        (assert (= r.after (+ r.before r.stored)) "unexpected parent revision")
+        (set r.rendered r.tiles))
+      ((. (require :linda.channel) :replay) root host links.id id ?job verify))))
 (fn mount [path]
   (local (dir id) (path:match "^(.+)/(%x+)$"))
   (assert (and id (= 32 (length id)) (= :file (h.info (.. path "/shared.raw")))) "expected a child Space directory")

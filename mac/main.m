@@ -22,7 +22,8 @@
     BOOL replReady,documentSmoke;
     NSString *imageRoot,*imageID;
     ImageWindow *painting,*archive;
-    NSTask *farm;
+    NSTask *farm,*reconnect;
+    NSFileHandle *wakePublications;
     BOOL farmTest,orbitTest;
     NSString *scenePeer;
     BOOL imageTest,imageReopened,imagePreview;
@@ -308,6 +309,7 @@ static void stopWithError(NSString *message) {
         if (![self launchDesktop:env]) return;
     } else env[@"CADET_STUDIO"]=session.path;
     repl.environment=env;
+    [self checkPublications];
     if (!live) [self launchRepl];
     if (smoke || imageTest) dispatch_after(dispatch_time(DISPATCH_TIME_NOW,(imageTest?55:20)*NSEC_PER_SEC),dispatch_get_main_queue(), ^{
         fprintf(stderr,"No drawing\n%s\n",self->logView.string.UTF8String);
@@ -414,6 +416,7 @@ static void stopWithError(NSString *message) {
     return NSTerminateNow;
 }
 - (void)applicationWillTerminate:(NSNotification *)note {
+    [wakePublications closeFile];
     [input closeFile];
     if (repl.running) [repl terminate];
     if (session) [NSFileManager.defaultManager removeItemAtURL:session error:nil];

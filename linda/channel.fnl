@@ -5,6 +5,7 @@
 (local s (require :host.stream))
 (local r (require :host.report))
 (local p (require :host.probe))
+(local delivery (require :linda.delivery))
 (local port 49741)
 (fn path [host]
   (assert (and (host:match "^[%w][%w.%-]*$") (<= (length host) 200)) "supply a paired DNS name")
@@ -43,31 +44,56 @@
   (local secret (key (path host)))
   (with-open [fd (h.tcp host port)]
     (local c (channel fd secret false))
-    (c.send {: action})
+    (c.send (if (= :table (type action)) action {: action}))
     (local hello (c.receive 5000))
     (assert (and (= hello.state :available) (= hello.cpus 34) (= hello.workers 32)))
     (use fd c hello)))
+(fn publication [job]
+  (var state nil)
+  (connect job.host {:action :status :space job.space :projection job.projection}
+    (fn [_ _ hello]
+      (assert (= hello.rejoinVersion 1) "update the paired worker for automatic reconciliation")
+      (set state hello.publication)))
+  state)
+(fn close-job [root c job result]
+  (if job
+      (do
+        (delivery.record root job result)
+        (c.send {:action :closed :space job.space :projection job.projection})
+        (local ack (c.receive 5000))
+        (assert (and (= :settled ack.state) (delivery.same job ack)))
+        (delivery.retire root job))
+      (c.send {:action :closed})))
 (fn work [root host cfg run]
   (assert (and cfg.vz cfg.resident (= cfg.width 32) (= cfg.total 40) (not cfg.loss)))
   (connect host (if cfg.image :paint :sum)
     (fn [fd c hello]
       (local (_ client) (h.addresses fd))
       (p.printf "Direct worker Station %s, session %s, ready guest %d" host hello.station hello.pid)
-      (with-open [owner (h.socket (.. root "/control"))]
+      (with-open [guard (h.lock (.. root "/delivery.lock"))
+                  owner (h.socket (.. root "/control"))]
         (s.send owner {:action :attach : client :workerKey (s.hex c.token)})
         (local route (h.json (s.line owner)))
         (assert (= route.token (s.hex c.token)))
-        (c.send {:space cfg.space :volatile cfg.volatile})
-        (run {:message (fn [] (c.receive 90000))
+        (when cfg.track (assert (= 1 hello.rejoinVersion)))
+        (var (job result) (values nil nil))
+        (fn message []
+          (local m (c.receive 90000))
+          (when cfg.track
+            (if (= m.state :ready) (set job (delivery.enroll root host cfg.space m.projection))
+                (= m.state :done) (set result m)))
+          m)
+        (c.send {:space cfg.space :volatile cfg.volatile :track cfg.track})
+        (run {: message
               :ready (fn [_ ms] (fd:ready ms))
               :send (fn [_ text] (c.send {:action (assert (text:match "^(%a+)\n$"))}))})
         (assert (= :retired (. (c.receive 15000) :state)))
         (s.send owner {:action :detach})
         (assert (= :detached (. (h.json (s.line owner)) :status)))
-        (c.send {:action :closed})))))
+        (close-job root c job result)))))
 ;; Replay keeps the authenticated control stream, but all guest frames
 ;; travel as signed datagrams between the two observed IPv4 endpoints.
-(fn replay [root host space projection]
+(fn replay [root host space projection ?job ?verify]
   (var result nil)
   (connect host :merge
     (fn [fd c hello]
@@ -79,7 +105,7 @@
         (local route (h.json (s.line owner)))
         (assert (= route.token (s.hex c.token)))
         (fn transfer []
-          (c.send {: space : projection :port route.port})
+          (c.send {: space : projection :port route.port :track (and ?job true)})
           (local boot (c.receive 75000))
           (assert (not= boot.state :unreachable) "no UDP route between the paired Macs")
           (assert (not= boot.state :missing) "paired worker has no saved copy of this projection")
@@ -102,6 +128,7 @@
         (s.send owner {:action :detach})
         (assert (= :detached (. (h.json (s.line owner)) :status)))
         (assert ok why)
-        (c.send {:action :closed}))))
+        (when ?verify (?verify result))
+        (close-job root c ?job result))))
   result)
-{: path : key : channel : connect : port : work : replay}
+{: path : key : channel : connect : port : work : replay : publication}

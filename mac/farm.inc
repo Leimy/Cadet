@@ -6,7 +6,28 @@
     return [[NSFileManager.defaultManager URLsForDirectory:NSApplicationSupportDirectory
              inDomains:NSUserDomainMask].firstObject URLByAppendingPathComponent:@"Cadet/Images"];
 }
+// The app pipe wakes the Fennel helper and closes with this desktop.
+// A pending publication survives either process exiting mid-exchange.
+- (void)checkPublications {
+    if (!live || tour || smoke || imageID) return;
+    if (farmTest && !NSProcessInfo.processInfo.environment[@"CADET_IMAGE_DIR"]) return;
+    NSError *error=nil;
+    if (reconnect.running && [wakePublications writeData:[@"scan\n" dataUsingEncoding:NSASCIIStringEncoding]
+                                                   error:&error]) return;
+    NSBundle *app=NSBundle.mainBundle;
+    NSPipe *wake=[NSPipe pipe];
+    reconnect=[NSTask new];
+    reconnect.executableURL=[app URLForAuxiliaryExecutable:@"host-fnl"];
+    reconnect.currentDirectoryURL=app.resourceURL;
+    reconnect.arguments=@[@"linda/reconnect.fnl",self.imagesDirectory.path];
+    reconnect.environment=@{@"PATH":@"/usr/bin:/bin:/usr/sbin:/sbin",
+                            @"TMPDIR":NSTemporaryDirectory(),@"HOME":NSHomeDirectory()};
+    reconnect.standardInput=wake;
+    if ([reconnect launchAndReturnError:&error]) wakePublications=wake.fileHandleForWriting;
+    else NSLog(@"Cadet could not start image reconciliation. %@",error.localizedDescription);
+}
 - (void)finishFarm:(BOOL)ok output:(NSString *)output {
+    [self checkPublications];
     farm=nil;
     window.subtitle=ok?@"Image saved   ·   Spaces → Open saved image…":@"Render stopped";
     if (farmTest) {
