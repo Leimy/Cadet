@@ -30,14 +30,19 @@ static int datagram(Message *segment,unsigned *calls) {
     payload.len=n-8;
     copy(payload.bytes,udp+8,payload.len);
 #ifdef CADET_PAIRED
-    if (dst==PAIRED_PORT && payload.len==KEY_OFFER) {
-        if (!accept_offer(&server,payload.bytes,payload.len)) return 0;
+    if (dst==PAIRED_PORT && payload.len==KEY_OFFER && payload.bytes[0]=='C') {
+        if (!accept_offer(&server,payload.bytes,payload.len)) {
+            // Complete the private NIC turn even on a refused connection.
+            // No service call, no session, no reflection of the offer.
+            for (unsigned i=0;i<KEY_ACCEPT;i++) payload.bytes[i]=0;
+            copy(payload.bytes,(const u8 *)"CK2-",4);
+        }
         payload.len=KEY_ACCEPT;
     } else
 #endif
     {
 #ifdef CADET_PAIRED
-        if (dst==PAIRED_PORT && !open_record(&server.session,0,payload.bytes,payload.len)) return 0;
+        if (dst==PAIRED_PORT && !accept_record(&server,payload.bytes,payload.len)) return 0;
 #endif
         ask(++*calls,&payload);
         if (payload.kind!=DATA || payload.len>1472) return 0;
@@ -62,7 +67,7 @@ static int datagram(Message *segment,unsigned *calls) {
 
 long actor(const Startup *start) {
 #ifdef CADET_PAIRED
-    copy(server.seed,(const u8 *)(start+1),32);
+    copy((u8 *)&server.keys,(const u8 *)(start+1),sizeof server.keys);
 #else
     (void)start;
 #endif

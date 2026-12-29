@@ -210,7 +210,7 @@ On macOS 15 or later, build and open the local Virtualization.framework desktop.
 open build/mac/Cadet.app
 ```
 
-The build also produces `build/mac/Cadet Station.app` and `Cadet-Station-arm64.zip`. [Pair the worker once](linda/README.md#pair-a-worker-station), then launch it like any other app. It needs no SSH session, host interpreter or login service. Use matching builds on trusted Macs. For **Both Macs**, the guests encrypt the Space requests, tiles and receipts. Job control and timing remain visible. [What survives a reboot](linda/README.md#encrypted-guest-traffic).
+The build also produces `build/mac/Cadet Station.app` and `Cadet-Station-arm64.zip`. [Pair the worker once](linda/README.md#pair-a-worker-station), then launch it like any other app. It needs no SSH session, host interpreter or login service. Use matching builds on trusted Macs. For **Both Macs**, the guests authenticate each other using persistent Station identities and encrypt the Space requests, tiles and receipts. Job control and timing remain visible. [What survives a reboot](linda/README.md#encrypted-guest-traffic).
 
 The first source build downloads [Monocypher 4.0.3](https://monocypher.org/download/) and checks the pinned SHA-512 digest. Both apps include the compiled guest transports and license.
 

@@ -39,7 +39,7 @@
 (assert (and (= (path:sub 1 (length dir)) dir) (string.match (path:sub (+ 1 (length dir))) "^/m%-%w+$"))
         "supply a saved m-... directory under the image directory")
 (local root (string.match (p.run ["realpath" path]) "^(.+)\n$"))
-(local cfg {: root :accel opts.accel :farm true})
+(local cfg {: root :accel opts.accel :farm true :paired (and vz opts.host)})
 (local index (.. root "/index.html"))
 (var orbit opts.scene)
 (fn palette [] (if orbit pixels.studio pixels.colors))

@@ -9,6 +9,8 @@ typedef struct {
     BOOL disposable;
 } Guest;
 static NSString *root,*resources;
+static NSData *identitySeed,*parentPin;
+static NSString *stationID;
 static void status(NSString *text);
 static int privateLock(NSString *path) {
     int fd=open(path.fileSystemRepresentation,O_CREAT|O_WRONLY|O_NOFOLLOW|O_CLOEXEC,0600);
@@ -143,6 +145,9 @@ static void boot(Guest *g,NSString *saved,int cpus) {
             arc4random_buf(seed,sizeof seed);
             transmit(g->uart,seed,sizeof seed);
             memset_s(seed,sizeof seed,0,sizeof seed);
+            require(identitySeed.length==32 && parentPin.length==32,@"Missing Station identity");
+            sendData(g->uart,identitySeed);
+            sendData(g->uart,parentPin);
         }
         require(word(g)==++i,@"Guest network actor failed");
     }
@@ -152,6 +157,20 @@ static void boot(Guest *g,NSString *saved,int cpus) {
         receiveBytes(g->uart,sample,sizeof sample,nowMS()+15000);
         require(sample[1]==(Word)-9 && sample[3+i]>0,@"Guest network grant failed");
     }
+    // Read the public key computed by the same actor that opens the link.
+    for (int attempt=0;attempt<100;attempt++) {
+        words(g,7,0,0,0,0);
+        if (word(g)==1) {
+            uint8_t publicKey[32];
+            receiveBytes(g->uart,publicKey,32,nowMS()+5000);
+            NSString *name=hex([NSData dataWithBytes:publicKey length:32]);
+            require(!stationID || [stationID isEqual:name],@"Station identity changed");
+            stationID=name;
+            return;
+        }
+        usleep(1000);
+    }
+    require(NO,@"Guest identity unavailable");
 }
 static BOOL admit(Guest *g, Wire *w, Word mode, NSString *space, NSData *permit, NSData *elf) {
     words(g,3,mode==5?8:32,40,elf.length,mode);

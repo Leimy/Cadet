@@ -70,6 +70,27 @@ theorem disjointGather (parent : Nat → Nat) (a b : Nat → Option Nat)
   | inl absent => rw [absent]; rfl
   | inr absent => rw [absent]; rfl
 
+-- The transport authenticates an identity and a session. Neither
+-- substitutes for checking the original reservation in the parent.
+structure Channel where
+  station : Nat
+  session : Nat
+
+def mayPublish (pin record : Channel) (ticket : Ticket) (request : Attempt) : Prop :=
+  pin.station = record.station ∧ pin.session = record.session ∧ mayFinish ticket request
+
+theorem freshSession (station old fresh : Nat) (changed : old ≠ fresh)
+    (ticket : Ticket) (request : Attempt) :
+    ¬ mayPublish ⟨station, fresh⟩ ⟨station, old⟩ ticket request :=
+  fun ok => changed ok.2.1.symm
+
+theorem authenticatedButFenced (pin record : Channel) (old : Attempt)
+    (head later worker : Nat) (seen : old.revision ≤ head) (advanced : head + 1 ≤ later) :
+    ¬ mayPublish pin record (.held ⟨later, worker⟩) old :=
+  fun ok => fenced old head later worker seen advanced ok.2.2
+
+#print axioms freshSession
+#print axioms authenticatedButFenced
 #print axioms disjointGather
 #print axioms delayedBatch
 #print axioms fenced

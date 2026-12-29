@@ -122,7 +122,7 @@
   (p.printf "Starting %s with %s coordination on %s" (workers width) (if resident :guest :hosted) opts.accel)
   (var (seconds fixed) (values nil nil))
   (temporary (fn [root]
-    (local cfg {: root :accel opts.accel :farm resident})
+    (local cfg {: root :accel opts.accel :farm resident :paired (and vz resident (= width 40) opts.host)})
     (local (server initial) (client.start cfg))
     (fn measure [a ?b]
       (local before (station root :status))

@@ -159,7 +159,8 @@ static void checkRecord(const uint8_t *frame,unsigned n,uint64_t index,BOOL repl
     const uint8_t *port=frame+(reply?34:36);
     require(n>=78 && port[0]*256+port[1]==7003,@"Expected paired guest port");
     if (!index) {
-        require(n==(reply?94:78) && !memcmp(frame+42,reply?"CK1!":"CK1?",4),@"Expected guest handshake");
+        require(n==94 && memcmp(frame+42,"CK2-",4),@"Guest refused Station identity");
+        require(!memcmp(frame+42,reply?"CK2!":"CK2?",4),@"Expected guest handshake");
     } else {
         uint32_t sequence;
         memcpy(&sequence,frame+43,4);

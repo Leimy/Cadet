@@ -14,7 +14,8 @@
 #include "worker-wire.inc"
 #include "worker-guest.inc"
 
-static NSString *station,*address;
+static NSString *instance,*address;
+static NSTextField *publicLabel;
 static NSTextField *stateLabel,*detail;
 static int cpus;
 static void status(NSString *text) {
@@ -79,9 +80,9 @@ static void job(Guest *g,Wire *w,int server,struct sockaddr_in client,BOOL *used
     NSString *action=request[@"action"];
     BOOL replay=[action isEqual:@"merge"],query=[action isEqual:@"status"];
     require(query || replay || [action isEqual:@"paint"] || [action isEqual:@"sum"],@"Unknown operation");
-    NSMutableDictionary *reply=[@{@"state":@"available",@"station":station,@"pid":@(g->pid),
+    NSMutableDictionary *reply=[@{@"state":@"available",@"station":stationID,@"pid":@(g->pid),
         @"workers":@(cpus==34?32:0),@"cpus":@(cpus),@"paintVersion":@7,@"rays":@4,
-        @"mergeVersion":@2,@"rejoinVersion":@2,@"permitVersion":@2} mutableCopy];
+        @"mergeVersion":@2,@"rejoinVersion":@2,@"permitVersion":@3,@"instance":instance} mutableCopy];
     if (query && request[@"projection"]) {
         require(identifier(request[@"space"]),@"Invalid parent");
         reply[@"publication"]=offer(request[@"space"],request[@"projection"])?:@"missing";
@@ -170,8 +171,8 @@ static void job(Guest *g,Wire *w,int server,struct sockaddr_in client,BOOL *used
     if (detail) dispatch_async(dispatch_get_main_queue(),^{detail.stringValue=result;});
     status(result);
 }
-static NSData *loadPair(void) {
-    NSString *file=[root stringByAppendingPathComponent:@"runtime/pair"];
+static NSData *loadPrivate(NSString *name) {
+    NSString *file=[[root stringByAppendingPathComponent:@"runtime"] stringByAppendingPathComponent:name];
     struct stat st;
     require(!lstat(file.fileSystemRepresentation,&st) && S_ISREG(st.st_mode) && st.st_uid==getuid() &&
             !(st.st_mode&077) && st.st_size==32,@"No private pairing. Run the Cadet pairing command on your desktop.");
@@ -179,11 +180,39 @@ static NSData *loadPair(void) {
     require(key.length==32,@"Cannot read pairing");
     return key;
 }
+// Only the explicit installation command can create a new Station.
+// An ordinary restart must never silently rotate a missing identity.
+static void enroll(void) {
+    privateDirectory(root,YES);
+    NSString *runtime=[root stringByAppendingPathComponent:@"runtime"];
+    privateDirectory(runtime,YES);
+    NSString *path=[runtime stringByAppendingPathComponent:@"identity"];
+    if (![[NSFileManager defaultManager] fileExistsAtPath:path]) {
+        uint8_t seed[32];
+        arc4random_buf(seed,sizeof seed);
+        NSData *data=[NSData dataWithBytes:seed length:32];
+        memset_s(seed,sizeof seed,0,sizeof seed);
+        require([data writeToFile:path options:NSDataWritingWithoutOverwriting error:nil],@"Cannot create Station identity");
+        int fd=open(path.fileSystemRepresentation,O_RDONLY|O_NOFOLLOW|O_CLOEXEC);
+        require(fd>=0 && fsync(fd)==0,@"Cannot persist identity");
+        close(fd);
+    }
+    identitySeed=loadPrivate(@"identity");
+    parentPin=[NSMutableData dataWithLength:32]; // enrollment has no peer
+    Guest g={.lock=-1};
+    @try {
+        boot(&g,nil,10);
+        puts(stationID.UTF8String);
+    } @finally { retire(&g); }
+}
 static void serve(void) {
     privateDirectory(root,YES);
-    NSData *key=loadPair();
+    privateDirectory([root stringByAppendingPathComponent:@"runtime"],NO);
+    NSData *key=loadPrivate(@"pair");
+    identitySeed=loadPrivate(@"identity");
+    parentPin=loadPrivate(@"desktop.pub");
     address=localAddress();
-    station=nonce();
+    instance=nonce();
     int guard=privateLock([root stringByAppendingPathComponent:@"running.lock"]),server=-1;
     Guest g={.lock=-1};
     @try {
@@ -192,6 +221,8 @@ static void serve(void) {
             if (!g.pid) {
                 status(@"Booting Keel…");
                 boot(&g,nil,cpus);
+                NSString *name=stationID;
+                dispatch_async(dispatch_get_main_queue(),^{publicLabel.stringValue=name;});
                 status([NSString stringWithFormat:@"Ready on %@   ·   %d CPUs   ·   %@",address,cpus,
                         cpus==34?@"32 workers":@"recovery only"]);
             }
@@ -226,6 +257,8 @@ static void serve(void) {
 static void exercise(void) {
     root=[NSTemporaryDirectory() stringByAppendingPathComponent:NSUUID.UUID.UUIDString];
     privateDirectory(root,YES);
+    identitySeed=tagBytes(@"e61ef9919cde45dd5f82166404bd08e38bceb5dfdfded0a34c8df7ed542214d1");
+    parentPin=bytes(nonce());
     NSString *space=nonce(),*challenge=[nonce() stringByAppendingString:nonce()];
     NSData *key=bytes(nonce());
     NSString *prefix=[NSString stringWithFormat:@"cadet/worker/1/%@/permit/5",challenge];
@@ -233,6 +266,8 @@ static void exercise(void) {
         Guest g={.lock=-1};
         @try {
             boot(&g,nil,10);
+            require([stationID isEqual:@"6bc3822a2aa7f4e6981d6538692b3cdf3e6df9eea6ed269eb41d93c22757b75a"],
+                    @"Guest returned the wrong public identity");
             Wire w={.key=key,.challenges=challenge};
             NSData *tag=mac(trial==4?bytes(nonce()):key,prefix,bytes([space stringByAppendingString:g.child]));
             if (trial==3) w.challenges=[nonce() stringByAppendingString:nonce()];
@@ -243,7 +278,7 @@ static void exercise(void) {
     }
     rmdir([root stringByAppendingPathComponent:@"projections"].fileSystemRepresentation);
     rmdir(root.fileSystemRepresentation);
-    puts("PASS paired Keel boot, HMAC interoperability, wrong parent, child, session and key rejected");
+    puts("PASS stable X25519 identity across five paired Keel boots, HMAC interoperability, wrong parent, child, session and key rejected");
 }
 
 @interface Station : NSObject<NSApplicationDelegate>
@@ -266,6 +301,10 @@ static void exercise(void) {
     detail=[NSTextField labelWithString:@"Waiting for your paired Cadet desktop"];
     detail.frame=NSMakeRect(25,94,440,24); detail.textColor=NSColor.secondaryLabelColor;
     [v addSubview:detail];
+    publicLabel=[NSTextField labelWithString:@""];
+    publicLabel.frame=NSMakeRect(25,72,446,20); publicLabel.selectable=YES;
+    publicLabel.font=[NSFont monospacedSystemFontOfSize:11 weight:NSFontWeightRegular];
+    publicLabel.toolTip=@"Station public key (X25519)"; [v addSubview:publicLabel];
     NSTextField *hint=[NSTextField wrappingLabelWithString:@"Guest data encrypted. Job metadata visible.\nQuit to stop the guest and close the listener."];
     hint.frame=NSMakeRect(25,22,336,44); hint.textColor=NSColor.secondaryLabelColor;
     [v addSubview:hint];
@@ -302,6 +341,10 @@ int main(int argc,char **argv) {
         root=[NSHomeDirectory() stringByAppendingPathComponent:@".cadet-worker"];
         resources=NSBundle.mainBundle.resourcePath;
         cpus=VZVirtualMachineConfiguration.maximumAllowedCPUCount>=34?34:10;
+        if (argc==2 && !strcmp(argv[1],"--identity")) {
+            @try { enroll(); } @catch(NSException *e) { fprintf(stderr,"%s\n",e.reason.UTF8String); return 1; }
+            return 0;
+        }
         if (argc==2 && !strcmp(argv[1],"--check")) {
             @try { exercise(); } @catch(NSException *e) { status(e.reason); return 1; }
             return 0;

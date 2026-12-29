@@ -53,7 +53,7 @@
                   (when frame
                     (assert (= 7003 (string.unpack ">I2" frame 37)))
                     (assert (not (frame:find space 43 true)))
-                    (assert (if (= 1 assembly.index) (= "CK1?" (frame:sub 43 46))
+                    (assert (if (= 1 assembly.index) (= "CK2?" (frame:sub 43 46))
                                 (= 0xd1 (frame:byte 43)))))
                   ;; First post-GO record is the take, second is the merge.
                   (if (and frame go (= assembly.index (+ go 2)))
@@ -83,10 +83,29 @@
             (set job.winner (.. "batch " state.space " gather " job.key "," job.cursor ",local7,_KeZ"))
             (set job.cursor (+ job.cursor 1))
             (assert (= (.. "stored " job.cursor) (rpc job.winner))))))
-        job)))
+        job) host))
   (set lost.child (assert (. (api.children root) :peer)))
   lost)
+;; Use the real authenticated control channel and a disposable Station
+;; with no identity grant. It must refuse the first handshake in EL0.
+(fn unpaired [root]
+  (api.station root
+    (fn [state _ _ status path]
+      (channel.connect host :paint
+        (fn [fd c hello]
+          (local (_ client) (h.addresses fd))
+          (with-open [owner (h.socket (.. path "/control"))]
+            (s.send owner {:action :attach : client :workerKey (s.hex c.token)})
+            (assert (= (s.hex c.token) (. (h.json (s.line owner)) :token)))
+            (c.send {:space state.space :volatile true})
+            (assert (= :failed (. (c.receive 20000) :state)))
+            (s.send owner {:action :detach})
+            (assert (= :detached (. (h.json (s.line owner)) :status)))
+            (local now (status))
+            (assert (and (= state.cursor now.cursor) (= (+ state.frames 1) now.frames)))
+            (print "PASS valid host permit, unpaired guest refused before any Space request" hello.station)))))))
 (fn manual [root]
+  (unpaired root)
   (local lost (lose root))
   (local first (api.remote host root))
   (assert (= :spark first.engine))
@@ -122,7 +141,7 @@
           (error cut))
         (local (ok why) (pcall channel.replay path host state.space other.child pending disconnect))
         (assert (and (not ok) (= why cut)) why)
-        (. (status) :cursor))))
+        (. (status) :cursor)) host))
   (assert (and (> head other.cursor) (= :pending (channel.publication pending))))
   (when (= (. arg 3) "--pause")
     (p.printf "Pending on both disks")

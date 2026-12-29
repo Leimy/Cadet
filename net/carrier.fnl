@@ -49,8 +49,9 @@
   (assert (= (= port 7003) (or r.sealed false)) "wrong Station transport")
   (when r.sealed
     (assert (if (= index 0)
-                (and (= (length frame) (if request 78 94))
-                     (= (frame:sub 43 46) (if request "CK1?" "CK1!")))
+                (and (= (length frame) 94)
+                     (if request (= (frame:sub 43 46) "CK2?")
+                         (or (= (frame:sub 43 46) "CK2!") (= (frame:sub 43 46) "CK2-"))))
                 (and (= (frame:byte 43) (if request 0xd1 0xd2))
                      (= (string.unpack ">I4" frame 44) index)))
             "expected encrypted guest record")))

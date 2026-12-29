@@ -6,6 +6,8 @@
 (fn words [...] (string.pack (.. "<" (string.rep "I8" (select "#" ...))) ...))
 (fn row [...] (table.concat [...] "\t"))
 (fn owner [_ cfg use]
+  (local peer (os.getenv :CADET_PINNED_WORKER))
+  (local credentials (when peer ((. (require :linda.channel) :credentials) peer)))
   (local (wire inherited) (h.pair))
   (local args ["build/vz/machine" (tostring cfg.cpus) "build/vz/station.img"
                cfg.env.CADET_STATION_VOLUME cfg.env.CADET_STATION_BOOK (tostring (inherited:fd))])
@@ -23,9 +25,9 @@
     (each [i name (ipairs [:nic :ipv4 :udp "sql/station" "sql/book-entry"])]
       (local elf (p.read (.. "build/vz/" name ".elf")))
       (assert (<= 1 (length elf) 65536))
-      (when (= name :udp) (vm:send (words 0)))
+      (when (and credentials (= name :udp)) (vm:send (words 0)))
       (vm:send (.. (words (length elf)) (stream.compress elf)))
-      (when (= name :udp) (vm:send (.. (h.key) (h.key))))
+      (when (and credentials (= name :udp)) (vm:send (.. (h.key) (h.key) credentials)))
       (when (< i 5) (p.same (read 1) [i])))
     (vm:send (words (if (os.getenv :CADET_TEST_FARM) 2 0)))
     (p.same (read 4) [(tonumber "43414445544e02" 16) 0x43414445540f hz 183])

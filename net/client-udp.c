@@ -5,12 +5,22 @@
 
 #ifdef CADET_PAIRED
 #include "paired.h"
+#include "monocypher.h"
 static Initiator client;
 static u8 bootstrap[38];
 #endif
 
 long actor(const Startup *start) {
+#ifdef CADET_PAIRED
+    // Expose only the public identity to the private enrollment console.
+    // Keep it beyond both ring cells on the UDP -> IPv4 reply page.
+    _Static_assert(CAPACITY*sizeof(Cell)<=STRIDE-40,"no space for public identity");
+    const Credentials *keys=(const Credentials *)(start+1);
+    crypto_x25519_public_key((u8 *)(BELOW_OUT+STRIDE-32),keys->local);
+    __atomic_store_n((u64 *)(BELOW_OUT+STRIDE-40),1,__ATOMIC_RELEASE);
+#else
     (void)start;
+#endif
     Message m,body;
     u64 calls=0;
     unsigned local=40000,remote=0;
@@ -32,7 +42,7 @@ long actor(const Startup *start) {
             if (!client.session.ready) {
                 if (body.len!=sizeof bootstrap) __builtin_trap();
                 copy(bootstrap,body.bytes,sizeof bootstrap);
-                if (!offer(&client,(const u8 *)(start+1),body.bytes)) __builtin_trap();
+                if (!offer(&client,keys,body.bytes)) __builtin_trap();
                 body.len=KEY_OFFER;
             } else if (!seal_record(&client.session,0,body.bytes,body.len)) __builtin_trap();
 #else

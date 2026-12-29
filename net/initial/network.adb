@@ -45,10 +45,10 @@ package body Network with SPARK_Mode is
    begin
       Require (PC /= 0);
       Startup := (1, 48, Offset + Word (I + 1), 0, Hz, Offset + Word (I + 1), others => 0);
-      --  Optional private console entropy immediately after the headless
+      --  Boot randomness, local identity and peer pin after the headless
       --  UDP image. Only that actor gets the extension to its launch page.
       if Platform.Apple and then Seeded then
-         for J in 6 .. 9 loop
+         for J in 6 .. 17 loop
             Read (N);
             Startup (J) := N;
          end loop;

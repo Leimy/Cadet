@@ -550,6 +550,19 @@ begin
             elsif Msg (0) in 3 .. 5 then
                if Msg (0) = 3 then Install; end if;
                Drive (Msg (0));
+            elsif Platform.Apple and then Paired and then Msg (0) = 7 then
+               --  UDP's public identity occupies the tail of channel page
+               --  11. No address or length comes from the console.
+               Require (Policy = 0);
+               V := Load (Shared + 12 * 4096 - 40);
+               Send (Port, V);
+               if V = 1 then
+                  for I in Word range 0 .. 3 loop
+                     Sample := Load (Shared + 12 * 4096 - 32 + 8 * I);
+                     Send (Port, Sample);
+                  end loop;
+               end if;
+               Flush (Port);
             elsif Msg (0) = 6 then
                Require (Phase = 3);
                V := Load (Output + 16);

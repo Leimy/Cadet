@@ -12,6 +12,9 @@
   (h.json (p.run args 35)))
 (fn start [opts ?starved]
   (local args (if ?starved ["env" "CADET_TEST_STARVE=1"] opts.farm ["env" "CADET_TEST_FARM=1"] []))
+  (when opts.paired
+    (assert (and (= opts.accel :vz) opts.farm))
+    (table.insert args (.. "CADET_PINNED_WORKER=" opts.paired)))
   (p.extend args (local-command opts.root :serve opts.accel))
   (local proc (h.spawn (p.extend args ["--accel" opts.accel])))
   (values proc (h.json (s.line proc))))

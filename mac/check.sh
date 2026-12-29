@@ -16,7 +16,7 @@ for binary in "$app"/Contents/MacOS/*; do
     if grep -E 'qemu-system-|python3' "$tmp/strings"; then exit 1; fi
 done
 crypto=build/vz/monocypher-4.0.3/src
-cc -std=c17 -O2 -Wall -Werror -I"$crypto" net/check-paired.c net/paired.c "$crypto/monocypher.c" -o "$tmp/records"
+cc -std=c17 -O2 -Wall -Werror -I"$crypto" net/check-paired.c "$crypto/monocypher.c" -o "$tmp/records"
 "$tmp/records"
 cd "$app/Contents/Resources"
 test -s build/vz/reconcile.elf
@@ -25,7 +25,7 @@ if grep -E 'launchctl|LaunchAgents|nohup' linda/*.fnl; then exit 1; fi
 ditto -x -k build/mac/Cadet-Station-arm64.zip "$tmp"
 station="$tmp/Cadet Station.app"
 codesign --verify --deep --strict "$station"
-if find "$station" \( -name '*.fnl' -o -name host-fnl -o -name pair -o -name '*.raw' \) | grep .; then exit 1; fi
+if find "$station" \( -name '*.fnl' -o -name host-fnl -o -name pair -o -name identity -o -name desktop.pub -o -name '*.raw' \) | grep .; then exit 1; fi
 for executable in "$station"/Contents/MacOS/*; do
     if strings "$executable" | grep -E 'host-fnl|/usr/bin/ssh|launchctl'; then exit 1; fi
 done

@@ -5,8 +5,8 @@
 (local client (require :net.client))
 (local carrier (require :net.carrier))
 (local guest (require :linda.farm-guest))
-(fn open-station [root use]
-  (local cfg {: root :accel :vz :farm true})
+(fn open-station [root use ?peer]
+  (local cfg {: root :accel :vz :farm true :paired ?peer})
   (local (server state) (client.start cfg))
   (fn connect [worker run]
     (with-open [conn (h.socket (.. root "/control")) link (h.udp "127.0.0.1")]
@@ -32,9 +32,9 @@
   (client.finish cfg server)
   (assert ok result)
   result)
-(fn station [root use]
+(fn station [root use ?peer]
   ;; Keep the UNIX control socket under the macOS path limit.
-  (if (< (length root) 95) (open-station root use)
+  (if (< (length root) 95) (open-station root use ?peer)
       (let [p (require :host.probe)
             real (assert (string.match (p.run ["realpath" root]) "^(.+)\n$"))
             (dir name) (real:match "^(.+)/([^/]+)$")]
@@ -42,7 +42,7 @@
         ((require :host.temporary)
           (fn [tmp]
             (p.run ["ln" "-s" dir (.. tmp "/volumes")])
-            (set result (open-station (.. tmp "/volumes/" name) use))))
+            (set result (open-station (.. tmp "/volumes/" name) use ?peer))))
         result)))
 (fn directory [state read]
   (local result {:id state.space})
@@ -68,7 +68,7 @@
         (set r.after (. (status) :cursor))
         (assert (= r.after (+ r.before r.stored)) "unexpected parent revision")
         (set r.rendered r.tiles))
-      ((. (require :linda.channel) :replay) root host links.id id ?job verify))))
+      ((. (require :linda.channel) :replay) root host links.id id ?job verify)) host))
 (fn mount [path]
   (local (dir id) (path:match "^(.+)/(%x+)$"))
   (assert (and id (= 32 (length id)) (= :file (h.info (.. path "/shared.raw")))) "expected a child Space directory")

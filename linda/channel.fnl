@@ -15,6 +15,10 @@
   (assert (and (= kind :file) (= n 32) private)
           "No private worker pairing. From the checkout run ./fnl linda/workers.fnl install HOST first.")
   (p.read file))
+(fn pin [host] (.. (path host) ".pub"))
+(fn credentials [host]
+  ;; A route chooses a configured peer by name, never by a network key.
+  (.. (key (.. (os.getenv :HOME) "/.cadet-worker/runtime/identity")) (key (pin host))))
 (fn nonce [fd]
   (local text (s.line fd 33 5000))
   (assert (and (= 32 (length text)) (text:match "^%x+$")) "invalid Station challenge")
@@ -50,8 +54,9 @@
     (local c (channel fd secret false))
     (c.send (if (= :table (type action)) action {: action}))
     (local hello (c.receive 5000))
-    (assert (and (= hello.state :available) (= hello.permitVersion 2))
-            "update the paired Mac to Cadet Station.app with encrypted guest traffic")
+    (assert (and (= hello.state :available) (= hello.permitVersion 3))
+            "update the paired Mac to Cadet Station.app and enroll both Station identities")
+    (assert (= hello.station (s.hex (key (pin host)))) "unexpected Station public identity")
     (local operation (if (= (type action) :table) action.action action))
     (assert (or (and (= hello.cpus 34) (= hello.workers 32))
                 (and (= hello.cpus 10) (= hello.workers 0)
@@ -86,7 +91,7 @@
   (connect host (if cfg.image :paint :sum)
     (fn [fd c hello]
       (local (_ client) (h.addresses fd))
-      (p.printf "Direct worker Station %s, session %s, ready guest %d" host hello.station hello.pid)
+      (p.printf "Direct worker Station %s, identity %s, ready guest %d" host hello.station hello.pid)
       (with-open [guard (h.lock (.. root "/delivery.lock"))
                   owner (h.socket (.. root "/control"))]
         (s.send owner {:action :attach : client :workerKey (s.hex c.token)})
@@ -148,4 +153,4 @@
         (when ?verify (?verify result))
         (close-job root c ?job result))))
   result)
-{: path : key : channel : connect : port : work : replay : publication}
+{: path : pin : credentials : key : channel : connect : port : work : replay : publication}

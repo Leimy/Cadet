@@ -5,9 +5,9 @@ out=$PWD/build/linda/model
 java=${JAVA:-$PWD/build/caps/tools/jre/Contents/Home/bin/java}
 jar=${TLA_JAR:-$PWD/build/caps/tools/tla2tools.jar}
 mkdir -p "$out"
-cp linda/model/Admission.* linda/model/Delivery.* linda/model/Projection.* linda/model/Pipeline.* linda/model/Batches.* linda/model/Tickets.* linda/model/Shipments.* "$out/"
+cp linda/model/Station.* linda/model/Admission.* linda/model/Delivery.* linda/model/Projection.* linda/model/Pipeline.* linda/model/Batches.* linda/model/Tickets.* linda/model/Shipments.* "$out/"
 cd "$out"
-model=Tickets
+model=Station
 run_model() {
     name=$1
     if [ "$name" != "$model" ]; then
@@ -28,6 +28,8 @@ run_model() {
         grep '^State ' "$name.log"
     fi
 }
+run_model Station
+model=Tickets
 run_model Tickets
 run_model OldRevision 'Invariant Current is violated'
 run_model OldTransfer 'Invariant Current is violated'
