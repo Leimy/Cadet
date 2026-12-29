@@ -39,14 +39,31 @@
     (assert (h.hmac secret (.. session read rx "/" body) (s.unhex (raw:sub 1 64)))
             "wrong Station pairing or out-of-order message")
     (h.json body))
-  {: send : receive :token (h.hmac secret (.. session "/ethernet"))})
+  ;; Separate from the authenticated stream. The worker guest verifies
+  ;; this fixed transcript before accepting the policy executable.
+  (fn permit [mode space child]
+    (s.hex (h.hmac secret (.. session "/permit/" mode space (or child "")))))
+  {: send : receive : permit :token (h.hmac secret (.. session "/ethernet"))})
 (fn connect [host action use]
   (local secret (key (path host)))
   (with-open [fd (h.tcp host port)]
     (local c (channel fd secret false))
     (c.send (if (= :table (type action)) action {: action}))
     (local hello (c.receive 5000))
-    (assert (and (= hello.state :available) (= hello.cpus 34) (= hello.workers 32)))
+    (assert (and (= hello.state :available) (= hello.permitVersion 1))
+            "update the paired Mac to Cadet Station.app with guest authentication")
+    (local operation (if (= (type action) :table) action.action action))
+    (assert (or (and (= hello.cpus 34) (= hello.workers 32))
+                (and (= hello.cpus 10) (= hello.workers 0)
+                     (or (= operation :status) (= operation :merge))))
+            "the paired Mac offers recovery only, rendering needs 34 virtual CPUs")
+    (when (not= operation :status)
+      (local send c.send)
+      (set c.send (fn [job]
+        (set c.send send)
+        (local mode (if (= operation :sum) 0 (= operation :merge) 5 job.volatile 3 4))
+        (set job.permit (c.permit mode job.space (when (= mode 5) job.projection)))
+        (send job))))
     (use fd c hello)))
 (fn publication [job]
   (var state nil)

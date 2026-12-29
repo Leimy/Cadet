@@ -7,6 +7,7 @@ export MACOSX_DEPLOYMENT_TARGET=15.0
 ./policy/host.sh
 ./display/build.sh
 ./mac/board.sh
+./mac/worker.sh
 ./storage/host.sh --vz
 mkdir -p build/mac
 stage=$(mktemp -d "${TMPDIR:-/tmp}/cadet-build.XXXXXX")
@@ -40,7 +41,7 @@ for f in mac/documents.lua mac/profile.lua mac/live.lua mac/image.lua mac/viewpo
     host/probe.fnl host/report.fnl host/stream.fnl host/temporary.fnl mac/station.fnl \
     net/client.fnl net/bundle.fnl net/frame.fnl net/carrier.fnl net/relay.fnl net/options.fnl \
     net/owner.fnl net/resident.fnl net/shared.fnl linda/image.fnl linda/image.html linda/pixels.fnl \
-    linda/delivery.fnl linda/reconnect.fnl linda/workers.fnl linda/work-install.fnl linda/work-station.fnl \
+    linda/delivery.fnl linda/reconnect.fnl linda/workers.fnl build/mac/Cadet-Station-arm64.zip \
     linda/projections.fnl linda/projection.fnl linda/activity.fnl linda/channel.fnl linda/farm-node.fnl linda/farm-link.fnl linda/farm-guest.fnl linda/tuples.fnl \
     build/vz/policy-entry.elf build/vz/reconcile.elf build/vz/sql/projection-entry.elf build/vz/client-nic.elf build/vz/client-ipv4.elf \
     build/vz/client-udp.elf build/vz/client-service.elf build/vz/nic.elf build/vz/ipv4.elf \

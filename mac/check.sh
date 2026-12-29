@@ -19,10 +19,20 @@ cd "$app/Contents/Resources"
 test -s build/vz/reconcile.elf
 test ! -e linda/station-service.fnl
 if grep -E 'launchctl|LaunchAgents|nohup' linda/*.fnl; then exit 1; fi
+ditto -x -k build/mac/Cadet-Station-arm64.zip "$tmp"
+station="$tmp/Cadet Station.app"
+codesign --verify --deep --strict "$station"
+if find "$station" \( -name '*.fnl' -o -name host-fnl -o -name pair -o -name '*.raw' \) | grep .; then exit 1; fi
+for executable in "$station"/Contents/MacOS/*; do
+    if strings "$executable" | grep -E 'host-fnl|/usr/bin/ssh|launchctl'; then exit 1; fi
+done
+"$station/Contents/MacOS/Cadet Station" --check
+head -c 131072 "$station/Contents/Resources/paired.img" > "$tmp/paired.kernel"
 # Only the user-mode boot profiles differ after the privileged prefix.
 for role in desktop station farm; do
     head -c 131072 "build/vz/$role.img" > "$tmp/$role.kernel"
     cmp "$tmp/desktop.kernel" "$tmp/$role.kernel"
+    cmp "$tmp/desktop.kernel" "$tmp/paired.kernel"
 done
 mkdir "$tmp/session"
 run() {

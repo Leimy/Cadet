@@ -25,7 +25,7 @@
   (p.write (.. dir "/bin/qemu-system-aarch64")
            "#!/bin/sh\ndir=$(cd \"$(dirname \"$0\")\"/.. && pwd)\nexport DYLD_LIBRARY_PATH=\"$dir/lib\"\nexec \"$dir/qemu-system-aarch64\" -L \"$dir/share\" \"$@\"\n")
   (p.run ["chmod" "755" (.. dir "/bin/qemu-system-aarch64")]))
-(fn apple [?pairing]
+(fn apple []
   ;; Only the worker boot image, its sealed entries and Fennel transport
   ;; travel to the other Mac. The Station volumes remain with their owner.
   (local files ["env" "COPYFILE_DISABLE=1" "tar" "-czhf" "-"
@@ -36,8 +36,6 @@
           "linda/farm-guest.fnl" "linda/farm-node.fnl" "build/vz/machine" "build/vz/farm.img"
           "build/vz/client-nic.elf" "build/vz/client-ipv4.elf" "build/vz/client-udp.elf"
           "build/vz/client-service.elf" "build/vz/policy-entry.elf" "build/vz/reconcile.elf" "build/vz/sql/projection-entry.elf" "net/shared.fnl"])
-  (when ?pairing
-    (p.extend files ["linda/channel.fnl" "linda/delivery.fnl" "linda/work-station.fnl" "linda/work-install.fnl" "-C" ?pairing "pair"]))
   (p.run files 30))
 (fn package [opts]
   (local paths ["build/policy/host-fnl" "build/policy/fennel" "build/spaces/cadet" "build/storage/store"

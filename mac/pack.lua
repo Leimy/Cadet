@@ -22,6 +22,7 @@ local function boot(name,program,mask,actors)
     put(16,string.pack("<I8",0x1200000))
     put(0x20000,string.pack("<I8I8I8I8I8I8I8",3,47,4,0,mask,16,4))
     put(0x21000,init)
+    if name=="paired" then put(0x83000,string.pack("<I8",1)) end
     put(0x117ffff,"\0")
     for i,actor in ipairs(actors) do
         if actor.entry then
@@ -33,7 +34,7 @@ local function boot(name,program,mask,actors)
         for j=0,1 do
             local kind,flags,offset,va,pa,size,mem=string.unpack("<I4I4I8I8I8I8I8",elf,65+j*56)
             assert(kind==1 and flags==5+j and va==pa and pa==root+0x200000*j)
-            assert((size>0 or (name=="farm" and j==1)) and mem>0 and size<=mem and mem<=0x200000 and offset+size<=#elf)
+            assert((size>0 or (program=="farm" and j==1)) and mem>0 and size<=mem and mem<=0x200000 and offset+size<=#elf)
             put(pa-0x40080000,elf:sub(offset+1,offset+size))
         end
     end
@@ -46,7 +47,9 @@ end
 boot("desktop","desktop",3,{{entry="desktop-entry",path=dir.."sql/desktop-book.elf"},
                             {entry="collection-entry",path=dir.."sql/collection.elf"}})
 boot("station","desktop",7,{{path=dir.."sql/space.elf"},{path=dir.."sql/book.elf"}})
-boot("farm","farm",7,{{path=dir.."policy.elf"},{path=dir.."sql/projection.elf"}})
+for _,name in ipairs({"farm","paired"}) do
+    boot(name,"farm",7,{{path=dir.."policy.elf"},{path=dir.."sql/projection.elf"}})
+end
 
 local sql=assert(io.popen("/usr/bin/sqlite3 -bail :memory:","w"))
 sql:write([[PRAGMA page_size=1024;

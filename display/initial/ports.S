@@ -9,6 +9,10 @@ _start:
     mov x4,x6
     bl _ada_start
     svc #2
+// The explicit no-argument EL0 stop and GNAT's source/line trap have
+// different signatures. Keep distinct symbols even though both trap.
+.global desktop_fail
+desktop_fail:
 __gnat_last_chance_handler:
     brk #0
 

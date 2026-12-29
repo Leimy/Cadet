@@ -38,7 +38,7 @@ compile mac/board/vsock.adb
 # Reject an unmodelled library or raw memory helper in the built object.
 imports=$(aarch64-elf-nm -u "$d/vsock.o")
 printf '%s\n' "$imports" | awk '
-$1 != "U" || $2 !~ /^(__gnat_last_chance_handler|control|barrier|(read|write)_(byte|half|word|double))$/ {
+$1 != "U" || $2 !~ /^(__gnat_last_chance_handler|desktop_fail|control|barrier|(read|write)_(byte|half|word|double))$/ {
     print "Unexpected vsock import", $0
     exit 1
 }'
@@ -73,10 +73,19 @@ CADET_VZ=1 ./sql/build.sh --station
 compile linda/rays.adb
 compile linda/reconcile.adb
 ./native/link.sh "$d/reconcile.elf" "$d/reconcile.o" -Wl,--defsym=actor=_ada_reconcile
-compile linda/farm.adb
-(cd "$d" && "$ld" -z max-page-size=4096 --gc-sections -T actor.ld \
-    --defsym=bootstrap_entries=0x40103000 --defsym=elf_file=0x40110000 --defsym=segments=0x40140000 --defsym=startup_page=0x40150000 \
-    --defsym=_ada_start=_ada_farm board.o network_start.o network.o mmio.o vsock.o words.o farm.o rays.o tiles.o launch.o services.o \
+# Specialize the headless network owner at link time. This keeps the
+# unused desktop and ledger paths out of the existing 32 KiB EL0 window.
+mkdir -p "$d/worker"
+for source in net/initial/network linda/farm linda/authorize; do
+    "$gcc" --RTS=build/rts -gnat2022 -g -mgeneral-regs-only -Oz -flto -fno-pie \
+        -ffunction-sections -fdata-sections -fno-tree-loop-distribute-patterns \
+        -Imac/board -Immu -Ikernel/initial -Idisplay/initial -Inet -Inet/initial -Ilinda \
+        -gnatet="$d/target.atp" -c "$source.adb" -o "$d/worker/${source##*/}.o"
+done
+(cd "$d" && "$gcc" -mgeneral-regs-only -Oz -flto -fno-pie -nostdlib -fstack-usage \
+    -Wl,-z,max-page-size=4096,--build-id=none,--gc-sections -T actor.ld \
+    -Wl,--defsym=bootstrap_entries=0x40103000,--defsym=elf_file=0x40110000,--defsym=segments=0x40140000,--defsym=startup_page=0x40150000 \
+    -Wl,--defsym=_ada_start=_ada_farm board.o network_start.o worker/network.o mmio.o vsock.o words.o worker/farm.o worker/authorize.o rays.o tiles.o launch.o services.o \
     disk_service.o desk_book.o image_digest.o space_loader.o keeper_policy.o work_queues.o receive_image.o images.o memory.o -o farm.elf)
 aarch64-elf-objcopy -O binary "$d/farm.elf" "$d/farm.bin"
 sh linda/vm.sh "$d/sql/libc.o" "$d"

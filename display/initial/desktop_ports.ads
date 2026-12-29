@@ -14,7 +14,7 @@ package Desktop_Ports with SPARK_Mode is
    procedure Control (Op, Id, A, B, D : Word; R : out Report)
      with Import, Convention => C, External_Name => "control",
        Global => (In_Out => Environment, Input => (Staging, Startup)), Always_Terminates => False;
-   procedure Fail with Import, Convention => C, External_Name => "__gnat_last_chance_handler",
+   procedure Fail with Import, Convention => C, External_Name => "desktop_fail",
      No_Return, Global => (In_Out => Environment);
    procedure Pause_Turn with Import, Convention => C, External_Name => "pause_turn",
      Global => (In_Out => Environment), Always_Terminates => False;

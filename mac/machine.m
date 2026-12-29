@@ -13,7 +13,12 @@ static VZVirtioSocketConnection *channel;
 #include "dma-peer.inc"
 #else
 #include "session.inc"
+#ifndef CADET_ONLY_WORKER
 #include "station.inc"
+#else
+#include <arpa/inet.h>
+#include <sys/socket.h>
+#endif
 #include "node.inc"
 #endif
 @interface Machine : NSObject <VZVirtualMachineDelegate,VZVirtioSocketListenerDelegate>
@@ -47,6 +52,9 @@ int main(int argc, char **argv) {
         if (image.length!=0x1180000) return 2;
         ((uint64_t *)image.mutableBytes)[0x20000/8+6]=c.CPUCount;
 #ifndef CADET_DMA_TRIAL
+#ifdef CADET_ONLY_WORKER
+        if (!worker || !nodeNIC(c,atoi(argv[5]),NO)) return 2;
+#else
         const char *station=getenv("CADET_STATION");
         if (node) {
             if (!nodeNIC(c,atoi(argv[5]),!worker)) return 2;
@@ -58,6 +66,7 @@ int main(int argc, char **argv) {
             }
             ((uint64_t *)image.mutableBytes)[0x20000/8+4]=7;
         }
+#endif
 #endif
         NSURL *boot=[NSURL fileURLWithPath:[NSTemporaryDirectory() stringByAppendingPathComponent:NSUUID.UUID.UUIDString]];
         if (![image writeToURL:boot atomically:YES]) return 1;

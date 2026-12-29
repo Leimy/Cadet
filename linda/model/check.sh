@@ -5,7 +5,7 @@ out=$PWD/build/linda/model
 java=${JAVA:-$PWD/build/caps/tools/jre/Contents/Home/bin/java}
 jar=${TLA_JAR:-$PWD/build/caps/tools/tla2tools.jar}
 mkdir -p "$out"
-cp linda/model/Delivery.* linda/model/Projection.* linda/model/Pipeline.* linda/model/Batches.* linda/model/Tickets.* linda/model/Shipments.* "$out/"
+cp linda/model/Admission.* linda/model/Delivery.* linda/model/Projection.* linda/model/Pipeline.* linda/model/Batches.* linda/model/Tickets.* linda/model/Shipments.* "$out/"
 cd "$out"
 model=Tickets
 run_model() {
@@ -48,6 +48,13 @@ run_model EarlySend 'Invariant Sealed is violated'
 run_model EarlyPublish 'Invariant Whole is violated'
 run_model LoseChild 'Invariant Durable is violated'
 run_model RestartRender 'Invariant NoRecompute is violated'
+
+model=Admission
+run_model Admission
+for fault in KeepSession SkipMode SkipParent SkipChild; do
+    run_model "$fault" 'Invariant Exact is violated'
+done
+run_model RepeatJob 'Invariant Once is violated'
 
 model=Delivery
 run_model Delivery

@@ -6,6 +6,8 @@ with Receive_Image;
 with Network;
 with Tiles;
 with Rays;
+with Platform;
+with Authorize;
 
 --  Alternative EL0 boot policy for the headless network guest. CPU 0 owns
 --  the serial actor, CPU 1 runs the NIC stack. Each remaining CPU receives
@@ -14,6 +16,7 @@ procedure Farm (Role, Hz, CPUs, Grant, Period : Word) with SPARK_Mode is
    Base : constant Word := 64;
    Paint_Base : constant Word := 512;
    Paint_Page : constant Word := 16#400B_0000#;
+   Paired : Boolean := False;
    Image, Replaying : Boolean := False;
    --  Keep each panel in a separate page of the existing endowment.
    --  Only the owner writes, before Phase 1. Tile actors get one RO map.
@@ -259,14 +262,20 @@ procedure Farm (Role, Hz, CPUs, Grant, Period : Word) with SPARK_Mode is
    end Join;
 
    procedure Install is
-      PC, N, Packed : Word;
+      PC : Word := 0;
+      N, Packed : Word;
       R : Report;
+      Allowed : Boolean;
    begin
       Width := Msg (1);
       if Policy /= 0 or Active /= 0 or Width not in 1 .. 32 or Width + 2 > CPUs
         or Msg (2) not in 1 | 8 | 40 then Fail; end if;
-      Receive_Image (Port, Msg (3), PC);
-      Require (PC /= 0);
+      if Platform.Apple and Paired then
+         if Msg (2) /= 40 or Msg (4) not in 0 | 3 .. 5 or
+           Width /= (if Msg (4) = 5 then 8 else 32) then Fail; end if;
+      else
+         Receive_Image (Port, Msg (3), PC);
+      end if;
       Store (Input, 0);
       Store (Output, 0);
       for I in Word range 0 .. (if Msg (4) >= 4 then 7 else 3) loop
@@ -277,6 +286,15 @@ procedure Farm (Role, Hz, CPUs, Grant, Period : Word) with SPARK_Mode is
          end loop;
          Store (Input + (if I < 4 then 24 else 32) + I * 8, Packed);
       end loop;
+      if Platform.Apple and Paired then
+         if Msg (4) not in 0 | 3 .. 5 then Fail; end if;
+         Authorize (Port, Msg (4), Allowed);
+         Send (Port, (if Allowed then 1 else 0));
+         Flush (Port);
+         if not Allowed then Fail; end if;
+         Receive_Image (Port, Msg (3), PC);
+      end if;
+      Require (PC /= 0);
       --  Only the remote test actor can be asked to split a publication.
       Image := Msg (4) in 3 .. 5;
       Replaying := Msg (4) = 5;
@@ -505,15 +523,21 @@ begin
             Store (Scene_Base + I * 4096, 0);
             Store (Scene_Base + I * 4096 + 8, 0);
          end loop;
+         --  Signed Station image flag in the EL0 bootstrap page.
+         if Platform.Apple then
+            V := Load (16#4010_3000#);
+            Paired := V = 1;
+         end if;
+         if Paired then Send (Port, 1); end if;
          Network.Open (Port, Hz, Network_Group, False, False);
          loop
             Network.Read_Command (Port, Msg);
             exit when Msg (0) = 0;
             if Msg (0) = Start_Wave then
-               if Replaying or Policy /= 0 then Fail; end if;
+               if Paired or Replaying or Policy /= 0 then Fail; end if;
                Dispatch (Msg (1));
             elsif Msg (0) = Join_Wave then
-               Require (Policy = 0);
+               Require (not Paired and Policy = 0);
                Join;
             elsif Msg (0) in 3 .. 5 then
                if Msg (0) = 3 then Install; end if;
@@ -530,6 +554,7 @@ begin
                Flush (Port);
             else
                Require ((Policy = 0 or Phase in 2 .. 3) and Msg (0) = Network.Ticket);
+               if Paired and (Msg (2) not in 1 .. 4 or Msg (4) /= 0) then Fail; end if;
                Network.Execute (Port, Msg);
             end if;
          end loop;
