@@ -1,6 +1,6 @@
 ;; Paired Macs on a trusted LAN. Authenticate the exact bytes before JSON
 ;; decoding. Neither the long-lived pairing key nor the per-job carrier key
-;; goes on the wire. Payloads are visible, just like the Ethernet carrier.
+;; goes on the wire. Control metadata stays visible. Only the guests open paired Space records.
 (local h (require :host))
 (local s (require :host.stream))
 (local r (require :host.report))
@@ -50,8 +50,8 @@
     (local c (channel fd secret false))
     (c.send (if (= :table (type action)) action {: action}))
     (local hello (c.receive 5000))
-    (assert (and (= hello.state :available) (= hello.permitVersion 1))
-            "update the paired Mac to Cadet Station.app with guest authentication")
+    (assert (and (= hello.state :available) (= hello.permitVersion 2))
+            "update the paired Mac to Cadet Station.app with encrypted guest traffic")
     (local operation (if (= (type action) :table) action.action action))
     (assert (or (and (= hello.cpus 34) (= hello.workers 32))
                 (and (= hello.cpus 10) (= hello.workers 0)
@@ -137,7 +137,7 @@
           (assert (= :retired (. (c.receive 15000) :state)))
           (s.send owner {:action :sample})
           (local stats (h.json (s.line owner)))
-          (assert (= report.requests (. stats.tx 1) (. stats.rx 1)) "incomplete UDP replay")
+          (assert (= (+ 1 report.requests) (. stats.tx 1) (. stats.rx 1)) "incomplete UDP replay")
           (set report.pid boot.pid)
           (set report.standby hello.pid)
           (set result report))

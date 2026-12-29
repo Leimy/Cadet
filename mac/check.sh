@@ -15,6 +15,9 @@ for binary in "$app"/Contents/MacOS/*; do
     strings "$binary" >"$tmp/strings"
     if grep -E 'qemu-system-|python3' "$tmp/strings"; then exit 1; fi
 done
+crypto=build/vz/monocypher-4.0.3/src
+cc -std=c17 -O2 -Wall -Werror -I"$crypto" net/check-paired.c net/paired.c "$crypto/monocypher.c" -o "$tmp/records"
+"$tmp/records"
 cd "$app/Contents/Resources"
 test -s build/vz/reconcile.elf
 test ! -e linda/station-service.fnl
@@ -26,6 +29,8 @@ if find "$station" \( -name '*.fnl' -o -name host-fnl -o -name pair -o -name '*.
 for executable in "$station"/Contents/MacOS/*; do
     if strings "$executable" | grep -E 'host-fnl|/usr/bin/ssh|launchctl'; then exit 1; fi
 done
+cmp "$root/build/vz/paired-udp.elf" "$station/Contents/Resources/client-udp.elf"
+cmp "$root/build/vz/udp.elf" build/vz/udp.elf
 "$station/Contents/MacOS/Cadet Station" --check
 head -c 131072 "$station/Contents/Resources/paired.img" > "$tmp/paired.kernel"
 # Only the user-mode boot profiles differ after the privileged prefix.

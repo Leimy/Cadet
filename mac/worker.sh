@@ -18,9 +18,11 @@ cc -O2 -Wall -Werror -fobjc-arc -fobjc-arc-exceptions -framework Cocoa -framewor
     mac/worker.m -o "$bin/Cadet Station"
 cc -O2 -Wall -Werror -fobjc-arc -DCADET_ONLY_WORKER -framework Foundation -framework Virtualization \
     mac/machine.m -o "$bin/machine"
-cp build/vz/paired.img build/vz/client-nic.elf build/vz/client-ipv4.elf build/vz/client-udp.elf \
+cp build/vz/paired.img build/vz/client-nic.elf build/vz/client-ipv4.elf \
     build/vz/client-service.elf build/vz/reconcile.elf build/vz/policy-entry.elf \
     build/vz/sql/projection-entry.elf "$res/"
+cp build/vz/paired-udp.elf "$res/client-udp.elf"
+cp build/vz/monocypher-4.0.3/LICENCE.md "$res/Monocypher.md"
 codesign --force --sign - --entitlements mac/virtualization.plist "$bin/machine"
 codesign --force --sign - "$app"
 codesign --verify --deep --strict "$app"

@@ -38,12 +38,21 @@ package body Network with SPARK_Mode is
       Send (Port, V);
    end Put;
 
-   procedure Install (I : Channel; PC : Word) is
+   procedure Read (Value : out Word; Online : Boolean := False; Count : Word := 8);
+   procedure Install (I : Channel; PC : Word; Seeded : Boolean) is
       Id, N : Word;
       R : Report;
    begin
       Require (PC /= 0);
       Startup := (1, 48, Offset + Word (I + 1), 0, Hz, Offset + Word (I + 1), others => 0);
+      --  Optional private console entropy immediately after the headless
+      --  UDP image. Only that actor gets the extension to its launch page.
+      if Platform.Apple and then Seeded then
+         for J in 6 .. 9 loop
+            Read (N);
+            Startup (J) := N;
+         end loop;
+      end if;
       Control (8, PC, 20 + 2 * (Offset + Word (I)), 0, 0, R);
       Require (R.Status = 0);
       Id := R.Value;
@@ -282,6 +291,7 @@ package body Network with SPARK_Mode is
 
    procedure Open (Serial : in out Link; Rate, Count : Word; With_Desktop, With_Volume : Boolean) is
       Size, PC, Reason : Word;
+      Seeded : Boolean;
       Selected : Space_Loader.Choice;
       Name : Desk_Book.Label;
       Owner : Boolean;
@@ -308,14 +318,19 @@ package body Network with SPARK_Mode is
       end if;
       for K in Word range 0 .. 4095 loop Store (Base + K * 8, 0); end loop;
       for I in Channel loop
+         Seeded := False;
          if With_Desktop then
             Space_Loader.Boot (4 + Word (I), Selected, Name, Owner, Reason, PC);
             if PC = 0 then Put (0); Flush (Port); Fail; end if;
          else
             Read (Size);
+            if Platform.Apple and then I = 2 and then Size = 0 then
+               Seeded := True;
+               Read (Size);
+            end if;
             Receive_Image (Port, Size, PC);
          end if;
-         Install (I, PC);
+         Install (I, PC, Seeded);
          Put (Offset + Word (I + 1));
       end loop;
       if Volume then

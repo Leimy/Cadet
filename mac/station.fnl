@@ -23,7 +23,9 @@
     (each [i name (ipairs [:nic :ipv4 :udp "sql/station" "sql/book-entry"])]
       (local elf (p.read (.. "build/vz/" name ".elf")))
       (assert (<= 1 (length elf) 65536))
+      (when (= name :udp) (vm:send (words 0)))
       (vm:send (.. (words (length elf)) (stream.compress elf)))
+      (when (= name :udp) (vm:send (.. (h.key) (h.key))))
       (when (< i 5) (p.same (read 1) [i])))
     (vm:send (words (if (os.getenv :CADET_TEST_FARM) 2 0)))
     (p.same (read 4) [(tonumber "43414445544e02" 16) 0x43414445540f hz 183])

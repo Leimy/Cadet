@@ -72,6 +72,7 @@
           ;; Only the private Unix owner may pair this route with the
           ;; authenticated worker session. No key is accepted over UDP.
           (when paired
+            (set new.sealed true)
             (set new.framed framed)
             (assert (= 64 (length req.workerKey)))
             (set new.token (io-stream.unhex req.workerKey))

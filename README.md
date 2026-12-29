@@ -40,7 +40,7 @@ Start with a document containing named values. Open **Spaces → timepiece → O
 
 - **Safety.** Keel is a [small SPARK microkernel](kernel/initial/README.md). The clock, simulation and drivers run in separate guest address spaces with limited CPU grants. The scheduler and storage services run in user space. Fennel runs on your Mac with your account's authority.
 - **Evidence.** [Compare plain file replacement and a tracked merge](WHY.md#try-the-same-edit-two-ways). Files also work if the application tracks dependencies. Cadet makes that check part of publishing tracked results.
-- **Proofs.** The Apple build passed 1,125 GNATprove checks. TLA+ and Lean cover specific invariants. [Check what those results mean](VERIFICATION.md#apple-desktop), including the assumptions about hardware, DMA and the remaining C code.
+- **Proofs.** The Apple build passed 1,127 GNATprove checks. TLA+ and Lean cover specific invariants. [Check what those results mean](VERIFICATION.md#apple-desktop), including the assumptions about hardware, DMA and the remaining C code.
 - **Speed.** A warm desktop status query took [105–113 µs at the median](WHY.md#is-it-fast-enough-to-interact-with) across five four-CPU boots on one Apple M5. This measures one round trip. Larger workloads need separate tests.
 
 ## What to try next
@@ -210,7 +210,9 @@ On macOS 15 or later, build and open the local Virtualization.framework desktop.
 open build/mac/Cadet.app
 ```
 
-The build also produces `build/mac/Cadet Station.app` and `Cadet-Station-arm64.zip`. [Pair the worker once](linda/README.md#pair-a-worker-station), then launch it like any other app. It needs no SSH session, host interpreter or login service. Use a trusted LAN. Messages are authenticated and remain visible.
+The build also produces `build/mac/Cadet Station.app` and `Cadet-Station-arm64.zip`. [Pair the worker once](linda/README.md#pair-a-worker-station), then launch it like any other app. It needs no SSH session, host interpreter or login service. Use matching builds on trusted Macs. For **Both Macs**, the guests encrypt the Space requests, tiles and receipts. Job control and timing remain visible. [What survives a reboot](linda/README.md#encrypted-guest-traffic).
+
+The first source build downloads [Monocypher 4.0.3](https://monocypher.org/download/) and checks the pinned SHA-512 digest. Both apps include the compiled guest transports and license.
 
 See [the app guide](mac/README.md) for a clock you can edit and keep across boots. The app runs without the build tools. Its first request to compile a program fetches the pinned cross compiler.
 

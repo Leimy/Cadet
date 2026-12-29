@@ -81,7 +81,7 @@ static void job(Guest *g,Wire *w,int server,struct sockaddr_in client,BOOL *used
     require(query || replay || [action isEqual:@"paint"] || [action isEqual:@"sum"],@"Unknown operation");
     NSMutableDictionary *reply=[@{@"state":@"available",@"station":station,@"pid":@(g->pid),
         @"workers":@(cpus==34?32:0),@"cpus":@(cpus),@"paintVersion":@7,@"rays":@4,
-        @"mergeVersion":@2,@"rejoinVersion":@2,@"permitVersion":@1} mutableCopy];
+        @"mergeVersion":@2,@"rejoinVersion":@2,@"permitVersion":@2} mutableCopy];
     if (query && request[@"projection"]) {
         require(identifier(request[@"space"]),@"Invalid parent");
         reply[@"publication"]=offer(request[@"space"],request[@"projection"])?:@"missing";
@@ -266,7 +266,7 @@ static void exercise(void) {
     detail=[NSTextField labelWithString:@"Waiting for your paired Cadet desktop"];
     detail.frame=NSMakeRect(25,94,440,24); detail.textColor=NSColor.secondaryLabelColor;
     [v addSubview:detail];
-    NSTextField *hint=[NSTextField wrappingLabelWithString:@"Authenticated LAN traffic is visible.\nQuit to stop the guest and close the listener."];
+    NSTextField *hint=[NSTextField wrappingLabelWithString:@"Guest data encrypted. Job metadata visible.\nQuit to stop the guest and close the listener."];
     hint.frame=NSMakeRect(25,22,336,44); hint.textColor=NSColor.secondaryLabelColor;
     [v addSubview:hint];
     NSButton *quit=[NSButton buttonWithTitle:@"Quit Station" target:NSApp action:@selector(terminate:)];

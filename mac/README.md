@@ -139,7 +139,7 @@ Each run copies both sets of settings into a fresh image Space. The worker guest
 Use the [current build](../linda/README.md#live-image-space). In the regular desktop choose **Spaces → Paint Mandelbrot…**.
 
 - **This Mac** starts eight SPARK workers. No network setup is needed.
-- **Both Macs** adds 32 workers on a [paired worker Station](../linda/README.md#pair-a-worker-station). Use its paired name, for example `stud1.local`. The app uses direct TCP for live rendering and UDP for reconnecting guest data on a trusted LAN. The carrier authenticates the traffic and leaves its contents visible.
+- **Both Macs** adds 32 workers on a [paired worker Station](../linda/README.md#pair-a-worker-station). Use its paired name, for example `stud1.local`. The app uses direct TCP for live rendering and UDP for reconnecting guest data on a trusted LAN. Both guest UDP actors [encrypt Space data](../linda/README.md#encrypted-guest-traffic) before the Macs relay it. Job control, size and timing remain visible. Update both apps together. A reboot opens a fresh session and can recover saved tiles. This applies only to the paired worker path.
 
 A temporary Cadet desktop opens beside yours. Each run gets a private SQLite Station on this Mac. Apple Virtualization runs every guest. The separate **Cadet Station** app boots the worker guest. For the source build, [pair the two apps](../linda/README.md#pair-a-worker-station) once over SSH. The Station verifies a signed permit in the guest before loading a job. The desktop supplies the image Space ID and an authenticated return route. It needs no SSH access to start work.
 

@@ -343,6 +343,14 @@ procedure Farm (Role, Hz, CPUs, Grant, Period : Word) with SPARK_Mode is
       Unit : constant Word := Hz / 10000;
    begin
       if Policy = 0 or Expected /= Phase + 3 then Fail; end if;
+      if Platform.Apple and then Paired and then Expected = 3 then
+         --  Reserve a local round trip for the two transports to establish
+         --  fresh keys. No policy or journal bytes leave before confirmation.
+         Data (1) := 16#2031_5343#;
+         N := 38;
+         Network.Exchange (Data, N);
+         if N /= 38 or Data (1) /= 16#2031_5343# then Fail; end if;
+      end if;
       Began := Stamp;
       Prior := Left;
       Waves := 0; Completed := 0; Peak := 0; Charge := 0;

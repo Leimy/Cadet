@@ -12,8 +12,8 @@
 (local host (assert (. arg 1) "supply a paired worker host"))
 (h.private)
 
-(fn interrupt [root space]
-  (var (proposal pid) (values nil nil))
+(fn interrupt [root space read]
+  (var (proposal pid go) (values false nil nil))
   (channel.connect host :paint
     (fn [fd c hello]
       (set pid hello.pid)
@@ -37,19 +37,32 @@
                 (let [ready (c.receive 3000)]
                   (assert (= :ready ready.state))
                   (when automatic (delivery.enroll root host space ready.projection))
+                  ;; Reserve the back half of the peer's initial 32 in
+                  ;; this fixture. All 16 remaining lanes must finish and
+                  ;; seal before the first publication. No payload sniffing.
+                  (read (fn [rpc]
+                    (local rows (icollect [_ k (ipairs [71 117 112 158 153 97 92 138 133 174 77 72 118 113 154 98])]
+                                  (.. k "," k ",local")))
+                    (assert (= "stored 242" (string.match (rpc (.. "batch " space " take " (table.concat rows ";"))) "^[^;]+")))))
+                  (set go assembly.index)
                   (c.send {:action :go}))
                 (= input link) (carrier.put wire true (link:recv 2048))
                 (let [packet (carrier.get wire true)
                       body (assert (carrier.verified c.token :request packet))
                       frame (and (not= body :hello) (carrier.accept assembly body))]
-                  (if (and frame (= (frame:sub 80 85) "merge "))
-                      (set proposal (frame:sub 80))
+                  (when frame
+                    (assert (= 7003 (string.unpack ">I2" frame 37)))
+                    (assert (not (frame:find space 43 true)))
+                    (assert (if (= 1 assembly.index) (= "CK1?" (frame:sub 43 46))
+                                (= 0xd1 (frame:byte 43)))))
+                  ;; First post-GO record is the take, second is the merge.
+                  (if (and frame go (= assembly.index (+ go 2)))
+                      (set proposal true)
                       (link:send packet))))))
         (s.send owner {:action :detach})
         (assert (= :detached (. (h.json (s.line owner)) :status))))))
-  (local (child key base) (proposal:match "^merge %x+ (%x+) peer %d+ %d+ %a+ (%d+),(%d+),peer"))
-  (assert child proposal)
-  {: pid : child : key : base})
+  ;; First claim in the known fixture, after 16 local reservations.
+  {: pid :key 136 :base 258})
 
 (fn lose [root ?finish]
   (local lost
@@ -61,7 +74,7 @@
                        (rpc (.. "commit " state.space " " (- i 1) " " (- i 1) " tuple-" i
                                 " 0-0 seed-" i " srect_i" (- i 1))))))
           (assert (= "stored 241" (rpc (.. "commit " state.space " 240 240 image 0-0 layout mandelbrot_640_480_32_40_row_ocean62"))))))
-        (local job (interrupt path state.space))
+        (local job (interrupt path state.space read))
         (set job.cursor (+ 1 (. (status) :cursor)))
         (read (fn [rpc]
           (assert (= (.. "stored " job.cursor)
@@ -71,14 +84,14 @@
             (set job.cursor (+ job.cursor 1))
             (assert (= (.. "stored " job.cursor) (rpc job.winner))))))
         job)))
-  (assert (= lost.child (. (api.children root) :peer)))
+  (set lost.child (assert (. (api.children root) :peer)))
   lost)
 (fn manual [root]
   (local lost (lose root))
   (local first (api.remote host root))
   (assert (= :spark first.engine))
   (assert (and (= first.projection lost.child) (not= lost.pid first.pid)
-               (= first.before lost.cursor) (> first.stored 0) (= first.duplicates 0)
+               (= first.before lost.cursor) (= first.stored 15) (= first.duplicates 0)
                (= first.fenced 1) (> first.requests 0) (= first.rendered 0)))
   (local retry (api.remote host root))
   (assert (and (not= retry.pid first.pid) (= retry.stored retry.rendered 0)

@@ -34,7 +34,7 @@
   (local udp (bytes:sub 35 (+ 14 size)))
   (local (a b n check) (unpack ">I2I2I2I2" udp))
   (local service (if request b a))
-  (assert (or (= service 7000) (= service 7001) (and station (= service 7002))) "unknown service")
+  (assert (or (= service 7000) (= service 7001) (and station (or (= service 7002) (= service 7003)))) "unknown service")
   (assert (and (= (if request a b) (+ 40000 (% (+ index 1) 20000)))
                (or station (= service (if (= index 0) 7001 7000)))
                (= n (length udp)) (> check 0) (= 0 (checksum (.. ips "\0\x11" (udp:sub 5 6) udp))))

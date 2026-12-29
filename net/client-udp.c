@@ -3,6 +3,12 @@
 #include "channel.h"
 #include "checksum.h"
 
+#ifdef CADET_PAIRED
+#include "paired.h"
+static Initiator client;
+static u8 bootstrap[38];
+#endif
+
 long actor(const Startup *start) {
     (void)start;
     Message m,body;
@@ -20,7 +26,18 @@ long actor(const Startup *start) {
             copy(body.bytes,p+8,body.len);
             ask(++calls,&body);
             if ((body.kind!=ECHO && body.kind!=UPPER && body.kind!=SPACE) || body.len>1472) __builtin_trap();
+#ifdef CADET_PAIRED
+            if (body.kind!=SPACE) __builtin_trap();
+            remote=PAIRED_PORT;
+            if (!client.session.ready) {
+                if (body.len!=sizeof bootstrap) __builtin_trap();
+                copy(bootstrap,body.bytes,sizeof bootstrap);
+                if (!offer(&client,(const u8 *)(start+1),body.bytes)) __builtin_trap();
+                body.len=KEY_OFFER;
+            } else if (!seal_record(&client.session,0,body.bytes,body.len)) __builtin_trap();
+#else
             remote=body.kind==SPACE ? 7002 : body.kind==UPPER ? 7001 : 7000;
+#endif
             local=local==59999 ? 40000 : local+1;
             m.kind=DATA;
             m.len=body.len+8;
@@ -35,6 +52,13 @@ long actor(const Startup *start) {
                    get(p+8)==remote && get(p+10)==local) {
             m.len-=16;
             copy(p,p+16,m.len);
+#ifdef CADET_PAIRED
+            if (!client.session.ready) {
+                if (!confirm(&client,p,m.len)) __builtin_trap();
+                copy(p,bootstrap,sizeof bootstrap);
+                m.len=sizeof bootstrap;
+            } else if (!open_record(&client.session,1,p,m.len)) __builtin_trap();
+#endif
             ask(++calls,&m);
         } else drop_msg(&m);
         send_msg(BELOW_OUT,seq,&m);

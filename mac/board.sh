@@ -68,7 +68,21 @@ compile net/datagrams.adb
 CADET_VZ=1 ./sql/build.sh --station
 ./native/link.sh "$d/nic.elf" net/nic.c -DAPPLE_VZ
 ./native/link.sh "$d/ipv4.elf" net/ipv4.c
-./native/link.sh "$d/udp.elf" net/udp.c "$d/datagrams.o"
+# Freestanding crypto is linked only into the two unprivileged transports.
+archive="$d/monocypher-4.0.3.tar.gz"
+if [ ! -f "$archive" ]; then
+    curl -fsSL "https://monocypher.org/download/${archive##*/}" -o "$archive.tmp"
+    mv "$archive.tmp" "$archive"
+fi
+echo "40904ada5c7ee4f7741733e38b69a30a4b0561cbffba5ffe7c2dce16136d540251ec0d9056ff606510d3b5b708fb8a40db7e0870d4a0b2dc17ba2bfb880f8965  $archive" | shasum -a 512 -c -
+tar -xzf "$archive" -C "$d"
+crypto="$d/monocypher-4.0.3/src"
+for role in udp client-udp; do
+    out=$role
+    if [ "$role" = client-udp ]; then out=paired-udp; fi
+    ./native/link.sh "$d/$out.elf" "net/$role.c" "$d/datagrams.o" -DCADET_PAIRED \
+        -ffunction-sections -fdata-sections -Wl,--gc-sections -I"$crypto" net/paired.c "$crypto/monocypher.c"
+done
 "$gcc" --RTS=build/rts -gnat2022 -mgeneral-regs-only -O3 -fno-pie -Ilinda -c linda/tiles.adb -o "$d/tiles.o"
 compile linda/rays.adb
 compile linda/reconcile.adb

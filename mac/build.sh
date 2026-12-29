@@ -18,6 +18,7 @@ res="$app/Contents/Resources"
 mkdir -p "$bin" "$res"
 cp mac/Info.plist "$app/Contents/"
 cp mac/Guide.txt "$res/"
+cp build/vz/monocypher-4.0.3/LICENCE.md "$res/Monocypher.md"
 ./fnl linda/pixels.fnl --palette > "$res/ocean62.rgb"
 ./fnl linda/pixels.fnl --palette orbit > "$res/orbit62.rgb"
 # The developer's cached Lua objects may target a newer macOS.

@@ -155,6 +155,17 @@ static NSData *packet(Wire *w,uint64_t end) {
         require(w->datagram,@"Frame authentication failed");
     }
 }
+static void checkRecord(const uint8_t *frame,unsigned n,uint64_t index,BOOL reply) {
+    const uint8_t *port=frame+(reply?34:36);
+    require(n>=78 && port[0]*256+port[1]==7003,@"Expected paired guest port");
+    if (!index) {
+        require(n==(reply?94:78) && !memcmp(frame+42,reply?"CK1!":"CK1?",4),@"Expected guest handshake");
+    } else {
+        uint32_t sequence;
+        memcpy(&sequence,frame+43,4);
+        require(n>=80 && frame[42]==(reply?0xd2:0xd1) && ntohl(sequence)==index,@"Expected encrypted guest record");
+    }
+}
 static void relayFrame(Wire *w,int nic,uint64_t end) {
     uint32_t size;
     receiveBytes(nic,&size,4,end);
@@ -162,6 +173,7 @@ static void relayFrame(Wire *w,int nic,uint64_t end) {
     uint8_t frame[1514];
     require(length>=60 && length<=sizeof frame,@"Bad guest frame");
     receiveBytes(nic,frame,length,end);
+    checkRecord(frame,length,w->frames,NO);
     uint64_t index=CFSwapInt64HostToBig(w->frames);
     for (unsigned pos=0;pos<length;pos+=1200) {
         unsigned char header[11];
@@ -183,6 +195,7 @@ static void relayFrame(Wire *w,int nic,uint64_t end) {
         memcpy(frame+offset,p+11,piece.length-11);
         seen|=1u<<p[10];
     } while (seen!=(total>1200?3:1));
+    checkRecord(frame,total,w->frames,YES);
     size=htonl(total);
     transmit(nic,&size,4); transmit(nic,frame,total);
     w->frames++;

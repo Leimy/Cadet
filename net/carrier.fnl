@@ -42,6 +42,18 @@
   (eth.observe frame request index true)
   (tset trace 1 (+ 1 index)) (tset trace 2 (host.crc frame crc))
   index)
+;; Paired attachments have no plaintext fallback. Likewise, local routes
+;; cannot introduce a key exchange on the paired port.
+(fn check-route [r frame request index]
+  (local port (string.unpack ">I2" frame (if request 37 35)))
+  (assert (= (= port 7003) (or r.sealed false)) "wrong Station transport")
+  (when r.sealed
+    (assert (if (= index 0)
+                (and (= (length frame) (if request 78 94))
+                     (= (frame:sub 43 46) (if request "CK1?" "CK1!")))
+                (and (= (frame:byte 43) (if request 0xd1 0xd2))
+                     (= (string.unpack ">I4" frame 44) index)))
+            "expected encrypted guest record")))
 (fn admit [s r packet]
   (local body (verified r.token :request packet))
   (if (= body :hello)
@@ -51,6 +63,7 @@
         (when frame
           ;; A guest answers the Ethernet source. Never reuse a return address.
           (assert (< s.serial (- (lshift 1 40) 1)) "return addresses exhausted")
+          (check-route r frame true (. r.rx 1))
           (record r.rx frame true)
           (set s.serial (+ 1 s.serial))
           (set r.pending (string.pack ">BI5" 2 s.serial))
@@ -67,6 +80,7 @@
   (if (not r) (set s.late (+ 1 s.late))
       (let [frame (.. eth.client (bytes:sub 7))
             index (record r.tx frame false)]
+        (check-route r frame false index)
         (detach s r)
         (each [_ packet (ipairs (pieces index frame))]
           (put r.link r.framed (signed r.token :reply packet))))))

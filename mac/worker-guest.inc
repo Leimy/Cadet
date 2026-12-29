@@ -133,8 +133,17 @@ static void boot(Guest *g,NSString *saved,int cpus) {
     for (NSString *name in @[@"nic",@"ipv4",@"udp",@"service"]) {
         NSData *data=asset([NSString stringWithFormat:@"client-%@.elf",name]);
         Word size=data.length;
+        BOOL udp=[name isEqual:@"udp"];
+        Word extension=0;
+        if (udp) transmit(g->uart,&extension,8);
         transmit(g->uart,&size,8);
         sendImage(g->uart,data);
+        if (udp) {
+            unsigned char seed[32];
+            arc4random_buf(seed,sizeof seed);
+            transmit(g->uart,seed,sizeof seed);
+            memset_s(seed,sizeof seed,0,sizeof seed);
+        }
         require(word(g)==++i,@"Guest network actor failed");
     }
     for (i=1;i<=4;i++) {
@@ -178,7 +187,7 @@ static NSDictionary *phase(Guest *g,Wire *w,Word op,Word mode) {
     require(result==(op==3?1:op+1),@"Unexpected guest phase");
     Word m[11];
     receiveBytes(g->uart,m,sizeof m,end);
-    require(m[1]==w->frames-start && m[4]<=240,@"Guest traffic mismatch");
+    require(m[1]+(op==3)==w->frames-start && m[4]<=240,@"Guest traffic mismatch");
     if (op!=4) return nil;
     require(word(g)==0,@"Worker cannot reassign tickets");
     Word packed=mode?word(g):0;
