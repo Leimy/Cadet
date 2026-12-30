@@ -23,13 +23,25 @@
 .global _start, __gnat_last_chance_handler
 _start:
     b boot
+#ifdef KEEL_WARM
+    b warm_boot
+#else
     nop
+#endif
     .quad 0x80000, image_size, 2
     .quad 0, 0, 0
     .ascii "ARM\x64"
     .word 0
 boot:
     msr daifset,#15
+#ifdef KEEL_WARM
+    mov x21,#0
+    mov x9,#0x703f0000
+    mov x10,#1
+    stp x10,xzr,[x9]
+    stp xzr,xzr,[x9,#16]
+warm_boot:                          // x21 = 1 on a handoff
+#endif
     msr spsel,#1
     adr x0, stack_top
     mov sp,x0
@@ -40,7 +52,15 @@ boot:
     b.hs 2f
     stp xzr,xzr,[x0],#16
     b 1b
-2:  bl setup_gic
+2:
+#ifdef KEEL_WARM
+    cbz x21,1f
+    ldr x19,=boot_grant
+    ldr x19,[x19,#48]
+    b online
+1:
+#endif
+    bl setup_gic
 #ifdef APPLE_VZ
     // The board selects one of two console INTx lines, 71 or 72.
     mov x0,#0x10000000
@@ -131,6 +151,10 @@ power:
 #endif
     b.lo power
 online:
+#ifdef KEEL_WARM
+    mov x9,#0x703f0000
+    str x19,[x9,#40]
+#endif
     mrs x0,cntfrq_el0
     ldr x4,=boot_grant
     ldp x5,x7,[x4,#32]
@@ -140,8 +164,42 @@ online:
     bl initial_boot
     adr x0,initial_target
     ldr x1,[x0,#8]
+#ifdef KEEL_WARM
+    cbz x21,1f
+    cbz x1,trial_reject
+#if KEEL_WARM == 3
+    // Negative control. The replacement never reaches its first actor.
+0:  wfi
+    b 0b
+#elif KEEL_WARM == 4
+    brk #4
+#endif
+1:
+#endif
     cbz x1,off
     bl enable
+#ifdef KEEL_WARM
+    cbnz x21,trial_init
+warm_join:
+    adr x0,vectors
+    msr vbar_el1,x0
+    isb
+    mov x9,#0x703f0000
+    ldr x10,[x9,#24]
+    ldr x11,[x9,#16]
+    lsl x10,x10,#16
+    orr x10,x10,x11,lsl #8
+    add x10,x10,#KEEL_WARM
+    adr x11,initial_frames
+    str x10,[x11,#48]                // board-specific init argument x6
+    cbz x21,1f
+    adr x10,secondary
+    add x9,x9,#32
+    stlr x10,[x9]
+    dsb sy
+    sev
+1:
+#endif
     ldr x0,=first_backing
     ldr x1,=data_template
     bl fresh_memory
@@ -162,6 +220,9 @@ online:
     b resume
 
 secondary:
+#ifdef KEEL_WARM
+    mov x21,#0
+#endif
     msr daifset,#15
     msr spsel,#1
     msr tpidrro_el0,x0
@@ -226,8 +287,12 @@ local_gic:
     ret
 
 enable:
+#ifdef KEEL_WARM
+    cbnz x21,1f                     // retain trial fault and timer vectors
+#endif
     adr x0,vectors
     msr vbar_el1,x0
+1:
     msr cpacr_el1,xzr
     mrs x0,cntkctl_el1
     orr x0,x0,#2
@@ -247,6 +312,16 @@ enable:
     orr x0,x0,#4
     orr x0,x0,#4096
     msr sctlr_el1,x0
+    isb
+    ret
+
+// x0 = unshifted 8-bit ASID. All EL0 leaves are non-global.
+.global invalidate_asid
+invalidate_asid:
+    lsl x0,x0,#48
+    dsb ishst
+    tlbi aside1is,x0
+    dsb ish
     isb
     ret
 
@@ -368,6 +443,9 @@ sync:
 4:  mov x0,#21
 dispatch:
     bl lock
+#ifdef KEEL_WARM
+    mov x19,x0
+#endif
     mrs x2,tpidrro_el0
     mrs x3,tpidr_el1
     add x3,x3,x1
@@ -390,6 +468,22 @@ selected:
     madd x9,x8,x10,x9
     ldp x0,x1,[x9]
     ldr x2,[x9,#16]
+#ifdef KEEL_WARM
+    cbnz x2,1f
+    cbnz x8,warm_idle
+    cmp x19,#2                     // init's ordinary Exit only
+    b.eq warm_exit
+.Lwarm_normal:
+1:
+#endif
+    // Leave the old root BEFORE another CPU can retire its table.
+    // An idle PE uses the permanent init root with init's own tag.
+    cbnz x1,1f
+    ldr x1,=initial_tables
+    orr x1,x1,#(128 << 48)
+1:  dsb ishst
+    msr ttbr0_el1,x1
+    isb
     adr x9,guard
     stlr xzr,[x9]
     tbnz x2,#62,throttled
@@ -463,12 +557,6 @@ sleep:
     ret
 
 resume:
-    dsb ishst
-    msr ttbr0_el1,x1
-    isb
-    tlbi vmalle1
-    dsb ish
-    isb
     adr x3,initial_frames
     mov x4,#FRAME
     madd x0,x0,x4,x3
@@ -482,11 +570,20 @@ resume:
     restore_frame
 failed:
 __gnat_last_chance_handler:
+#ifdef KEEL_WARM
+    mrs x9,vbar_el1
+    adr x10,trial_vectors
+    cmp x9,x10
+    b.eq trial_reject
+#endif
 off:
     ldr x0,=0x84000008
     hvc #0
 1:  wfe
     b 1b
+#ifdef KEEL_WARM
+#include "warm.inc"
+#endif
 .ltorg
 #include "../../nested/gic.inc"
 #include "../../vectors.inc"

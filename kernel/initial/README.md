@@ -10,6 +10,17 @@ The Apple [image builder](../../mac/pack.lua) reuses the same 128 KiB privileged
 
 On the [paired Apple board](../../mac/board/network_start.adb), init configures PCI slots 1 and 5–9. The [EL0 launcher](../../net/initial/network.adb) grants the UDP actor two block DMA pages and one entropy DMA page with their registers. The driver polls them at startup. Keel has no identity, crypto, pairing or storage protocol. The page tables constrain CPU access. This board still trusts the DMA drivers.
 
+## Translation lifetime
+
+Every EL0 page or block is non-global. [Machine](machine.adb) assigns installed programs unique live address-space IDs (ASIDs) in 16–127. A template actor uses 128 plus its slot, up to 175. Init owns 128 for the whole boot. Switching address spaces retains these translations, including across migration.
+
+Under the trap lock, [entry](entry.S) installs the selected root and ASID and synchronizes before unlocking. An idle CPU uses init's permanent root. A parked or throttled actor still owns its CPU and cannot be retired. New leaf grants are restricted to unstarted actors.
+
+- Collection, dropping an installed program and driver reissue detach the old root and invalidate the **old** tag across CPUs before reusing the slot, memory or tag.
+- Init removes its setup window and invalidates its own tag before granting the constructor authority. Removing a run right changes the dispatch rule. It does not edit a page table.
+
+The cold boot still flushes local translations. The kernel assumes one inner-shareable domain and stable, identical global supervisor mappings. See the [proof scope](../../VERIFICATION.md#translation-retirement) and [IPC results](../../mac/IPC.md).
+
 ## Try it
 
 From `keel-spark`, after [toolchain setup](../../README.md#reproduce-on-apple-silicon), build once. Subsequent runs use QEMU and the checkout’s [Fennel runner](../../host/README.md). Use `tcg` in place of `hvf` for emulation.

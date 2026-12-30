@@ -1,7 +1,7 @@
 ;; Only assembly imports may have specification-only coverage.
 (local p (require :host.probe))
 (local host (require :host))
-(local assembly {"Machine.Fresh_Memory" true "Machine.Seal_Image" true "Machine.Wake" true})
+(local assembly {"Machine.Fresh_Memory" true "Machine.Seal_Image" true "Machine.Wake" true "Machine.Invalidate" true})
 (fn check [unit report]
   (assert (and (= report.progress "PROGRESS_PROOF") (= report.stop_reason "STOP_REASON_NONE"))
           (.. "incomplete proof run for " unit))
@@ -17,4 +17,4 @@
 (each [_ unit (ipairs [:Machine :Grants :Regions :Pages])]
   (local file (.. (or (. arg 1) "build/native/initial/proof/gnatprove") "/" (string.lower unit) ".spark"))
   (check unit (host.json (p.read file))))
-(print "PASS privileged SPARK coverage with only the three assembly imports exempt")
+(print "PASS privileged SPARK coverage with only the four assembly imports exempt")

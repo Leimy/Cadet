@@ -48,6 +48,8 @@ package Regions with Pure, SPARK_Mode is
    --  cannot transfer access to its saved registers or private memory.
    function Descriptor (I : Slot; Mask : Rights; Program : Image; J : Pages.Slot) return Word
      with Post =>
+       (if (Descriptor'Result and Pages.User) /= 0 then
+          (Descriptor'Result and Pages.Non_Global) /= 0) and then
        (((Descriptor'Result and Pages.User) /= 0) =
          (J in Leaf_At (Code_Base) .. Leaf_At (Code_Base) + 7
             | Leaf_At (Data_Base) .. Leaf_At (Data_Base) + 7
@@ -82,7 +84,9 @@ package Regions with Pure, SPARK_Mode is
    pragma Compile_Time_Error
      (Shared_Base + (Page_Number'Last + 1) * 4096 > Bias + 16#4030_0000#,
       "shared pages overlap privileged stacks");
-   procedure Endow (T : in out Pages.Tables);
+   procedure Endow (T : in out Pages.Tables)
+     with Post => (for all J in Pages.Slot => T (J) = T'Old (J) or
+                      (T (J) and Pages.Non_Global) /= 0);
 
    --  Optional board resource. The first actor sets up translation.
    --  Only the endpoint window is transferable, once per boot.
@@ -100,7 +104,7 @@ package Regions with Pure, SPARK_Mode is
    function Resource_Entry (N : Resource) return Word
      with Post =>
        (Resource_Entry'Result and 16#FFFF_F000#) = Resource_Page (N)
-       and (Resource_Entry'Result and Pages.User) /= 0
+       and (Resource_Entry'Result and (Pages.User or Pages.Non_Global)) = (Pages.User or Pages.Non_Global)
        and (Resource_Entry'Result and Pages.UXN) /= 0
        and (Resource_Entry'Result and Pages.PXN) /= 0
        and ((Resource_Entry'Result and 4) /= 0) = (N >= 8);
@@ -113,7 +117,7 @@ package Regions with Pure, SPARK_Mode is
      ((Kind = Large_Image and J = 517) or (Kind = Other_Image and J = 519));
    function Extra (Kind : Extension; J : Pages.Slot) return Word
      with Post => (if Extra'Result /= 0 then
-        (Extra'Result and (Pages.User or Pages.PXN)) = (Pages.User or Pages.PXN)
+        (Extra'Result and (Pages.User or Pages.PXN or Pages.Non_Global)) = (Pages.User or Pages.PXN or Pages.Non_Global)
         and ((Extra'Result and Pages.UXN) = 0) = Executable (Kind, J)
         and ((Extra'Result and Pages.Readonly) /= 0) = Executable (Kind, J));
    procedure Attach_Extra (T : in out Pages.Tables; Kind : Extension; Success : out Boolean)
@@ -121,7 +125,9 @@ package Regions with Pure, SPARK_Mode is
        (if Success and then Extra (Kind, J) /= 0 then
           T'Old (J) = 0 and T (J) = Extra (Kind, J)
         else T (J) = T'Old (J)));
-   procedure Board (T : in out Pages.Tables);
+   procedure Board (T : in out Pages.Tables)
+     with Post => (for all J in Pages.Slot => T (J) = T'Old (J) or
+                      (T (J) and Pages.Non_Global) /= 0);
    procedure Close_Board (T : in out Pages.Tables)
      with Post =>
        (for all J in Pages.Slot => T (J) = (if J in Setup then 0 else T'Old (J)));
@@ -134,13 +140,13 @@ package Regions with Pure, SPARK_Mode is
    function Shared_Leaf (N : Page_Number; Writable : Boolean) return Word
      with Post =>
        (Shared_Leaf'Result and 16#FFFF_F000#) = Shared_Base + N * 4096
-       and (Shared_Leaf'Result and Pages.User) /= 0
+       and (Shared_Leaf'Result and (Pages.User or Pages.Non_Global)) = (Pages.User or Pages.Non_Global)
        and ((Shared_Leaf'Result and Pages.Readonly) = 0) = Writable
        and (Shared_Leaf'Result and Pages.UXN) /= 0
        and (Shared_Leaf'Result and Pages.PXN) /= 0;
    function Sealed (I : Slot; J : Word) return Word with Pre => J < 8,
      Post => (Sealed'Result and 16#FFFF_F000#) = Image_Base (I) + J * 4096
-       and (Sealed'Result and Pages.User) /= 0
+       and (Sealed'Result and (Pages.User or Pages.Non_Global)) = (Pages.User or Pages.Non_Global)
        and (Sealed'Result and Pages.Readonly) /= 0
        and (Sealed'Result and Pages.UXN) = 0
        and (Sealed'Result and Pages.PXN) /= 0;

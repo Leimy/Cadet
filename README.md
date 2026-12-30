@@ -42,8 +42,9 @@ Start with a document containing named values. Open **Spaces → timepiece → O
 
 - **Safety.** Keel is a [small SPARK microkernel](kernel/initial/README.md). The clock, simulation and drivers run in separate guest address spaces with limited CPU grants. The scheduler and storage services run in user space. Fennel runs on your Mac with your account's authority.
 - **Evidence.** [Compare plain file replacement and a tracked merge](WHY.md#try-the-same-edit-two-ways). Files also work if the application tracks dependencies. Cadet makes that check part of publishing tracked results.
-- **Proofs.** The Apple build passed 1,171 GNATprove checks. TLA+ and Lean cover specific invariants. [Check what those results mean](VERIFICATION.md#apple-desktop), including the assumptions about hardware, DMA and the remaining C code.
-- **Speed.** A warm desktop status query took [105–113 µs at the median](WHY.md#is-it-fast-enough-to-interact-with) across five four-CPU boots on one Apple M5. This measures one round trip. Larger workloads need separate tests.
+- **Kernel experiment.** [Fork Keel and switch kernels without restarting the VM](#fork-keel-and-switch-kernels-without-restarting-the-vm). Try a kernel that hangs during boot and watch the guest roll back.
+- **Proofs.** The current Apple source build passed 1,306 GNATprove checks. TLA+ and Lean cover specific invariants. [Check what those results mean](VERIFICATION.md#apple-desktop), including the assumptions about hardware, DMA and the remaining C code.
+- **Speed.** A warm desktop status query took [105–113 µs at the median](WHY.md#is-it-fast-enough-to-interact-with) across five four-CPU boots on one Apple M5. This measures one round trip. See the [in-guest IPC measurements](mac/IPC.md) for the cost of actor switches and lock contention.
 
 ## What to try next
 
@@ -66,6 +67,7 @@ For the download, follow [the Mac guide](mac/README.md). The commands below are 
 | Session and command | What runs there |
 |---|---|
 | [Hosted REPL](spaces/REPL.md) · `./spaces/repl.sh --demo` | Fennel and [Spaces](spaces/SPACES.md) run on the Mac. The demo creates a temporary `:trial` fork and a `:worker`. No VM starts. |
+| [Kernel handoff](mac/WARM.md) · `./fnl mac/warm.fnl 4 --interactive` | One test VM, a dedicated Fennel prompt and a separate hosted collection of kernel Spaces. Run `./mac/warm-build.sh` first after building the Mac app. |
 | [Cadet for Mac](mac/README.md) · `open build/mac/Cadet.app` | AppKit and hosted Fennel. One four-CPU Keel guest by default, persistent guest Spaces and sponsor ledger, up to three drawings. Local vsock and optional UDP with `--station HOST`. The optional `--studio` painter still boots once per drawing. |
 | [Optional networked desktop](display/README.md) · `./display/terminal.sh --live` | The Mac hosts the shell and [compiler](spaces/compiler.lua). Separate guest actors own the [programs and namespaces](display/README.md#where-does-my-program-live) and [ledger](display/README.md#who-pays-the-bookkeeper). The guest reads `:desktop-boot` and [loads the installed programs](display/initial/space_loader.adb) before the prompt opens. The [initial SPARK actor](net/initial/network_start.adb) sets up the device, starts a scheduler per CPU and a serial actor, then waits. Network actors, drawing programs, the [compositor](display/live/compositor.adb) and the [work queues](display/initial/work_queues.ads) run in guest user mode. |
 | [Standalone Keel](kernel/initial/README.md) · `./fnl native/initial/run.fnl hvf --schedule` | A small first program creates a scheduler and a worker. It delegates permission to run the worker without granting access to its private memory. Build with `./native/build.sh --initial`. |
@@ -75,6 +77,40 @@ For the download, follow [the Mac guide](mac/README.md). The commands below are 
 | [Program disk](disk/README.md) or [guest SQLite](sql/README.md) · `(c.disk.open :hvf)` or `(c.sql.open :hvf)` | Separate guests use the older kernel and VirtIO block storage. The SQL profile runs its own [SQLite engines](sql/engine.c) and [bookkeeper](sql/book.c). Opening it does not move the desktop's saved Spaces into the guest. |
 
 The [one-CPU budget probe](PROBE.md) in [src/keel.adb](src/keel.adb) and the other [experiments](#experiment-index) have their own boot paths. See [Cadet design principles](CADET.md), [language choices](LANGUAGE.md) and [verification scope](VERIFICATION.md).
+
+### Fork Keel and switch kernels without restarting the VM
+
+What if the program you want to experiment with is the kernel itself? In this **source-only experiment**, a Space holds Keel’s architecture, board and executable. Fork it, change the executable in your copy and boot it inside the running VM. The original stays available for recovery.
+
+After [building the Mac app](#build-the-mac-app), run these commands in Terminal. The experiment has its own prompt and disposable disks. Your desktop Spaces stay untouched.
+
+```sh
+./mac/warm-build.sh
+./fnl mac/warm.fnl 4 --interactive
+```
+
+At the Fennel prompt, give your fork the performance-optimized build from `:next`. Use a fresh fork name the first time. The collection persists between runs.
+
+```fennel
+(c.status)
+(c.fork :keel :mine)
+(c.put :mine :elf-aarch64 (c.get :next :elf-aarch64))
+(c.upgrade :mine)
+(c.status)
+```
+
+Look for `:space "mine"` and `:image "next"`. The VM process ID stays the same while the boot epoch increases. Now try two deliberately broken kernels.
+
+```fennel
+(c.upgrade :stuck)
+(c.upgrade :fault)
+(c.status)
+(c.rollback)
+```
+
+The stuck kernel misses a 250 ms deadline. The other faults during boot. In both cases the guest automatically retries the last working image, so you should still be running `:mine`. The final `(c.rollback)` switches back to `:keel`. Press Ctrl-D to exit.
+
+**The VM stays up. Guest actors start fresh.** This test stages four trusted images at VM launch. Recovery depends on the timer and a reserved page surviving until the new kernel reaches its user-mode health check. The Preview 6 desktop cannot yet carry running applications across a kernel switch. See [how the handoff works and what we measured](mac/WARM.md) and [what the proofs cover](VERIFICATION.md#warm-kernel-handoff).
 
 ### Watch two CPUs race for one worker
 

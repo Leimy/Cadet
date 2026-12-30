@@ -25,6 +25,18 @@ check() {
         grep '^State ' "$name.log"
     fi
 }
+model=Handoff
+check Handoff
+check IgnoreBoot Current
+check SkipReset Quiescent
+check SkipPark Quiescent
+check PromoteEarly LastGood
+check RetryAgain Once
+model=Translation
+check Translation
+check LocalOnly Fresh
+check LateDetach Detached
+check SkipClose Fresh
 model=Claim
 check Claim
 check IgnoreActor Exclusive

@@ -31,6 +31,18 @@ The [build check](kernel/initial/check-link.sh) rejects other inputs, including 
 
 The [guest issuer](display/initial/desk_book.adb) arranges native grants and settlement. The [disk service](display/initial/disk_service.adb) can supply a bounded recovery reserve to finish an operation. This breaks the circular dependency of needing SQLite to fund its next lookup. A periodic allowance can be checked on demand. Idle cores can wait for a wakeup or deadline without a periodic accounting tick.
 
+## What can restart?
+
+The [vsock driver](mac/README.md#when-a-driver-dies) can restart during a live session. Its supervisor waits for device reset before reusing DMA memory. The NIC and disk drivers also run in user mode, but their [device bindings](kernel/initial/machine.adb) stay pinned for the boot. They have no equivalent supervised replacement path yet.
+
+`:desktop-boot` selects user programs after Keel starts. The packaged [boot image](mac/pack.lua) supplies the desktop kernel. A separate [warm boot experiment](mac/WARM.md) lets you fork a kernel Space and switch images in one VM. It parks the other CPUs and rolls back automatically on a trial fault or timeout. It runs a dedicated user program and recreates guest execution state.
+
+The [reboot test](mac/reopen.sh) can rehearse switching kernels with a local copy of the original Preview 6 archive. It boots Preview 6, the candidate, then Preview 6 again using identical EL0 bytes and private test disks. The saved clock runs without recompilation. The last boot reads a write from the candidate and rejects a driver handle from that boot. Each step creates a new VM. This tests disk compatibility and stale handles. The desktop still needs a way to quiesce active devices and restore application state before it can use the warm handoff.
+
+```sh
+./mac/reopen.sh "$PWD/build/mac/Cadet.app" --upgrade /path/to/Preview6/Cadet-arm64.zip
+```
+
 ## How two actors talk
 
 There are three distinct parts to guest interprocess communication (IPC).
@@ -51,6 +63,8 @@ There are three distinct parts to guest interprocess communication (IPC).
 The owner grants **hosted Lua instructions** per Space and function version. The evaluator counts the invocation and tracked reads. Compilation, journal I/O and the meter itself are outside that counter. Native CPU grants are accounted in guest ticks. The two balances are independent. Use trusted Fennel only. The hosted session has the Mac user's authority.
 
 ## Is it fast?
+
+The [IPC benchmark](mac/IPC.md) times an in-guest request and reply across two address spaces with a dedicated user program. Retaining translations cut the median on a four-vCPU guest with one busy pair from **875 ns to 292 ns**. Four busy pairs now complete **2.51 million exchanges/s** in aggregate. Ten reach **1.44 million/s**. The global trap lock still limits scaling. The desktop measurements below include the Mac.
 
 On an Apple M5 running macOS 27.2.1 with four virtual CPUs, the five fresh tour runs below used default drawings and no network. Each `(c.measure)` does one warm-up and 101 timed `(c.display)` calls. The [timer](mac/profile.lua) takes the 51st and 96th sorted observations.
 

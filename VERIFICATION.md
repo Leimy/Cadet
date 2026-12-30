@@ -172,7 +172,7 @@ After `./tools.sh` and `./mac/build.sh`, run the following from this directory. 
 build/caps/tools/lean/bin/lean mac/model/Vsock.lean
 ```
 
-[The proof script](mac/prove.sh) isolates the Apple results from the reference project's cached analysis. GNATprove discharged **1,171 checks across seventeen units** including the entropy and vsock drivers, serial loop, retirement experiment, farm, job admission, image digest, projection reconciliation, tile and raytracing routines, paint codec and benchmark actor. The locally generated report at `build/vz/proof/apple/gnatprove/gnatprove.out` covers all 24 driver bodies and package-level entities. Ten external declarations cover the [assembly primitives](net/initial/mmio.S), including a zero-only use of the doubleword store. Warnings include the final unused replay sequence number, unused wait results, an initial assignment in the test and unused paths on this board. No progress or latency bound is claimed.
+[The proof script](mac/prove.sh) isolates the Apple results from the reference project's cached analysis. GNATprove discharged **1,306 checks across twenty units** including the entropy and vsock drivers, serial loop, retirement experiment, farm, job admission, image digest, projection reconciliation, tile and raytracing routines, paint codec, benchmark actor and IPC mapping tests. The locally generated report at `build/vz/proof/apple/gnatprove/gnatprove.out` covers all 24 driver bodies and package-level entities. Ten external declarations cover the [assembly primitives](net/initial/mmio.S), including a zero-only use of the doubleword store. Warnings include the final unused replay sequence number, unused wait results, an initial assignment in the test and unused paths on this board. No progress or latency bound is claimed.
 
 [The packaged test](mac/reopen.sh) transfers a 65,536-byte object, verifies it after reboot, rejects a stale execution handle and checks the edited clock's drawing without the compiler. [The build](mac/board.sh) restricts driver imports. The [privileged link guard](kernel/initial/check-link.sh) rejects added or renamed C objects. [Claim](kernel/model/Claim.tla) and [exclusive](kernel/model/Claim.lean) cover dispatch independently. The [Device model](kernel/model/Device.tla) concerns the separately pinned interrupt device and does not prove vsock confinement.
 
@@ -222,7 +222,7 @@ Recovery assumes a live coordinator, worker and host cache, correct assembly pri
 **One committed authorization can fund only its intended actor and tick count, once.** The [desktop issuer](display/initial/desk_book.adb) holds one pending approval. The very next command must issue the approved grant. The issuer consumes the approval before calling Keel and tracks the attempt until exhaustion or retirement. Crashes leave assigned holds for forfeiture on the next boot. Unassigned tickets remain redeemable.
 
 * [Book.tla](net/model/Book.tla) models one designated recipient. Redirecting the grant to a second slot violates `Matched`. [Book.lean](net/model/Book.lean) proves that successful issue matches both fields and clears the modeled permission. The [shared SPARK guard](net/keeper_policy.ads) checks the recipient and ticks and bounds one recovery grant to a quarter of the counter frequency. The issuer tracks whether it already used that grant.
-* GNATprove discharged 815 checks in the initial project, 27 in storage policy, 106 in network policy and 129 in disk. The privileged link contains three SPARK units and two assembly units. The [receipt adapter](storage/desk_receipts.adb) passes SPARK legality checks. These results assume the imported operations. They do not prove the complete protocol, C code, SQLite, block flushing, host authority or progress under overload.
+* GNATprove discharged 906 checks in the initial project, 27 in storage policy, 106 in network policy and 129 in disk. The privileged link contains three SPARK units and two assembly units. The [receipt adapter](storage/desk_receipts.adb) passes SPARK legality checks. These results assume the imported operations. They do not prove the complete protocol, C code, SQLite, block flushing, host authority or progress under overload.
 * [Crash test](display/check-book.fnl) on HVF and TCG reached recovery with no client credit, reclaimed a deposit receipt, exhausted the compositor and killed the disposable guest with an assigned 200 ms grant and an unassigned 2 ms ticket. Two reboots showed one forfeiture, no second issue, a refundable ticket and conserved totals. [Drawterm](display/check-reopen.fnl) checked the Funding controls, paused display and saved clock across boots. The [LAN run](build/verification/desktop-lan.log) connected a 10-CPU Drawterm guest to a 36-CPU resident Station. Three surfaces advanced on the same boot that exchanged four UDP replies and previewed a local fork. Run [the desktop checks](display/README.md#build-and-check) on disposable data.
 
 ## Station sponsor recovery
@@ -248,7 +248,7 @@ The [graphical test](display/tour.fnl) also previewed a fork on the 10-CPU live 
 
 [The build check](kernel/initial/check-link.sh) allowlists the privileged link inputs, then checks the compilation language and source for each unit. [Two negative links](kernel/initial/check-rejection.sh) exercise an extra C input and a renamed C input. [The desktop test](display/check-initial.fnl) compares the boot image prefix with the standalone kernel and runs the real display protocol on four and 36 TCG CPUs. It holds the clock input constant and checks that the clock credit stays fixed as the simulation moves between CPUs. It checks for actual steals over 40–160 updates without prescribing the order of the winners. It also checks completed scheduler turns, frame masks, trap traces, tickless idle, wakeup and balanced drawing and network receipts.
 
-[The parallel test](native/initial/parallel.adb) observed overlapping turns on four and ten CPUs under HVF and on four and 36 under TCG. The 36-CPU run exercised CPUs 1, 2 and 35. Tests also cover duplicate claims, stale identities, preemption, fault isolation, delegation and refund. See [the commands](kernel/initial/README.md#boundaries-and-evidence). GNATprove discharged **815 checks** in the [SPARK project](kernel/initial/initial.gpr) across the kernel, standalone actor examples, desktop bootstrap, service code, queue transitions, ELF decoder, network bootstrap and SPARK network units. The DMA and datagram units overlap with the network proof project. These include bounds, initialization, grant arithmetic and page permissions. The proof assumes the assembly interfaces and serialized kernel transitions. Startup, interrupt delivery, cache and translation maintenance, multicore interleavings and the Mac are outside its scope.
+[The parallel test](native/initial/parallel.adb) observed overlapping turns on four and ten CPUs under HVF and on four and 36 under TCG. The 36-CPU run exercised CPUs 1, 2 and 35. Tests also cover duplicate claims, stale identities, preemption, fault isolation, delegation and refund. See [the commands](kernel/initial/README.md#boundaries-and-evidence). GNATprove discharged **906 checks** in the [SPARK project](kernel/initial/initial.gpr) across the kernel, standalone actor examples, desktop bootstrap, service code, queue transitions, ELF decoder, network bootstrap and SPARK network units. The DMA and datagram units overlap with the network proof project. These include bounds, initialization, grant arithmetic and page permissions. The proof assumes the assembly interfaces and serialized kernel transitions. Startup, interrupt delivery, cache and translation maintenance, multicore interleavings and the Mac are outside its scope.
 
 The [Drawterm check](display/tour.fnl) measures the longest gap between new simulation pictures as well as the average frame rate. With the previous one-second initial grant window, a four-CPU guest repeatedly paused for 394–501 ms while the clock was visible. Killing the clock left the stalls intact. With the separate serial actor at 4 ms every 16 ms and a scheduler per CPU, two-second HVF samples gave the following results. Timing varies with host load.
 
@@ -318,6 +318,47 @@ After `./display/live-build.sh`, run `./fnl display/check-initial.fnl` for the 4
 
 The overlap test substitutes the CPU 0 policy in user mode. The normal desktop waits for the serial reply and still depends on host input for new frames. The models abstract timer precision, saved instructions, UART behavior and counter wrap. Agreement with implementation is checked by review and guest tests.
 
+### Warm kernel handoff
+
+The [warm profile](mac/WARM.md) has one device owner. The invariant is that the old image stays recoverable until a trial reaches its user-mode acknowledgement. Replacing text requires device reset and parked secondaries. A failed recovery attempt must stop instead of cycling.
+
+- [TLC](kernel/model/Handoff.tla) explored 81 distinct states for two secondary CPUs, two images and three boot transitions. Allowing stale selection, skipping device reset, skipping a park acknowledgement, promoting before health or retrying twice each produced a counterexample.
+- [Lean](kernel/model/Handoff.lean) proves the first failure selects the saved image, a second failure halts and any later successful boot has a higher epoch. All three theorems report no axiom dependencies. Epochs in the model are natural numbers. The implementation stops at the available console port limit.
+- [GNATprove](mac/prove.sh) checks the [decision function](mac/board/warm_policy.ads), including slot bounds and the retry rule. [Init](mac/board/warm_trial.adb) can select a nonzero slot only for a request from this epoch and a released DMA pool. The [warm build](mac/warm-build.sh) checks the four privileged links, requires identical recovery pages and rejects a recovery decision with imported functions or stack use.
+
+The [test](mac/warm.fnl) observed timeout and synchronous fault recovery in four- and ten-vCPU guests. The model treats parking and reset acknowledgements as reliable. The assembly, CPU cache and timer behavior, immutable boot candidates and integrity of the fixed recovery page are trusted. These are safety checks under assumptions. They do not guarantee progress against arbitrary EL1 failures or recovery after the probe succeeds.
+
+```sh
+./kernel/model/check.sh
+build/caps/tools/lean/bin/lean kernel/model/Handoff.lean
+./mac/prove.sh
+./mac/warm-build.sh
+./fnl mac/warm.fnl 4
+```
+
+### Translation retirement
+
+**Invariant.** For each ASID on every CPU, a usable cached translation must belong to the currently authorized mapping, including the physical page and access rights. A retired tag has no usable entries until its next binding. A departing CPU must stop walking the old root before another CPU can reclaim it.
+
+| Evidence | Scope |
+|---|---|
+| [TLA+](kernel/model/Translation.tla) | One tag, one virtual address, two CPUs and two distinguishable mappings. TLC explores 26 states. Local-only invalidation, unlocking before detachment and skipping init's invalidation each violate an invariant. |
+| [Lean](kernel/model/Translation.lean) | `fresh`, `noZombie` and `rebind` model arbitrary finite sequences with arbitrary CPUs, tags and entries. Binding requires an empty tag. Revocation evicts that tag across CPUs. Lean reports no axiom dependencies for the latter two theorems. |
+| [SPARK](kernel/initial/machine.adb) | `Effective` separates automatic and installed tags. `Choose` checks the encoded tag. `Retire` requires a stopped non-init slot and clears the L1 link. Collection checks every released descendant. [Descriptor contracts](kernel/initial/regions.ads) constrain non-global user leaves, staging, board and extra mappings. |
+| [Guest tests](mac/board/ipc_trial.adb) | On four and ten CPUs the last CPU warms a writable mapping. CPU 0 drops it, occupies the old slot, then installs the same ASID on a different root. Across 32 rounds per guest the replacement writes the new page or stops on a read-only or absent mapping. The old page stays unchanged. Duplicate live tags are rejected. Template collection and periodic reissue also drop the old grants. |
+
+The [link check](kernel/initial/check-link.sh) inspects the broadcast instruction and barriers and checks that the root switch precedes unlock. This guards two assembly sequences. The proofs assume serialized transitions, unique live tags, complete coverage of mapping changes, stable global supervisor mappings and a single inner-shareable domain. In particular, Lean assumes valid fills and completed revocation. GNATprove treats [the assembly](kernel/initial/entry.S) as a machine primitive. There is no machine-checked refinement from AArch64 to Lean. The architectural dependency is [Arm's ASIDE1IS operation](https://support.arm.com/documentation/ddi0601/2026-03/AArch64-Instructions/TLBI-ASIDE1IS--TLBI-ASIDE1ISNXS--TLB-Invalidate-by-ASID--EL1--Inner-Shareable). CPU translation invalidation does not stop device DMA.
+
+After the Apple build, run the following checks with the local proof tools installed. The [IPC runner](mac/IPC.md) runs the guest tests before timing.
+
+```sh
+./kernel/model/check.sh
+build/caps/tools/lean/bin/lean kernel/model/Translation.lean
+./mac/prove.sh
+./mac/ipc-build.sh
+./fnl mac/ipc.fnl 9
+```
+
 ### Exclusive dispatch
 
 A worker CPU owns a turn from the moment Keel publishes its assignment until the stopped actor's frame has been saved and the assignment cleared. **The same actor cannot be assigned to two CPUs, and a new assignment cannot displace an occupied CPU.** Delaying a wakeup leaves the reservation in place.
@@ -339,7 +380,7 @@ Run from the project root after toolchain setup.
 ./fnl native/initial/run.fnl tcg --parallel
 ```
 
-The [coverage check](kernel/initial/check-coverage.fnl) examines GNATprove reports for Machine, Grants, Regions and Pages. It flags skipped proofs and missing SPARK coverage for reported kernel declarations. Three imports have specifications only. The assembly implements `Fresh_Memory`, `Seal_Image` and `Wake` in [entry.S](kernel/initial/entry.S).
+The [coverage check](kernel/initial/check-coverage.fnl) examines GNATprove reports for Machine, Grants, Regions and Pages. It flags skipped proofs and missing SPARK coverage for reported kernel declarations. Four imports have specifications only. The assembly implements `Fresh_Memory`, `Seal_Image`, `Invalidate` and `Wake` in [entry.S](kernel/initial/entry.S).
 
 ## Losing a CPU during a turn
 

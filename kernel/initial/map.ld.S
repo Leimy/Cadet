@@ -9,6 +9,10 @@ SECTIONS {
     . = PA(0x40080000);
     .kernel : { *(.text.boot) *(.text.vectors) *(.text .text.*) *(.rodata .rodata.*) }
 #ifdef APPLE_VZ
+#ifdef KEEL_WARM
+    ASSERT(. <= 0x70086000, "kernel overlaps handoff page")
+    .handoff 0x70086000 : { KEEP(*(.handoff)) KEEP(*(.handoff.policy)) }
+#endif
     ASSERT(. <= 0x70087000, "kernel overlaps supervisor table")
     .supervisor 0x70087000 : { KEEP(*(.supervisor)) }
 #endif

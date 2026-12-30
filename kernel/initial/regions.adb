@@ -71,15 +71,20 @@ package body Regions with SPARK_Mode is
         (if Writable then 0 else Pages.Readonly));
 
    procedure Endow (T : in out Pages.Tables) is
+      Before : constant Pages.Tables := T with Ghost;
    begin
       for J in Word range 0 .. 15 loop
          T (Leaf_At (16#4011_0000#) + Natural (J)) :=
            (Bias + 16#4011_0000# + J * 4096) or User_RW;
          T (Leaf_At (16#4014_0000#) + Natural (J)) :=
            (Bias + 16#402C_0000# + J * 4096) or User_RW;
+         pragma Loop_Invariant (for all K in Pages.Slot =>
+           T (K) = Before (K) or (T (K) and Pages.Non_Global) /= 0);
       end loop;
       for J in Page_Number loop
          T (Leaf_At (16#4018_0000#) + Natural (J)) := Shared_Leaf (J, True);
+         pragma Loop_Invariant (for all K in Pages.Slot =>
+           T (K) = Before (K) or (T (K) and Pages.Non_Global) /= 0);
       end loop;
       T (Leaf_At (16#4015_0000#)) := (Bias + 16#402E_0000#) or User_RW;
    end Endow;

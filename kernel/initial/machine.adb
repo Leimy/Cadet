@@ -47,9 +47,17 @@ package body Machine with SPARK_Mode is
    Alarm : array (CPU) of Word := (others => 0)
      with Export, Convention => C, External_Name => "initial_alarm";
    type Port_Set is array (0 .. 7) of Word;
+   subtype Assigned_Tag is Word range 0 .. 127
+     with Static_Predicate => Assigned_Tag in 0 | 16 .. 127;
+   subtype Tag is Word range 16 .. 175;
+   function Effective (I : Slot; Assigned : Assigned_Tag) return Tag is
+     (if Assigned = 0 then 128 + I else Assigned)
+     with Post => (if Assigned = 0 then Effective'Result = 128 + I
+                   else Effective'Result = Assigned and Effective'Result < 128);
+
    type Extra is record
       Detached, Installed, Started, Asleep, Pending : Boolean;
-      ASID : Word;
+      ASID : Assigned_Tag;
       Core : CPU;
       Funding : Window;
       Links : Port_Set;
@@ -71,15 +79,34 @@ package body Machine with SPARK_Mode is
      with Import, Convention => C, External_Name => "seal_image",
           Global => null, Always_Terminates;
 
+   --  Synchronous inner-shareable TLBI. Its architectural effect is
+   --  the trusted transition in Translation.lean. No caller supplies a root.
+   procedure Invalidate (ASID : Tag)
+     with Import, Convention => C, External_Name => "invalidate_asid",
+          Global => null, Always_Terminates;
+
+   --  Under the trap lock, after the last CPU switched away from I.
+   --  Disconnect the only valid L1 entry before recycling either the
+   --  table or the tag. Use the old tag even if the next slot differs.
+   procedure Retire (I : Slot)
+     with Pre => I /= 0 and Pool (I).State in Ready | Finished,
+          Post => Map (I) (1) = 0 and More (I) = More'Old (I)
+   is
+   begin
+      Map (I) (1) := 0;
+      Invalidate (Effective (I, More (I).ASID));
+   end Retire;
+
    procedure Choose (Index : CPU; I : Slot)
      with Post =>
        Targets (Index) (0) = I
+       and Targets (Index) (1) / 2 ** 48 = Effective (I, More (I).ASID)
        and Targets (Index) (2) = Word'Min (Pool (I).Credit.Left, Pool (I).Turn)
        and (for all C in CPU => (if C /= Index then Targets (C) = Targets'Old (C)))
    is
-      Tag : constant Word := (if More (I).Installed then More (I).ASID else 128 + I);
+      ASID : constant Tag := Effective (I, More (I).ASID);
    begin
-      Targets (Index) := (I, Regions.Root (I) or (Tag * 2 ** 48),
+      Targets (Index) := (I, Regions.Root (I) or (ASID * 2 ** 48),
                           Word'Min (Pool (I).Credit.Left, Pool (I).Turn));
    end Choose;
 
@@ -312,6 +339,9 @@ package body Machine with SPARK_Mode is
          return;
       end if;
       for J in Slot range 1 .. Slot'Last loop
+         pragma Loop_Invariant (for all K in Slot range J .. Slot'Last => not Release (K));
+         pragma Loop_Invariant (for all K in Slot range 1 .. J - 1 =>
+           (if Release (K) then Pool (K).State in Ready | Finished));
          if Within (J, I) then
             Child := Pool (J).Credit;
             if More (J).Funding.Period /= 0 or Pool (J).State not in Ready | Finished
@@ -327,7 +357,10 @@ package body Machine with SPARK_Mode is
          end if;
       end loop;
       for J in Slot range 1 .. Slot'Last loop
+         pragma Loop_Invariant (for all K in Slot range J .. Slot'Last =>
+           (if Release (K) then Pool (K).State in Ready | Finished));
          if Release (J) then
+            Retire (J);
             Pool (J) := Unused;
             More (J) := Clear;
          end if;
@@ -430,8 +463,10 @@ package body Machine with SPARK_Mode is
       end if;
       if Owner = Pool (0).Id and (Pool (I).Credit.Mask and Construct) /= 0 and Issuer = 0 then
          --  End init's setup authority before the first endpoint grant.
-         --  Resume invalidates the local translations before returning.
-         if Board_Grant then Regions.Close_Board (Map (0)); end if;
+         if Board_Grant then
+            Regions.Close_Board (Map (0));
+            Invalidate (Effective (0, More (0).ASID));
+         end if;
          Issuer := I;
          Regions.Endow (Map (I));
       elsif J /= 0 and J = Issuer and J /= I then
@@ -474,6 +509,7 @@ package body Machine with SPARK_Mode is
          return;
       end if;
       Last_Id := Last_Id + 1;
+      Retire (I);
       Fresh_Memory (Regions.Backing (I), Regions.Template (Saved.Program));
       Prepare (I, Saved.Program, Saved.Initial_Arg, G);
       More (I).Funding := Saved.Funding;
@@ -608,6 +644,7 @@ package body Machine with SPARK_Mode is
       then
          Reply (OK, Pool (I).Credit.Left, More (I).ASID);
          Pool (Current).Credit.Free := Pool (Current).Credit.Free + 1;
+         Retire (I);
          Pool (I) := Unused;
          More (I) := Clear;
       else

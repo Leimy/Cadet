@@ -25,7 +25,24 @@ cache=${KEEL_TOOLS:-"$PWD/.tools"}
 if [ "${2:-}" != --documents ]; then
     cp "$cache"/gnat-aarch64-elf-*.tar.gz "$cache/system.ads" "$tmp/Compiler Cache/"
 fi
-cd "$app/Contents/Resources"
+# Optional A/B/A rehearsal. Keep the host, EL0 bytes and private disks
+# fixed. Use only a known local Preview 6 prefix in the disposable fixture.
+candidate=$(cd "$app/Contents/Resources" && pwd)
+if [ "${2:-}" = --upgrade ]; then
+    unzip -p "${3:?supply the local Preview 6 archive}" Cadet.app/Contents/Resources/build/vz/desktop.img >"$tmp/old.img"
+    dd if="$tmp/old.img" of="$tmp/old.bin" bs=131072 count=1 2>/dev/null
+    echo "2a576a777553be0c46fba439639d0f348b6e975c7da5b46bf526597aee4c250b  $tmp/old.bin" | shasum -a 256 -c -
+    ditto "$app/Contents" "$tmp/fixture"
+    baseline="$tmp/fixture/Resources"
+    dd if="$tmp/old.bin" of="$baseline/build/vz/desktop.img" bs=131072 count=1 conv=notrunc 2>/dev/null
+    if cmp -s "$baseline/build/vz/desktop.img" "$candidate/build/vz/desktop.img"; then
+        echo 'Expected a different candidate kernel' >&2
+        exit 1
+    fi
+    cd "$baseline"
+else
+    cd "$candidate"
+fi
 export CADET_LIVE="$tmp/link" CADET_IMAGES="$tmp/compile" CADET_HOME="$tmp/Spaces" CADET_BOOT_MS=150
 export CADET_LEDGER_DISK="$CADET_HOME/sponsors.raw" CADET_COLLECTION_DISK="$CADET_HOME/spaces.raw"
 export CADET_VZ=1 CADET_DESKTOP_PHYSICS_MS=150 KEEL_TOOLS="$tmp/Compiler Cache" TMPDIR="$tmp/"
@@ -169,6 +186,10 @@ unset CADET_TEST_STALE_REPLY
 ../MacOS/live-repl "$CADET_HOME" "$tmp/first.fnl"
 finish
 mv "$tmp/Compiler Cache" "$tmp/unmounted"
+cd "$candidate"
+if [ "${2:-}" = --upgrade ]; then
+    echo '(c.put :main :candidate-boot (. (c.display) :boot))' >>"$tmp/second.fnl"
+fi
 boot 6
 ../MacOS/live-repl "$CADET_HOME" "$tmp/second.fnl"
 finish
@@ -193,3 +214,20 @@ end
 assert(amber>=8,"missing edited UTC lettering")
 print("PASS saved UTC lettering in the rebooted guest's drawing")
 END
+if [ "${2:-}" = --upgrade ]; then
+    cd "$baseline"
+    cat >"$tmp/rollback.fnl" <<'END'
+(local c cadet)
+(local candidate (c.get :main :candidate-boot))
+(assert (and candidate (not= candidate (c.get :main :boot))))
+(assert (not= candidate (. (c.display) :boot)))
+(assert (= :stale (c.kill {:service :vsock :boot candidate :id (. (c.vsock) :id)})))
+(print "PASS candidate write survived rollback and its execution handle is stale")
+END
+    boot 6
+    ../MacOS/live-repl "$CADET_HOME" "$tmp/rollback.fnl"
+    ../MacOS/live-repl "$CADET_HOME" "$tmp/second.fnl"
+    finish
+    test ! -e "$tmp/Compiler Cache"
+    echo "PASS Preview 6 -> candidate -> Preview 6 on private disks"
+fi
