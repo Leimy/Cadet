@@ -1,22 +1,23 @@
-# Cadet on your Mac
+# Cadet Fennel REPL
 
-[Try two saved desktops and one shared parent](../display/README.md#work-offline-with-a-station-space). `--live --desk NAME --station HOST` mounts the resident owner's `:shared` Space. Fund the four network actors in each online boot before using `c.info`, `c.show`, `c.get` or `c.fork` there. These commands use guest UDP port 7002. Edit the local fork with `c.put` and `c.remove`, then reconnect for `c.diff` and `c.merge`. The guest's `:station` directory still describes its local services.
+[Command reference](#command-reference) · [Saved data](#where-is-my-space) · [Bindings](#two-meanings-of-namespace) · [Function arguments](#running-a-function-with-arguments) · [Read dependencies](#what-did-this-write-depend-on) · [Merge results](#reading-the-merge-result)
 
-[Create, fund and reopen a native actor](../REVIEW.md#create-an-actor-and-give-it-something-to-do) to see which commands run here and which run in Keel.
+**Using Cadet.app?** You already have a prompt and a running guest. Start with [Getting Started](../Getting%20Started.md). See the [Mac guide](../mac/README.md#what-persists) for your saved data.
 
-New to Spaces? [Why work in a Space?](SPACES.md) starts with an empty Space and a shop preparing a quote. It explains how to choose where work happens, what a fork buys you and who pays to keep a calculation current.
+## Try the hosted demo
 
-The hosted edition lets you try Spaces, run Fennel functions and merge work without booting a virtual machine. You type an expression, Fennel evaluates it, prints the result and waits for the next expression. That's the read–eval–print loop, or REPL.
-
-**Start with the demo.** From the Keel directory in Terminal, run `./policy/host.sh` once to build Lua and Fennel. Then run
+From the source checkout, run these commands in Terminal. The first builds Lua and Fennel once. The second opens a disposable example on the Mac without booting a VM.
 
 ```sh
+./policy/host.sh
 ./spaces/repl.sh --demo
 ```
 
-The demo starts in a new directory each time. It leaves your saved Spaces alone. When you see `>>`, type Fennel expressions there. Press Ctrl-D to exit. The `..` prompt means the REPL is waiting for the rest of an expression, often a closing parenthesis.
+At `>>`, enter `(c.get :trial :total)`. Expect **42**. Each expression prints its result. The `..` prompt means Fennel is waiting for more input, often a closing parenthesis. Press Ctrl-D to exit. Use `./spaces/repl.sh` without `--demo` to reopen your saved collection.
 
-**Which prompt is this?** `./spaces/repl.sh` opens saved Spaces in `.cadet/`. [The live desktop](../display/README.md#run-a-clock-and-a-simulation) starts with `./display/terminal.sh --live`, opens `.cadet-live/` and **already has a guest**. Try `(c.display)` there. The prompt itself runs on the Mac in both cases. You can [send UDP from Drawterm](../display/README.md#send-udp-from-drawterm) directly. The plain REPL offers `(c.connect :hvf :network)` for a headless server and `(c.connect :hvf :native)` for the [clerk and network guest](../LOADER.md). See [all launch options](#where-is-my-space).
+- [Start a quote from scratch](SPACES.md) or [create and fund a native actor](../REVIEW.md#create-an-actor-and-give-it-something-to-do).
+- [Choose a guest](../EXPERIMENTS.md#which-system-am-i-running) for headless networking or native clerks.
+- [Try two desktops sharing a parent](../display/README.md#work-offline-with-a-station-space) on the optional networked desktop. Fund its network actors before reading `:shared`. The local `:station` lists services.
 
 ## What can I see?
 

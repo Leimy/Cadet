@@ -31,7 +31,7 @@ The fork inherits the architecture, board and ELF object. Changing the fork's EL
 (c.rollback)
 ```
 
-The first failure waits for a 250 ms deadline. The second raises a synchronous exception. Each automatically retries the last kernel that reached user mode, so both should come back to `:next`. The explicit rollback selects the previous working image, `:keel`. Check the unchanged PID and advancing epoch. Press Ctrl-D to shut down. A fresh VM starts on `:keel`. Your fork persists in the test collection, so reuse it by name or choose another name.
+The first failure waits for a 250 ms deadline. The second raises a synchronous exception. Each automatically retries the last kernel that reached user mode, so both should return to the `:mine` fork running the `:next` image. The explicit rollback selects the previous working image, `:keel`. Check the unchanged PID and advancing epoch. Press Ctrl-D to shut down. A fresh VM starts on `:keel`. Your fork persists in the test collection, so reuse it by name or choose another name.
 
 The four built-in Spaces are reserved. [The build](warm-build.sh) creates and refreshes them in a separate hosted Cadet collection at `build/vz/warm/spaces`. Cleaning that build directory removes the collection. [The Space commands](kernel-spaces.fnl) use Cadet's ordinary journal, fork and executable objects. The [runner](warm.fnl) reads the stripped AArch64 ELFs, checks their bytes against the local build and stages four images before VM launch. New forks can select those images while the VM runs. A newly compiled fifth image would need a new staging step. Trust the local build, the Mac and the Fennel prompt.
 

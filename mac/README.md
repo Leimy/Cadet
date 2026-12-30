@@ -2,13 +2,24 @@
 
 [Cadet.app · Preview 6](https://github.com/Leimy/Cadet/releases/download/v0.1.0-alpha.6/Cadet-arm64.zip) · [Cadet Station.app](https://github.com/Leimy/Cadet/releases/download/v0.1.0-alpha.6/Cadet-Station-arm64.zip) · [Verify and install](../release/README.md)
 
-Double-click `Cadet.app` on an Apple silicon Mac running macOS 15 or later. The clock and simulation run inside one Keel VM. Click **Guided tour**. A second app window opens a fresh guest with its own temporary disks. Press Return with an empty prompt or click **Run step**. You can type other Fennel forms between steps. **Finish tour** closes that guest and discards its edits. Closing the window also works. The regular desktop saves changes.
+Open Cadet on Apple silicon with macOS 15 or later. The clock and simulation run in one Keel VM. The Fennel prompt runs as your Mac user. Use trusted code.
 
-**Spaces** lists the names visible to your prompt. Choose **Open** to read the values, **Info** for details such as a fork's parent, or **Fork…** where available to prepare a command. Replace the selected name and press Return. **Actors** inspects the running drawings. **Guide** prints examples. Up and Down recall commands.
+| I want to… | Start here |
+|---|---|
+| Try Spaces | [Type the examples](../Getting%20Started.md) or [edit a quote in a window](#edit-a-space-in-a-document-window) |
+| Watch workers draw | [Raytrace Orbit](#raytrace-orbit) or [zoom into Mandelbrot](#watch-a-mandelbrot-space) |
+| Change a program | [Save a calculation](#save-your-own-calculation) or [edit the clock](#keep-an-edited-clock-across-boots) |
+| Get unstuck | [Resume a drawing](#if-a-drawing-stops), [restart a driver](#when-a-driver-dies) or [back up the desktop](#what-persists) |
+| Connect another Mac | [Pair a rendering worker](../linda/README.md#pair-a-worker-station) or [send UDP from Fennel](#talk-to-a-station) |
+| Look under the hood | [Where code runs](#where-code-runs) · [Build and test](#build-and-test) · [Optional Studio](#optional-single-frame-studio) |
 
-The [15 steps in Preview 6](Tour.fnl) use the real Fennel prompt. You can also open the temporary guest directly with `/Applications/Cadet.app/Contents/MacOS/Cadet --tour`. A separate guest isolates the example data. Fennel still runs as your Mac user.
+## Choose a desktop
 
-Try these in the regular desktop.
+**Guided tour** opens a temporary guest. Press Return at an empty prompt or click **Run step**. You can try your own commands between the [15 steps](Tour.fnl). Closing the window or clicking **Finish tour** discards those edits. From Terminal, launch it with `/Applications/Cadet.app/Contents/MacOS/Cadet --tour`.
+
+**The regular desktop saves changes.** Open **Spaces** to see the names available to you. **Open** shows values, **Info** describes the Space and **Fork…** prepares a working copy. Replace the suggested name and press Return. **Actors** inspects running drawings. **Guide** prints examples. Up and Down recall commands.
+
+Try these at the regular desktop prompt.
 
 ```fennel
 (c.display)
@@ -18,13 +29,13 @@ Try these in the regular desktop.
 (c.balance :physics)
 ```
 
-Try `(c.display)` again. Look for the same `:boot` and `:pid` with advancing frame numbers. The app starts with four virtual CPUs. To choose another count, quit first and run the executable from Terminal. Choose 4 through 16 within the Mac's virtualization limit.
+Repeat `(c.display)`. Look for the same `:boot` and `:pid` with advancing frame numbers. The app starts with four virtual CPUs. To choose 4–16 within your Mac's limit, quit first and run the executable from Terminal.
 
 ```sh
 CADET_CPUS=6 /Applications/Cadet.app/Contents/MacOS/Cadet
 ```
 
-### Edit a Space in a document window
+## Edit a Space in a document window
 
 Choose **Spaces → New quote example**. In the regular desktop each example makes a saved `sample-prices` and `sample-quote` pair, adding suffixes to avoid existing names. In **Guided tour** the same experiment uses temporary disks.
 
@@ -74,7 +85,7 @@ Use trusted functions of up to 120 bytes that return an integer or token. The fu
 
 The [AppKit window](document.inc) uses a [session adapter](document-session.inc) to send commands to the [existing owner session](documents.lua). It shares the REPL's serialized path to the guest collection. The hosted calculation uses the existing input tracker. Keel receives no new system calls, desktop policy or privileged code.
 
-### Raytrace Orbit
+## Raytrace Orbit
 
 Choose **Spaces → Raytrace Orbit…** on the regular desktop. Choose **fourth** to add a sphere. Choose **relit** to move the light instead. **This Mac** uses eight SPARK workers. **Both Macs** adds 32 on a [paired Station](../linda/README.md#pair-a-worker-station). Upgrade that worker once from the same build for the new scene format.
 
@@ -128,13 +139,17 @@ For a larger example, enter **orrery**. On first use the desktop saves 217 ordin
 
 Render `orrery` again. Only the fork's center shrinks. The other 216 links are shared. To experiment with a new scene, try `(c.fork :orrery :experiment)`. A desktop Space has an eight-event journal tail. If a series of edits fills it, run `(c.compact :experiment)` on the Space you're editing and retry the edit.
 
-Each run copies both sets of settings into a fresh image Space. The worker guests read the same snapshot over UDP. Every pixel gets 256 samples, even in `orrery`. Each SPARK worker groups nearby spheres in a bounding volume hierarchy so a ray can skip an entire group at once. Each worker can start a fresh tile while its neighbors are still painting. The guest [gathers results](../linda/README.md#independent-workers-and-projected-tiles) for publication as they finish. If you paired a worker with the earlier renderer, [update it](../linda/README.md#pair-a-worker-station) before using **Both Macs**. This build expects `permitVersion` 4, `paintVersion` 7, `mergeVersion` 2 and `rejoinVersion` 2. Later edits cannot change an in-flight render. Try `(c.get :render :image)` on the **temporary** desktop to see its frozen settings. Reopen **Spaces → render → Open** to catch up. Choose **Open saved image…** and select `Orbit.tiles` in the run directory for offline playback. Keep `Workers.json` with it for the timeline. The desktop saves each run under `~/Library/Application Support/Cadet/Images`. The laptop and paired worker also keep their [child Spaces](../linda/README.md#reopen-a-child-space) on their own disks. **Replay** in the viewer plays back accepted tiles locally.
+**What gets rendered?** Each run saves a snapshot of both scenes in a new image Space. Later edits apply to future renders. In the temporary desktop try `(c.get :render :image)` to see the frozen settings. The workers read them over UDP, sample each pixel 256 times and use a bounding volume hierarchy to skip groups of spheres. Each worker can start its next tile as soon as it finishes one. The guest [gathers completed tiles](../linda/README.md#independent-workers-and-projected-tiles).
 
-**If the worker disappears**, reopen [Cadet Station.app](../linda/README.md#pair-a-worker-station) and open Cadet. Neither Mac starts a Cadet login service. For new **Both Macs** images, Cadet [reconnects automatically](../linda/README.md#recover-a-paired-workers-tiles) and a [SPARK actor](../linda/reconcile.adb) in the worker guest sends saved tiles over UDP. The Station uses a native Mac carrier and a signed VM helper. The desktop still runs its Fennel helper. Closing the desktop pauses automatic retries. A tile reassigned to the laptop stays with the laptop. A replay starts no renderers. Check `peer.receipt` in the image directory for the result. This repairs the parent Space. An unfinished render may still lack a complete image export. Older images can use the manual recovery command.
+**How do I come back?** Choose **Spaces → render → Open** to catch up. For offline playback, choose **Open saved image…** and select `Orbit.tiles` in the run directory under `~/Library/Application Support/Cadet/Images`. Keep `Workers.json` beside it for the timeline. **Replay** reads saved tiles without starting workers.
+
+**What if the worker disappears?** Reopen Cadet and [Cadet Station.app](../linda/README.md#pair-a-worker-station). For new **Both Macs** images, the worker’s [SPARK actor](../linda/reconcile.adb) [reconnects and sends saved tiles](../linda/README.md#recover-a-paired-workers-tiles) over UDP. Work reassigned to the laptop stays there. Check `peer.receipt` in the image directory. Recovery repairs the parent Space. The exported image can still be incomplete.
+
+**Version and recovery details.** Both Macs keep [child Spaces](../linda/README.md#reopen-a-child-space) on disk. The Station uses a native carrier and signed VM helper. The desktop uses a Fennel helper. Closing it pauses retries. Neither app installs a login service. This build expects `permitVersion` 4, `paintVersion` 7, `mergeVersion` 2 and `rejoinVersion` 2. Older images can use manual recovery.
 
 [Rendering, results and test commands](../linda/README.md#orbit)
 
-### Watch a Mandelbrot Space
+## Watch a Mandelbrot Space
 
 Use the [current build](../linda/README.md#live-image-space). In the regular desktop choose **Spaces → Paint Mandelbrot…**.
 
@@ -164,7 +179,7 @@ The [controller](image.lua) issues read requests on port 7002 through the guest 
 
 For an offline copy, choose **Spaces → Open saved image…** and select `Mandelbrot.tiles` inside the newest `m-…` directory. Desktop runs save automatically in `~/Library/Application Support/Cadet/Images`. For command-line runs use Command-Shift-G in the chooser to enter the printed path. This opens a read-only replay without attaching to a Station or adding a REPL binding.
 
-### Talk to a Station
+## Talk to a Station
 
 **The Fennel Station handles REPL networking.** For two-Mac rendering, use the [worker Station](../linda/README.md#pair-a-worker-station) instead. The downloaded app includes the client. A Station owner can [install or upgrade the receiver](../net/PAIR.md#keep-a-station-running) on a second Mac. Preview 3 requires the older Python receiver.
 
@@ -195,7 +210,7 @@ One request can be outstanding. For a pending reply use `(c.udp)` to collect it 
 
 From a built checkout, for a repeatable test with disposable local disks, run `./mac/station-check.sh stud1.local`. It spends a small amount of the existing Station's grant, verifies an unfunded send, exercises both services and restarts the console driver mid-session.
 
-### If a drawing stops
+## If a drawing stops
 
 Read `(c.display)`. Each actor spends CPU time, measured in microseconds under `:remaining_us`. Grants are in **milliseconds**. If all the drawings say `:paused`, check the shared display first. The hosted prompt keeps working when a guest actor runs out of CPU.
 
@@ -207,7 +222,7 @@ Read `(c.display)`. Each actor spends CPU time, measured in microseconds under `
 
 Use a line when that actor needs a grant. Omit the transaction name for a fresh request. Use `(c.balance :desktop)` or `(c.balance :time)` to check the sponsor. For an intentional stop, try `(c.kill :simulation)`, then `(c.restart :simulation)` and give the new execution its own credit. The clock keeps its original execution.
 
-### Keep an edited clock across boots
+## Keep an edited clock across boots
 
 Use fresh names on the first run. The first build downloads and verifies the AArch64 GNAT archive (about 128 MB). The compiler runs on the Mac. The original `:timepiece` stays intact.
 
@@ -235,13 +250,13 @@ The second build uses the saved source and makes the UTC lettering amber. Read `
 
 Quit with Command-Q to settle grants. Reopen the app. The guest reads the saved program and bindings and starts the clock on `:world` without invoking GNAT. Check `(c.display :utc)` and `(c.get :station :utc)`. If needed, refuel it. To omit the third clock next boot, use `(c.remove :desktop-boot :extra)`. You can still use `(c.start :utc)` later.
 
-### What persists
+## What persists
 
 The app creates private copies of two 1 MiB disks in `~/Library/Application Support/Cadet/Desktop/` on first launch. Guest SQLite stores program Spaces, source, executable objects, namespaces and the boot plan on `spaces.raw`. The guest bookkeeper owns `sponsors.raw`. Quit before backing up both files together. A new boot creates fresh executions and frames. The app uses the framework's fsync synchronization mode. We tested orderly restart, with no claim about sudden power loss.
 
 The optional compiler cache lives under `Desktop/Compiler`. Each desktop profile keeps its own collection. The default guest has a local VirtIO socket and two disks. With `--station` the guest loads four more programs from the boot plan. A collection predating networking can use the read-only copies in the guest collection actor without rewriting its boot plan. Removing a network role from a provisioned plan fails the network boot.
 
-### Where code runs
+## Where code runs
 
 Apple Virtualization.framework boots Keel as the guest kernel. [AppKit](desktop.inc) paints the guest's drawing commands and presents the hosted Fennel prompt. A [controller](live.lua) sends time samples and REPL operations through a [session](session.inc) that survives a change of vsock connection in the [Virtualization.framework helper](machine.m). The guest runs the schedulers, drivers, display, clock, simulation, program loader and SQLite services. Closing the window ends the session. Keep Fennel input and compiler sources trusted since they run with your Mac account's authority.
 
@@ -251,7 +266,7 @@ The [NIC](../net/client-nic.c), IPv4, UDP and application actors run at EL0 in s
 
 The CPU enforces the actor's page permissions. DMA is different. A device uses guest physical addresses supplied by its driver. [The vsock proof](../VERIFICATION.md#apple-desktop) checks that the serial driver uses only the granted pages and gives the device ranges inside its 32 KiB pool. The board has no guest IOMMU enforcing that limit on replacement code or a misbehaving device.
 
-### When a driver dies
+## When a driver dies
 
 Try this in the live app. Save the execution you want to kill first. The kill deliberately faults the guest driver while it is returning the answer.
 
