@@ -10,6 +10,8 @@ package Services with SPARK_Mode is
    Coordinator : constant Word := 37;
    Driver : constant Word := 38;
    Gate : constant Word := Queues + 8;
+   Shutdown : constant Word := Queues + 16;
+   Warm_Ticket : constant Word := Queues + 24;
    Cutoff : constant Word := Queues + 32;
    Renewal : constant Word := Queues + 40;
    --  Each entry contains the fresh actor identity and its current queue

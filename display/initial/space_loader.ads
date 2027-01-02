@@ -6,6 +6,9 @@ package Space_Loader with SPARK_Mode is
    --  The next two labels occupy six words each, then the immutable ID.
    type Choice is array (0 .. 14) of Word;
    Blank : constant Choice := (others => 0);
+   --  Fixed-layout Apple test board. The owner pins an approved immutable
+   --  object before this call. Never interpret ELF addresses as pointers.
+   procedure Replacement (Name_Low, Name_High, Size : Word);
    procedure Storage_Entry (Ledger : Boolean; PC : out Word);
    --  Missing means intentionally absent. Any other rejection cancels
    --  the entire trial before installation or sponsorship.

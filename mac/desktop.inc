@@ -42,9 +42,12 @@
 }
 - (void)updateDesktop:(NSData *)data {
     const Update *u=data.bytes;
-    if (boot && (boot!=u->boot || vmPid!=u->pid)) {
+    if (boot && (vmPid!=u->pid || (boot!=u->boot && !controller.environment[@"CADET_WARM_DIR"]))) {
         [self append:@"Unexpected change of guest identity\n"];
         return;
+    }
+    if (boot && boot!=u->boot) {
+        for(int i=0;i<3;i++) { sequence[i]=0; tiles[i].image=nil; }
     }
     boot=u->boot;
     vmPid=u->pid;
@@ -72,7 +75,9 @@
        && [logView.string containsString:@"remaining_us"]
        && [logView.string containsString:@"session-survived"]
        && ![logView.string containsString:@"error:"]) {
-        puts("PASS AppKit REPL global and stale kill after live vsock restart");
+        if (controller.environment[@"CADET_WARM_DIR"])
+            puts("PASS AppKit REPL global, stale clock handle and fresh drawings after kernel replacement");
+        else puts("PASS AppKit REPL global and stale kill after live vsock restart");
         tested=YES;
         printf("PASS persistent Keel boot %llu, pid %llu, %llu CPUs, clock %llu, simulation %llu\n",
                boot,vmPid,u->cpus,sequence[0],sequence[1]);
@@ -91,6 +96,15 @@
     env[@"CADET_CPUS"]=@(count.integerValue).stringValue;
     env[@"CADET_VZ"]=@"1";
     NSArray *args=NSProcessInfo.processInfo.arguments;
+    if ([args containsObject:@"--kernel-lab"]) {
+        NSString *path=NSProcessInfo.processInfo.environment[@"CADET_WARM_DIR"];
+        if (!path.isAbsolutePath || [args containsObject:@"--station"] || tour || imageID) {
+            stopWithError(@"Start a local test with mac/kernel-lab.sh"); return NO;
+        }
+        env[@"CADET_WARM_DIR"]=path;
+        env[@"CADET_WARM_IMAGE"]=[path stringByAppendingPathComponent:@"desktop.img"];
+        window.title=@"Cadet    /    Kernel lab    /    Temporary disks";
+    }
     NSUInteger route=[args indexOfObject:@"--station"];
     if (!tour && route!=NSNotFound) {
         if (route+1>=args.count) { stopWithError(@"Use --station HOST"); return NO; }

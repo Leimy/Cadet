@@ -41,4 +41,51 @@ function api.measure()
     table.sort(samples)
     return {calls=#samples,cpus=warm.cpus,median_us=samples[51],p95_us=samples[96]}
 end
+local lab=os.getenv("CADET_WARM_DIR")
+if lab and not os.getenv("CADET_STATION") then
+    local function install(space,number)
+        assert(math.type(number)=="integer" and number>=1 and number<=255,"choose a checked build 1..255")
+        assert(api.get(space,"arch")=="aarch64" and api.get(space,"board")=="keel-live-1","wrong kernel board")
+        return api.executable(space,"aarch64",lab.."/"..number.."/boot.elf")
+    end
+    api.new("keel")
+    api.put("keel","arch","aarch64")
+    api.put("keel","board","keel-live-1")
+    local original=install("keel",1)
+    local running={space="keel",object=original,image=1}
+    local last
+    local builds={[original]=1}
+    local function switch(name,object)
+        assert(type(object)=="string" and object:match("^elf%-%w%w%w%w%w%w$"),"missing kernel ELF")
+        local before=api.display()
+        local number=assert(builds[object],"use (c.kernel :mine 5) to import a checked kernel")
+        local line=bridge.desktop(("upgrade %s %s %d\n"):format(before.boot,object,number))
+        local status,epoch,image,pid,boot=line:match("^(%a+) (%d+) (%d+) (%d+) (b%x+)\n$")
+        assert(status,"kernel did not match a checked desktop build")
+        if status=="accepted" then
+            last,running=running,{space=name,object=object,image=tonumber(image)}
+        end
+        assert(running.image==tonumber(image) and tonumber(pid)==before.pid and before.boot~=boot)
+        return {status=status,epoch=tonumber(epoch),image=running.image,space=running.space,
+                object=running.object,pid=before.pid,boot=boot}
+    end
+    function api.kernel(name,number)
+        assert(name~="keel" and api.info(name).parent,"fork :keel first")
+        local object=install(name,number)
+        builds[object]=number
+        return object
+    end
+    function api.upgrade(name)
+        assert(api.get(name,"board")=="keel-live-1" and api.get(name,"arch")=="aarch64","wrong kernel board")
+        return switch(name,api.get(name,"elf-aarch64"))
+    end
+    function api.rollback()
+        assert(last,"no previous image")
+        return switch(last.space,last.object)
+    end
+    available.kernel,available.upgrade,available.rollback=true,true,true
+    commands[#commands+1]={"kernel"," :mine 5","Import the checked local build into a kernel fork on the guest disk."}
+    commands[#commands+1]={"upgrade"," :mine","Restart Keel and the desktop actors in this VM. Keep this Fennel session."}
+    commands[#commands+1]={"rollback","","Boot the previous accepted object, even if its Space changed."}
+end
 bridge.available=available

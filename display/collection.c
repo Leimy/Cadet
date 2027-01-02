@@ -160,7 +160,10 @@ void sql_main(void) {
         while (acquire_word(ABOVE_IN)!=seq) cadet_wait();
         r=(Reply){0};
         if (seq==1) r.status=initialize() ? OK : UINT64_MAX;
-        else {
+        else if (acquire_word(ABOVE_IN+4088)==0 && acquire_word(ABOVE_IN+8)==UINT64_MAX) {
+            extern word block_reset(void);
+            r.status=block_reset() ? OK : UINT64_MAX;
+        } else {
             memcpy(&q,(const void *)(ABOVE_IN+8),sizeof q);
             word length=acquire_word(ABOVE_IN+4088);
             // Only the issuer can set zero. The console must supply 80..4048.

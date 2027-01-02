@@ -169,13 +169,16 @@ static int start_network(int hvf) {
 
 #else
 static int apple_desktop(void) { return 1; }
+static word replacement[5];
 static int start_desktop(void) {
     char n[16];
     snprintf(n,sizeof n,"%llu",(unsigned long long)cpus);
     char *collection=getenv("CADET_COLLECTION_DISK");
     if (!collection || !desktop_volume) die("missing VZ volumes");
     paired=initiator=getenv("CADET_STATION")!=NULL;
-    char *args[]={"../MacOS/machine",n,"build/vz/desktop.img",(char *)desktop_volume,collection,NULL};
+    char *image=getenv("CADET_WARM_IMAGE");
+    if (image && paired) die("warm desktop requires a local board");
+    char *args[]={"../MacOS/machine",n,image ? image : "build/vz/desktop.img",(char *)desktop_volume,collection,NULL};
     return start_child(args,0,&guest_pid,&guest_fd);
 }
 #endif
@@ -355,6 +358,9 @@ static int datagram(word hz,int resume,unsigned port,unsigned len) {
 static void finish_actors(word hz) {
     word stop[5]={0},seen=0;
     word returned[MEMBERS]={0};
+#ifdef CADET_VZ
+    if (replacement[1]) memcpy(stop,replacement,sizeof stop);
+#endif
     if (!transfer(guest_fd,stop,sizeof stop,1)) die("guest disconnected before retirement, outstanding grants held");
     unsigned count=residents;
     if (display_mode)
@@ -411,6 +417,9 @@ static void finish_actors(word hz) {
             if (group->report.sample.left[i]) settle_network(i,returned[i],hz);
         exec("COMMIT");
     }
+#ifdef CADET_VZ
+    if (replacement[1]) return; // drain receipts, keep the same VM connection
+#endif
     int status;
     if (waitpid(guest_pid,&status,0)!=guest_pid || !WIFEXITED(status) || WEXITSTATUS(status))
         die("resident guest exit");

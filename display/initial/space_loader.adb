@@ -27,7 +27,7 @@ package body Space_Loader with SPARK_Mode is
       Disk_Service.Run (Collection);
    end Run;
 
-   procedure Copy_Object (Size : Word)
+   procedure Copy_Object (Size : Word; Immutable : Boolean := False)
      with Pre => Size in 1 .. 65536
    is
       Pos : Word := 0;
@@ -36,7 +36,7 @@ package body Space_Loader with SPARK_Mode is
       while Pos < Size loop
          pragma Loop_Invariant (Pos < Size);
          Store (Request + 24, Pos);
-         Run (9);
+         if Immutable then Disk_Service.Run (Collection); else Run (9); end if;
          Value := Load (Reply + 8);
          N := Load (Reply + 24);
          if Value /= 0 or N /= Word'Min (3968, Size - Pos) then Fail; end if;
@@ -51,6 +51,55 @@ package body Space_Loader with SPARK_Mode is
          Pos := Pos + N;
       end loop;
    end Copy_Object;
+
+   procedure Replacement (Name_Low, Name_High, Size : Word) is
+      function Field (Offset : Natural) return Word
+        with Pre => Offset <= 224
+      is
+         Result : Word := 0;
+      begin
+         for I in reverse 0 .. 7 loop
+            Result := Result * 256 + Word (Source (Offset + I));
+         end loop;
+         return Result;
+      end Field;
+
+      procedure Segment (Header, Destination, Limit : Natural; Flags : Word)
+        with Pre => Header in 64 | 120 | 176 and Destination < Limit and Limit <= 65536
+      is
+         Offset : constant Word := Field (Header + 8);
+         Address : constant Word := 16#7008_0000# + Word (Destination);
+         Count : constant Word := Field (Header + 32);
+      begin
+         if Field (Header) /= Flags * 2 ** 32 + 1
+           or Field (Header + 16) /= Address or Field (Header + 24) /= Address
+           or Count not in 1 .. Word (Limit - Destination)
+           or Offset > 65536 or Size > 65536 or Offset + Count > Size
+         then Fail; end if;
+         for I in 0 .. Natural (Count) - 1 loop
+            Staging (Destination + I) := Source (Natural (Offset) + I);
+         end loop;
+      end Segment;
+   begin
+      if Size not in 232 .. 65536 then Fail; end if;
+      --  READ_ITEM, revision one. Unlike journals, objects cannot be updated.
+      Store (Request + 8, 2);
+      Store (Request + 16, 1);
+      Store (Request + 32, 0);
+      Store (Request + 40, Name_Low);
+      Store (Request + 48, Name_High);
+      for I in Word range 7 .. 10 loop Store (Request + 8 * I, 0); end loop;
+      Store (Request + 4088, 80);
+      Copy_Object (Size, True);
+      if Field (0) /= 16#0001_0102_464C_457F# or Field (16) /= 16#1_00B7_0002#
+        or Field (24) /= 16#7008_0000# or Field (32) /= 64
+        or Field (48) / 2 ** 48 /= 56 or Field (56) mod 65536 /= 3
+      then Fail; end if;
+      Staging := (others => 0);
+      Segment (64, 0, 16#6000#, 5);
+      Segment (120, 16#6000#, 16#8000#, 5);
+      Segment (176, 16#8000#, 65536, 6);
+   end Replacement;
 
    procedure Stage (Slot, Size : Word; PC : out Word; Preview : Boolean := False)
      with Pre => Slot <= 7 and Size in 1 .. 65536

@@ -190,6 +190,9 @@ warm_join:
     lsl x10,x10,#16
     orr x10,x10,x11,lsl #8
     add x10,x10,#KEEL_WARM
+#ifdef KEEL_LIVE
+    orr x10,x10,#(1<<62)            // opt-in init ticket, not a renewal period
+#endif
     adr x11,initial_frames
     str x10,[x11,#48]                // board-specific init argument x6
     cbz x21,1f

@@ -90,6 +90,13 @@ package body Services with SPARK_Mode is
                Snapshot := 0;
             end if;
             if Available (S) = 0 then
+               if Platform.Apple then
+                  Previous := Load (Shutdown);
+                  if Previous = 1 then
+                     Call (2, CPU);
+                     Fail;
+                  end if;
+               end if;
                Call (14, 0);
             else
                for N in Word range 0 .. 15 loop
@@ -199,6 +206,7 @@ package body Services with SPARK_Mode is
       loop
          Count := Read_Page (Serial_Page);
          if Platform.Apple then
+            if Count = Word'Last then return; end if;
             Transfer (Count);
          elsif Count = 0 then
             V := Read_Page (Serial_Page + 16);

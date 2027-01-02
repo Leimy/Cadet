@@ -44,6 +44,21 @@ theorem noReplay {s t : State Image} (history : Later s t) :
   | one step => cases step <;> exact Nat.lt_succ_self _
   | more _ step ih => cases step <;> exact Nat.lt.step ih
 
+-- In the desktop handoff both banks hold images. Writing the inactive
+-- bank cannot change the snapshot used by the watchdog on a failed trial.
+def stage (banks : Bool → Image) (good : Bool) (candidate : Image) : Bool → Image :=
+  fun bank => if bank == !good then candidate else banks bank
+
+theorem keepsGood (banks : Bool → Image) (good : Bool) (candidate : Image) :
+    stage banks good candidate good = banks good := by
+  cases good <;> rfl
+
+theorem stagesCandidate (banks : Bool → Image) (good : Bool) (candidate : Image) :
+    stage banks good candidate (!good) = candidate := by
+  cases good <;> rfl
+
+#print axioms keepsGood
+#print axioms stagesCandidate
 #print axioms firstFailure
 #print axioms recoveryFailure
 #print axioms noReplay

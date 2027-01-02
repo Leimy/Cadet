@@ -427,6 +427,9 @@ static void live(const char *mode) {
 #endif
     if (err) die("cannot start native guest");
     atexit(stop_live);
+#ifdef CADET_VZ
+resume_desktop:
+#endif
     do { arc4random_buf(&boot_id,sizeof boot_id); boot_id &= INT64_MAX; } while (!boot_id);
     if (network_session() || peripheral()) start_actors();
     word hello[3];
@@ -460,6 +463,20 @@ static void live(const char *mode) {
     if (peripheral()) {
         resident_session(hz);
         finish_actors(hz);
+#ifdef CADET_VZ
+        if (replacement[1]) {
+            word ticket;
+            if (!transfer(guest_fd,&ticket,sizeof ticket,0) || !io(0,&ticket,sizeof ticket,1))
+                die("missing kernel handoff receipt");
+            memset(replacement,0,sizeof replacement);
+            memset(&primary,0,sizeof primary);
+            memset(retired_view,0,sizeof retired_view);
+            memset(view_generation,0,sizeof view_generation);
+            memset(from_space,0,sizeof from_space);
+            memset(&selection,0,sizeof selection);
+            goto resume_desktop;
+        }
+#endif
         return;
     }
     unsigned batch=0,closing=0;

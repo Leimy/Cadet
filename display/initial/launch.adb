@@ -2,7 +2,7 @@ with Pages; use Pages;
 with Services; use Services;
 with Desktop_Ports; use Desktop_Ports;
 procedure Launch (Hz, CPUs, Grant, Period, Limit, Window : Word;
-                  Reservations : Word := 10) with SPARK_Mode is
+                  Reservations : Word := 10; Ticket : Word := 0) with SPARK_Mode is
    Scheduler_Time : constant Word := Hz / 250;
    Scheduler_Period : constant Word := Hz / 100;
    Owner, Child : Word;
@@ -17,7 +17,20 @@ procedure Launch (Hz, CPUs, Grant, Period, Limit, Window : Word;
    end Create;
 begin
    if CPUs not in 2 .. 36 then Fail; end if;
-   for K in Word range 0 .. 1023 loop Store (Serial_Page + 8 * K, 0); end loop;
+   declare
+      Last, Generation : Word := 0;
+   begin
+      if Ticket >= 65536 then
+         Last := Load (Batch);
+         Generation := Load (Incarnation);
+         Require (Generation < 16_383);
+         Generation := Generation + 1;
+      end if;
+      for K in Word range 0 .. 1023 loop Store (Serial_Page + 8 * K, 0); end loop;
+      Store (Warm_Ticket, Ticket);
+      Store (Batch, Last);
+      Store (Incarnation, Generation);
+   end;
    Create (Coordinator, 1, Reservations, Owner);
    Call (18, Owner, Limit, Window, 1);
    Create (Driver, 2, 0, Child);

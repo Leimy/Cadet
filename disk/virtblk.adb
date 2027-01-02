@@ -30,6 +30,21 @@ package body Virtblk with SPARK_Mode is
    procedure Rearm with Import, Convention => C, Always_Terminates,
      External_Name => "cadet_rearm", Global => (In_Out => Bus);
 
+   function Reset return Word is
+      Status_Byte : Word;
+   begin
+      W8 (BAR + 20, 0);
+      Fence;
+      for I in 1 .. 100_000 loop
+         Status_Byte := R8 (BAR + 20);
+         if Status_Byte = 0 then
+            Fence;
+            return 1;
+         end if;
+      end loop;
+      return 0;
+   end Reset;
+
    procedure Start (Q : out Queue; Split : Boolean := False; Local : Boolean := False) is
       V, High : Word;
    begin

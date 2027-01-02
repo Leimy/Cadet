@@ -2,7 +2,7 @@
 -- name a generation and a frame. A replacement never inherits old pixels.
 -- The checkout harness supplies an explicit transport. The app continues
 -- to use the controller's native callbacks and AppKit event loop.
-local adapter=...
+local adapter,handoff=...
 local receive,send,clock_ms=adapter and adapter.receive or receive,
     adapter and adapter.send or send,adapter and adapter.clock_ms or clock_ms
 local pack,unpack=string.pack,string.unpack
@@ -361,6 +361,35 @@ if adapter then
     return adapter
 end
 exchange(8)
+local lab=os.getenv("CADET_WARM_DIR")
+local generation=0
+if handoff then
+    assert(lab and not online and handoff.pid==pid and handoff.id~=id)
+    generation=handoff.epoch
+    tick()
+    reply(fields{handoff.status,generation,handoff.image,pid,boot}.."\n")
+end
+-- Compare the immutable revision in the guest against a checked local build.
+-- The command carries only the object name, never an address or executable.
+local function approved(object,number)
+    if tonumber(number)>255 then return end
+    local f=io.open(lab.."/"..number.."/boot.elf","rb")
+    if not f then return end
+    local candidate=f:read(65537)
+    f:close()
+    if not candidate or #candidate<232 or #candidate>65536 then return end
+    local offset=0
+    local n
+    repeat
+        local packet=pack("<I8I8I8I8c48",2,1,offset,0,"."..object)
+        local chunk=request("volume 80",packet)
+        local status,revision
+        status,revision,n=unpack(words(3),chunk)
+        if status~=0 or revision~=1 or chunk:sub(25)~=candidate:sub(offset+1,offset+n) then return end
+        offset=offset+n
+    until n<3968
+    if offset==#candidate then return offset end
+end
 while true do
     if due and clock_ms()>=due then tick() end
     if nextPage and clock_ms()>=nextPage then
@@ -370,5 +399,18 @@ while true do
     local alarm=nextPage and due and math.min(nextPage,due) or nextPage or due
     local line,bytes=wait_message(alarm and math.max(0,alarm-clock_ms()) or -1)
     if not line then break end
-    if line~="" then reply(request(line,bytes)..(line:match("^volume ") and "" or "\n")) end
+    local seen,object,number=line:match("^upgrade (b%x+) (elf%-%w%w%w%w%w%w) ([1-9]%d?%d?)$")
+    if lab and not online and seen then
+        local size=seen==boot and generation<16383 and approved(object,number)
+        if not size then reply("rejected\n")
+        else
+            local lo,hi=unpack("<I8I8",pack("c16","."..object))
+            send(pack(command,19,size,"","",lo,hi,0,id,0))
+            local ticket=unpack("<I8",receive(8))
+            local image,reason=ticket&255,(ticket>>8)&255
+            assert(ticket>>16==generation+1 and reason<=2 and (reason~=0 or image==tonumber(number)))
+            return assert(loadfile("mac/live.lua"))(nil,{pid=pid,id=id,epoch=generation+1,image=image,
+                status=({"accepted","timeout","fault"})[reason+1]})
+        end
+    elseif line~="" then reply(request(line,bytes)..(line:match("^volume ") and "" or "\n")) end
 end

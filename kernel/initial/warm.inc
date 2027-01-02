@@ -1,4 +1,4 @@
-// Optional Apple test board. The only DMA owner, init, has reset vsock.
+// Optional Apple boards. EL0 drains and resets its device owners first.
 // Keep this page, the four boot slots and the control block disjoint.
 // state[0..4] = accepted, trial, error, console epoch, secondary entry.
 // The owning actor chooses only a slot. No EL0 address becomes an EL1 PC.
@@ -10,9 +10,22 @@
 warm_exit:
     adr x9,initial_frames
     ldr x10,[x9]
+#ifdef KEEL_LIVE
+    // Only init can request replacement. Never let it select the good bank.
+    cmp x10,#0x4b5
+    b.ne off
+    mov x9,#STATE
+    ldr x11,[x9]
+    sub x10,x11,#1
+    cmp x10,#2
+    b.hs off
+    mov x10,#3
+    sub x10,x10,x11
+#else
     sub x11,x10,#1
     cmp x11,#4
     b.hs off
+#endif
     mov x19,#STATE
     ldr x19,[x19,#40]
     adr x9,initial_target
@@ -148,6 +161,20 @@ warm_wait:
     cmp x12,x19
     b.lo 1b
     ldr x0,[x9,#8]
+#ifdef KEEL_LIVE
+    // Only after every old mapping is inactive, snapshot the fixed EL0
+    // installation window into the spare bank. Retries bypass this copy.
+    mov x1,#0x702c0000
+    sub x2,x0,#1
+    mov x3,#SLOTS
+    add x2,x3,x2,lsl #16
+    mov x3,#0x10000
+1:  ldp x4,x5,[x1],#16
+    stp x4,x5,[x2],#16
+    subs x3,x3,#16
+    b.ne 1b
+    dsb sy
+#endif
 warm_copy:
     sub x0,x0,#1
     cmp x0,#4

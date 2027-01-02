@@ -191,7 +191,10 @@ void sql_main(void) {
         while (acquire_word(ABOVE_IN)!=seq) cadet_wait();
         memcpy(&command,(const void *)(ABOVE_IN+8),sizeof command);
         reply=(DeskReply){0};
-        process();
+        if (acquire_word(ABOVE_IN+8)==UINT64_MAX) {
+            extern word block_reset(void);
+            reply.status=block_reset() ? 0 : UINT64_MAX;
+        } else process();
         publish();
     }
 }

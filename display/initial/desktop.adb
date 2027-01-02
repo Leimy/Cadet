@@ -6,6 +6,7 @@ with Services; use Services;
 --  installs programs and publishes external events to the scheduler group.
 with Work_Queues;
 with Network;
+with Platform;
 with Desk_Book;
 with Disk_Service;
 procedure Desktop (Hz, CPUs : Word) with SPARK_Mode is
@@ -315,13 +316,61 @@ procedure Desktop (Hz, CPUs : Word) with SPARK_Mode is
       if Enabled then Settle; end if;
    end Boot_Desktop;
 
+   --  Retire all execution and DMA authority before handing control back
+   --  to init. No work remains in the queue when this barrier starts.
+   procedure Quiesce is
+      R : Report;
+      Value, Runner : Word;
+   begin
+      Drain;
+      Store (Shutdown, 1);
+      for CPU in Word range 1 .. CPUs - 1 loop
+         Runner := Load (Box (CPU));
+         Call (17, Runner);
+         --  Reissue succeeds only after a detached scheduler has exited.
+         --  Leave the replacement unstarted until the old root disappears.
+         loop
+            Control (23, Runner, 0, 0, 0, R);
+            exit when R.Status = 0;
+         end loop;
+      end loop;
+      for E in Disk_Service.Endpoint loop
+         Store (Disk_Service.Input (E) + 4088, 0);
+         Store (Disk_Service.Input (E) + 8, Word'Last);
+         Disk_Service.Run (E);
+         Value := Load (Disk_Service.Output (E) + 8);
+         Require (Value = 0);
+      end loop;
+      Flush (Port);
+      Require (Port.Unsent = 0 and Port.Available = 0);
+      Store (Serial_Page, Word'Last);
+      loop
+         Control (4, Port.Id, Max_Turn, 0, 0, R);
+         exit when R.Status = 0;
+         Require (R.Status = No_Time and R.Value /= 0);
+         Call (14, R.Value);
+      end loop;
+      Value := Load (Serial_Page);
+      Require (Value = 0);
+   end Quiesce;
+
    Msg : Network.Message;
+   Ticket : Word := 0;
+   Replace_Kernel : Boolean := False;
    Value, PC, Id : Word;
    Which : Channel;
 begin
    Require (CPUs in 2 .. 36 and Hz >= 1000);
    for K in Word range 0 .. 4095 loop Store (Shared + K * 8, 0); end loop;
    Port.Id := Load (Queues);
+   if Platform.Apple then
+      Ticket := Load (Warm_Ticket);
+      if Ticket >= 65536 then
+         Port.Sequence := Load (Batch);
+         Port.Generation := Load (Incarnation);
+         Put (Ticket);
+      end if;
+   end if;
    for CPU in Word range 1 .. CPUs - 1 loop
       loop
          Value := Load (Box (CPU) + 8);
@@ -406,10 +455,21 @@ begin
       end loop;
    end if;
    Network.Close (Port);
+   if Platform.Apple and Drawing and Ticket /= 0 and Msg (1) = 16#4B45_454C# then
+      Require (Ticket / 65536 < 16383 and Port.Generation < 16383);
+      Space_Loader.Replacement (Msg (2), Msg (3), Msg (4));
+      Quiesce;
+      Replace_Kernel := True;
+   end if;
    if Drawing then
       Disk_Service.Close (Collection);
       Desk_Book.Close;
    end if;
    Flush (Port);
    Require (Port.Unsent = 0);
+   --  Only init and its designated constructor hold the startup window.
+   --  The scheduler queue cannot authorize a kernel switch.
+   if Platform.Apple then
+      Store (16#4015_0FF8#, (if Replace_Kernel then 16#4B45_454C# else 0));
+   end if;
 end Desktop;

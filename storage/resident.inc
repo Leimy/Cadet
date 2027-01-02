@@ -17,6 +17,14 @@ static void resident_session(word hz) {
         if (display_mode && (!io(0,expected+1,3*sizeof(word),0) ||
                              !io(0,grant,sizeof grant,0))) break;
 #ifdef CADET_VZ
+        if (display_mode && r.slot==19 && getenv("CADET_WARM_IMAGE") && !paired) {
+            if (r.ms<232 || r.ms>65536 || grant[0]!=boot_id) die("invalid replacement");
+            replacement[1]=0x4b45454c;
+            replacement[2]=expected[1];
+            replacement[3]=expected[2];
+            replacement[4]=r.ms;
+            return;
+        }
         if (display_mode && r.slot==18) {
             word header[5]={0x434144455456534bULL,r.ms}, reply[3];
             if (!transfer(guest_fd,header,sizeof header,1) ||

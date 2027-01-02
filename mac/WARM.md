@@ -1,59 +1,88 @@
 # Upgrade Keel inside a running VM
 
-One Fennel prompt, one VM and several kernel boots. This is a source-tree experiment for Apple silicon. It uses a small init program, disposable disks and no network. The packaged desktop and your desktop Spaces are untouched.
+The kernel lab is a local, source-only version of the Mac desktop. It boots one kernel. You can compile its replacement while the desktop is running, put it in a guest Space and switch kernels at the same Fennel prompt.
+
+**Use trusted builds and test data.** The lab has two temporary disks and no network interface. It leaves the regular desktop alone. Closing the window discards the lab disks.
 
 ## Try it
 
-Start in `keel-spark` after the [Mac source build](../README.md#reproduce-on-apple-silicon). Use 4–16 vCPUs within the host's limit. Run one experiment at a time.
+After [building the Mac app](../README.md#build-the-mac-app), run `./mac/kernel-lab.sh` in Terminal. For ten CPUs use `CADET_CPUS=10 ./mac/kernel-lab.sh`. Wait for the clock and simulation.
+
+In a second Terminal in the same checkout, build the replacement. Use a fresh build number from 5 through 255 for each revision you want to keep.
 
 ```sh
-./mac/warm-build.sh
-./fnl mac/warm.fnl 4 --interactive
+./mac/warm-build.sh --desktop 5
 ```
 
-The prompt belongs to the host. `c` here exposes the kernel experiment. Start with a new name for your fork.
+At the desktop prompt, save a clock handle and a Fennel global. Fork the kernel Space and import the checked build into your copy.
 
 ```fennel
-(c.show :keel)
+(global old (c.display :clock))
+(global before (c.display))
 (c.fork :keel :mine)
-(c.put :mine :elf-aarch64 (c.get :next :elf-aarch64))
-(c.show :mine)
+(c.kernel :mine 5)
+(c.diff :mine)
 (c.upgrade :mine)
-(c.status)
 ```
 
-The fork inherits the architecture, board and ELF object. Changing the fork's ELF leaves the parent alone. The first upgrade should show `:space "mine"` and `:image "next"`. The Space selects the image. Changing the Space again has no effect on the running kernel until another upgrade.
+Look for `:status "accepted"`, `:image 5` and `:epoch 1`. The number identifies the local build. The clock and simulation start again.
 
 ```fennel
-(c.upgrade :stuck)
-(c.upgrade :fault)
-(c.status)
+(= before.pid (. (c.display) :pid))
+(= before.boot (. (c.display) :boot))
+(c.kill old)
+```
+
+Expect `true`, `false` and `"stale"`. The same VM and Fennel process are running. Each new desktop boot has its own identity. The old clock handle cannot kill its successor.
+
+## Try a failed boot
+
+Build the two test kernels from Terminal.
+
+```sh
+./mac/warm-build.sh --desktop 3
+./mac/warm-build.sh --desktop 4
+```
+
+Back at the same prompt, change the image in the fork twice.
+
+```fennel
+(c.kernel :mine 3)
+(c.upgrade :mine)
+(c.kernel :mine 4)
+(c.upgrade :mine)
 (c.rollback)
 ```
 
-The first failure waits for a 250 ms deadline. The second raises a synchronous exception. Each automatically retries the last kernel that reached user mode, so both should return to the `:mine` fork running the `:next` image. The explicit rollback selects the previous working image, `:keel`. Check the unchanged PID and advancing epoch. Press Ctrl-D to shut down. A fresh VM starts on `:keel`. Your fork persists in the test collection, so reuse it by name or choose another name.
-
-The four built-in Spaces are reserved. [The build](warm-build.sh) creates and refreshes them in a separate hosted Cadet collection at `build/vz/warm/spaces`. Cleaning that build directory removes the collection. [The Space commands](kernel-spaces.fnl) use Cadet's ordinary journal, fork and executable objects. The [runner](warm.fnl) reads the stripped AArch64 ELFs, checks their bytes against the local build and stages four images before VM launch. New forks can select those images while the VM runs. A newly compiled fifth image would need a new staging step. Trust the local build, the Mac and the Fennel prompt.
+The stuck build reports `"timeout"` and the faulting build reports `"fault"`. Both receipts should still identify image 5. The fork now points at 4, but the last good image is already safe in guest memory. The explicit rollback returns to image 1. A second rollback selects the saved object for 5. Keep the matching local build files for manual switches.
 
 ## How the switch works
 
-1. The [SPARK initial actor](board/warm_trial.adb) receives a slot and boot epoch. It waits for the vsock reset acknowledgement before relinquishing its DMA pool. Other devices have no live queues. The actor exits with the selected slot. An invalid request or failed reset stops this test VM.
-2. The [opt-in entry path](../kernel/initial/entry.S) checks secondary assignments and wakes the other CPUs. They mask interrupts, leave their address spaces and acknowledge parking on the fixed recovery page. CPU 0 waits for all acknowledgements before replacing code.
-3. The [handoff routine](../kernel/initial/warm.inc) leaves the same 4 KiB recovery page in place, copies the selected kernel, synchronizes instructions and arms the virtual timer. The candidate initializes Keel and runs a user-mode probe with its own page tables, private memory and stack.
-4. The [SPARK recovery decision](board/warm_policy.adb) promotes the image only after the expected probe reply. A fault or timeout causes one retry of the last accepted slot. A second failure stops the VM. The Mac sends no recovery command.
-5. The accepted kernel releases the parked CPUs. Init runs and collects a new actor on each secondary and verifies its CPU number. It reopens vsock on a fresh port and reports the new epoch. The host checks the VM process, increasing guest counter, CPU count, image, epoch and recovery outcome.
+1. The owner imports an ELF into the guest SQLite collection. The [Mac controller](live.lua) compares the immutable object byte for byte with the local build before requesting retirement. The [SPARK loader](../display/initial/space_loader.adb) reads that same object from the guest collection, checks the three segments and fills a fixed 64 KiB staging area.
+2. The [desktop coordinator](../display/initial/desktop.adb) settles CPU grants, stops schedulers, and waits for both block devices and vsock to acknowledge reset. Init requests the switch. Space names, files, SQLite and device protocols stay in user space.
+3. The [handoff code](../kernel/initial/warm.inc) parks every secondary CPU before copying the candidate to the spare bank. The previous bank remains intact. The fixed recovery page probes the new kernel through its first user-mode entry. A fault or a missed 250 ms deadline triggers [one retry](board/warm_policy.adb) with the accepted bank.
+4. The desktop reopens the two disks and resumes the console sequence on a fresh vsock port. The Mac controller checks the new epoch and VM identity. AppKit clears old frames. Fennel globals and history stay in the original process.
 
-The two healthy builds use the same Keel sources with `-Os` and `-O2`. The two negative controls stall or fault after kernel initialization. All four use identical recovery code. The warm profile adds one SPARK decision unit and board-specific AArch64 assembly. Space handling stays outside the kernel. The regular desktop build excludes these paths.
+**Limits.** This is a warm restart. Guest stacks, in-flight work and actor handles do not migrate. Saved Spaces and account balances survive. Normal boot funding applies again. The health check ends before the desktop relaunches. A later failure, a device that never drains, a CPU that cannot park, or a kernel that damages the recovery page or disables the timer can still require a VM restart. The experiment trusts the host, local build directory and guest supervisor.
 
-## Limits and evidence
-
-This is a warm kernel restart. Guest stacks, actors, capability handles and budgets are recreated. The experiment ends at a boot health check. A failure after acceptance, a secondary that never parks, or a privileged candidate that disables the timer or damages recovery memory can still require a VM restart. The watchdog shares EL1 with the candidate. It provides no isolation from an untrusted kernel. This profile has no desktop scheduler group, active storage, NIC, live application migration or durable selection of a cold-boot kernel.
-
-For scripted runs use the following commands.
+## Reproduce the checks
 
 ```sh
+./mac/kernel-lab.sh --check 4
+./mac/kernel-lab.sh --check 10
+./mac/kernel-lab.sh --smoke
+```
+
+The [session test](warm-session.fnl) builds the candidates after the first frames arrive. It checks five switches, stale handles, a console restart, owner-only upgrade, a surviving deposit and a Space edit. The AppKit smoke test checks that both pictures advance after the switch. See [verification and assumptions](../VERIFICATION.md#warm-kernel-handoff).
+
+## Original staged test
+
+The smaller [test board](board/warm_trial.adb) has a single device owner. Its [runner](warm.fnl) places four images in the VM at launch and keeps its own hosted kernel Spaces under `build/vz/warm/spaces`. Use it to measure the handoff without desktop shutdown or disk recovery.
+
+```sh
+./mac/warm-build.sh
 ./fnl mac/warm.fnl 4
 ./fnl mac/warm.fnl 10
 ```
 
-Each run launches one VM and performs six transitions. On the M5 laptop, a four-CPU run took 0.40–0.45 ms for successful switches, 250.54 ms for timeout recovery and 0.45 ms for fault recovery. The ten-CPU run took 1.03–1.53 ms, 253.26 ms and 3.40 ms respectively. These are individual runs timed from sending a selection through the new guest's receipt. They exclude the Space lookup, build and VM startup. See [verification and assumptions](../VERIFICATION.md#warm-kernel-handoff).
+Add `--interactive` to try `(c.upgrade :next)`, `(c.upgrade :stuck)` and `(c.rollback)`. On the M5 laptop, four-CPU switches took 0.40–0.45 ms, timeout recovery 250.54 ms and fault recovery 0.45 ms. The ten-CPU run took 1.03–1.53 ms, 253.26 ms and 3.40 ms respectively. These are individual staged-test runs, excluding build, Space lookup and VM startup.

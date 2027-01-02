@@ -49,6 +49,9 @@ begin
          end case;
       end loop;
       Require (Disks >= 2);
+      if Period >= 2 ** 62 then
+         Require (Disks = 2 and CPUs in 4 .. 16);
+      end if;
    end if;
    if Role = Driver then
       declare
@@ -59,4 +62,16 @@ begin
       end;
    end if;
    Start (Role, Hz, CPUs, Grant, Period);
+   if Role = Driver then
+      declare
+         State : Vsock.Reset_State;
+      begin
+         Vsock.Begin_Reset (State);
+         Vsock.Poll_Reset (State, 100_000);
+         Require (Vsock.Released (State));
+         Store (Serial_Page, 0);
+         Call (2, 0);
+         Fail;
+      end;
+   end if;
 end Network_Start;

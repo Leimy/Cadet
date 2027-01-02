@@ -290,7 +290,7 @@ static void stopWithError(NSString *message) {
     }
     farmTest=live && !tour && !imageID && [args containsObject:@"--farm-test"];
     orbitTest=farmTest && [args containsObject:@"--orbit"];
-    home=(smoke || tour || imageID || farmTest)?session:[[fm URLsForDirectory:NSApplicationSupportDirectory inDomains:NSUserDomainMask].firstObject
+    home=(smoke || tour || imageID || farmTest || [args containsObject:@"--kernel-lab"])?session:[[fm URLsForDirectory:NSApplicationSupportDirectory inDomains:NSUserDomainMask].firstObject
                        URLByAppendingPathComponent:(live?@"Cadet/Desktop":@"Cadet/Studio")];
     NSURL *spaces=[home URLByAppendingPathComponent:@"Spaces"];
     if (![fm createDirectoryAtURL:home withIntermediateDirectories:YES attributes:private error:&error]) {
@@ -328,6 +328,10 @@ static void stopWithError(NSString *message) {
     if (![repl launchAndReturnError:&error]) { stopWithError(error.localizedDescription); return; }
     initialCommand=imageID?
         @"(do (c.deposit :viewer 800 :startup) (each [_ name (ipairs [:nic :ipv4 :udp :application])] (assert (= :funded (. (c.refuel name :viewer 200) :status)))) (c.info :render))"
+        :live && smoke && controller.environment[@"CADET_WARM_DIR"]?
+        @"(global remembered (c.display :clock))\n(c.fork :keel :mine)\n(c.kernel :mine 5)\n"
+         "(assert (= :accepted (. (c.upgrade :mine) :status)))\n"
+         "(when (= :stale (c.kill remembered)) (print (.. :session- :survived)))\n(c.display)"
         :live && smoke?
         @"(global remembered (c.vsock))\n(assert (= :restarted (c.kill remembered)))\n"
          "(assert (= :stale (c.kill remembered)))\n"
@@ -360,6 +364,9 @@ static void stopWithError(NSString *message) {
                     else {
                         if (self->imageID)
                             [self append:@"\nTemporary image desktop. Try (c.info :render), (c.get :render :image) or (c.network). Reopen from Spaces → render → Open.\n>> "];
+                        else if (self->controller.environment[@"CADET_WARM_DIR"] && !self->smoke)
+                            [self append:@"\nTemporary kernel lab. Build a replacement in Terminal with ./mac/warm-build.sh --desktop 5.\n"
+                                          "Then enter (c.fork :keel :mine), (c.kernel :mine 5) and (c.upgrade :mine) one at a time.\n>> "];
                         else if (self->live && !self->smoke)
                             [self append:@"\nNew here? Click Guided tour for a temporary desktop.\n"
                                           "Try Spaces → New quote example to review a stale calculation. These bindings tell the clock where to find its program, input and surface.\n>> "];

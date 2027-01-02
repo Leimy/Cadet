@@ -22,7 +22,7 @@ cleanup() {
 trap cleanup EXIT
 mkdir "$tmp/Spaces" "$tmp/compile" "$tmp/Compiler Cache"
 cache=${KEEL_TOOLS:-"$PWD/.tools"}
-if [ "${2:-}" != --documents ]; then
+if [ "${2:-}" != --documents ] && [ "${2:-}" != --warm ]; then
     cp "$cache"/gnat-aarch64-elf-*.tar.gz "$cache/system.ads" "$tmp/Compiler Cache/"
 fi
 # Optional A/B/A rehearsal. Keep the host, EL0 bytes and private disks
@@ -46,6 +46,7 @@ fi
 export CADET_LIVE="$tmp/link" CADET_IMAGES="$tmp/compile" CADET_HOME="$tmp/Spaces" CADET_BOOT_MS=150
 export CADET_LEDGER_DISK="$CADET_HOME/sponsors.raw" CADET_COLLECTION_DISK="$CADET_HOME/spaces.raw"
 export CADET_VZ=1 CADET_DESKTOP_PHYSICS_MS=150 KEEL_TOOLS="$tmp/Compiler Cache" TMPDIR="$tmp/"
+host_path=$PATH
 export PATH=/usr/bin:/bin:/usr/sbin:/sbin
 cp build/vz/sponsors.raw "$CADET_LEDGER_DISK"
 cp build/vz/collection.raw "$CADET_COLLECTION_DISK"
@@ -63,6 +64,21 @@ boot() {
     done
     exit 1
 }
+if [ "${2:-}" = --warm ]; then
+    export CADET_WARM_DIR="$root/build/vz/live-kernel"
+    export CADET_WARM_IMAGE="$CADET_WARM_DIR/desktop.img"
+    boot "${3:-4}"
+    # The first desktop frames must arrive before the candidate is linked.
+    for image in 5 3 4; do
+        (cd "$root" && PATH=$host_path KEEL_TOOLS=$cache ./mac/warm-build.sh --desktop "$image")
+    done
+    ../MacOS/live-repl "$CADET_HOME" <"$root/mac/warm-session.fnl" >"$tmp/session.log" 2>&1
+    cat "$tmp/session.log"
+    grep -q "PASS live kernel session" "$tmp/session.log"
+    if grep -Ei 'runtime error|compile error|traceback' "$tmp/session.log"; then exit 1; fi
+    finish
+    exit
+fi
 if [ "${2:-}" = --documents ]; then
     boot 4
     ../MacOS/live-repl "$CADET_HOME" "$root/mac/document-test.fnl"
