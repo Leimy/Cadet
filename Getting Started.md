@@ -143,4 +143,6 @@ Render `extra`. Look for the new sphere reflected in the brass one. Move it with
 
 ## Where next?
 
+Working from source? [Fork the Fennel prompt](net/web/README.md), edit a function and reboot into your fork. That exercise uses a separate guest launched from Terminal.
+
 [Save a calculation in a Space](mac/README.md#save-your-own-calculation) · [Keep your clock after a reboot](mac/README.md#keep-an-edited-clock-across-boots) · [Watch workers paint Mandelbrot](mac/README.md#watch-a-mandelbrot-space) · [Browse experiments](EXPERIMENTS.md)

@@ -4,6 +4,8 @@
 
 **Using Cadet.app?** You already have a prompt and a running guest. Start with [Getting Started](../Getting%20Started.md). See the [Mac guide](../mac/README.md#what-persists) for your saved data.
 
+**Using `./net/web/serve`?** See [the guest prompt](../net/web/README.md#fork-the-prompt). Its `c.reads` returns the source of referenced functions. The hosted command below returns input versions for a computation.
+
 ## Try the hosted demo
 
 From the source checkout, run these commands in Terminal. The first builds Lua and Fennel once. The second opens a disposable example on the Mac without booting a VM.
@@ -109,13 +111,14 @@ Try these read-only expressions in any session, one at a time.
 | Terminal command from Keel | Storage and lifetime |
 |---|---|
 | `./spaces/repl.sh` | Opens saved Spaces under `.cadet/`. Creates `main` on first use. |
+| `./net/web/serve` | The [HTTP guest](../net/web/README.md) stores `:site`, `:repl`, their forks and the active selection in `.cadet/website.raw`. `--scratch` discards the disk on exit. |
 | `./display/terminal.sh` | Opens the same saved collection in Drawterm. The prompt runs on the Mac. |
 | `./display/terminal.sh --live` | Boots a guest with [two private disks](../display/README.md#where-does-my-program-live) in `.cadet-live/`. The guest reads `:desktop-boot` and loads the selected programs before the prompt opens. Station and outputs start fresh. |
 | `./display/terminal.sh --live --fresh` | Opens a disposable live desktop. Closing the window discards this collection. |
 | `./display/terminal.sh --program display/sketch.adb` | Disposable preview with the sketch in the simulation's place. Importing the file leaves the original on disk unchanged. |
 | `./spaces/repl.sh --fresh` | Starts with an empty `main` in a new directory under `build/spaces/`. Add a Fennel file name to run a script there and exit. |
 | `./spaces/repl.sh --demo` | Creates an isolated example under `build/spaces/demo.XXXXXX/`. |
-| `./spaces/repl.sh --archive` | Moves the whole saved collection into a new Git-ignored `.cadet-archive/session.…/.cadet` directory and prints the path. Requires the saved session to be closed. The next launch creates an empty `main`. |
+| `./spaces/repl.sh --archive` | Moves the whole saved collection into a new Git-ignored `.cadet-archive/session.…/.cadet` directory and prints the path. Close the saved session and the HTTP guest first. This also moves `website.raw` if present. The next launch creates an empty `main`. |
 | `./spaces/repl.sh program.fnl` | Runs a trusted Fennel file against saved Spaces and exits. Paths are relative to Keel or absolute. |
 | `./spaces/repl.sh --check` | Runs tests in fresh directories under `build/spaces/`. |
 

@@ -4,7 +4,7 @@ Cadet is an experimental operating system. Make a working copy, called a **fork*
 
 **[Download Cadet.app · Preview 6](https://github.com/Leimy/Cadet/releases/download/v0.1.0-alpha.6/Cadet-arm64.zip)** · [Install and verify](release/README.md) · [Build from source](#reproduce-on-apple-silicon)
 
-Requires Apple silicon and macOS 15 or later. The preview is signed ad hoc and unnotarized. If macOS blocks it, build locally. Use test data and trusted code. The Fennel prompt runs with your Mac account’s privileges.
+Requires Apple silicon and macOS 15 or later. The preview is signed ad hoc and unnotarized. If macOS blocks it, build locally. Use test data and trusted code. The **Cadet.app** prompt runs with your Mac account’s privileges. The [guest Fennel prompt](#fork-a-fennel-environment-in-the-guest) is a separate experiment available from source.
 
 ## Try it offline
 
@@ -24,7 +24,7 @@ For 40 workers, [pair a second Mac](release/README.md#pair-a-second-mac) using t
 
 [Keel](ARCHITECTURE.md) is a small SPARK microkernel with AArch64 assembly at the machine boundary. It isolates actors, checks capabilities, delivers events and enforces CPU budgets. Drivers, scheduling policy and storage run in user space.
 
-- **What’s been checked?** [Verification](VERIFICATION.md#apple-desktop) explains the 1,306 GNATprove checks on the Apple build, the TLA+ models, Lean proofs and remaining assumptions.
+- **What’s been checked?** [Verification](VERIFICATION.md#apple-desktop) covers the selected Apple build units, TLA+ models, Lean proofs and remaining assumptions.
 - **How fast is it?** A [desktop status query](WHY.md#is-it-fast-enough-to-interact-with) took 105–113 µs at the median across five four-CPU boots on one M5. Try `(c.measure)` on your Mac. [Guest IPC benchmarks](mac/IPC.md) measure actor communication separately.
 
 ## Reproduce on Apple silicon
@@ -49,37 +49,52 @@ open build/mac/Cadet.app
 
 The desktop starts with four virtual CPUs. To try six, quit and run `CADET_CPUS=6 build/mac/Cadet.app/Contents/MacOS/Cadet`. The desktop accepts 4–16 within your Mac’s limit. [Other profiles and limits](EXPERIMENTS.md#choose-a-cpu-count).
 
+## Fork a Fennel environment in the guest
+
+After the [Mac build](#build-the-mac-app), install `pkg-config` and libslirp 4.9 or newer. Run `./net/web/build.sh` and then `./net/web/serve`. This opens a terminal prompt inside a separate Keel guest and serves a [local website](http://127.0.0.1:18080/).
+
+Try this once on a fresh disk.
+
+```fennel
+(fn heading [s] (.. "<h1>" s "</h1>"))
+(c.fork :repl :lab)
+(c.use :lab)
+(fn heading [s] (.. "<h2>" s "</h2>"))
+(fn title [s] (heading s))
+```
+
+Press Control-D and run `./net/web/serve` again. The guest remembers which fork you chose.
+
+```fennel
+(title 42)                         ; "<h2>42</h2>"
+(c.use :repl)
+(c.merge :lab [:title])            ; refused, title -> heading
+(c.merge :lab [:title :heading])   ; both definitions travel together
+(c.publish :site (title 42))
+```
+
+Refresh the page. [Inspect dependencies and try a private draft](net/web/README.md#fork-the-prompt) · [What the tests establish](VERIFICATION.md#native-http-experiment)
+
 ## Fork Keel and switch kernels without restarting the VM
 
-This **source-only** experiment runs in its own VM after the Mac build. Your desktop stays untouched.
+After the [Mac build](#build-the-mac-app), run `./mac/kernel-lab.sh`. This opens a **temporary local desktop**. While the balls are bouncing, build a replacement in another Terminal in the same checkout.
 
 ```sh
-./mac/warm-build.sh
-./fnl mac/warm.fnl 4 --interactive
+./mac/warm-build.sh --desktop 5
 ```
 
-At its Fennel prompt, fork Keel and select the optimized image. Use a fresh fork name on repeat runs.
+At the desktop prompt, save a value in Fennel and put the new kernel in a fork.
 
 ```fennel
-(c.status)
+(global before (c.display))
 (c.fork :keel :mine)
-(c.put :mine :elf-aarch64 (c.get :next :elf-aarch64))
+(c.kernel :mine 5)
 (c.upgrade :mine)
-(c.status)
-```
-
-The VM process ID stays the same. The boot epoch advances. Try a kernel that hangs during boot, then one that faults.
-
-```fennel
-(c.upgrade :stuck)
-(c.upgrade :fault)
-(c.status)
+(= before.pid (. (c.display) :pid))
 (c.rollback)
 ```
 
-After the 250 ms timeout and again after the fault, expect `:space "mine"` and `:image "next"`. The final rollback restores `:keel`. Press Ctrl-D to exit.
-
-**Guest actors start fresh.** This test stages four trusted images and relies on a working timer and recovery page. [Handoff and limits](mac/WARM.md) · [Proof scope](VERIFICATION.md#warm-kernel-handoff)
+Expect `true`. The VM and your REPL session stayed up. Guest actors started fresh. [Try a failed boot and automatic rollback](mac/WARM.md) · [Proof scope](VERIFICATION.md#warm-kernel-handoff)
 
 ## Experiment index
 

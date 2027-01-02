@@ -6,7 +6,7 @@ To have a second guest originate the request, see [Send UDP between two Keel gue
 
 ## Transport status
 
-The reference board and the [native Mac app](../mac/README.md#talk-to-a-station) both run the four UDP actors. Native TCP is planned. Connection state, flow control, retransmission timers and CPU accounting belong in user-space actors. On the Mac, vsock carries console traffic and an optional VirtIO NIC carries Ethernet frames to the resident Station. The older [hosted TCP bridge](../spaces/README.md) runs its TCP endpoint on the Mac.
+The reference board and the [native Mac app](../mac/README.md#talk-to-a-station) both run the four UDP actors. A separate [SPARK HTTP experiment](web/README.md) loads a passive TCP endpoint, a VirtIO NIC driver, an IPv4 actor and an HTTP actor backed by a guest Space and a separate VirtIO block driver. A seventh actor hosts the Fennel REPL. The headless Apple guest can fork the prompt's `:repl` Space, publish from a saved function and recover both the selected environment and the website from disk. Connection state, flow control, retransmission timers and CPU accounting belong in user-space actors. On the Mac, vsock carries console traffic and an optional VirtIO NIC carries Ethernet frames to the resident Station. The older [hosted TCP bridge](../spaces/README.md) runs its TCP endpoint on the Mac.
 
 ## Run the stack on the desktop kernel
 
@@ -322,4 +322,4 @@ The full test sends 40 frames. The per-actor counts explain where they went.
 
 The [peer checks](stack-peer.inc) cover empty, odd and full-length payloads, padding, both UDP checksum conventions for zero, and pairs of back-to-back requests. The peer verifies the returned bytes independently, checks activity on every online CPU and reconciles each actor's slice intervals with its grant. See [verification scope](../VERIFICATION.md#network-sleep-and-accounting) for the TLA+, Lean and SPARK checks.
 
-This is one interface with a fixed address and two reply services. There is no DHCP, IP forwarding, fragment reassembly, IP options, guest TCP or general sockets API yet. The older [hosted Space](../spaces/README.md) continues to use macOS TCP. The live desktop's `:shared` mount uses the [resident Station's guest UDP service](PAIR.md#persistent-station-space).
+This UDP profile has one interface with a fixed address and two reply services. It has no DHCP, IP forwarding, fragment reassembly, IP options, TCP or general sockets API. The older [hosted Space](../spaces/README.md) continues to use macOS TCP. The live desktop's `:shared` mount uses the [resident Station's guest UDP service](PAIR.md#persistent-station-space).

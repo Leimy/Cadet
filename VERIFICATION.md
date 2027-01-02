@@ -9,7 +9,7 @@ mkdir -p build/verification
 ./check-models.sh >build/verification/current-models.log 2>&1
 ```
 
-In the last full run, all **52 TLA+ models** completed their configured runs. The suites also observed **194 expected counterexamples** in intentionally broken variants. All 21 Lean files checked. Of the 54 results queried with `#print axioms`, 46 reported no dependencies. The finite affinity, first future period boundary, LAN packet size, two return address, bounded startup and two sponsor accounting results reported propositional extensionality (`propext`). See the [run summary](build/verification/current-models.log). The models have different scopes and assumptions. A passing earlier model remains a statement about that particular design.
+The latest full run completed **73 TLA+ models across 25 suites** and found **279 expected counterexamples** in deliberately broken variants. All **30 Lean files** checked. Of 110 results queried with `#print axioms`, 97 reported no dependencies, 12 used only propositional extensionality (`propext`), and `Keel.Device.applePool` also used `Classical.choice` and `Quot.sound`. See the [local run summary](build/verification/current-models.log). Each result applies to the design and assumptions of that model.
 
 ## Shipping retries
 
@@ -172,7 +172,7 @@ After `./tools.sh` and `./mac/build.sh`, run the following from this directory. 
 build/caps/tools/lean/bin/lean mac/model/Vsock.lean
 ```
 
-[The proof script](mac/prove.sh) isolates the Apple results from the reference project's cached analysis. GNATprove discharged **1,306 checks across twenty units** including the entropy and vsock drivers, serial loop, retirement experiment, farm, job admission, image digest, projection reconciliation, tile and raytracing routines, paint codec, benchmark actor and IPC mapping tests. The locally generated report at `build/vz/proof/apple/gnatprove/gnatprove.out` covers all 24 driver bodies and package-level entities. Ten external declarations cover the [assembly primitives](net/initial/mmio.S), including a zero-only use of the doubleword store. Warnings include the final unused replay sequence number, unused wait results, an initial assignment in the test and unused paths on this board. No progress or latency bound is claimed.
+[The proof script](mac/prove.sh) isolates the Apple results from the reference project's cached analysis. GNATprove discharged **1,870 checks across 30 units** including the entropy and vsock drivers, serial loop, terminal messages and setup of the guest REPL and storage actors, retirement experiment, farm, job admission, image digest, projection reconciliation, tile and raytracing routines, paint codec, benchmark actor, IPC mapping and buffer handoff tests, immutable revisions, revision trees, three-way merges, compaction and desktop handoff. The locally generated report at `build/vz/proof/apple/gnatprove/gnatprove.out` covers all 30 unit bodies and package-level entities. Ten external declarations cover the [assembly primitives](net/initial/mmio.S), including a zero-only use of the doubleword store. Warnings include the final unused replay sequence number, unused wait results, an initial assignment in the test and unused paths on this board. No progress or latency bound is claimed.
 
 [The packaged test](mac/reopen.sh) transfers a 65,536-byte object, verifies it after reboot, rejects a stale execution handle and checks the edited clock's drawing without the compiler. [The build](mac/board.sh) restricts driver imports. The [privileged link guard](kernel/initial/check-link.sh) rejects added or renamed C objects. [Claim](kernel/model/Claim.tla) and [exclusive](kernel/model/Claim.lean) cover dispatch independently. The [Device model](kernel/model/Device.tla) concerns the separately pinned interrupt device and does not prove vsock confinement.
 
@@ -320,21 +320,101 @@ The overlap test substitutes the CPU 0 policy in user mode. The normal desktop w
 
 ### Warm kernel handoff
 
-The [warm profile](mac/WARM.md) has one device owner. The invariant is that the old image stays recoverable until a trial reaches its user-mode acknowledgement. Replacing text requires device reset and parked secondaries. A failed recovery attempt must stop instead of cycling.
+The [desktop kernel lab](mac/WARM.md) may replace only the inactive bank after the old device owners have drained and every secondary CPU has parked. The last accepted bytes remain available until a successful user-mode probe. A failed recovery attempt halts.
 
-- [TLC](kernel/model/Handoff.tla) explored 81 distinct states for two secondary CPUs, two images and three boot transitions. Allowing stale selection, skipping device reset, skipping a park acknowledgement, promoting before health or retrying twice each produced a counterexample.
-- [Lean](kernel/model/Handoff.lean) proves the first failure selects the saved image, a second failure halts and any later successful boot has a higher epoch. All three theorems report no axiom dependencies. Epochs in the model are natural numbers. The implementation stops at the available console port limit.
-- [GNATprove](mac/prove.sh) checks the [decision function](mac/board/warm_policy.ads), including slot bounds and the retry rule. [Init](mac/board/warm_trial.adb) can select a nonzero slot only for a request from this epoch and a released DMA pool. The [warm build](mac/warm-build.sh) checks the four privileged links, requires identical recovery pages and rejects a recovery decision with imported functions or stack use.
+- [TLC](kernel/model/Handoff.tla) explored 71 distinct states with two banks, two secondary CPUs and three boot transitions. Stale selection, missing reset, missing park, early promotion, repeated recovery and overwriting the good bank each produced a counterexample.
+- [Lean](kernel/model/Handoff.lean) proves five properties without axiom dependencies. Staging preserves the good bank and installs the candidate in the other. Failure selects the saved image once, recovery failure halts, and a later live boot advances the epoch.
+- [GNATprove](mac/prove.sh) checks the [decision function](mac/board/warm_policy.ads), fixed [ELF segment bounds](display/initial/space_loader.adb), scheduler and [shutdown code](display/initial/desktop.adb). [Disk proofs](disk/prove.sh) include the block reset routine. The [build](mac/warm-build.sh) checks privileged link inputs, compares recovery pages, and rejects a decision function with imports or stack use.
+- [Desktop tests](mac/warm-session.fnl) ran on four and ten vCPUs. Each session built the candidate after the first frame, accepted it, recovered from a timeout and a fault, and switched twice more. AppKit displayed fresh clock and simulation frames after a switch. The [original staged test](mac/warm.fnl) exercises a smaller board with only vsock.
 
-The [test](mac/warm.fnl) observed timeout and synchronous fault recovery in four- and ten-vCPU guests. The model treats parking and reset acknowledgements as reliable. The assembly, CPU cache and timer behavior, immutable boot candidates and integrity of the fixed recovery page are trusted. These are safety checks under assumptions. They do not guarantee progress against arbitrary EL1 failures or recovery after the probe succeeds.
+The models assume reliable parking and device reset. The assembly, compiler, trusted local builds, host validation, EL0 orchestration, SQLite, device behavior and integrity of the recovery page remain in the trust boundary. The models and source checks do not establish end-to-end recovery or progress. The watchdog covers the first probe. A later desktop failure can still require restarting the VM.
 
 ```sh
 ./kernel/model/check.sh
 build/caps/tools/lean/bin/lean kernel/model/Handoff.lean
 ./mac/prove.sh
+./disk/prove.sh
+./mac/kernel-lab.sh --check 4
+./mac/kernel-lab.sh --check 10
+./mac/kernel-lab.sh --smoke
 ./mac/warm-build.sh
 ./fnl mac/warm.fnl 4
 ```
+
+### Compacting merged pages
+
+**Invariant.** Changing a revision's representation preserves every word, its identity and all earlier leases. The issuer chooses a spare frame, excludes any other private reservation, finishes writing every selected word and only then changes the directory. A capacity shortage must still permit an ordinary read when a lease slot is available.
+
+| Evidence | What was checked |
+|---|---|
+| [TLA+](kernel/model/Compact.tla) | TLC explored 33 states with two words, one held lease, a two-mount threshold and a potentially busy target. Buying early, selecting the wrong source, overwriting a busy frame, forgetting the old lease and publishing an incomplete page all produced the expected counterexamples. |
+| [Lean](kernel/model/Tree.lean) | Four additional theorems establish selected-word equivalence, preservation of a prior lease on a spare-frame write, distinct private reservations and equivalence across arbitrary finite sequences of representation changes. Lean reported no axiom dependencies. |
+| [SPARK](mac/board/page_trees.adb) | GNATprove checks the bounds of the threshold and destination addresses, the spare-frame and distinct-reservation conditions at the copy call, and preservation of revision identity, ancestry and other directory slots in `Redirect`. |
+| [Guest](mac/board/deep_trial.adb) | Scans after 4,096 generations, a fold of 512 leaf edits and a four-way merge. A suspended reader checks its original view before and after compaction and closing the public handle. The test fills the pool, defers copying, retries and verifies final reclamation. |
+
+The [issuer and hardware assumptions](#revision-trees) still apply. The models treat the selector and physical read/write primitives as faithful. The proofs do not establish optimal pricing, a bound on latency or unbounded simultaneous storage. The operating limit is the number of live frames and handles, independent of historical depth until generation exhaustion.
+
+Run `./kernel/model/check.sh`, `build/caps/tools/lean/bin/lean kernel/model/Tree.lean`, `./mac/prove.sh` and the [depth and actor benchmark](mac/IPC.md#deep-merges-and-automatic-compaction).
+
+### Merging revision trees
+
+**Invariant.** Publication leaves all existing views intact. Every result word comes from a retained input frame and reflects both edits whenever they agree or only one side changed it. Two distinct edits of the same word reject the entire merge. Neither the directory nor the data pool may lose a live input on rejection.
+
+| Evidence | What was checked |
+|---|---|
+| [TLA+](kernel/model/Merge.tla) | TLC explored 1,768 states over two keys, two words, three values per word and a common zero base. It checked originals, first conflict, agreement and reuse after closing either sibling. In-place mutation, choosing a winner on conflict, flipping the wrong bit and forgetting the alternate frame each failed the expected invariant. |
+| [Lean](kernel/model/Tree.lean) | Seven merge theorems with no axiom dependencies. They cover conflict detection, successful agreement, frame selection, distinct keys, mixed reads, immutability through arbitrary finite publications and writes to spare frames, and pinning each selected frame. The model indexes a view by word while keeping allocation at frame granularity. |
+| [SPARK](mac/board/page_trees.adb) | GNATprove checks the three-way choice in `Choose`, the directory substitution in `Combine`, and publication into a vacant slot while preserving all other slots in `Install`. `Spare` excludes alternate frames too. `Publish` clears superseded selectors. |
+| [Guest](mac/board/tree_trial.adb) | Independent scans of the base, both inputs, failed and successful merge cases and later forks. The tests exercise offsets 63, 64 and 511, equal writes, a stale or incorrect base, both input orders, a live reader on another CPU and a same-page merge with zero spare data frames. |
+
+The [revision tree assumptions](#revision-trees) apply. The synchronous issuer retains all input handles until collecting the finite resolver. The trusted resolver can write only its own private state and a mailbox among these mappings. Models assume that manifest encoding, mapping grants and bitmap storage implement the abstract choices. Imported loads and stores, hardware retirement, resolver progress and application-level record invariants remain outside these proofs. A reader of a mixed page can see both whole source pages.
+
+Run the checks below for revision trees. The [same benchmark](mac/IPC.md#merge-two-forks-without-copying-payload-pages) reports merge and read costs.
+
+### Revision trees
+
+**Invariant.** Every visible page of a live revision, reader or editor retains its published bytes. A page is eligible for reuse exactly when no directory entry refers to it as inherited data or writable scratch. A reused slot rejects a previous generation's handle.
+
+| Evidence | What was checked |
+|---|---|
+| [TLA+](kernel/model/Tree.tla) | TLC explored 10,292 states with three slots, two keys, two extra frames and four generations. Ignoring a reader changed a saved view. Publishing before retiring the writer left a writable alias. Accepting a delayed drop released a different generation. The [runner](kernel/model/check.sh) requires each counterexample. |
+| [Lean](kernel/model/Tree.lean) | Five theorems with no axiom dependencies. Writes to spare frames preserve a held view over arbitrary finite histories. Inherited pages remain pinned, replacing a unique key removes its old frame from that view, releasing the last reference makes a frame spare and a stale drop leaves all slots unchanged. |
+| [SPARK](mac/board/page_trees.adb) | GNATprove checks that a selected spare is absent from every slot, publication replaces only the selected key and clears scratch, and release preserves other slots and leaves the directory unchanged on rejection. |
+| [Guest](mac/board/tree_trial.adb) | Full-word scans of ancestors, siblings and descendants, a fault on an inherited page, failed and uncommitted edits, a reader on another CPU, zeroed reuse, delayed handles and an eight-page chain. With all frames held, the ninth edit fails while the leaf remains readable. |
+
+The [base block assumptions](#immutable-buffer-revisions) apply. The issuer is trusted to serialize allocation, keep handles private, mount only fresh finite actors and collect them before reusing mappings. It retains write authority over the extra pages. The models assume effective retirement and faithful mapping of the directory. They do not prove the processor, imported stores, issuer protocol as a whole or eventual collection. The base block remains pinned.
+
+Run `./kernel/model/check.sh`, `build/caps/tools/lean/bin/lean kernel/model/Tree.lean`, `./mac/prove.sh` and the [guest benchmark](mac/IPC.md#seal-a-fork-and-reclaim-pages).
+
+### Immutable buffer revisions
+
+**Invariant.** Once sealing succeeds, the original 512 pages stay equal to the snapshot at publication. No writable mapping or pending writer effect survives. A newly granted execution sees the same physical block read-only. Edits affect only private fork state.
+
+| Evidence | What was checked |
+|---|---|
+| [TLA+](kernel/model/Seal.tla) | TLC explored 154 states over two CPUs, two keys and a branch. Local-only invalidation, an incomplete drain, a writable reader, editing the parent and reopening the writer each violated `Immutable`. |
+| [Lean](kernel/model/Seal.lean) | `immutable` rules out a store in any finite published history, given a sole pre-seal writer and completed withdrawal. `onePage` and `privateEdits` establish page selection, unchanged other entries and reuse of the private value. Lean reported no axiom dependencies. |
+| [Keel](kernel/initial/machine.adb) | `Transfer` with identical source and destination replaces the writable descriptor with `Block_RO` under the trap lock. The order check in [ipc-build.sh](mac/ipc-build.sh) covers both invalidation calls. `Grant_Read` changes only the target mapping. After sealing, `Exchange` preserves the revision and frozen flag and permits only unchanged block entries or read-only mappings. |
+| [EL0](mac/board/page_spaces.ads) | GNATprove checks the data dependencies of `Put` with the block as input only, array bounds, dirty page accounting and monotone draft revisions. The [guest test](mac/board/revision_trial.adb) compares every word of the fork and parent with independent expected values. |
+
+The [handoff assumptions](#exclusive-buffer-handoff) apply. This is a boot-pinned, CPU-only block with a trusted initial issuer. The model assumes an effective ASID broadcast and completion of prior stores. It does not establish hardware correctness, absence of DMA aliases, an end-to-end refinement of Ada to Lean or durable storage. The test checks a fault outcome after an access marker and checks the surviving data. It does not decode an exception syndrome.
+
+Run `./kernel/model/check.sh`, `build/caps/tools/lean/bin/lean kernel/model/Seal.lean`, `./mac/prove.sh` and the [revision benchmark](mac/IPC.md#seal-share-and-fork-a-buffer) from a built checkout.
+
+### Exclusive buffer handoff
+
+**Invariant.** After a successful move and until a later grant back, the previous execution has no writable translation for the block on any CPU. No prior store may become visible after handoff. Only the current owner may move the current revision. A transfer request from an earlier revision stays stale even when the owner regains the mapping.
+
+| Evidence | Scope |
+|---|---|
+| [TLA+](kernel/model/Buffer.tla) | TLC explored 123 states with two CPUs, two owners and up to three handoffs. Local-only eviction, leaving old writes outstanding and publishing early violated exclusivity. Accepting an old revision after a round trip violated freshness. |
+| [Lean](kernel/model/Buffer.lean) | `exclusive`, `noZombie` and `returned` check arbitrary finite histories and CPU types. The abstract move removes the departing actor's cached or pending effects. The theorems have no axiom dependencies. |
+| [SPARK](kernel/initial/machine.adb) | `Exchange` checks the boot grant, pinned execution IDs, exact revision, writable source and absent destination. `Transfer` requires distinct slots and a nonwrapping revision. Its postcondition clears the source entry, installs the destination, preserves other actors' maps and advances the revision. [Regions](kernel/initial/regions.ads) excludes the block slot from default and extension descriptors. |
+| [VZ trial](mac/board/buffer_trial.adb) | On four and ten CPUs, the sender warmed both ends of the block on the last CPU and moved it on CPU 0 in 32 successive rounds. The receiver returned it 31 times. The trial rejected stale and non-owner moves. After the final move the same sender resumed on the last CPU, attempted a store and was collected with fault status. The receiver verified its own bytes survived. |
+
+The proof relies on the [translation assumptions below](#translation-retirement), serialized traps, one CPU at a time per execution, a reserved physical block with no other writable aliases or DMA, and the architectural completion of the broadcast and store barriers. The [trial build](mac/ipc-build.sh) checks the order of both descriptor stores and invalidation calls in the linked VZ image. The transfer routine calls the existing `Invalidate` before granting and again after installing the leaf. The compiler and assembly are trusted. The guest checks a fault outcome and preserved data, without reporting a syndrome or guaranteeing a physical TLB hit. No machine-checked refinement connects the model to Apple hardware. There is no promise of erasing copies already made, detecting old pointers after a legitimate regrant, or retaining immutable historical bytes. The ordinary shared mailbox and ring retain their writer mappings.
+
+Run `./kernel/model/check.sh`, `build/caps/tools/lean/bin/lean kernel/model/Buffer.lean`, `./mac/prove.sh` and the [guest experiments](mac/IPC.md#who-can-write-after-publication) after the Apple build.
 
 ### Translation retirement
 
@@ -575,6 +655,22 @@ The [live test](net/stack-peer.inc) checks interrupt reception on every online C
 [Sleep.lean](net/model/Sleep.lean) proves that removing every idle interval preserves both remaining balances and that application credit depends only on the initial grant and application turns. Each interface subgrant is independent. The proofs assume correctly labelled execution intervals. These models do not cover interrupt latency, device ordering or the implementation of the atomic operations.
 
 The [peer](net/stack-peer.inc) sampled parked grants in 12 fresh HVF boots and 12 TCG boots. Each stayed idle longer than either allocation, received an unsolicited unbound datagram, answered ARP and a bound UDP request, then went quiet again. The check requires zero idle debit, a device interrupt for each exchange and the exact set of charged actors. It also compares individual execution intervals to final Keel receipts and reconciles both sponsors. [The walkthrough](net/STACK.md#who-pays-for-an-unsolicited-packet) explains excluded system overhead.
+
+## Native HTTP experiment
+
+**Invariant.** For one admitted connection, dispatch at most one HTTP request. The first accepted request bytes select a revision. A publication must leave every pinned snapshot intact. After dispatch, duplicate segments reuse the cached reply. Another connection has its own cache. Each transmitted payload must fit the peer's advertised window, negotiated MSS and remaining response. A published revision must be committed before exposure. Recovery selects the committed parent even if the draft is newer. When the REPL runs out of credit, the last committed parent must remain visible to HTTP. The terminal must never replay the previous response. Editing the REPL Space must preserve the website. A switch must preserve both definition sets and their revisions. Recovery must load the committed selection. Every saved function reachable from a selected definition must have the same source in the candidate and the checked fork. A rejected merge leaves the parent unchanged. A NIC descriptor must stay inside its granted pool.
+
+| Evidence | Scope |
+|---|---|
+| [SPARK](net/web/prove.sh) | GNATprove discharged 447 checks across 14 units. [Publish](net/web/web_sites.ads) advances the revision while preserving pinned pages or leaves the state unchanged. [Serve](net/web/web_store.adb) only advances the exposed version with successful status and the parent revision. `Definitions` preserves the site record and served revision. `Choose` preserves both definition records while advancing the sequence and setting the active flag. `Merge` proves a change requires the checked parent and fork revisions, a matching base and the named fork. Rejection preserves the environment. Other checks include frame and device bounds, cached replies, journal operations and authorization for program edits. The script checks coverage of 22 named bodies. |
+| [TLA+](net/model/Web.tla) | TLC explored 384 states with two admitted streams, split requests, four revisions and windows of zero to two units. Using the latest page at dispatch or rewriting a cached response violated `Pinned`. Accepting the wrong part, invoking twice, swapping responses and overrunning the window each violated the expected invariant. |
+| [Journal model](net/model/WebDisk.tla) | TLC explored 314 states including crashes and exhaustion after commit. Early exposure, premature acknowledgement, restoring a private draft and requiring a terminal reply before refreshing HTTP each broke the expected invariant. |
+| [Environment model](net/model/WebEnv.tla) | TLC explored 22 states for a fork edit, switch, crash and recovery. Installing early or forgetting the selection broke `Selected`. Editing the parent or replaying publication during boot broke `Isolated`. |
+| [Merge model](net/model/WebMerge.tla) | TLC explored 95 states for a three-function chain, including edits between validation and commit. Checking only direct dependencies or skipping either revision check violated `Fresh`. Rejections preserved the current parent. |
+| [Lean](net/model/Web.lean) | Staging preserves the recovered parent. Changing the selector recovers the new parent. An old prompt sequence contributes no reply and leaves the new parent visible. `switchDurable` restores the selected fork after commit. `keepUnselected` preserves every unselected key in an abstract merge. `mergeDependencies` proves source equality along arbitrary dependency paths given complete compiler references, a closed visited set and matching unselected helpers. Four other theorems cover pinned cells, single dispatch, independent replies and payload bounds. Lean reported no axiom dependencies. |
+| [Apple guest](net/web/run.fnl) | Four and ten vCPUs. A guest Fennel function survived parse, compile and runtime errors and published revision 14 while a slow request retained 13. The harness killed the VM after a merge and a newer private edit. The next guest served 17, recovered draft 18, and rejected its merge over 19. Reboot also recovered the selected REPL fork and its helper. The guest rejected a stale `:title` before installing it, followed a dependency through an unchanged helper, accepted lexical shadowing and cycles, and published 19 from a joint merge. An endless loop after commit exhausted the REPL grant without a prompt. Curl still received 20. The test checked all seven CPU receipts. |
+
+The [guest Lua port](net/web/repl.c), [source loader, dependency analysis and key selection](net/web/environment.lua), compiler, allocator and [protected-call assembly](net/web/unwind.S) are outside the SPARK proof. These checks assume the imported MMIO, shared-memory and actor primitives, the loader, correct hardware ordering and the host's virtual devices, including ordered flushes and an intact selector sector. The crash test kills the VM after acknowledged edits. It does not simulate torn physical writes. The proofs do not establish full TCP or HTTP conformance, timer-driven recovery, isolation of DMA by an IOMMU or a refinement between the models and the executables. The [test instructions and limits](net/web/README.md) describe the private link and the host's role.
 
 ## Network message channels
 

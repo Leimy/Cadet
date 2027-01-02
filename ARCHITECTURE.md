@@ -10,6 +10,8 @@ This is a map of the **Apple silicon desktop**. Some [earlier experiments](kerne
 | Guest user mode (EL0) | Initial actor, schedulers, loader, console driver, drawing programs, display service, bookkeeper, Space collection and optional network actors |
 | Guest privileged mode (EL1) | Keel's actor contexts, grants, page mappings, dispatch, timing and interrupt mechanisms |
 
+In the separate [HTTP experiment](net/web/README.md#where-the-prompt-runs), the guest also runs the Fennel compiler, prompt and dependency checks at EL0. Its SPARK storage actor checks revisions before committing a merge. The Mac relays terminal input and loopback traffic. These are separate launch profiles with different disks and commands.
+
 ## The entire privileged link
 
 Read [the link command](mac/board.sh). These are its five inputs.
@@ -35,7 +37,7 @@ The [guest issuer](display/initial/desk_book.adb) arranges native grants and set
 
 The [vsock driver](mac/README.md#when-a-driver-dies) can restart during a live session. Its supervisor waits for device reset before reusing DMA memory. The NIC and disk drivers also run in user mode, but their [device bindings](kernel/initial/machine.adb) stay pinned for the boot. They have no equivalent supervised replacement path yet.
 
-`:desktop-boot` selects user programs after Keel starts. The packaged [boot image](mac/pack.lua) supplies the desktop kernel. A separate [warm boot experiment](mac/WARM.md) lets you fork a kernel Space and switch images in one VM. It parks the other CPUs and rolls back automatically on a trial fault or timeout. It runs a dedicated user program and recreates guest execution state.
+`:desktop-boot` selects user programs after Keel starts. The packaged [boot image](mac/pack.lua) supplies the desktop kernel. The optional [kernel lab](mac/WARM.md) loads a replacement from the guest collection while the desktop runs. The SPARK coordinator settles the old actors and drains devices. Keel parks the other CPUs and probes the candidate with a 250 ms deadline. A fault or timeout during that probe triggers one attempt with the saved kernel. AppKit, the VM and the Fennel process stay alive. The new desktop reads its boot plan and ledger from the same disks.
 
 The [reboot test](mac/reopen.sh) can rehearse switching kernels with a local copy of the original Preview 6 archive. It boots Preview 6, the candidate, then Preview 6 again using identical EL0 bytes and private test disks. The saved clock runs without recompilation. The last boot reads a write from the candidate and rejects a driver handle from that boot. Each step creates a new VM. This tests disk compatibility and stale handles. The desktop still needs a way to quiesce active devices and restore application state before it can use the warm handoff.
 
@@ -52,6 +54,8 @@ There are three distinct parts to guest interprocess communication (IPC).
 **A notification says to look.** An authorized issuer wires a port to a live identity. A notify operation signals that peer. A pending bit can remember a signal before a wait, so several signals can coalesce. A receiver must inspect its data to know how much work exists. A wakeup supplies no credit. Sleeping schedulers can be woken with an interprocessor interrupt.
 
 **Running takes separate authority.** A scheduler traps into [Machine.Run](kernel/initial/machine.adb) with a target and turn limit. The caller waits while the target runs on that CPU. Yield, timeout, exit or fault returns control. The operation named `Send` starts execution on another CPU from CPU 0. It carries a dispatch request, not an application message. See the [trap veneers](display/initial/ports.S) and the [kernel walkthrough](kernel/initial/README.md).
+
+**When can I reuse a buffer?** A normal shared-page producer must wait until its peer is finished. A notification alone says nothing about ownership. In the [opt-in IPC trial](mac/IPC.md#who-can-write-after-publication), a move withdraws the old mapping across CPUs before granting the new one. The generation advances like a Space revision. A [seal](mac/IPC.md#seal-share-and-fork-a-buffer) makes that change permanent for the rest of the boot. Readers share the same bytes. An editing actor keeps its changed pages privately.
 
 ## Follow one Recompute
 

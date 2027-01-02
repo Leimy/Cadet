@@ -11,6 +11,7 @@ Open Cadet on Apple silicon with macOS 15 or later. The clock and simulation run
 | Change a program | [Save a calculation](#save-your-own-calculation) or [edit the clock](#keep-an-edited-clock-across-boots) |
 | Get unstuck | [Resume a drawing](#if-a-drawing-stops), [restart a driver](#when-a-driver-dies) or [back up the desktop](#what-persists) |
 | Connect another Mac | [Pair a rendering worker](../linda/README.md#pair-a-worker-station) or [send UDP from Fennel](#talk-to-a-station) |
+| Upgrade Keel in a running VM | [Kernel lab](WARM.md) with temporary disks and the same Fennel prompt (source build) |
 | Look under the hood | [Where code runs](#where-code-runs) · [Build and test](#build-and-test) · [Optional Studio](#optional-single-frame-studio) |
 
 ## Choose a desktop

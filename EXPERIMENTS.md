@@ -6,9 +6,11 @@
 
 | What would you like to try? | Where to start |
 |---|---|
+| Can I fork the prompt itself? | [Save a Fennel function, reboot and try a stale merge](net/web/README.md#fork-the-prompt). |
 | Can I change a program without replacing the original? | [Run a clock backwards](Getting%20Started.md#4-make-a-clock-run-backwards) or [keep an edited clock across boots](mac/README.md#keep-an-edited-clock-across-boots). |
 | Can I see who did the work? | [Zoom into Mandelbrot](mac/README.md#watch-a-mandelbrot-space) and open **Worker timeline**. [Pair a Station](linda/README.md#pair-a-worker-station) to go from eight workers to 40. |
 | Can workers recover a partial image? | [Lose a guest mid-batch](linda/README.md#losing-a-batch), [recover saved tiles](linda/README.md#recover-a-paired-workers-tiles) or [compare rendering times](linda/README.md#how-much-faster). |
+| Can one Mac keep working while the other upgrades Keel? | [Keep a parent Space live during a Station upgrade](linda/README.md#upgrade-one-worker-station). |
 | Can I sell offline and ship once? | [Reserve 40 widgets and sell 35](warehouse/README.md#follow-one-order-through-the-crashes). [Replace a packer](linda/README.md#recover-a-pick-ticket) and [recover a lost shipping receipt](linda/README.md#ship-once-after-a-crash). |
 | Who can spend my CPU time? | [Give a clerk spending rights](BUDGETS.md#give-a-clerk-spending-rights) and [reuse a deposit name](BUDGETS.md#reuse-a-deposit-name). |
 | Can the system survive a restart? | [Restart the console driver](mac/README.md#when-a-driver-dies) or [replace Keel in the same VM](mac/WARM.md). |
@@ -20,8 +22,10 @@ Run shell commands from the source checkout. Enter parenthesized expressions at 
 | Session | Launch | What runs |
 |---|---|---|
 | [Mac app](mac/README.md) | `open build/mac/Cadet.app` | Hosted Fennel and a persistent Keel desktop with guest storage and accounting. [Studio](mac/README.md#optional-single-frame-studio) is a separate one-frame painter. |
+| [Guest Fennel and HTTP](net/web/README.md) | `./net/web/serve` | Source build. A separate Apple guest saves named functions and a site in `.cadet/website.raw`. Use `--scratch` for a disposable disk. |
 | [Hosted demo](spaces/REPL.md) | `./spaces/repl.sh --demo` | A disposable quote on the Mac. No VM or GNAT required. |
-| [Kernel handoff](mac/WARM.md) | `./fnl mac/warm.fnl 4 --interactive` | A test VM with its own prompt and hosted kernel Spaces. |
+| [Live kernel upgrade](mac/WARM.md) | `./mac/kernel-lab.sh` | Temporary local desktop, guest kernel Spaces and the same Fennel session across upgrades. |
+| [Staged handoff test](mac/WARM.md#original-staged-test) | `./fnl mac/warm.fnl 4 --interactive` | A test VM with its own prompt and hosted kernel Spaces. |
 | [Standalone Keel](kernel/initial/README.md) | `./fnl native/initial/run.fnl hvf --schedule` | An initial actor gives a scheduler permission to run a worker. |
 | [Networked desktop](display/README.md) | `./display/terminal.sh --live` | A separate desktop disk with guest [programs](display/README.md#where-does-my-program-live) and [ledger](display/README.md#who-pays-the-bookkeeper). |
 | [UDP on the desktop kernel](net/STACK.md#run-the-stack-on-the-desktop-kernel) | `(c.connect :hvf :network)` | Headless network services. |
@@ -37,6 +41,7 @@ The Mac desktop defaults to **4 vCPUs** and accepts **4–16**. The Mandelbrot w
 | Session | Example |
 |---|---|
 | Installed Mac app | `CADET_CPUS=10 /Applications/Cadet.app/Contents/MacOS/Cadet` |
+| Guest Fennel and HTTP | `./net/web/serve 18080 10` (port then CPU count, defaults to 18080 and 4, accepts 4–16 vCPUs) |
 | Optional networked desktop | `./display/terminal.sh --live --cpus 10` |
 | REPL and native demos | `CADET_CPUS=10 ./spaces/repl.sh --fresh native/eight.fnl` |
 | SPARK kernel with network actors | `(c.connect :hvf :network 10)` |
@@ -51,6 +56,7 @@ The desktop has three client channels plus the compositor at every CPU count. Th
 
 ## Networking and parallel work
 
+- [Publish a site while clients are connected](net/web/README.md). Fork the guest Fennel environment, edit `:heading`, reboot into the fork and publish from the restored function. Six SPARK actors run networking and storage alongside the Lua/Fennel actor.
 - [Send UDP from the Mac app](mac/README.md#talk-to-a-station) to a [Fennel Station](net/PAIR.md#keep-a-station-running). This receiver is separate from the rendering worker in Cadet Station.app.
 - [Send a packet on a private link](net/STACK.md#run-the-stack-on-the-desktop-kernel), [refuel the receiver](net/STACK.md#run-out-of-credit-and-resume-a-packet) or [connect two guests](net/PAIR.md#try-it). [Compare a late reply with packet loss](net/PAIR.md#read-the-result).
 - [Measure idle wakeups](net/STACK.md#measure-a-remote-wakeup), [exhaust the dispatch allowance](BUDGETS.md#try-recovery-at-the-repl) or [lend a packet page](net/README.md).
@@ -75,6 +81,10 @@ The guides below document independent programs and measurements. Their fixed CPU
 
 ### IPC and address spaces
 
+- [Seal a buffer, share it and edit a fork](mac/IPC.md#seal-share-and-fork-a-buffer) with up to nine simultaneous readers.
+- [Seal a fork and reclaim pages](mac/IPC.md#seal-a-fork-and-reclaim-pages) while another CPU reads a closed ancestor.
+- [Merge two forks without copying payload pages](mac/IPC.md#merge-two-forks-without-copying-payload-pages), even when two actors edited different words on the same page.
+- [Build deep merge trees and compact mixed pages](mac/IPC.md#deep-merges-and-automatic-compaction). Compare attaching a fresh actor with [reusing a reader](mac/IPC.md#how-expensive-is-an-actor-on-a-space).
 - [Measure IPC on Apple silicon](mac/IPC.md). Compare address-space switches, TLB retention and lock contention.
 - [Two-context IPC](ipc/README.md) now exercises call and reply. The [MMU experiment](mmu/README.md) compares shared and separate user mappings. The later [formula guest](formula/README.md) exercises timer preemption. See the [debugging design notes](DEBUGGING.md) for handling a fault during budget donation.
 - [Revocable endpoint handles](caps/README.md) add a protected slot lookup and epoch check. A separate demo sends a call-only grant in a reply and revokes it.

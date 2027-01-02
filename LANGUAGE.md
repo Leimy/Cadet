@@ -89,6 +89,8 @@ The [mixed-language experiment](coalesce/USERSPACE.md) ran C17 clients and a sch
 
 ## Why is some networking in C?
 
+The separate [HTTP experiment](net/web/README.md#follow-a-request) runs the VirtIO NIC, IPv4, TCP, HTTP, storage and block actors in SPARK. Its seventh actor uses the C implementation of Lua to run Fennel. The [Mac loopback adapter](net/web/loopback.c) uses libslirp. All of these run outside the privileged kernel. The UDP path below has a different implementation.
+
 On the live desktop and with `:network`, [PCI and SMMU setup](net/initial/network_start.adb), [ELF admission and event handling](net/initial/network.adb) run in SPARK at EL0. The first actor uses [assembly](net/initial/mmio.S) for register access and ordering. Both network profiles use the same actor sources.
 
 The first network actors could reuse the existing [ELF build](native/link.sh), [actor ABI](native/actor.h), MMIO accessors and shared-page operations. That made C a convenient way to get the devices and IPC working. We have no benchmark showing that C was necessary for packet processing. SPARK already builds the [DMA tables](net/lease.ads) for the live board. The earlier packet loan experiment also uses SPARK to check grant and loan transitions.
