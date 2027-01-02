@@ -53,6 +53,26 @@
 (fn children [parent]
   (assert (= :file (h.info (.. parent "/shared.raw"))) "expected a saved image Space")
   (station parent (fn [state _ read] (directory state read))))
+;; A live owner can keep serving other clients during replay. Require the
+;; same boot before and after, and allow unrelated commits in that interval.
+(fn reconcile [root host state id job status live]
+  (when job
+    (assert (and (= host job.host) (= state.space job.space))
+            "pending publication no longer matches the parent directory"))
+  (fn verify [r]
+    (local after (status))
+    (assert (and (= state.space after.space) (= state.boot after.boot)) "parent restarted")
+    (set r.before state.cursor)
+    (set r.after after.cursor)
+    (local expected (+ r.before r.stored))
+    (assert (or (= r.after expected) (and live (> r.after expected))) "unexpected parent revision")
+    (set r.rendered r.tiles))
+  ((. (require :linda.channel) :replay) root host state.space id job verify (when live state.boot)))
+(fn live [root job boot]
+  (fn status [] (client.manage {: root :accel :vz} :status))
+  (local state (status))
+  (assert (= state.boot boot) "live parent unavailable or replaced")
+  (reconcile root job.host state job.projection job status true))
 (fn remote [host parent ?job]
   (assert (= :file (h.info (.. parent "/shared.raw"))) "expected a saved image Space")
   (station parent
@@ -60,15 +80,7 @@
       ;; The replay actor checks the directory over UDP before sending any rows.
       (local links (if ?job {:id state.space :peer ?job.projection} (directory state read)))
       (local id (assert links.peer "parent has no registered peer projection"))
-      (when ?job
-        (assert (and (= host ?job.host) (= links.id ?job.space))
-                "pending publication no longer matches the parent directory"))
-      (fn verify [r]
-        (set r.before state.cursor)
-        (set r.after (. (status) :cursor))
-        (assert (= r.after (+ r.before r.stored)) "unexpected parent revision")
-        (set r.rendered r.tiles))
-      ((. (require :linda.channel) :replay) root host links.id id ?job verify)) host))
+      (reconcile root host state id ?job status false)) host))
 (fn mount [path]
   (local (dir id) (path:match "^(.+)/(%x+)$"))
   (assert (and id (= 32 (length id)) (= :file (h.info (.. path "/shared.raw")))) "expected a child Space directory")
@@ -108,4 +120,4 @@
       (assert (and (= report.tiles 0) (= (> report.merges 0) (> child.head 1))))
       (assert (= (- child.head 1) (+ report.stored report.duplicates report.fenced)))
       {:engine report.engine :stored report.stored :duplicates report.duplicates :fenced report.fenced :before state.cursor :after (. (status) :cursor) :merges report.merges :rendered report.tiles})))
-{: station : children : mount : merge : remote}
+{: station : children : mount : merge : remote : live}

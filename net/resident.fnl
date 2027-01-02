@@ -63,6 +63,10 @@
                 (send conn {:result (control :sample) :tx route.tx :rx route.rx
                             :pieces (icollect [i (pairs route.assembly.parts)] i)})
                 true))
+        ;; Check on the same control connection that owns the new route.
+        ;; A replay may have polled a previous owner of this socket path.
+        (and (= action :attach) req.boot (not= boot req.boot))
+        (send conn {:status :replaced})
         (and (= action :attach) (< (count links) limit))
         (let [paired (and ?vz req.workerKey)
               framed (and paired (not req.datagram))
@@ -82,7 +86,7 @@
               (c.put link false (c.signed new.token :reply :open))))
           (tset links link conn) (tset consoles conn new)
           (set peak (math.max peak (count links)))
-          (send conn {:result ready :port (link:port) :token (io-stream.hex new.token)})
+          (send conn {:result ready : boot :port (link:port) :token (io-stream.hex new.token)})
           true)
         (or (= action :status) (= action :refuel) (= action :refuel-interface) (= action :refuel-service))
         (send conn (status action))

@@ -112,16 +112,17 @@
         (close-job root c job result)))))
 ;; Replay keeps the authenticated control stream, but all guest frames
 ;; travel as signed datagrams between the two observed IPv4 endpoints.
-(fn replay [root host space projection ?job ?verify]
+(fn replay [root host space projection ?job ?verify ?boot]
   (var result nil)
   (connect host :merge
     (fn [fd c hello]
       (assert (= 2 hello.mergeVersion) "stage the paired worker with SPARK replay support")
       (local (server client) (h.addresses fd))
       (with-open [owner (h.socket (.. root "/control"))]
-        (s.send owner {:action :attach : client : server :port hello.port
+        (s.send owner {:action :attach : client : server :boot ?boot :port hello.port
                        :datagram true :workerKey (s.hex c.token)})
         (local route (h.json (s.line owner)))
+        (when ?boot (assert (= route.boot ?boot) "live parent replaced before attach"))
         (assert (= route.token (s.hex c.token)))
         (fn transfer []
           (c.send {: space : projection :port route.port :track (and ?job true)})

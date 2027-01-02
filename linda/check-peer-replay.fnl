@@ -8,7 +8,9 @@
 (local temp (require :host.temporary))
 (local delivery (require :linda.delivery))
 (local p (require :host.probe))
-(local automatic (= (. arg 2) "--auto"))
+(local upgrade (= (. arg 2) "--upgrade"))
+(local live (or upgrade (= (. arg 2) "--live")))
+(local automatic (or live (= (. arg 2) "--auto")))
 (local host (assert (. arg 1) "supply a paired worker host"))
 (h.private)
 
@@ -64,25 +66,28 @@
   ;; First claim in the known fixture, after 16 local reservations.
   {: pid :key 136 :base 258})
 
+(fn seed [state read path]
+  (read (fn [rpc]
+    (for [i 1 240]
+      (assert (= (.. "stored " i)
+                 (rpc (.. "commit " state.space " " (- i 1) " " (- i 1) " tuple-" i
+                          " 0-0 seed-" i " srect_i" (- i 1))))))
+    (assert (= "stored 241" (rpc (.. "commit " state.space " 240 240 image 0-0 layout mandelbrot_640_480_32_40_row_ocean62"))))))
+  (interrupt path state.space read))
+(fn displace [state rpc status job ?finish]
+  (set job.cursor (+ 1 (. (status) :cursor)))
+  (assert (= (.. "stored " job.cursor)
+             (rpc (.. "batch " state.space " move " job.key "," job.base ",peer,local"))))
+  (when ?finish
+    (set job.winner (.. "batch " state.space " gather " job.key "," job.cursor ",local7,_KeZ"))
+    (set job.cursor (+ job.cursor 1))
+    (assert (= (.. "stored " job.cursor) (rpc job.winner)))))
 (fn lose [root ?finish]
   (local lost
     (api.station root
       (fn [state _ read status path]
-        (read (fn [rpc]
-          (for [i 1 240]
-            (assert (= (.. "stored " i)
-                       (rpc (.. "commit " state.space " " (- i 1) " " (- i 1) " tuple-" i
-                                " 0-0 seed-" i " srect_i" (- i 1))))))
-          (assert (= "stored 241" (rpc (.. "commit " state.space " 240 240 image 0-0 layout mandelbrot_640_480_32_40_row_ocean62"))))))
-        (local job (interrupt path state.space read))
-        (set job.cursor (+ 1 (. (status) :cursor)))
-        (read (fn [rpc]
-          (assert (= (.. "stored " job.cursor)
-                     (rpc (.. "batch " state.space " move " job.key "," job.base ",peer,local"))))
-          (when ?finish
-            (set job.winner (.. "batch " state.space " gather " job.key "," job.cursor ",local7,_KeZ"))
-            (set job.cursor (+ job.cursor 1))
-            (assert (= (.. "stored " job.cursor) (rpc job.winner))))))
+        (local job (seed state read path))
+        (read (fn [rpc] (displace state rpc status job ?finish)))
         job) host))
   (set lost.child (assert (. (api.children root) :peer)))
   lost)
@@ -210,4 +215,76 @@
       (read (fn [rpc] (assert (= (.. "duplicate " other.cursor) (rpc other.winner)))))
       (assert (= head (. (status) :cursor)))))
   (print "PASS background reconnect, busy image, lost publication and settlement replies, no new rendering"))
-(temp (if automatic background manual))
+;; Keep both the parent and a local client alive across the outage.
+(fn rolling [dir]
+  (local root (.. dir "/m-active"))
+  (p.run ["mkdir" root])
+  (local rollout (when upgrade ((require :linda.roll) host)))
+  (api.station root
+    (fn [state _ read status path]
+      (local job (seed state read path))
+      (local pending (assert (delivery.read path :peer.pending)))
+      (assert (= :pending (channel.publication pending)))
+      (fn watcher [boot]
+        (h.spawn ["build/policy/host-fnl" "linda/reconnect.fnl" path "--live" boot]))
+      (with-open [wrong (watcher (.. state.boot "0"))]
+        (assert (string.find (s.line wrong) "live parent unavailable" 1 true))
+        (s.stop wrong))
+      ;; Also refuse a replacement between the status poll and attach.
+      (with-open [conn (h.socket (.. path "/control"))]
+        (s.send conn {:action :attach :boot (.. state.boot "0")})
+        (assert (= :replaced (. (h.json (s.line conn)) :status))))
+      (local before (status))
+      (p.printf "Parent %s boot %s PID %d revision %d, pending %s" state.space state.boot state.pid before.cursor pending.projection)
+      (fn check [rpc]
+        (assert (= (.. "duplicate " job.cursor) (rpc job.winner)) "local winner changed"))
+      (fn settled [watch rpc]
+        (local limit (+ (h.now) 120000000000))
+        (var (done probes) (values false 0))
+        (while (not done)
+          (assert (< (h.now) limit) "live rejoin timed out")
+          (check rpc)
+          (set probes (+ probes 1))
+          (when (watch:ready 150)
+            (local line (s.line watch))
+            (p.printf "%s" line)
+            (set done (line:find (.. "Reconciled " pending.projection) 1 true))))
+        (s.stop watch)
+        (assert (not (delivery.read path :peer.pending)))
+        (local after (status))
+        (assert (and (= state.pid after.pid) (= state.boot after.boot) (= state.space after.space)))
+        (p.printf "%d successful local probes during rejoin, same parent PID %d, revision %d" probes after.pid after.cursor)
+        (assert (= :settled (channel.publication pending)))
+        (delivery.read path :peer.receipt))
+      (read (fn [rpc]
+        (fn cycle []
+          (when rollout (rollout.down))
+          (displace state rpc status job true)
+          (check rpc)
+          (assert (= job.cursor (+ 2 before.cursor) (. (status) :cursor)))
+          (p.printf "Local client reassigned and completed ticket %d at revision %d" job.key job.cursor)
+          (with-open [watch (watcher state.boot)]
+            (when rollout
+              (local waiting (s.line watch))
+              (p.printf "%s" waiting)
+              (assert (and (waiting:find "^Waiting") (delivery.read path :peer.pending)))
+              (rollout.up))
+            (local first (settled watch rpc))
+            (assert (and (= first.before job.cursor) (= first.after (+ 15 job.cursor))
+                         (= first.stored 15) (= first.fenced 1) (= first.engine :spark)
+                         (= first.duplicates first.charge first.rendered 0)))
+            ;; Replay an old marker as if the last acknowledgement was lost.
+            (delivery.enroll path host pending.space pending.projection)
+            (with-open [again (watcher state.boot)]
+              (local retry (settled again rpc))
+              (assert (and (= retry.before retry.after first.after) (= retry.engine :spark)
+                           (= retry.duplicates 15) (= retry.fenced 1)
+                           (= retry.stored retry.charge retry.rendered 0))))
+            (check rpc)
+            (when rollout (rollout.verify))))
+        (local (ok why) (xpcall cycle debug.traceback))
+        (when (not ok)
+          (when rollout (rollout.restore))
+          (error why))))
+      (print "PASS live parent, stale boot refused, SPARK replay, local winner retained, no repeat charge")) host))
+(temp (if live rolling automatic background manual))

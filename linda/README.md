@@ -447,6 +447,28 @@ The manual test first checks that a valid host permit and an unpaired guest prod
 
 A crash can lose an uncommitted local group. It can also leave completed rows with no parent receipt. Replaying the child recovers the latter. Rows with an existing winning receipt return as duplicates. Rows reassigned or finished by someone else are counted as superseded. The [crash test](check-projection.fnl) exercises both outcomes. Replay does not schedule missing tiles. The benchmark's existing recovery policy still handles abandoned reservations while the survivor is running.
 
+### Upgrade one worker Station
+
+The laptop can keep serving a parent image Space while its paired worker restarts. Try the rehearsal first with an idle worker and a built checkout. It uses disposable image data and leaves the installed kernel alone.
+
+```sh
+./fnl linda/check-peer-replay.fnl stud1.local --live
+```
+
+The test interrupts a publication after the worker saves 16 tiles. A local client takes over one ticket and publishes its replacement. The reconnect helper attaches to the existing laptop guest. It checks the parent Space and boot ID, including when it opens the route. If the owner changes, the pending record stays on disk. The worker's SPARK actor replays the saved rows over UDP. The parent decides which results still count.
+
+**The next command replaces the installed worker kernel.** It targets the tested Apple silicon Preview 6 kernel and requires an idle, paired 34-CPU Station in `~/Applications`, noninteractive SSH and a current `./mac/board.sh` build. Keep other clients off that worker during maintenance. The status check does not reserve it against a new job.
+
+```sh
+./fnl linda/check-peer-replay.fnl stud1.local --upgrade
+```
+
+The [controller](roll.fnl) audits the local privileged link. The [Mac adapter](../mac/roll-station.sh) stages a copy of the worker app, replaces the first 128 KiB of `paired.img`, signs the bundle locally and compares the remaining bytes and VM helper with the originals. It quits the Station between jobs and opens the updated app. Preview 6 needs a new worker VM. The [desktop warm handoff](../mac/WARM.md) is a separate experiment.
+
+The controller attempts to restore the previous app if restart or recovery checks fail. Keep the printed `~/.cadet-worker/upgrade-…/previous.app` backup. A controller crash or a lost SSH connection can require manual restoration. The update leaves the identity and projection disks in place. SSH handles maintenance only. The normal paired connection handles rejoin.
+
+On the two-Mac upgrade run the laptop committed revisions 274 and 275 while the worker was offline. Its boot ID and VM process stayed the same. With the same Station identity and a new instance, the worker recovered 15 tiles and the parent rejected the displaced tile. A repeated delivery returned 15 duplicates and one superseded ticket. The revision stayed at 290. Both replays used zero renderer time. This tests saved image projections. Other kinds of Space need their own reconciliation rules.
+
 ### Persistent projection timings
 
 The same signed app ran both policies on eight workers here and 32 on `stud1.local`. Both versions include the live native viewer, 217 spheres per panel, 256 samples per pixel, the observer disconnect and catch-up. Timing starts at GO, after boot, snapshot verification and any child registration, and ends before offline export. Parent commit counts below cover results only. Each newly accepted tile still advances the parent by one revision.
