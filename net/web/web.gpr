@@ -7,7 +7,7 @@ project Web is
       "web_connections.ads", "web_sites.ads", "web_sites.adb", "web_nic.adb",
       "web_ipv4.adb", "web_tcp.adb", "web_http.adb", "web_block.adb", "web_store.adb",
       "channels.ads", "channels.adb", "journal.ads", "journal.adb", "programs.ads",
-      "programs.adb", "virtblk.ads", "virtblk.adb");
+      "programs.adb", "environments.ads", "environments.adb", "virtblk.ads", "virtblk.adb");
    for Object_Dir use "../../build/net/web/proof";
    package Builder is
       for Global_Compilation_Switches ("Ada") use

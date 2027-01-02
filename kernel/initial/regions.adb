@@ -150,6 +150,10 @@ package body Regions with SPARK_Mode is
       elsif Kind = Other_Image then
          if J = 519 then return (Bias + 16#40E0_0000#) or (User_RX - 2); end if;
          if J = 520 then return (Bias + 16#4100_0000#) or (User_RW - 2); end if;
+      elsif Kind = Third_Image then
+         if not Apple then return 0; end if;
+         if J = 521 then return (Bias + 16#4120_0000#) or (User_RX - 2); end if;
+         if J = 522 then return (Bias + 16#4140_0000#) or (User_RW - 2); end if;
       elsif Kind = Fifth_Device then
          if not Apple then return 0; end if;
          if J = Leaf (2) then return 16#7041_C000# or User_RW; end if;
@@ -174,7 +178,7 @@ package body Regions with SPARK_Mode is
    procedure Attach_Extra (T : in out Pages.Tables; Kind : Extension; Success : out Boolean) is
    begin
       Success := False;
-      if not Apple and Kind in Fourth_Device | Fifth_Device then return; end if;
+      if not Apple and Kind in Fourth_Device | Fifth_Device | Third_Image then return; end if;
       for J in Pages.Slot loop
          if Extra (Kind, J) /= 0 and T (J) /= 0 then return; end if;
          pragma Loop_Invariant (for all K in 0 .. J => Extra (Kind, K) = 0 or T (K) = 0);

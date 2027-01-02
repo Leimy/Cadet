@@ -1,6 +1,6 @@
 # Optional networked desktop and Drawterm
 
-[Cadet for Mac](../mac/README.md) runs the multicore desktop with AppKit, a hosted Fennel prompt and two private guest disks. Its local Apple Virtualization.framework board uses vsock. Use this optional setup for the networked desktop or the older graphical experiments. The networked board uses QEMU and supports Ethernet. The optional VirtIO socket painter uses 9vz. Both graphical paths here require [our Drawterm fork](#build-the-cocoa-drawterm-fork) with graphical `-D` support. The native Mac app handles vsock directly.
+[Cadet for Mac](../mac/README.md) runs the multicore desktop with AppKit, [guest and hosted prompts](../mac/README.md#the-guest-prompt) and two private guest disks. Its local Apple Virtualization.framework board uses vsock. Use this optional setup for the networked desktop or the older graphical experiments. The networked board uses QEMU and supports Ethernet. The optional VirtIO socket painter uses 9vz. Both graphical paths here require [our Drawterm fork](#build-the-cocoa-drawterm-fork) with graphical `-D` support. The native Mac app handles vsock directly.
 
 **Want both clocks and the simulation?** Start with `./display/terminal.sh --live`, then [add the UTC clock](#load-a-utc-clock-without-rebooting) and [edit its source in Fennel](#edit-source-with-the-hosted-compiler). [Set your saved clock to start automatically](#reopen-a-saved-clock) when the guest boots.
 

@@ -40,6 +40,45 @@ static int initialize(void) {
              "name TEXT NOT NULL,rev INTEGER NOT NULL,base INTEGER NOT NULL);");
 }
 
+// A private record in the desktop database, outside the hosted items
+// protocol. The collection is its sole writer. SPARK owns the transitions.
+extern void environment_apply(word *,const word *,word *);
+static void environment(void) {
+    sqlite3_stmt *s=NULL;
+    word state[320]={0}, input[142], output[142];
+    r.status=STORAGE;
+    memcpy(input,&q.seen,sizeof input);
+    if (input[141]!=1 || !exec("BEGIN IMMEDIATE")) return;
+    if (!exec("CREATE TABLE IF NOT EXISTS repl(slot INTEGER PRIMARY KEY CHECK(slot=1),state BLOB NOT NULL)") ||
+        sqlite3_prepare_v2(db,"SELECT state FROM repl WHERE slot=1",-1,&s,NULL)!=SQLITE_OK) goto done;
+    int rc=sqlite3_step(s);
+    if (rc==SQLITE_ROW) {
+        const void *blob=sqlite3_column_blob(s,0);
+        if (!blob || sqlite3_column_bytes(s,0)!=(int)sizeof state) goto done;
+        memcpy(state,blob,sizeof state);
+    } else if (rc!=SQLITE_DONE) goto done;
+    sqlite3_finalize(s);
+    s=NULL;
+    word previous=state[0];
+    environment_apply(state,input,output);
+    if (state[0]!=previous) {
+        if (sqlite3_prepare_v2(db,"INSERT OR REPLACE INTO repl VALUES(1,?1)",-1,&s,NULL)!=SQLITE_OK ||
+            sqlite3_bind_blob(s,1,state,sizeof state,SQLITE_STATIC)!=SQLITE_OK ||
+            sqlite3_step(s)!=SQLITE_DONE) goto done;
+        sqlite3_finalize(s);
+        s=NULL;
+    }
+    if (exec("COMMIT")) {
+        r.status=OK;
+        r.count=sizeof output;
+        memcpy(r.bytes,output,sizeof output);
+        return;
+    }
+done:
+    sqlite3_finalize(s);
+    exec("ROLLBACK");
+}
+
 static int prepare(sqlite3_stmt **s,const char *sql) {
     return sqlite3_prepare_v2(db,sql,-1,s,NULL)==SQLITE_OK &&
            sqlite3_bind_text(*s,1,q.name,-1,SQLITE_STATIC)==SQLITE_OK;
@@ -167,7 +206,8 @@ void sql_main(void) {
             memcpy(&q,(const void *)(ABOVE_IN+8),sizeof q);
             word length=acquire_word(ABOVE_IN+4088);
             // Only the issuer can set zero. The console must supply 80..4048.
-            if (!length) private_load();
+            if (!length && q.op==17) environment();
+            else if (!length) private_load();
             else process(length);
         }
         memcpy((void *)(ABOVE_OUT+8),&r,sizeof r);

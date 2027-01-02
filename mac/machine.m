@@ -60,7 +60,7 @@ int main(int argc, char **argv) {
         c.memorySize = 1ULL<<30;
         // The boot grant contains the configured PE count. Never mutate the signed image.
         NSMutableData *image=[NSMutableData dataWithContentsOfFile:@(argv[2])];
-        if (image.length!=0x1180000) return 2;
+        if (image.length!=0x1180000 && (node || image.length!=0x1580000)) return 2;
         ((uint64_t *)image.mutableBytes)[0x20000/8+6]=c.CPUCount;
 #ifndef CADET_DMA_TRIAL
 #ifdef CADET_ONLY_WORKER

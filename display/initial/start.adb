@@ -19,7 +19,8 @@ begin
             Call (2, (if CPU = 16#4B45_454C# then 16#4B5# else 0));
             Fail;
          else
-            Launch (Hz, CPUs, Grant, Period, Hz / 250, Hz / 100);
+            Launch (Hz, CPUs, Grant, Period, Hz / 250, Hz / 100,
+                    Reservations => (if Platform.Apple then 11 else 10));
          end if;
       when 60 =>
          --  Trial entry before releasing any secondary or touching devices.

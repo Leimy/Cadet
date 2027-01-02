@@ -2,7 +2,7 @@
 
 [Install and open Cadet.app](release/README.md). Choose **Guided tour** to follow along with Return on a temporary desktop. Close the tour to discard its edits. Prefer clicking? Try [New quote example](mac/README.md#edit-a-space-in-a-document-window).
 
-**To type the examples below**, use the regular desktop’s `>>` prompt. Press Return after each line. This desktop saves changes across boots. Choose unused names if you repeat an exercise.
+**To type the examples below**, use the regular desktop’s `>>` prompt. On a source build select **Mac tools** first. To save functions inside Keel, try [forking the guest prompt](README.md#fork-a-fennel-environment-in-the-guest). Press Return after each line. This desktop saves changes across boots. Choose unused names if you repeat an exercise.
 
 ## Read a moving value
 

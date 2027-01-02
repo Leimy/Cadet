@@ -45,7 +45,7 @@ package Regions with Pure, SPARK_Mode is
      (1024 + Natural (VA / Pages.Page_Size mod 512));
 
    --  VZ boot grant 11 reserves a single 2 MiB normal-memory block.
-   --  VA 0x42000000, above both ELF windows and outside every L3 alias.
+   --  VA 0x42000000, above the ELF windows and outside every L3 alias.
    Block_Index : constant Pages.Slot := 528;
    Block_RW : constant Word := (Bias + 16#4200_0000#) or (Pages.Leaf - 2)
      or Pages.User or Pages.Non_Global or Pages.PXN or Pages.UXN;
@@ -91,7 +91,7 @@ package Regions with Pure, SPARK_Mode is
    --  and private staging windows. EL0 selects links and image contents.
    --  Keep the shared pool above the staging and startup areas and
    --  below the first privileged trap stack.
-   subtype Page_Number is Word range 0 .. 21;
+   subtype Page_Number is Word range 0 .. (if Apple then 25 else 21);
    Shared_Base : constant Word := Bias + 16#402E_1000#;
    pragma Compile_Time_Error
      (Shared_Base + (Page_Number'Last + 1) * 4096 > Bias + 16#4030_0000#,
@@ -124,11 +124,14 @@ package Regions with Pure, SPARK_Mode is
    subtype Setup is Pages.Slot range Board_Base - 5 .. Board_Base + 13;
    --  Independent, boot-pinned image and polled device windows.
    type Extension is (Large_Image, Second_Device, Other_Image, Third_Device,
-                      Fourth_Device, Fifth_Device);
+                      Fourth_Device, Fifth_Device, Third_Image);
    function Executable (Kind : Extension; J : Pages.Slot) return Boolean is
-     ((Kind = Large_Image and J = 517) or (Kind = Other_Image and J = 519));
+     ((Kind = Large_Image and J = 517) or (Kind = Other_Image and J = 519)
+      or (Apple and Kind = Third_Image and J = 521));
    function Extra (Kind : Extension; J : Pages.Slot) return Word
      with Post => (if J = Block_Index then Extra'Result = 0) and then
+       (if Kind = Third_Image then
+          (Extra'Result /= 0) = (Apple and J in 521 .. 522)) and then
        (if Extra'Result /= 0 then
         (Extra'Result and (Pages.User or Pages.PXN or Pages.Non_Global)) = (Pages.User or Pages.PXN or Pages.Non_Global)
         and ((Extra'Result and Pages.UXN) = 0) = Executable (Kind, J)

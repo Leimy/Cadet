@@ -4,7 +4,7 @@ Cadet is an experimental operating system. Make a working copy, called a **fork*
 
 **[Download Cadet.app · Preview 6](https://github.com/Leimy/Cadet/releases/download/v0.1.0-alpha.6/Cadet-arm64.zip)** · [Install and verify](release/README.md) · [Build from source](#reproduce-on-apple-silicon)
 
-Requires Apple silicon and macOS 15 or later. The preview is signed ad hoc and unnotarized. If macOS blocks it, build locally. Use test data and trusted code. The **Cadet.app** prompt runs with your Mac account’s privileges. The [guest Fennel prompt](#fork-a-fennel-environment-in-the-guest) is a separate experiment available from source.
+Requires Apple silicon and macOS 15 or later. The preview is signed ad hoc and unnotarized. If macOS blocks it, build locally. Use test data and trusted code. Preview 6 runs Fennel as your Mac user. The current source build opens a [guest Fennel prompt](#fork-a-fennel-environment-in-the-guest) on the regular desktop. Select **Mac tools** for the hosted commands.
 
 ## Try it offline
 
@@ -25,7 +25,7 @@ For 40 workers, [pair a second Mac](release/README.md#pair-a-second-mac) using t
 [Keel](ARCHITECTURE.md) is a small SPARK microkernel with AArch64 assembly at the machine boundary. It isolates actors, checks capabilities, delivers events and enforces CPU budgets. Drivers, scheduling policy and storage run in user space.
 
 - **What’s been checked?** [Verification](VERIFICATION.md#apple-desktop) covers the selected Apple build units, TLA+ models, Lean proofs and remaining assumptions.
-- **How fast is it?** A [desktop status query](WHY.md#is-it-fast-enough-to-interact-with) took 105–113 µs at the median across five four-CPU boots on one M5. Try `(c.measure)` on your Mac. [Guest IPC benchmarks](mac/IPC.md) measure actor communication separately.
+- **How fast is it?** A [desktop status query](WHY.md#is-it-fast-enough-to-interact-with) took 105–113 µs at the median across five four-CPU boots on one M5. Try `(c.measure)` in **Mac tools**. [Guest IPC benchmarks](mac/IPC.md) measure actor communication separately.
 
 ## Reproduce on Apple silicon
 
@@ -51,9 +51,7 @@ The desktop starts with four virtual CPUs. To try six, quit and run `CADET_CPUS=
 
 ## Fork a Fennel environment in the guest
 
-After the [Mac build](#build-the-mac-app), install `pkg-config` and libslirp 4.9 or newer. Run `./net/web/build.sh` and then `./net/web/serve`. This opens a terminal prompt inside a separate Keel guest and serves a [local website](http://127.0.0.1:18080/).
-
-Try this once on a fresh disk.
+Open the [source-built app](#build-the-mac-app). Leave **Keel guest** selected. Enter `(c.display)` twice to see the frame count in the VM running the clock. Then try this on a fresh desktop, one line at a time.
 
 ```fennel
 (fn heading [s] (.. "<h1>" s "</h1>"))
@@ -63,17 +61,17 @@ Try this once on a fresh disk.
 (fn title [s] (heading s))
 ```
 
-Press Control-D and run `./net/web/serve` again. The guest remembers which fork you chose.
+Quit with Command-Q and reopen the same app. The guest remembers which fork you chose.
 
 ```fennel
 (title 42)                         ; "<h2>42</h2>"
 (c.use :repl)
 (c.merge :lab [:title])            ; refused, title -> heading
 (c.merge :lab [:title :heading])   ; both definitions travel together
-(c.publish :site (title 42))
+(title 42)                         ; now works in :repl
 ```
 
-Refresh the page. [Inspect dependencies and try a private draft](net/web/README.md#fork-the-prompt) · [What the tests establish](VERIFICATION.md#native-http-experiment)
+The fork changed the helper that `title` calls. Publishing the two together preserves what you tested. [What the desktop saves](mac/README.md#the-guest-prompt) · [Serve a website with the same interpreter in a separate VM](net/web/README.md#fork-the-prompt)
 
 ## Fork Keel and switch kernels without restarting the VM
 

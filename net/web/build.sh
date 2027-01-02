@@ -7,7 +7,7 @@ d=build/net/web
 mkdir -p "$d"
 ./native/sdk.sh
 aarch64-elf-gcc -DAPPLE_VZ -c disk/registers.S -o "$d/registers.o"
-for unit in channels virtblk journal programs; do
+for unit in channels virtblk journal programs environments; do
     aarch64-elf-gcc --RTS=build/rts -gnat2022 -mgeneral-regs-only -Os -fno-pie \
         -ffunction-sections -fdata-sections -fno-tree-loop-distribute-patterns \
         -fstack-usage -Idisk -c "disk/$unit.adb" -o "$d/$unit.o"
@@ -26,7 +26,7 @@ for unit in nic ipv4 tcp http store block; do
     if [ "$unit" = nic ]; then set -- "$d/mmio.o"; fi
     if [ "$unit" = http ]; then set -- "$d/web_sites.o"; fi
     if [ "$unit" = tcp ]; then set -- "$d/web_connections.o"; fi
-    if [ "$unit" = store ]; then set -- "$d/channels.o" "$d/programs.o" "$d/journal.o"; fi
+    if [ "$unit" = store ]; then set -- "$d/channels.o" "$d/programs.o" "$d/environments.o" "$d/journal.o"; fi
     if [ "$unit" = block ]; then set -- "$d/virtblk.o" "$d/registers.o"; fi
     ./native/link.sh "$d/$unit.elf" "$d/web_$unit.o" "$d/web_channels.o" \
         "$d/web_packets.o" "$d/counter.o" "$@" -Wl,--defsym=actor=_ada_web_$unit

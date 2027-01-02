@@ -17,7 +17,7 @@
       (p.run ["sh" "-ec" ". ./env.sh; aarch64-elf-objcopy -O binary build/vz/kernel.elf \"$1\"" "roll" (.. dir "/kernel")])
       (assert (= kernel (p.read (.. dir "/kernel"))) "stale kernel.img")))
   (assert (<= 64 (length kernel) 0x20000))
-  (local block (.. (kernel:sub 1 16) (string.pack "<I8" 0x1200000) (kernel:sub 25)
+  (local block (.. (kernel:sub 1 16) (string.pack "<I8" 0x1600000) (kernel:sub 25)
                    (string.rep "\0" (- 0x20000 (length kernel)))))
   (with-open [img (assert (io.open "build/vz/paired.img" :rb))]
     (assert (= block (img:read 0x20000)) "rebuild mac/board.sh before upgrading"))

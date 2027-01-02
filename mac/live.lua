@@ -237,6 +237,14 @@ local follow=image and dofile("mac/image.lua").follow(network,clock_ms)
 local nextPage,ready=nil,{}
 local function request(line,bytes)
     if image and (line:match("^udp ") or line=="collect-udp") then return "invalid" end
+    if bytes and line:match("^prompt ") then
+        if os.getenv("CADET_WARM_DIR") or #bytes>2048 then return "Guest prompt unavailable." end
+        send(pack(command,20,#bytes,"","",0,0,0,0,0)..bytes)
+        local n=unpack("<I8",receive(8))
+        if n==0 then return "Guest prompt stopped. Reopen Cadet for a fresh CPU grant.\n! " end
+        assert(n>=3 and n<=4080)
+        return receive(n)
+    end
     if bytes and line:match("^udp ") then
         local port,size=line:match("^udp (700[01]) (%d+)$")
         if not online or not port or #bytes~=tonumber(size) then return "invalid" end
@@ -412,5 +420,5 @@ while true do
             return assert(loadfile("mac/live.lua"))(nil,{pid=pid,id=id,epoch=generation+1,image=image,
                 status=({"accepted","timeout","fault"})[reason+1]})
         end
-    elseif line~="" then reply(request(line,bytes)..(line:match("^volume ") and "" or "\n")) end
+    elseif line~="" then reply(request(line,bytes)..((line:match("^volume ") or line:match("^prompt ")) and "" or "\n")) end
 end

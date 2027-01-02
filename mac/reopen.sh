@@ -22,7 +22,7 @@ cleanup() {
 trap cleanup EXIT
 mkdir "$tmp/Spaces" "$tmp/compile" "$tmp/Compiler Cache"
 cache=${KEEL_TOOLS:-"$PWD/.tools"}
-if [ "${2:-}" != --documents ] && [ "${2:-}" != --warm ]; then
+if [ "${2:-}" != --guest ] && [ "${2:-}" != --documents ] && [ "${2:-}" != --warm ]; then
     cp "$cache"/gnat-aarch64-elf-*.tar.gz "$cache/system.ads" "$tmp/Compiler Cache/"
 fi
 # Optional A/B/A rehearsal. Keep the host, EL0 bytes and private disks
@@ -64,6 +64,15 @@ boot() {
     done
     exit 1
 }
+if [ "${2:-}" = --guest ]; then
+    boot 4
+    "$root/fnl" mac/check-prompt.fnl save
+    finish
+    boot "${3:-4}"
+    "$root/fnl" mac/check-prompt.fnl restore
+    finish
+    exit 0
+fi
 if [ "${2:-}" = --warm ]; then
     export CADET_WARM_DIR="$root/build/vz/live-kernel"
     export CADET_WARM_IMAGE="$CADET_WARM_DIR/desktop.img"

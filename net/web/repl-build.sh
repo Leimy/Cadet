@@ -5,7 +5,12 @@ cd "$(dirname "$0")/../.."
 . ./env.sh
 src=build/lua/lua-5.4.8/src
 d=build/net/web
-dir=$d/lua
+image=station_image
+if [ "${1:-}" = --desktop ]; then
+    d=build/vz
+    image=third_image
+fi
+dir=$d/repl-objects
 mkdir -p "$dir"
 ./policy/host.sh
 # Embed the library section of the pinned single-file distribution.
@@ -44,14 +49,16 @@ for unit in lapi lcode lctype ldebug ldo ldump lfunc lgc llex lmem lobject lopco
     fi
     objects="$objects $obj"
 done
+if [ "$image" = third_image ]; then set -- "$@" -DCADET_DESKTOP; fi
 clang "$@" -Wall -Wextra -Werror -c net/web/repl.c -o "$dir/repl.o"
 clang "$@" -c build/sql/compiler-rt-21.1.8.src/lib/builtins/truncdfsf2.c -o "$dir/trunc.o"
 aarch64-elf-ar p "$(aarch64-elf-gcc -print-file-name=libc.a)" libc_a-ctype_.o > "$dir/ctype.o"
 aarch64-elf-gcc -c net/web/unwind.S -o "$dir/unwind.o"
 aarch64-elf-objcopy --globalize-symbol=sqlite3AtoF build/sql/sqlite3.o "$dir/support.o"
-aarch64-elf-ld -z max-page-size=4096 --gc-sections --defsym=station_image=1 -T sql/engine.ld \
+aarch64-elf-ld -z max-page-size=4096 --gc-sections --defsym="$image=1" -T sql/engine.ld \
     "$dir/repl.o" "$dir/unwind.o" "$dir/embed.o" $objects "$dir/support.o" build/vz/sql/libc.o \
     "$dir/ctype.o" "$dir/trunc.o" build/sql/rt-*.o build/native/libcadet.a -o "$d/repl-engine.elf"
+if [ "$image" = third_image ]; then exit 0; fi
 id=$(shasum -a 256 "$d/repl-engine.elf" | cut -d ' ' -f1)
 ./native/link.sh "$d/repl.elf" sql/start.S -DSTATION_SPACE "-DENGINE_ID=\"$id\""
 aarch64-elf-size "$d/repl-engine.elf"

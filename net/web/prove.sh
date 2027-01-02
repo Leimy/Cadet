@@ -13,7 +13,7 @@ grep 'Success: all checks proved' "$log"
 # Fail if a later refactor silently drops a critical body from the proof.
 awk '
 BEGIN {
-    split("Web_NIC.Post Web_NIC.Collect Web_IPv4.Process Web_TCP.Serve Web_TCP.Emit Web_TCP.Process Web_HTTP.Dispatch Web_Packets.Check Web_Channels.Ask Web_Channels.Next Web_HTTP.Request Web_Sites.Publish Web_Store.Serve Web_Store.Definitions Web_Store.Choose Web_Store.Merge Web_Store.Expose Web_Block.Copy Programs.Apply Journal.Commit Journal.Recover Virtblk.Transfer", names)
+    split("Web_NIC.Post Web_NIC.Collect Web_IPv4.Process Web_TCP.Serve Web_TCP.Emit Web_TCP.Process Web_HTTP.Dispatch Web_Packets.Check Web_Channels.Ask Web_Channels.Next Web_HTTP.Request Web_Sites.Publish Web_Store.Serve Web_Store.Definitions Environments.Apply Environments.Choose Environments.Merge Web_Store.Expose Web_Block.Copy Programs.Apply Journal.Commit Journal.Recover Virtblk.Transfer", names)
     for (i in names) required[names[i]]=1
 }
 $1 in required {

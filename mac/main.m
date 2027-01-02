@@ -1,4 +1,7 @@
-// AppKit owns one desktop and a separate trusted Fennel process.
+// One guest desktop. Hosted owner tools start on demand.
+#include <sys/socket.h>
+#include <sys/un.h>
+#include <unistd.h>
 #import <Cocoa/Cocoa.h>
 #include <signal.h>
 #include "frames.h"
@@ -20,6 +23,13 @@
 
 @interface Studio : NSObject <NSApplicationDelegate,NSTextFieldDelegate,NSWindowDelegate,SpaceSession> {
     BOOL replReady,documentSmoke;
+    NSSegmentedControl *selector;
+    BOOL guestMode,guestBusy,guestStopped;
+    NSUInteger guestTestStep;
+    NSAttributedString *otherLog;
+    NSString *otherDraft;
+    NSMutableArray<NSString *> *otherHistory;
+    dispatch_block_t pendingTool;
     NSString *imageRoot,*imageID;
     ImageWindow *painting,*archive;
     NSTask *farm,*reconnect;
@@ -141,7 +151,18 @@ static void stopWithError(NSString *message) {
     button(v,NSMakeRect(158,20,139,34),@"Spaces",self,@selector(inspect:));
     button(v,NSMakeRect(300,20,144,34),@"Guide",self,@selector(guide:));
     }
-    label(v,NSMakeRect(462,490,390,30),live?@"Fennel   /   Guest Spaces":@"Fennel   /   Local Spaces",heading).autoresizingMask=NSViewMinYMargin;
+    label(v,NSMakeRect(462,490,252,30),guestMode?@"Fennel":live?@"Fennel   /   Mac tools":@"Fennel   /   Local Spaces",heading).autoresizingMask=NSViewMinYMargin;
+    if (guestMode) {
+        selector=[NSSegmentedControl segmentedControlWithLabels:@[@"Keel guest",@"Mac tools"]
+                     trackingMode:NSSegmentSwitchTrackingSelectOne target:self action:@selector(selectPrompt:)];
+        selector.frame=NSMakeRect(725,490,249,30);
+        selector.autoresizingMask=NSViewMinYMargin|NSViewMinXMargin;
+        selector.selectedSegment=0;
+        selector.enabled=NO;
+        selector.toolTip=@"Keel saves named functions in the VM. Mac tools run as your Mac account.";
+        spacesButton.toolTip=@"Browse desktop Spaces with Mac tools";
+        [v addSubview:selector];
+    }
     NSScrollView *scroll=[[NSScrollView alloc] initWithFrame:NSMakeRect(462,70,512,407)];
     scroll.hasVerticalScroller=YES;
     scroll.autoresizingMask=NSViewWidthSizable|NSViewHeightSizable;
@@ -155,7 +176,7 @@ static void stopWithError(NSString *message) {
     [v addSubview:scroll];
     entry=[[NSTextField alloc] initWithFrame:NSMakeRect(462,23,431,28)];
     entry.font=mono;
-    entry.placeholderString=@"(c.station)";
+    entry.placeholderString=guestMode?@"(c.help)":@"(c.station)";
     entry.autoresizingMask=NSViewWidthSizable;
     entry.usesSingleLineMode=YES;
     entry.target=self;
@@ -179,6 +200,7 @@ static void stopWithError(NSString *message) {
     if (store.length>250000) [store deleteCharactersInRange:NSMakeRange(0,store.length-180000)];
     [logView scrollRangeToVisible:NSMakeRange(store.length,0)];
 }
+#include "prompt.inc"
 - (void)run:(NSString *)command {
     if (!repl.running || !input) return;
     if (waiting || browsing || documentReply) return;
@@ -205,6 +227,11 @@ static void stopWithError(NSString *message) {
     [self run:[NSString stringWithFormat:@"(c.draw :artist :%@)",sender.title.lowercaseString]];
 }
 - (void)inspect:(NSButton *)sender {
+    if (guestMode) {
+        if ([sender.title isEqual:@"Actors"]) [self submitGuest:@"(c.display)"];
+        else [self macTool:^{ [self inspect:sender]; }];
+        return;
+    }
     if ([sender.title isEqual:@"Actors"]) { [self run:@"(c.display)"]; return; }
     if (waiting || browsing || !replReady || documentReply || !started) return;
     [self run:[sender.title isEqual:@"Bindings"] ? @"(c.bindings :artist)" : @"(c.spaces)"];
@@ -215,13 +242,20 @@ static void stopWithError(NSString *message) {
 #include "tour.inc"
 #include "document-session.inc"
 - (void)guide:(id)sender {
+    if (guestMode) { [self submitGuest:@"(c.help)"]; return; }
     [self append:[NSString stringWithContentsOfURL:[NSBundle.mainBundle URLForResource:(live?@"Desktop":@"Guide") withExtension:@"txt" subdirectory:(live?@"mac":nil)]
                                          encoding:NSUTF8StringEncoding error:nil]];
     [window makeFirstResponder:entry];
 }
 - (void)submit:(id)sender {
     if (waiting || browsing || documentReply) return;
+    if (!entry.enabled) return;
     NSString *s=entry.stringValue;
+    if (guestMode) {
+        if ([s lengthOfBytesUsingEncoding:NSUTF8StringEncoding]<=2047) entry.stringValue=@"";
+        [self submitGuest:s];
+        return;
+    }
     if (tour && !s.length && nextForm) { [self advance:nil]; return; }
     entry.stringValue=@"";
     [self run:s];
@@ -261,6 +295,10 @@ static void stopWithError(NSString *message) {
     writer=dispatch_queue_create("cadet.input",DISPATCH_QUEUE_SERIAL);
     live=![NSProcessInfo.processInfo.arguments containsObject:@"--studio"];
     tour=live && [NSProcessInfo.processInfo.arguments containsObject:@"--tour"];
+    NSArray *launchArgs=NSProcessInfo.processInfo.arguments;
+    guestMode=live && !tour && ![launchArgs containsObject:@"--documents"]
+        && ![launchArgs containsObject:@"--image-space"] && ![launchArgs containsObject:@"--mandelbrot"]
+        && ![launchArgs containsObject:@"--farm-test"] && ![launchArgs containsObject:@"--kernel-lab"];
     [self setupWindow];
     NSFileManager *fm=NSFileManager.defaultManager;
     NSError *error=nil;
@@ -318,6 +356,11 @@ static void stopWithError(NSString *message) {
 }
 - (void)launchRepl {
     NSError *error=nil;
+    if (guestMode) {
+        [self append:@"Named functions persist here. Try (c.help) or (c.display).\nChoose Mac tools for desktop commands and documents.\n"];
+        [self submitGuest:nil];
+        return;
+    }
     entry.enabled=YES;
     [window makeFirstResponder:entry];
     NSPipe *commands=[NSPipe pipe], *output=[NSPipe pipe];
@@ -355,7 +398,11 @@ static void stopWithError(NSString *message) {
                 if (!self->started && [self->logView.string hasSuffix:@">> "]) {
                     self->started=YES;
                     if(!self->live) self->status.stringValue=self->fresh?@"Starting Keel…":@"Ready    ·    Local Spaces reopened";
-                    if (self->farmTest) {
+                    if (self->pendingTool) {
+                        dispatch_block_t action=self->pendingTool;
+                        self->pendingTool=nil;
+                        action();
+                    } else if (self->farmTest) {
                         NSMenuItem *paint=[[self spaceMenu:@"[]"] itemWithTitle:self->orbitTest?@"Raytrace Orbit…":@"Paint Mandelbrot…"];
                         [NSApp sendAction:paint.action to:paint.target from:paint];
                     } else if (self->documentSmoke) [self quoteExample:nil];
@@ -414,6 +461,7 @@ static void stopWithError(NSString *message) {
 - (NSApplicationTerminateReply)applicationShouldTerminate:(NSApplication *)app {
     if (!controller.running) return NSTerminateNow;
     closing=YES;
+    pendingTool=nil;
     entry.enabled=NO;
     status.stringValue=@"Settling guest grants…";
     [control.fileHandleForWriting closeFile];

@@ -17,6 +17,18 @@ static void resident_session(word hz) {
         if (display_mode && (!io(0,expected+1,3*sizeof(word),0) ||
                              !io(0,grant,sizeof grant,0))) break;
 #ifdef CADET_VZ
+        if (display_mode && r.slot==20) {
+            word header[5]={0x4341444554524550ULL,r.ms}, n;
+            byte data[4080]={0};
+            if (getenv("CADET_WARM_IMAGE") || r.ms>2048 || (r.ms && !io(0,data,r.ms,0)) ||
+                !transfer(guest_fd,header,sizeof header,1) ||
+                (r.ms && !transfer(guest_fd,data,(r.ms+7)&~7UL,1)) ||
+                !transfer(guest_fd,&n,sizeof n,0) || n>sizeof data ||
+                (n && !transfer(guest_fd,data,(n+7)&~7UL,0)) ||
+                !io(0,&n,sizeof n,1) || (n && !io(0,data,n,1)))
+                die("desktop prompt unavailable");
+            continue;
+        }
         if (display_mode && r.slot==19 && getenv("CADET_WARM_IMAGE") && !paired) {
             if (r.ms<232 || r.ms>65536 || grant[0]!=boot_id) die("invalid replacement");
             replacement[1]=0x4b45454c;

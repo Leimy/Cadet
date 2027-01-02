@@ -10,7 +10,8 @@
     (assert (out:write data)))
   (local desktop (p.read "build/vz/desktop.img"))
   (assert (= (desktop:sub 0x480001 0x4a0000) (.. blank blank)))
-  (put 0 desktop)
+  ;; The warm lab boots the original two-window desktop.
+  (put 0 (desktop:sub 1 0x1180000))
   (put 0 blank)
   (put 0 cold)
   (put 16 (string.pack "<I8" 0x1200000))

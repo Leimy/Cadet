@@ -11,6 +11,10 @@
     if (smoke) fprintf(stderr,"Document error: %s\n",message.UTF8String);
 }
 - (void)requestSpace:(NSArray<NSString *> *)parts from:(SpaceWindow *)source {
+    if (guestMode) {
+        [self macTool:^{ [self requestSpace:parts from:source]; }];
+        return;
+    }
     if (!replReady || waiting || browsing || documentReply || !repl.running) {
         [self documentError:@"Finish the current Fennel command first." from:source]; return;
     }

@@ -110,6 +110,8 @@ The Mac backs the virtual disk with `.cadet/website.raw` (1 MiB). Exit the guest
 
 ## Where the prompt runs
 
+The [Cadet desktop](../../mac/README.md#the-guest-prompt) uses the same guest interpreter and [environment transitions](../../disk/environments.adb) with its own SQLite disk. Only this HTTP profile has `:site` and the web journal.
+
 ```text
 Mac terminal ↔ serial relay ↔ initial actor ↔ guest Fennel REPL
                                                  ↕

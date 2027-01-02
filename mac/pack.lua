@@ -19,11 +19,14 @@ local function boot(name,program,mask,actors)
         assert(image:write(bytes))
     end
     put(0,pad(kernel,0x20000))
-    put(16,string.pack("<I8",0x1200000))
+    local size=#actors==3 and 0x1600000 or 0x1200000
+    -- Reserve one common RAM extent in the Linux boot header. The two
+    -- smaller profiles omit the unused trailing window from the file.
+    put(16,string.pack("<I8",0x1600000))
     put(0x20000,string.pack("<I8I8I8I8I8I8I8",3,47,4,0,mask,16,4))
     put(0x21000,init)
     if name=="paired" then put(0x83000,string.pack("<I8",1)) end
-    put(0x117ffff,"\0")
+    put(size-0x80000-1,"\0")
     for i,actor in ipairs(actors) do
         if actor.entry then
             put(0x83000+(i-1)*10240,pad(read(dir.."sql/"..actor.entry..".elf"),10240))
@@ -49,7 +52,8 @@ if arg[1]=="--trial" then
     return
 end
 boot("desktop","desktop",3,{{entry="desktop-entry",path=dir.."sql/desktop-book.elf"},
-                            {entry="collection-entry",path=dir.."sql/collection.elf"}})
+                            {entry="collection-entry",path=dir.."sql/collection.elf"},
+                            {path=dir.."repl-engine.elf"}})
 boot("station","desktop",7,{{path=dir.."sql/space.elf"},{path=dir.."sql/book.elf"}})
 for _,name in ipairs({"farm","paired"}) do
     boot(name,"farm",7,{{path=dir.."policy.elf"},{path=dir.."sql/projection.elf"}})

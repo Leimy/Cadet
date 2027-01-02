@@ -2,7 +2,7 @@
 
 [Cadet.app · Preview 6](https://github.com/Leimy/Cadet/releases/download/v0.1.0-alpha.6/Cadet-arm64.zip) · [Cadet Station.app](https://github.com/Leimy/Cadet/releases/download/v0.1.0-alpha.6/Cadet-Station-arm64.zip) · [Verify and install](../release/README.md)
 
-Open Cadet on Apple silicon with macOS 15 or later. The clock and simulation run in one Keel VM. The Fennel prompt runs as your Mac user. Use trusted code.
+Open Cadet on Apple silicon with macOS 15 or later. The clock and simulation run in one Keel VM. Preview 6 runs the prompt as your Mac user. The source build opens **Keel guest** on the regular desktop. Use trusted code in both prompts.
 
 | I want to… | Start here |
 |---|---|
@@ -14,13 +14,31 @@ Open Cadet on Apple silicon with macOS 15 or later. The clock and simulation run
 | Upgrade Keel in a running VM | [Kernel lab](WARM.md) with temporary disks and the same Fennel prompt (source build) |
 | Look under the hood | [Where code runs](#where-code-runs) · [Build and test](#build-and-test) · [Optional Studio](#optional-single-frame-studio) |
 
+## The guest prompt
+
+In a source build, look for **Keel desktop actor**. Click **Guide** or enter `(c.help)`. **Actors** calls `(c.display)` for a read-only snapshot of the running desktop. Try this one line at a time.
+
+```fennel
+(c.use)
+(fn twice [n] (* 2 n))
+(twice 21)
+```
+
+Quit with Command-Q. Reopen the same app and enter `(twice 21)` again. You should get **42**. [Fork the prompt and merge two related functions](../README.md#fork-a-fennel-environment-in-the-guest).
+
+The guest saves named function source and your choice of environment. It rebuilds functions on boot. Temporary values, transcripts and running computations disappear. There is room for `:repl` and one fork, each with 1,024 bytes for names, source and framing. Use `(c.show :repl)` to list definitions. `(c.reads :lab :title)` shows the helper source that `title` depends on in `:lab`.
+
+Each submitted line gets up to 100 ms of interpreter CPU under the desktop controller's policy. This allowance is independent of drawing sponsors. If a loop stops the prompt, reopen the app and check your saved functions. A save may have committed before the reply. **Mac tools** remains available.
+
+The selector keeps separate histories, drafts and transcripts during a session. **Spaces** and document actions select **Mac tools**, which starts the hosted owner session on demand. Use that side for the examples below, including drawings, funding, the compiler and documents. Guest input never falls back to Mac evaluation.
+
 ## Choose a desktop
 
 **Guided tour** opens a temporary guest. Press Return at an empty prompt or click **Run step**. You can try your own commands between the [15 steps](Tour.fnl). Closing the window or clicking **Finish tour** discards those edits. From Terminal, launch it with `/Applications/Cadet.app/Contents/MacOS/Cadet --tour`.
 
 **The regular desktop saves changes.** Open **Spaces** to see the names available to you. **Open** shows values, **Info** describes the Space and **Fork…** prepares a working copy. Replace the suggested name and press Return. **Actors** inspects running drawings. **Guide** prints examples. Up and Down recall commands.
 
-Try these at the regular desktop prompt.
+Try these at the regular desktop’s **Mac tools** prompt (the only prompt in Preview 6).
 
 ```fennel
 (c.display)
@@ -253,13 +271,13 @@ Quit with Command-Q to settle grants. Reopen the app. The guest reads the saved 
 
 ## What persists
 
-The app creates private copies of two 1 MiB disks in `~/Library/Application Support/Cadet/Desktop/` on first launch. Guest SQLite stores program Spaces, source, executable objects, namespaces and the boot plan on `spaces.raw`. The guest bookkeeper owns `sponsors.raw`. Quit before backing up both files together. A new boot creates fresh executions and frames. The app uses the framework's fsync synchronization mode. We tested orderly restart, with no claim about sudden power loss.
+The app creates private copies of two 1 MiB disks in `~/Library/Application Support/Cadet/Desktop/` on first launch. Guest SQLite stores program Spaces, source, executable objects, namespaces, the boot plan and guest Fennel environments on `spaces.raw`. The guest bookkeeper owns `sponsors.raw`. Quit before backing up both files together. A new boot creates fresh executions and frames. The app uses the framework's fsync synchronization mode. We tested orderly restart, with no claim about sudden power loss.
 
 The optional compiler cache lives under `Desktop/Compiler`. Each desktop profile keeps its own collection. The default guest has a local VirtIO socket and two disks. With `--station` the guest loads four more programs from the boot plan. A collection predating networking can use the read-only copies in the guest collection actor without rewriting its boot plan. Removing a network role from a provisioned plan fails the network boot.
 
 ## Where code runs
 
-Apple Virtualization.framework boots Keel as the guest kernel. [AppKit](desktop.inc) paints the guest's drawing commands and presents the hosted Fennel prompt. A [controller](live.lua) sends time samples and REPL operations through a [session](session.inc) that survives a change of vsock connection in the [Virtualization.framework helper](machine.m). The guest runs the schedulers, drivers, display, clock, simulation, program loader and SQLite services. Closing the window ends the session. Keep Fennel input and compiler sources trusted since they run with your Mac account's authority.
+Apple Virtualization.framework boots Keel as the guest kernel. [AppKit](desktop.inc) paints the guest's drawing commands. Its [prompt selector](prompt.inc) sends guest input directly to the controller. The [guest interpreter](../net/web/repl.c) runs Fennel and Lua in its own address space. It exchanges messages with the [desktop actor](../display/initial/desktop.adb), which forwards environment requests to guest SQLite. The interpreter has no disk mapping. A [controller](live.lua) sends time samples and REPL operations through a [session](session.inc) that survives a change of vsock connection in the [Virtualization.framework helper](machine.m). The guest runs the schedulers, drivers, display, clock, simulation, program loader and SQLite services. Closing the window ends the session. Mac tools, the tour and the hosted compiler run with your Mac account's authority.
 
 [Keel's privileged image](../kernel/initial/README.md) contains three SPARK units and two AArch64 assembly units. [The build](board.sh) checks that link separately before packing any userspace code. The [SPARK vsock driver](board/vsock.adb) runs in the EL0 serial actor. The [SQLite adapters](../display/collection.c) and some user runtime code still use C.
 

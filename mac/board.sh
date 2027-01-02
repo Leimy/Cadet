@@ -66,6 +66,7 @@ compile net/datagrams.adb
 } > "$d/factory.h"
 ./display/live-build.sh --vz
 CADET_VZ=1 ./sql/build.sh --station
+sh net/web/repl-build.sh --desktop
 ./native/link.sh "$d/nic.elf" net/nic.c -DAPPLE_VZ
 ./native/link.sh "$d/ipv4.elf" net/ipv4.c
 # Freestanding crypto is linked only into the two unprivileged transports.

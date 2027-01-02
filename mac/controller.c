@@ -61,6 +61,12 @@ static int wait_message(lua_State *L) {
             lua_pushlstring(L,buf,size);
             return 2;
         }
+        if(sscanf(header,"prompt %u",&size)==1) {
+            if(size>2048 || (size && !transfer(client,buf,size,0))) break;
+            lua_pushstring(L,header);
+            lua_pushlstring(L,buf,size);
+            return 2;
+        }
         if(sscanf(header,"volume %u",&size)==1) {
             if(size<80 || size>sizeof buf || !transfer(client,buf,size,0)) break;
             lua_pushstring(L,header);

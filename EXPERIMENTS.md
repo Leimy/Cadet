@@ -6,7 +6,7 @@
 
 | What would you like to try? | Where to start |
 |---|---|
-| Can I fork the prompt itself? | [Save a Fennel function, reboot and try a stale merge](net/web/README.md#fork-the-prompt). |
+| Can I fork the prompt itself? | [Save a Fennel function, reboot and try a stale merge](README.md#fork-a-fennel-environment-in-the-guest). |
 | Can I change a program without replacing the original? | [Run a clock backwards](Getting%20Started.md#4-make-a-clock-run-backwards) or [keep an edited clock across boots](mac/README.md#keep-an-edited-clock-across-boots). |
 | Can I see who did the work? | [Zoom into Mandelbrot](mac/README.md#watch-a-mandelbrot-space) and open **Worker timeline**. [Pair a Station](linda/README.md#pair-a-worker-station) to go from eight workers to 40. |
 | Can workers recover a partial image? | [Lose a guest mid-batch](linda/README.md#losing-a-batch), [recover saved tiles](linda/README.md#recover-a-paired-workers-tiles) or [compare rendering times](linda/README.md#how-much-faster). |
@@ -21,10 +21,10 @@ Run shell commands from the source checkout. Enter parenthesized expressions at 
 
 | Session | Launch | What runs |
 |---|---|---|
-| [Mac app](mac/README.md) | `open build/mac/Cadet.app` | Hosted Fennel and a persistent Keel desktop with guest storage and accounting. [Studio](mac/README.md#optional-single-frame-studio) is a separate one-frame painter. |
+| [Mac app](mac/README.md) | `open build/mac/Cadet.app` | Persistent guest Fennel on the regular desktop. Select **Mac tools** for hosted commands. [Studio](mac/README.md#optional-single-frame-studio) is a separate one-frame painter. |
 | [Guest Fennel and HTTP](net/web/README.md) | `./net/web/serve` | Source build. A separate Apple guest saves named functions and a site in `.cadet/website.raw`. Use `--scratch` for a disposable disk. |
 | [Hosted demo](spaces/REPL.md) | `./spaces/repl.sh --demo` | A disposable quote on the Mac. No VM or GNAT required. |
-| [Live kernel upgrade](mac/WARM.md) | `./mac/kernel-lab.sh` | Temporary local desktop, guest kernel Spaces and the same Fennel session across upgrades. |
+| [Live kernel upgrade](mac/WARM.md) | `./mac/kernel-lab.sh` | Temporary local desktop, guest kernel Spaces and the same hosted Fennel session across upgrades. |
 | [Staged handoff test](mac/WARM.md#original-staged-test) | `./fnl mac/warm.fnl 4 --interactive` | A test VM with its own prompt and hosted kernel Spaces. |
 | [Standalone Keel](kernel/initial/README.md) | `./fnl native/initial/run.fnl hvf --schedule` | An initial actor gives a scheduler permission to run a worker. |
 | [Networked desktop](display/README.md) | `./display/terminal.sh --live` | A separate desktop disk with guest [programs](display/README.md#where-does-my-program-live) and [ledger](display/README.md#who-pays-the-bookkeeper). |

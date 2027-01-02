@@ -6,9 +6,11 @@ This is a map of the **Apple silicon desktop**. Some [earlier experiments](kerne
 
 | Where | What lives there |
 |---|---|
-| Mac | AppKit windows, Fennel prompt, formula evaluator, fork and merge logic, optional compiler, controller and Apple Virtualization |
-| Guest user mode (EL0) | Initial actor, schedulers, loader, console driver, drawing programs, display service, bookkeeper, Space collection and optional network actors |
+| Mac | AppKit windows, optional Mac tools prompt, hosted formula and document logic, optional compiler, controller and Apple Virtualization |
+| Guest user mode (EL0) | Initial actor, schedulers, loader, console driver, drawing programs, display service, bookkeeper, Space collection, guest Fennel prompt and optional network actors |
 | Guest privileged mode (EL1) | Keel's actor contexts, grants, page mappings, dispatch, timing and interrupt mechanisms |
+
+On the regular desktop the [guest interpreter](net/web/repl.c) receives input and a display snapshot through read-only pages. It writes answers and storage requests on two other pages. [Desktop](display/initial/desktop.adb) schedules it with a per-line allowance and brokers a single environment operation to the [collection](display/collection.c). The [SPARK environment code](disk/environments.adb) checks revisions before SQLite saves the result. Keel only supplies ordinary actor, mapping and dispatch operations.
 
 In the separate [HTTP experiment](net/web/README.md#where-the-prompt-runs), the guest also runs the Fennel compiler, prompt and dependency checks at EL0. Its SPARK storage actor checks revisions before committing a merge. The Mac relays terminal input and loopback traffic. These are separate launch profiles with different disks and commands.
 

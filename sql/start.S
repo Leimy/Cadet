@@ -3,6 +3,18 @@
 .text
 .global actor
 actor:
+#ifdef DESKTOP_ENTRY
+    // The two EL0 services share a tiny bootstrap stub, never an image
+    // mapping. The issuer supplies ticket 11 only for the third window.
+    ldr x10,[x0,#16]
+    cmp x10,#11
+    b.ne 3f
+    ldr x9,=0x41600000
+    mov sp,x9
+    ldr x9,=0x41200000
+    br x9
+3:
+#endif
 #ifdef STATION_BOOK
     ldr x9,=0x41200000
     mov sp,x9

@@ -5,7 +5,7 @@ out=$PWD/build/net/model
 java=${JAVA:-$PWD/build/caps/tools/jre/Contents/Home/bin/java}
 jar=${TLA_JAR:-$PWD/build/caps/tools/tla2tools.jar}
 mkdir -p "$out"
-cp net/model/WebMerge.* net/model/WebEnv.* net/model/WebDisk.* net/model/Web.* net/model/Book.* net/model/Shared.* net/model/Dma.* net/model/Channel.* net/model/Sleep.* net/model/Wake.* net/model/Idle.* net/model/Session.* net/model/Refuel.* net/model/Pair.* net/model/Carrier.* net/model/Routes.* net/model/Allowance.* "$out/"
+cp net/model/Prompt.* net/model/WebMerge.* net/model/WebEnv.* net/model/WebDisk.* net/model/Web.* net/model/Book.* net/model/Shared.* net/model/Dma.* net/model/Channel.* net/model/Sleep.* net/model/Wake.* net/model/Idle.* net/model/Session.* net/model/Refuel.* net/model/Pair.* net/model/Carrier.* net/model/Routes.* net/model/Allowance.* "$out/"
 cd "$out"
 model=Dma
 run_model() {
@@ -43,6 +43,11 @@ run_model SwapReply 'Invariant OwnReply is violated'
 run_model Overrun 'Invariant Bounded is violated'
 run_model UseLatest 'Invariant Pinned is violated'
 run_model RewriteCache 'Invariant Pinned is violated'
+
+model=Prompt
+run_model Prompt
+run_model OldReply 'Invariant Matched is violated'
+run_model Refill 'Invariant Bounded is violated'
 
 model=WebMerge
 run_model WebMerge

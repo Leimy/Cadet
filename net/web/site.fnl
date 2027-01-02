@@ -5,8 +5,9 @@
 (fn name [s]
   (assert (and (= :string (type s)) (<= 1 (length s) 32) (s:match "^[%w_-]+$")) "expected a short Space name")
   s)
-(fn connect [exchange]
+(fn connect [exchange ?desktop]
   (fn send [op space ?expected ?body ?child ?environment ?parent]
+    (assert (or (not ?desktop) ?environment) "choose :repl or its fork, or switch to Mac for desktop tools")
     (local text (or ?body ""))
     (assert (and (= :string (type text)) (<= (length text) 1024)) "expected text")
     (local (head bytes)
@@ -44,7 +45,7 @@
   (fn merge [child keys ?expected]
     (assert (and (= (length keys) 1) (= (. keys 1) :index)) "select [:index]")
     (send 5 child (or ?expected (current child))))
-  (local mount (send 0 :site))
+  (local mount (if ?desktop {:head 1 :status :ok} (send 0 :site)))
   (assert (and (= mount.status :ok) (> mount.head 0)) (.. "Cannot mount site. " mount.status))
   (values {: show : text : publish : fork : merge} mount.head send))
 connect

@@ -4,7 +4,7 @@ PHDRS {
     data PT_LOAD FLAGS(6);
 }
 SECTIONS {
-    base = DEFINED(book_image) ? 0x40e00000 : DEFINED(station_image) ? 0x40a00000 : 0x40800000;
+    base = DEFINED(third_image) ? 0x41200000 : DEFINED(book_image) ? 0x40e00000 : DEFINED(station_image) ? 0x40a00000 : 0x40800000;
     . = base;
     .text : { KEEP(*(.text.main_entry)) *(.text .text.*) } :code
     .rodata : { *(.rodata .rodata.*) } :code

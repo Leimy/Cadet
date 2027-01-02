@@ -148,6 +148,22 @@ theorem mergeDependencies (parent child : Nat → Reply) (keys : Nat → Bool)
   | false => exact (keepUnselected parent child keys k h).trans (checked k seen h)
   | true => exact if_pos h
 
+-- A turn can span multiple interpreter dispatches, e.g. to await storage.
+-- Assume each reported charge is bounded by the requested slice.
+inductive Turn (limit : Nat) : Nat → Nat → Prop
+  | start : Turn limit 0 limit
+  | slice {spent left cost} (prior : Turn limit spent left) (within : cost ≤ left) :
+      Turn limit (spent + cost) (left - cost)
+
+theorem promptBudget {limit spent left : Nat} (turn : Turn limit spent left) :
+    spent + left = limit := by
+  induction turn with
+  | start => exact Nat.zero_add _
+  | slice _ within ih =>
+    rw [Nat.add_assoc, Nat.add_sub_of_le within]
+    exact ih
+
+#print axioms promptBudget
 #print axioms mergeDependencies
 #print axioms keepUnselected
 #print axioms switchDurable

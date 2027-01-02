@@ -2,7 +2,7 @@
 
 [Command reference](#command-reference) · [Saved data](#where-is-my-space) · [Bindings](#two-meanings-of-namespace) · [Function arguments](#running-a-function-with-arguments) · [Read dependencies](#what-did-this-write-depend-on) · [Merge results](#reading-the-merge-result)
 
-**Using Cadet.app?** You already have a prompt and a running guest. Start with [Getting Started](../Getting%20Started.md). See the [Mac guide](../mac/README.md#what-persists) for your saved data.
+**Using Cadet.app?** This reference covers **Mac tools**. The [guest prompt](../mac/README.md#the-guest-prompt) has its own commands and saved functions. Start with [Getting Started](../Getting%20Started.md). See the [Mac guide](../mac/README.md#what-persists) for your saved data.
 
 **Using `./net/web/serve`?** See [the guest prompt](../net/web/README.md#fork-the-prompt). Its `c.reads` returns the source of referenced functions. The hosted command below returns input versions for a computation.
 

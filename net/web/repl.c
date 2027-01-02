@@ -57,12 +57,21 @@ static int exchange(lua_State *L) {
     if (n!=142*8) return luaL_error(L,"invalid Space request");
     memcpy(request+1,payload,n);
     __atomic_store_n(request,++sequence,__ATOMIC_RELEASE);
+#ifndef CADET_DESKTOP
     cadet_signal(0);
+#endif
     await(reply,sequence);
     lua_pushinteger(L,reply[143]);
     lua_pushlstring(L,(const char *)(reply+1),n);
     return 2;
 }
+#ifdef CADET_DESKTOP
+// The issuer snapshots these counters after the display workers settle.
+static int desktop_snapshot(lua_State *L) {
+    lua_pushlstring(L,(const char *)(input+264),19*sizeof(Word));
+    return 1;
+}
+#endif
 static int write_text(lua_State *L) {
     size_t n;
     for (int i=1;i<=lua_gettop(L);i++) {
@@ -170,6 +179,9 @@ void sql_main(const Startup *start) {
         lua_pop(L,1);
     }
     lua_register(L,"exchange",exchange);
+#ifdef CADET_DESKTOP
+    lua_register(L,"desktop_snapshot",desktop_snapshot);
+#endif
     lua_register(L,"readline",readline);
     lua_register(L,"write",write_text);
     lua_register(L,"floor",floor_fn);

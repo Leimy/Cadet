@@ -72,6 +72,126 @@ procedure Desktop (Hz, CPUs : Word) with SPARK_Mode is
       end loop;
    end Read;
 
+   --  Guest console with two directional page pairs. Only the collection
+   --  actor has a disk. Its private operation 17 accepts one REPL message.
+   Console_Port : constant Word := 16#4341_4445_5452_4550#;
+   Line_In : constant Word := Shared + 22 * 4096;
+   Line_Out : constant Word := Line_In + 4096;
+   Query : constant Word := Line_In + 8192;
+   Answer : constant Word := Line_In + 12288;
+   Interpreter, Line, Transaction, Credit : Word := 0;
+   Stopped : Boolean := False;
+
+   procedure Open_Prompt is
+      Entry_PC : Word;
+      R : Report;
+   begin
+      --  Reuse the collection bootstrap stub, selecting only image 3.
+      Space_Loader.Storage_Entry (False, Entry_PC);
+      Startup := (1, 48, 11, 0, Hz, 11, others => 0);
+      Control (8, Entry_PC, 40, 0, 0, R);
+      Require (R.Status = 0);
+      Interpreter := R.Value;
+      for K in Word range 0 .. 2047 loop Store (Line_In + 8 * K, 0); end loop;
+      for K in Word range 0 .. 3 loop
+         Call (9, Interpreter, 22 + K, 16#400B_0000# + K * 4096,
+               (if K in 1 .. 2 then 1 else 0));
+      end loop;
+      Call (20, Interpreter, 7);
+   end Open_Prompt;
+
+   procedure Resolve is
+      Target : constant Word := Disk_Service.Input (Collection);
+      Source : constant Word := Disk_Service.Output (Collection);
+      Valid : Boolean;
+      V : Word;
+   begin
+      Store (Target + 8, 17);
+      Store (Target + 4088, 0);
+      for K in Word range 1 .. 142 loop
+         V := Load (Query + K * 8);
+         Store (Target + 8 + K * 8, V);
+      end loop;
+      Disk_Service.Run (Collection);
+      V := Load (Source + 8);
+      Valid := V = 0;
+      V := Load (Source + 24);
+      Valid := Valid and V = 1136;
+      for K in Word range 1 .. 142 loop
+         if Valid then V := Load (Source + 24 + K * 8);
+         else V := (if K = 1 then 7 else 0); end if;
+         Store (Answer + K * 8, V);
+      end loop;
+      Transaction := Transaction + 1;
+      Store (Answer, Transaction);
+   end Resolve;
+
+   --  At most 100 ms of interpreter CPU per input. Count only charged
+   --  ticks. A sleeping evaluator consumes nothing between submissions.
+   procedure Evaluate (Size : Word) is
+      R : Report;
+      V, N, Before : Word;
+      Allowance : Word := Hz / 10;
+      Snapshot : constant Word := Line_In + 264 * 8;
+   begin
+      Require (Size <= 2048);
+      if Interpreter = 0 then Open_Prompt; end if;
+      for K in Word range 1 .. (Size + 7) / 8 loop
+         Read (V);
+         Store (Line_In + 8 + K * 8, V);
+      end loop;
+      if Stopped then Put (0); return; end if;
+      Store (Snapshot, CPUs);
+      Store (Snapshot + 8, Hz);
+      V := Load (Reply + 8);
+      Store (Snapshot + 16, V);
+      for I in Channel loop
+         V := Snapshot + 24 + Word (I) * 32;
+         Store (V, Jobs (I).Id);
+         Store (V + 8, Jobs (I).Ticket);
+         Store (V + 16, Jobs (I).Left);
+         Store (V + 24, Jobs (I).Core);
+      end loop;
+      Line := Line + 1;
+      Store (Line_In + 8, Size);
+      Store (Line_In, Line);
+      Call (17, Interpreter);
+      while Allowance > 0 loop
+         if Credit = 0 then
+            Credit := Hz / 10;
+            Call (11, Interpreter, Credit);
+         end if;
+         Before := Credit;
+         Control (4, Interpreter, Allowance, 0, 0, R);
+         exit when R.Status not in Paused | No_Time | 7;
+         Control (12, Interpreter, 0, 0, 0, R);
+         exit when R.Status /= 0 or R.Value not in 1 .. 3 or R.Left > Before;
+         Credit := R.Left;
+         Allowance := Allowance - Word'Min (Allowance, Before - Credit);
+         if R.Value /= 1 then
+            V := Load (Line_Out);
+            if V = Line then
+               N := Load (Line_Out + 8);
+               exit when N not in 3 .. 4080;
+               Put (N);
+               for K in Word range 1 .. (N + 7) / 8 loop
+                  V := Load (Line_Out + 8 + K * 8);
+                  Put (V);
+               end loop;
+               return;
+            end if;
+            V := Load (Query);
+            if V = Transaction + 1 then
+               Resolve;
+               Call (17, Interpreter);
+            elsif R.Value = 2 then exit;
+            end if;
+         end if;
+      end loop;
+      Stopped := True;
+      Put (0);
+   end Evaluate;
+
    procedure Life (I : Client; Dead, Input : Word) is
    begin
       Store (Request + 2048 + Word (I - 1) * 8,
@@ -402,6 +522,8 @@ begin
       exit when Msg (0) = 0;
       if Drawing and Msg (0) = Collection_Port then
          Transfer (Port, Msg (1));
+      elsif Drawing and Platform.Apple and Ticket = 0 and Msg (0) = Console_Port then
+         Evaluate (Msg (1));
       elsif Drawing and Msg (0) = Desk_Book.Selector then
          Desk_Book.Request (Port);
       elsif Direct and Msg (0) = Network.Application then
@@ -468,6 +590,7 @@ begin
       Replace_Kernel := True;
    end if;
    if Drawing then
+      if Interpreter /= 0 then Call (13, Interpreter); end if;
       Disk_Service.Close (Collection);
       Desk_Book.Close;
    end if;

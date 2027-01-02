@@ -71,7 +71,7 @@
             t->name,t->surface,t->state,t->cpu,t->seq];
     }
     [self layoutTiles];
-    if(smoke && !tour && !tested && sequence[0]>=2 && sequence[1]>5 && tiles[0].image && tiles[1].image
+    if(smoke && !tour && !tested && (!selector || replReady) && sequence[0]>=2 && sequence[1]>5 && tiles[0].image && tiles[1].image
        && [logView.string containsString:@"remaining_us"]
        && [logView.string containsString:@"session-survived"]
        && ![logView.string containsString:@"error:"]) {
@@ -82,7 +82,11 @@
         printf("PASS persistent Keel boot %llu, pid %llu, %llu CPUs, clock %llu, simulation %llu\n",
                boot,vmPid,u->cpus,sequence[0],sequence[1]);
         [self snapshot];
-        [NSApp terminate:nil];
+        if (selector) {
+            selector.selectedSegment=0;
+            [self selectPrompt:nil];
+            if (guestMode) [self submitGuest:@"(twice 21)"];
+        } else [NSApp terminate:nil];
     }
 }
 - (BOOL)launchDesktop:(NSMutableDictionary *)env {
