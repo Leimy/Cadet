@@ -5,7 +5,7 @@ out=$PWD/build/net/model
 java=${JAVA:-$PWD/build/caps/tools/jre/Contents/Home/bin/java}
 jar=${TLA_JAR:-$PWD/build/caps/tools/tla2tools.jar}
 mkdir -p "$out"
-cp net/model/Book.* net/model/Shared.* net/model/Dma.* net/model/Channel.* net/model/Sleep.* net/model/Wake.* net/model/Idle.* net/model/Session.* net/model/Refuel.* net/model/Pair.* net/model/Carrier.* net/model/Routes.* net/model/Allowance.* "$out/"
+cp net/model/WebMerge.* net/model/WebEnv.* net/model/WebDisk.* net/model/Web.* net/model/Book.* net/model/Shared.* net/model/Dma.* net/model/Channel.* net/model/Sleep.* net/model/Wake.* net/model/Idle.* net/model/Session.* net/model/Refuel.* net/model/Pair.* net/model/Carrier.* net/model/Routes.* net/model/Allowance.* "$out/"
 cd "$out"
 model=Dma
 run_model() {
@@ -34,6 +34,35 @@ run_model EarlyReuse 'Invariant NoReuse is violated'
 run_model KeepBar 'Invariant Withdrawn is violated'
 run_model StaleIRQ 'Invariant NoStaleIRQ is violated'
 run_model SkipCheck 'Invariant Provisioned is violated'
+
+model=Web
+run_model Web
+run_model AppendAgain 'Invariant Ordered is violated'
+run_model DispatchAgain 'Invariant Single is violated'
+run_model SwapReply 'Invariant OwnReply is violated'
+run_model Overrun 'Invariant Bounded is violated'
+run_model UseLatest 'Invariant Pinned is violated'
+run_model RewriteCache 'Invariant Pinned is violated'
+
+model=WebMerge
+run_model WebMerge
+run_model DirectOnly 'Invariant Fresh is violated'
+run_model SkipDraft 'Invariant Fresh is violated'
+run_model SkipParent 'Invariant Fresh is violated'
+
+model=WebEnv
+run_model WebEnv
+run_model EarlyInstall 'Invariant Selected is violated'
+run_model ForgetSelection 'Invariant Selected is violated'
+run_model LeakEdit 'Invariant Isolated is violated'
+run_model ReplayPublish 'Invariant Isolated is violated'
+
+model=WebDisk
+run_model WebDisk
+run_model EarlyExpose 'Invariant Durable is violated'
+run_model RestoreDraft 'Invariant Latest is violated'
+run_model AckEarly 'Invariant Durable is violated'
+run_model GateOnReply 'Invariant Latest is violated'
 
 model=Channel
 run_model Channel

@@ -1,6 +1,10 @@
 package body Journal with SPARK_Mode is
    Magic : constant Word := 16#3145_4341_5053_4443#;  -- CDSPACE1
-   function Sector (Rev : Word) return Word is (8 + 8*(Rev mod 2));
+   function Base (Part : Area) return Word is (Word (Area'Pos (Part)) * 32)
+     with Post => Base'Result = (if Part = Primary then 0 else 32);
+   function Sector (Part : Area; Rev : Word) return Word is
+     (Base (Part) + 8 + 8 * (Rev mod 2))
+     with Post => Sector'Result in Base (Part) + 8 .. Base (Part) + 16;
 
    -- CRC-32C detects accidental damage. The device and its owner are trusted.
    function Checksum (P : Page) return Word is
@@ -56,15 +60,16 @@ package body Journal with SPARK_Mode is
       if Result = OK then Issue (Ticket, Flush, 0, 0, Result); end if;
    end Write_Page;
 
-   procedure Recover (Ticket : in out Word; P : out Page; Result : out Word) is
+   procedure Recover (Ticket : in out Word; P : out Page; Result : out Word;
+                     Part : Area := Primary) is
       Rev, Sum : Word;
    begin
-      Read_Page (Ticket, 0, 1, P, Result);
+      Read_Page (Ticket, Base (Part), 1, P, Result);
       if Result /= OK then return; end if;
       if (for all I in 0 .. 63 => P (I) = 0) then
          -- Never reinitialize a volume with a lost commit selector.
          for I in 0 .. 1 loop
-            Read_Page (Ticket, Sector (Word (I)), 5, P, Result);
+            Read_Page (Ticket, Sector (Part, Word (I)), 5, P, Result);
             if Result /= OK then return; end if;
             if (for some J in Page_Index => P (J) /= 0) then
                Result := Damaged;
@@ -81,24 +86,25 @@ package body Journal with SPARK_Mode is
          Result := Damaged;
          return;
       end if;
-      Read_Page (Ticket, Sector (Rev), 5, P, Result);
+      Read_Page (Ticket, Sector (Part, Rev), 5, P, Result);
       if Result = OK and (P (0) /= Rev or Checksum (P) /= Sum) then
          Result := Damaged;
       end if;
    end Recover;
 
-   procedure Commit (Ticket : in out Word; P : Page; Result : out Word) is
+   procedure Commit (Ticket : in out Word; P : Page; Result : out Word;
+                     Part : Area := Primary) is
       Buffer : Page;
    begin
-      -- Before sector zero changes, the previous committed slot remains
+      -- Before the area's selector changes, the previous committed slot remains
       -- authoritative even if the inactive slot is fully written.
-      Write_Page (Ticket, Sector (P (0)), 5, P, Result);
+      Write_Page (Ticket, Sector (Part, P (0)), 5, P, Result);
       if Result /= OK then return; end if;
       for I in Page_Index loop Buffer (I) := Magic; end loop;
       Buffer (1) := P (0);
       Buffer (2) := Checksum (P);
       Buffer (3) := not Buffer (1);
       Buffer (4) := not Buffer (2);
-      Write_Page (Ticket, 0, 1, Buffer, Result);
+      Write_Page (Ticket, Base (Part), 1, Buffer, Result);
    end Commit;
 end Journal;

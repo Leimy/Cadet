@@ -29,6 +29,12 @@ package body Network with SPARK_Mode is
    Outbox : constant Word := Shared;
    Inbox : constant Word := Shared + 4096;
    Volume : Boolean := False;
+   --  Optional headless service and block driver, and REPL use three lower
+   --  queue slots. The application gets only the service's output page.
+   Line_In : constant Word := Shared + 6 * 4096;
+   Line_Out : constant Word := Shared + 7 * 4096;
+   Storage : array (0 .. 2) of Word := (others => 0);
+   Sent : Word := 0;
    Enabled : Boolean := False;
    Seen : Word := 0;
    Empty : Boolean := True;
@@ -297,7 +303,8 @@ package body Network with SPARK_Mode is
       end if;
    end Sample;
 
-   procedure Open (Serial : in out Link; Rate, Count : Word; With_Desktop, With_Volume : Boolean) is
+   procedure Open (Serial : in out Link; Rate, Count : Word; With_Desktop, With_Volume : Boolean;
+                   With_Mailbox : Boolean := False) is
       Size, PC, Reason : Word;
       Seeded : Boolean;
       Selected : Space_Loader.Choice;
@@ -311,6 +318,8 @@ package body Network with SPARK_Mode is
       CPUs := Count;
       Offset := (if With_Desktop then 4 else 0);
       Volume := With_Volume;
+      Require (not With_Mailbox or (Platform.Apple and not With_Desktop and not Volume));
+      Sent := 0;
       if Platform.Apple and With_Desktop then
          Require (not Volume);
          Read (Size);
@@ -339,6 +348,12 @@ package body Network with SPARK_Mode is
             Receive_Image (Port, Size, PC);
          end if;
          Install (I, PC, Seeded);
+         if With_Mailbox and I = Channel'Last then
+            Store (Outbox, 0);
+            Store (Inbox, 0);
+            Call (9, Actors (I).Id, 0, 16#400B_2000#, 0);
+            Call (9, Actors (I).Id, 1, 16#400B_3000#, 1);
+         end if;
          Put (Offset + Word (I + 1));
       end loop;
       if Volume then
@@ -373,6 +388,102 @@ package body Network with SPARK_Mode is
       if Platform.Apple and Enabled then Events; end if;
       Serial := Port;
    end Read_Command;
+
+   procedure Open_Storage (Serial : in out Link) is
+      Size, PC, Id : Word;
+      R : Report;
+   begin
+      Port := Serial;
+      Require (not Volume and Offset = 0 and Hz > 0);
+      Store (To_Book, 0);
+      Store (From_Book, 0);
+      Store (Line_In, 0);
+      Store (Line_Out, 0);
+      for J in Word range 4 .. 5 loop Store (Shared + 4096 * J + 1280, 0); end loop;
+      for I in Storage'Range loop
+         Read (Size);
+         Receive_Image (Port, Size, PC);
+         Require (PC /= 0);
+         Startup := (1, 48, 5 + Word (I), 0, Hz, 5 + Word (I), others => 0);
+         Control (8, PC, 28 + 2 * Word (I), 0, 0, R);
+         Require (R.Status = 0);
+         Id := R.Value;
+         Storage (I) := Id;
+         if I = 0 then
+            Call (9, Id, 2, 16#400B_3000#, 0);
+            Call (9, Id, 3, 16#400B_2000#, 1);
+            Call (9, Id, 4, 16#400B_1000#, 1);
+            Call (9, Id, 5, 16#400B_0000#, 0);
+            Call (9, Id, 0, 16#400C_4000#, 1);
+         elsif I = 1 then
+            Call (9, Id, 4, 16#400B_3000#, 0);
+            Call (9, Id, 5, 16#400B_2000#, 1);
+            Call (10, Storage (0), 0, Id);
+            Call (10, Id, 1, Storage (0));
+            Call (20, Id, 2);
+         else
+            --  Only the REPL has the console pair and the owner's
+            --  endpoint to the Space. No device or HTTP mappings.
+            Call (9, Id, 6, 16#400B_0000#, 0);
+            Call (9, Id, 7, 16#400B_1000#, 1);
+            Call (9, Id, 2, 16#400B_2000#, 1);
+            Call (9, Id, 3, 16#400B_3000#, 0);
+            Call (10, Id, 0, Storage (0));
+            Call (10, Storage (0), 1, Id);
+            Call (20, Id, 1);
+         end if;
+         Admit (I, Id, CPUs);
+         Call (11, Id, Hz);
+         Put (5 + Word (I));
+      end loop;
+      Serial := Port;
+   end Open_Storage;
+
+   procedure Submit (Serial : in out Link; Size : Word) is
+      V, Head, Length, Completed : Word;
+   begin
+      Port := Serial;
+      V := Load (Line_Out);
+      Require (V = Sent and Sent < Word'Last and Size <= 2048);
+      for K in Word range 1 .. (Size + 7) / 8 loop
+         Read (V, True, Size - (K - 1) * 8);
+         Store (Line_In + 8 + 8 * K, V);
+      end loop;
+      Sent := Sent + 1;
+      Store (Line_In + 8, Size);
+      Store (Line_In, Sent);
+      Call (17, Storage (2));
+      Publish (Bit (0) or Bit (1) or Bit (2), CPUs);
+      Drain;
+      --  The REPL can run out of credit after a successful commit.
+      --  Refresh HTTP even when no terminal reply was produced.
+      Completed := Load (Line_Out);
+      Head := Load (Outbox);
+      V := Load (Inbox);
+      if Head /= V then
+         Call (17, Actors (Channel'Last).Id);
+         Settle;
+         V := Load (Inbox);
+         Require (V = Head);
+         V := Load (Inbox + 8);
+         Require (V = Head);
+      end if;
+      Put (Sent);
+      Put (Head);
+      if Completed = Sent then
+         Length := Load (Line_Out + 8);
+         Require (Length in 3 .. 4080);
+      else
+         --  No fresh result. Never replay an earlier prompt.
+         Length := 0;
+      end if;
+      Put (Length);
+      for K in Word range 1 .. (Length + 7) / 8 loop
+         V := Load (Line_Out + 8 + 8 * K);
+         Put (V);
+      end loop;
+      Serial := Port;
+   end Submit;
 
    procedure Execute (Serial : in out Link; Msg : Message) is
       Size, V : Word;
@@ -485,6 +596,13 @@ package body Network with SPARK_Mode is
          V := Load (Home (Second_Group (I)));
          Put (V); Put (R.Tag); Put (0); Put (0);
       end loop;
+      if Storage (0) /= 0 then
+         for Id of Storage loop
+            Control (13, Id, 0, 0, 0, R);
+            Require (R.Status = 0 and R.Value <= Hz);
+            Put (Hz - R.Value); Put (R.Value);
+         end loop;
+      end if;
       if Volume then
          Account (Retire);
          Control (13, Keeper, 0, 0, 0, R);

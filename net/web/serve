@@ -1,0 +1,5 @@
+#!/bin/sh
+set -eu
+cd "$(dirname "$0")/../.."
+case "${1:-}" in --check|--scratch|--serve) ;; *) set -- --serve "$@";; esac
+exec build/net/web/relay "$@"

@@ -52,7 +52,7 @@ procedure Desktop (Hz, CPUs : Word) with SPARK_Mode is
    Accepted : array (Client) of Space_Loader.Choice := (others => Space_Loader.Blank);
    From_Space : constant Word := 2 ** 24;
    Retire : constant Word := 2 ** 21;
-   Drawing : Boolean;
+   Drawing, Direct : Boolean;
    Upper : constant Word := 65536;
 
    procedure Put (V : Word) is
@@ -380,12 +380,16 @@ begin
    end loop;
    Put (16#4341_4445_544E_08#); Put (CPUs); Put (Hz);
    Read (Value);
-   Require (Value in Word'Last | Network.Combined | Network.Persistent);
+   Require (Value in Word'Last | Network.Combined | Network.Persistent
+            or (Platform.Apple and Value = Network.Application));
    Drawing := Value = Network.Combined;
+   Direct := Value = Network.Application;
    if Drawing then
       Boot_Desktop;
    else
-      Network.Open (Port, Hz, CPUs, False, Value = Network.Persistent);
+      Network.Open (Port, Hz, CPUs, False, Value = Network.Persistent,
+                    With_Mailbox => Direct);
+      if Direct then Network.Open_Storage (Port); end if;
    end if;
    Put (16#4341_4445_544E_02#);
    Put (16#4341_4445_540F#); Put (Hz); Put (183);
@@ -400,6 +404,8 @@ begin
          Transfer (Port, Msg (1));
       elsif Drawing and Msg (0) = Desk_Book.Selector then
          Desk_Book.Request (Port);
+      elsif Direct and Msg (0) = Network.Application then
+         Network.Submit (Port, Msg (1));
       elsif not Drawing or Msg (0) = Network.Ethernet then
          Require (Msg (0) = (if Drawing then Network.Ethernet else Network.Ticket));
          Network.Execute (Port, Msg);

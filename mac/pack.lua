@@ -40,6 +40,10 @@ local function boot(name,program,mask,actors)
     end
     assert(image:close())
 end
+if arg[1]=="--web" then
+    boot("web","desktop",7,{{path="build/net/web/repl-engine.elf"}})
+    return
+end
 if arg[1]=="--trial" then
     boot("trial","trial",7,{})
     return

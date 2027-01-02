@@ -148,11 +148,19 @@ int main(int argc,char **argv) {
         luaL_requiref(L,"host",host,0);
         lua_pop(L,1);
         lua_newtable(L);
+#ifdef CADET_LUA_ENTRY
+        // AOT harnesses run without loading the Fennel compiler on the host.
+        lua_pushliteral(L,CADET_LUA_ENTRY); lua_rawseti(L,-2,0);
+        for (int i=1;i<argc;i++) { lua_pushstring(L,argv[i]); lua_rawseti(L,-2,i); }
+        lua_setglobal(L,"arg");
+        int error=luaL_dofile(L,CADET_LUA_ENTRY);
+#else
         lua_pushliteral(L,"build/policy/fennel"); lua_rawseti(L,-2,0);
         lua_pushliteral(L,"--no-fennelrc"); lua_rawseti(L,-2,1);
         for (int i=1;i<argc;i++) { lua_pushstring(L,argv[i]); lua_rawseti(L,-2,i+1); }
         lua_setglobal(L,"arg");
         int error=luaL_dofile(L,"build/policy/fennel");
+#endif
         if (error) fprintf(stderr,"%s\n",lua_tostring(L,-1));
         lua_close(L);
         return error?1:0;
