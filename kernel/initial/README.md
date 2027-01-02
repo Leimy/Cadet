@@ -136,6 +136,13 @@ The next tests give a scheduler a live run right and try a direct read of the wo
 | Rearm · `#21` | Only the pinned identity may enable the line. The native runtime's `svc #0` with `x8 = 22` calls the same operation. |
 | Read event sequence · `#22` | Init or the endowed constructor may observe the board event count when the device grant is present. |
 | Reissue · `#23` | The endowed owner may replace a finished periodic leaf with a fresh execution in the same slot. It keeps the original image, entry argument, rights, remaining ticks and renewal window. Old run grants, links and extra mappings are cleared. Installed programs and constructors are excluded. |
+| Bind pair · `#24` | VZ endowment 11 only. Init selects two distinct unstarted children once. Mode 0 gives a writer and read-only peer, 1 gives exclusive ownership starting at revision 1, 2 gives two one-word cells. |
+| Move · `#25` | Exclusive owner supplies the current revision. Return the next revision after withdrawing the mapping across CPUs and granting it to the bound peer. Refuse wrap or a disappeared peer. |
+| Word · `#26` | Cell mode only. Selector 0 puts one register into the peer's empty cell. Selector 1 consumes the local cell. Full sends and empty receives return busy. |
+| Seal · `#27` | The exclusive owner supplies its current revision. Replace its writable block with a read-only mapping, advance the revision and freeze it until shutdown. |
+| Share · `#28` | Init presents an owned unstarted execution and the sealed revision to map the same physical block read-only. There is no write or unseal option. |
+
+The [IPC experiment](../../mac/IPC.md#who-can-write-after-publication) reserves one 2 MiB block at VA `0x42000000`, PA `0x72000000`. Pair membership uses execution IDs. Replacement actors cannot inherit the grant. There is no block allocator, automatic recovery from owner death or programmable queue in Keel. Standard desktop and Station grants retain the original trap limit. The VZ kernel linked with these mechanisms grew by 1,040 text bytes and 64 data bytes against the preceding Machine body with the same board objects. [Sealing and sharing](../../mac/IPC.md#seal-share-and-fork-a-buffer) added another 232 text bytes and 16 bytes of static state. All page selection, copying and fork policy stays in user space.
 
 The [Mac desktop supervisor](../../display/initial/services.adb) uses reissue after a console fault. It remaps the exchange page and supplies a fresh port. The driver handles device reset. Keel never parses a batch, allocates a port or decides when to retry.
 

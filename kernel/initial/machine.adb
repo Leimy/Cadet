@@ -2,6 +2,7 @@ with Regions;
 with Pages;
 package body Machine with SPARK_Mode is
    use type Word;
+   use type Pages.Tables;
    type Registers is array (0 .. 30) of Word;
    type Frame is record
       X : Registers;
@@ -38,6 +39,15 @@ package body Machine with SPARK_Mode is
    Issuer : Slot := 0;
    Board_Grant : Boolean := False;
    Primary_Grant : Boolean := False;
+   --  Opt-in VZ endowment. One boot-pinned pair, no allocator or queue.
+   Last_Trap : Word := 23;
+   Left_Id, Right_Id, Revision : Word := 0;
+   Frozen : Boolean := False;
+   type Cell is record
+      Full : Boolean;
+      Value : Word;
+   end record;
+   Inbox : array (Boolean) of Cell := (others => (False, 0));
    Bound : Word := 0;
    Pinned : array (Regions.Extension) of Word := (others => 0);
    type Bits is mod 2 ** 32;
@@ -150,9 +160,9 @@ package body Machine with SPARK_Mode is
    procedure Boot (Hz, Mask, Spare, Milliseconds, Images, Endowment, CPUs, Period_MS : Word) is
       Budget : Word;
    begin
-      if CPUs not in 1 .. CPU'Last + 1 or else (Endowment not in 0 | 1 | 3 and then not (Regions.Apple and Endowment = 7))
+      if CPUs not in 1 .. CPU'Last + 1 or else (Endowment not in 0 | 1 | 3 and then not (Regions.Apple and Endowment in 7 | 11))
         or else (Endowment /= 0 and then Mask /= Construct + Console)
-        or else (Endowment in 3 | 7 and then (Images /= 0 or Period_MS = 0))
+        or else (Endowment in 3 | 7 | 11 and then (Images /= 0 or Period_MS = 0))
         or else Hz = 0 or else Milliseconds > Word'Last / Hz
         or else Period_MS > Word'Last / Hz
         or else (Period_MS /= 0 and (Endowment = 0 or Milliseconds > Period_MS))
@@ -170,7 +180,8 @@ package body Machine with SPARK_Mode is
       Frequency := Hz;
       Last_CPU := CPUs - 1;
       Service_Grant := Endowment /= 0;
-      Board_Grant := Endowment in 3 | 7;
+      Board_Grant := Endowment in 3 | 7 | 11;
+      Last_Trap := (if Regions.Apple and Endowment = 11 then 28 else 23);
       Primary_Grant := (if Regions.Apple then Endowment = 7 else Board_Grant);
       Current := 0;
       Last_Id := 1;
@@ -560,6 +571,97 @@ package body Machine with SPARK_Mode is
       Reply (Denied);
    end Bind_Device;
 
+   --  The old owner is trapped. Its other CPUs may retain translations.
+   --  Break before make, including completion of the old tag's broadcast.
+   --  The second barrier sequence publishes the new leaf before return.
+   --  A seal is a handoff to the same actor with write authority removed.
+   --  The block stays pinned even if that actor is subsequently collected.
+   procedure Transfer (Source, Dest : Slot)
+     with Pre => not Frozen and Revision in 1 .. Word'Last - 1
+       and Map (Source) (Regions.Block_Index) = Regions.Block_RW
+       and (Source = Dest or Map (Dest) (Regions.Block_Index) = 0),
+       Post => Revision = Revision'Old + 1 and Frozen = (Source = Dest)
+         and (if Source /= Dest then Map (Source) (Regions.Block_Index) = 0)
+         and Map (Dest) (Regions.Block_Index) =
+           (if Frozen then Regions.Block_RO else Regions.Block_RW)
+         and (for all I in Slot => (if I /= Source and I /= Dest then Map (I) = Map'Old (I)))
+   is
+   begin
+      Map (Source) (Regions.Block_Index) := 0;
+      Invalidate (Effective (Source, More (Source).ASID));
+      Frozen := Source = Dest;
+      Map (Dest) (Regions.Block_Index) := (if Frozen then Regions.Block_RO else Regions.Block_RW);
+      Invalidate (Effective (Dest, More (Dest).ASID));
+      Revision := Revision + 1;
+   end Transfer;
+
+   procedure Grant_Read (I : Slot)
+     with Pre => Frozen and Map (I) (Regions.Block_Index) = 0 and not More (I).Started,
+       Post => Map (I) (Regions.Block_Index) = Regions.Block_RO and Frozen
+         and (for all J in Slot => (if J /= I then Map (J) = Map'Old (J)))
+   is
+   begin
+      Map (I) (Regions.Block_Index) := Regions.Block_RO;
+   end Grant_Read;
+
+   --  Once published, even a valid former owner can only gain read aliases.
+   procedure Exchange (Op, Id, A, B : Word)
+     with Post => (if Frozen'Old then Frozen and Revision = Revision'Old
+       and (for all S in Slot =>
+          Map (S) (Regions.Block_Index) = Map'Old (S) (Regions.Block_Index)
+          or Map (S) (Regions.Block_Index) = Regions.Block_RO))
+   is
+      From_Left : constant Boolean := Pool (Current).Id = Left_Id;
+      I : constant Slot := Find
+        (if Op in 24 | 28 then Id elsif Op = 27 then Pool (Current).Id
+         elsif From_Left then Right_Id else Left_Id);
+      J : constant Slot := (if Op = 24 then Find (A) else 0);
+      K : constant Pages.Slot := Regions.Block_Index;
+   begin
+      if I = 0 then Reply (Denied);
+      elsif Op = 28 then
+         if Current /= 0 or not Frozen or A /= Revision
+           or Pool (I).Rule.Owner /= Pool (0).Id or More (I).Started or Map (I) (K) /= 0
+         then Reply (Denied); return; end if;
+         Grant_Read (I);
+         Reply (OK, Revision);
+      elsif Frozen then Reply (Denied);
+      elsif Op = 24 then
+         if Current /= 0 or Left_Id /= 0 or J = 0 or J = I or B > 2
+           or Pool (I).Rule.Owner /= Pool (0).Id or Pool (J).Rule.Owner /= Pool (0).Id
+           or More (I).Started or More (J).Started
+           or Map (I) (K) /= 0 or Map (J) (K) /= 0
+         then Reply (Denied); return; end if;
+         Left_Id := Id;
+         Right_Id := A;
+         if B /= 2 then
+            Map (I) (K) := Regions.Block_RW;
+            if B = 0 then Map (J) (K) := Regions.Block_RO;
+            else Revision := 1;
+            end if;
+         end if;
+         Reply (OK);
+      elsif (not From_Left and Pool (Current).Id /= Right_Id) or (I = Current and Op /= 27) then Reply (Denied);
+      elsif Op in 25 | 27 then
+         if Id /= Revision or Revision not in 1 .. Word'Last - 1
+           or Map (Current) (K) /= Regions.Block_RW or (I /= Current and Map (I) (K) /= 0)
+           or Pool (I).State = Finished
+         then Reply (Denied); return; end if;
+         Transfer (Current, I);
+         Reply (OK, Revision);
+      elsif Revision /= 0 or Map (Current) (K) /= 0 then Reply (Denied);
+      elsif Id = 0 then
+         if Inbox (not From_Left).Full then Reply (Busy); return; end if;
+         Inbox (not From_Left) := (True, A);
+         Reply (OK);
+      elsif Id = 1 then
+         if not Inbox (From_Left).Full then Reply (Busy); return; end if;
+         Inbox (From_Left).Full := False;
+         Reply (OK, Inbox (From_Left).Value);
+      else Reply (Denied);
+      end if;
+   end Exchange;
+
    procedure Control (Op, Id, A, B, D : Word) is
       I : constant Slot := Find (Id);
       J : Pages.Slot;
@@ -684,7 +786,7 @@ package body Machine with SPARK_Mode is
          if W.Period = 0 or else (Caller /= 0 and not More (Caller).Detached) then
             C.Turn := C.Turn - Word'Min (Bill, C.Turn);
          end if;
-         if W.Period /= 0 and C.Credit.Left = 0 and Cause <= 23 then
+         if W.Period /= 0 and C.Credit.Left = 0 and Cause <= Last_Trap then
             if Cause /= 0 then F.PC := F.PC - 4; end if;
             if Caller = 0 or More (Caller).Detached then
                --  No synchronous caller. Only this PE waits for renewal.
@@ -699,7 +801,7 @@ package body Machine with SPARK_Mode is
             end if;
          elsif C.Credit.Left = 0 and W.Period = 0 and not More (Caller).Installed then
             Stop (Expired);
-         elsif Cause > 23 then
+         elsif Cause > Last_Trap then
             Stop (Fault);
          elsif C.Turn = 0 or C.Credit.Left = 0 then
             --  A trapped call lost to the cutoff. Retry it on renewal.
@@ -726,6 +828,7 @@ package body Machine with SPARK_Mode is
                      Reply (Denied);
                   end if;
                when 16 => Notify (F.X (0));
+               when 24 .. 28 => Exchange (Cause, F.X (0), F.X (1), F.X (2));
                when others => Control (Cause, F.X (0), F.X (1), F.X (2), F.X (3));
             end case;
          end if;

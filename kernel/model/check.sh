@@ -32,6 +32,38 @@ check SkipReset Quiescent
 check SkipPark Quiescent
 check PromoteEarly LastGood
 check RetryAgain Once
+check OverwriteGood Preserved
+model=Seal
+check Seal
+check OnlyHere Immutable
+check SkipDrain Immutable
+check WritableReader Immutable
+check EditParent Immutable
+check Reopen Immutable
+model=Tree
+check Tree
+check IgnorePin Preserved
+check PublishEarly Retired
+check AcceptLate Current
+model=Merge
+check Merge
+check InPlace Originals
+check PreferRight Atomic
+check WrongBit Agreement
+check ForgetAlternate Agreement
+model=Compact
+check Compact
+check EarlyBuy Priced
+check FlipSource Stable
+check RewriteLive Spare
+check ForgetLease Pinned
+check PublishHalf Stable
+model=Buffer
+check Buffer
+check LocalFlush Exclusive
+check LeaveWrites Exclusive
+check EarlyGrant Exclusive
+check IgnoreVersion Current
 model=Translation
 check Translation
 check LocalOnly Fresh
