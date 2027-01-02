@@ -2,9 +2,9 @@
 
 Cadet is an experimental operating system. Make a working copy, called a **fork**, and try changes while others keep editing the original. When you publish a calculation, Cadet checks whether the inputs it tracked have changed. You can fork a price list, a desktop startup plan or even [the kernel](#fork-keel-and-switch-kernels-without-restarting-the-vm).
 
-**[Download Cadet.app · Preview 6](https://github.com/Leimy/Cadet/releases/download/v0.1.0-alpha.6/Cadet-arm64.zip)** · [Install and verify](release/README.md) · [Build from source](#reproduce-on-apple-silicon)
+**[Download Cadet.app · Preview 7](https://github.com/Leimy/Cadet/releases/download/v0.1.0-alpha.7/Cadet-arm64.zip)** · [Install and verify](release/README.md) · [Build from source](#reproduce-on-apple-silicon)
 
-Requires Apple silicon and macOS 15 or later. The preview is signed ad hoc and unnotarized. If macOS blocks it, build locally. Use test data and trusted code. Preview 6 runs Fennel as your Mac user. The current source build opens a [guest Fennel prompt](#fork-a-fennel-environment-in-the-guest) on the regular desktop. Select **Mac tools** for the hosted commands.
+Requires Apple silicon and macOS 15 or later. The preview is signed ad hoc and unnotarized. If macOS blocks it, build locally. Use test data and trusted code. The [guest Fennel prompt](#fork-a-fennel-environment-in-the-guest) opens by default. **Mac tools** and the guided tour run with your Mac account’s privileges.
 
 ## Try it offline
 
@@ -18,7 +18,7 @@ That price list is a **Space**, a collection of named values with versions. The 
 
 [**Get started with Fennel**](Getting%20Started.md) · [Use a document window](mac/README.md#edit-a-space-in-a-document-window) · [Compare Spaces with files](WHY.md)
 
-For 40 workers, [pair a second Mac](release/README.md#pair-a-second-mac) using the installer in Cadet.app. The [Station download](https://github.com/Leimy/Cadet/releases/download/v0.1.0-alpha.6/Cadet-Station-arm64.zip) updates an already paired worker.
+For 40 workers, [pair a second Mac](release/README.md#pair-a-second-mac) using the installer in Cadet.app. The [Cadet Station.app download](https://github.com/Leimy/Cadet/releases/download/v0.1.0-alpha.7/Cadet-Station-arm64.zip) updates an already paired worker.
 
 ## Inside Keel
 
@@ -51,7 +51,7 @@ The desktop starts with four virtual CPUs. To try six, quit and run `CADET_CPUS=
 
 ## Fork a Fennel environment in the guest
 
-Open the [source-built app](#build-the-mac-app). Leave **Keel guest** selected. Enter `(c.display)` twice to see the frame count in the VM running the clock. Then try this on a fresh desktop, one line at a time.
+Open [Cadet.app](release/README.md). Leave **Keel guest** selected. Enter `(c.display)` twice to see the frame count in the VM running the clock. Then try this on a fresh desktop, one line at a time.
 
 ```fennel
 (fn heading [s] (.. "<h1>" s "</h1>"))

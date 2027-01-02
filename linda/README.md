@@ -197,7 +197,7 @@ This tests losing a worker while its Station remains reachable. Loss of the Stat
 
 The laptop owns a private image Space per job. A second Apple silicon Mac offers 32 workers. Both need macOS 15 or later and a trusted LAN. Apple Virtualization must allow a 10-vCPU guest here and a 34-vCPU guest there. The desktop and the two guests for storage and observation also need memory. A pre-existing general Station on the peer can keep running.
 
-**Use matching versions of Cadet and Cadet Station.** For the downloads, follow the [Preview 6 pairing steps](../release/README.md#pair-a-second-mac). Preview 5 predates the standalone app. On a paired Mac, open `~/Applications/Cadet Station.app`. When the window says **Ready**, choose **Spaces → Paint Mandelbrot… → Both Macs** on the desktop. Quit Station to stop listening and retire the guest. Neither Mac needs a terminal or a login item while you work.
+**Use matching versions of Cadet and Cadet Station.** For the downloads, follow the [Preview 7 pairing steps](../release/README.md#pair-a-second-mac). Preview 5 predates the standalone app. On a paired Mac, open `~/Applications/Cadet Station.app`. When the window says **Ready**, choose **Spaces → Paint Mandelbrot… → Both Macs** on the desktop. Quit Station to stop listening and retire the guest. Neither Mac needs a terminal or a login item while you work.
 
 ### First pairing or update
 

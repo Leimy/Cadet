@@ -1,8 +1,8 @@
 # Cadet for Apple silicon
 
-[Cadet.app · Preview 6](https://github.com/Leimy/Cadet/releases/download/v0.1.0-alpha.6/Cadet-arm64.zip) · [Cadet Station.app](https://github.com/Leimy/Cadet/releases/download/v0.1.0-alpha.6/Cadet-Station-arm64.zip) · [Verify and install](../release/README.md)
+[Cadet.app · Preview 7](https://github.com/Leimy/Cadet/releases/download/v0.1.0-alpha.7/Cadet-arm64.zip) · [Cadet Station.app](https://github.com/Leimy/Cadet/releases/download/v0.1.0-alpha.7/Cadet-Station-arm64.zip) · [Verify and install](../release/README.md)
 
-Open Cadet on Apple silicon with macOS 15 or later. The clock and simulation run in one Keel VM. Preview 6 runs the prompt as your Mac user. The source build opens **Keel guest** on the regular desktop. Use trusted code in both prompts.
+Open Cadet on Apple silicon with macOS 15 or later. The clock and simulation run in one Keel VM. Preview 7 opens **Keel guest** on the regular desktop. **Mac tools** runs as your Mac user. Use trusted code in both prompts.
 
 | I want to… | Start here |
 |---|---|
@@ -16,7 +16,7 @@ Open Cadet on Apple silicon with macOS 15 or later. The clock and simulation run
 
 ## The guest prompt
 
-In a source build, look for **Keel desktop actor**. Click **Guide** or enter `(c.help)`. **Actors** calls `(c.display)` for a read-only snapshot of the running desktop. Try this one line at a time.
+On the regular desktop, look for **Keel desktop actor**. Click **Guide** or enter `(c.help)`. **Actors** calls `(c.display)` for a read-only snapshot of the running desktop. Try this one line at a time.
 
 ```fennel
 (c.use)
@@ -38,7 +38,7 @@ The selector keeps separate histories, drafts and transcripts during a session. 
 
 **The regular desktop saves changes.** Open **Spaces** to see the names available to you. **Open** shows values, **Info** describes the Space and **Fork…** prepares a working copy. Replace the suggested name and press Return. **Actors** inspects running drawings. **Guide** prints examples. Up and Down recall commands.
 
-Try these at the regular desktop’s **Mac tools** prompt (the only prompt in Preview 6).
+Try these at the regular desktop’s **Mac tools** prompt.
 
 ```fennel
 (c.display)
@@ -208,7 +208,7 @@ A normal double-click keeps the desktop offline. To add a NIC, quit the app firs
 CADET_CPUS=10 /Applications/Cadet.app/Contents/MacOS/Cadet --station stud1.local
 ```
 
-Omit `CADET_CPUS=10` for four CPUs. For a local build, use `./build/mac/Cadet.app/Contents/MacOS/Cadet` from the checkout root. The app uses your existing SSH configuration in batch mode. Both Macs need IPv4 UDP connectivity. The guest and Station keep their own CPU budgets.
+Omit `CADET_CPUS=10` for four CPUs. For a local build, use `./build/mac/Cadet.app/Contents/MacOS/Cadet` from the checkout root. The app uses your existing SSH configuration in batch mode. Both Macs need IPv4 UDP connectivity. The guest and Station keep their own CPU budgets. Select **Mac tools** to enter the network commands.
 
 ```fennel
 (. (c.network) :peer)

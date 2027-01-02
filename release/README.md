@@ -1,19 +1,19 @@
 # Install Cadet for Apple silicon
 
-**[Preview 6](https://github.com/Leimy/Cadet/releases/tag/v0.1.0-alpha.6)** requires an Apple silicon Mac running macOS 15 or later. Start with the desktop ZIP. It includes a copy of the worker installer and Station app.
+**[Preview 7](https://github.com/Leimy/Cadet/releases/tag/v0.1.0-alpha.7)** requires an Apple silicon Mac running macOS 15 or later. Start with the desktop ZIP. It includes a copy of the worker installer and Station app.
 
 | Download | When to use it | Verify |
 | --- | --- | --- |
-| [Cadet.app](https://github.com/Leimy/Cadet/releases/download/v0.1.0-alpha.6/Cadet-arm64.zip) | Desktop, Fennel REPL, guided tour, local rendering and first pairing | [SHA-256](https://github.com/Leimy/Cadet/releases/download/v0.1.0-alpha.6/Cadet-arm64.zip.sha256) |
-| [Cadet Station.app](https://github.com/Leimy/Cadet/releases/download/v0.1.0-alpha.6/Cadet-Station-arm64.zip) | Replace the app on a worker Mac already paired with this version | [SHA-256](https://github.com/Leimy/Cadet/releases/download/v0.1.0-alpha.6/Cadet-Station-arm64.zip.sha256) |
+| [Cadet.app](https://github.com/Leimy/Cadet/releases/download/v0.1.0-alpha.7/Cadet-arm64.zip) | Desktop, Fennel REPL, guided tour, local rendering and first pairing | [SHA-256](https://github.com/Leimy/Cadet/releases/download/v0.1.0-alpha.7/Cadet-arm64.zip.sha256) |
+| [Cadet Station.app](https://github.com/Leimy/Cadet/releases/download/v0.1.0-alpha.7/Cadet-Station-arm64.zip) | Replace the app on a worker Mac already paired with this version | [SHA-256](https://github.com/Leimy/Cadet/releases/download/v0.1.0-alpha.7/Cadet-Station-arm64.zip.sha256) |
 
 1. [Verify the ZIP](#verify-a-download), double-click it in a local folder such as Downloads, then move **Cadet.app** to Applications. Synced folders can add Finder metadata that invalidates a signature check.
-2. Open Cadet. Look for the clock, bouncing balls and a Fennel prompt.
+2. Open Cadet. Look for the clock, bouncing balls and the **Keel guest** prompt. Try `(c.help)` or [save a function and reopen it](../mac/README.md#the-guest-prompt).
 3. Click **Guided tour**. Press Return for each step. Closing this temporary window discards its changes. Your regular desktop is separate.
 
 The tour runs offline. The app bundles Keel, its starter programs and Fennel. You need no separate emulator, Python, Terminal setup or compiler for the tour. The first [program build](../Getting%20Started.md#4-make-a-clock-run-backwards) downloads GNAT. [Networking](../mac/README.md#talk-to-a-station) is optional.
 
-**This is an early experiment.** Both apps have ad hoc signatures and no Apple notarization. macOS may block them. If blocked, [build from source](../README.md#build-the-mac-app). Use test data and trusted code. The Fennel prompt and compiler run with your Mac account's privileges.
+**This is an early experiment.** Both apps have ad hoc signatures and no Apple notarization. macOS may block them. If blocked, [build from source](../README.md#build-the-mac-app). Use test data and trusted code. The default Fennel prompt runs in a guest actor. **Mac tools**, the guided tour and the hosted compiler run with your Mac account's privileges.
 
 ### Try the parallel renderer
 
@@ -43,13 +43,13 @@ Choose **Spaces → New quote example**. Select **total** to see why 42 is stale
 
 ### Connect to a Fennel Station
 
-Preview 6 includes the client for this separate REPL service. Cadet Station.app handles rendering. If a Station is already running and you have key-based SSH access, quit Cadet and launch it from Terminal. Replace `stud1.local` with the Station’s hostname.
+Preview 7 includes the client for this separate REPL service. Cadet Station.app handles rendering. If a Station is already running and you have key-based SSH access, quit Cadet and launch it from Terminal. Replace `stud1.local` with the Station’s hostname.
 
 ```sh
 /Applications/Cadet.app/Contents/MacOS/Cadet --station stud1.local
 ```
 
-At the Fennel prompt, enter `(. (c.network) :peer)` to check the connection. Then [fund the network actors and send a message](../mac/README.md#talk-to-a-station). Use a trusted LAN. UDP payloads are visible on the network.
+Select **Mac tools** and enter `(. (c.network) :peer)` to check the connection. Then [fund the network actors and send a message](../mac/README.md#talk-to-a-station). Use a trusted LAN. UDP payloads are visible on the network.
 
 The [receiver setup](../net/PAIR.md#keep-a-station-running) uses a separate source checkout. Preview 3 connects to the older Python receiver. Upgrade both ends together.
 
@@ -59,7 +59,7 @@ For a checksum comparison, save the ZIP and checksum in the same folder. Keep th
 
 ### Upgrading
 
-Quit the previous version with Command-Q. Back up [both disks together](../mac/README.md#what-persists) before replacing the app. Preview 6 uses the same desktop directory as Previews 2 through 5. Update both ends of a worker pairing together. The legacy Terminal environment keeps a separate collection.
+Quit the previous version with Command-Q. Back up [both disks together](../mac/README.md#what-persists) before replacing the app. Preview 7 uses the same desktop directory as Previews 2 through 6. Saved guest functions live in `spaces.raw`. The new prompt starts with its own environment. Update both ends of a worker pairing together. The legacy Terminal environment keeps a separate collection.
 
 [What makes this worth trying?](../WHY.md) · [Mac guide](../mac/README.md) · [Safety and proof boundaries](../VERIFICATION.md#apple-desktop)
 
