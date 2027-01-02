@@ -25,7 +25,7 @@ cache=${KEEL_TOOLS:-"$PWD/.tools"}
 if [ "${2:-}" != --guest ] && [ "${2:-}" != --documents ] && [ "${2:-}" != --warm ]; then
     cp "$cache"/gnat-aarch64-elf-*.tar.gz "$cache/system.ads" "$tmp/Compiler Cache/"
 fi
-# Optional A/B/A rehearsal. Keep the host, EL0 bytes and private disks
+# Optional A/B/A rehearsal. Keep the host, common EL0 images and private disks
 # fixed. Use only a known local Preview 6 prefix in the disposable fixture.
 candidate=$(cd "$app/Contents/Resources" && pwd)
 if [ "${2:-}" = --upgrade ]; then
@@ -34,8 +34,11 @@ if [ "${2:-}" = --upgrade ]; then
     echo "2a576a777553be0c46fba439639d0f348b6e975c7da5b46bf526597aee4c250b  $tmp/old.bin" | shasum -a 256 -c -
     ditto "$app/Contents" "$tmp/fixture"
     baseline="$tmp/fixture/Resources"
+    # Match the old header's RAM extent. Preview 6 has no mapping for
+    # the trailing 4 MiB guest prompt, so omit it only on baseline boots.
+    head -c "$(stat -f %z "$tmp/old.img")" "$candidate/build/vz/desktop.img" >"$baseline/build/vz/desktop.img"
     dd if="$tmp/old.bin" of="$baseline/build/vz/desktop.img" bs=131072 count=1 conv=notrunc 2>/dev/null
-    if cmp -s "$baseline/build/vz/desktop.img" "$candidate/build/vz/desktop.img"; then
+    if head -c 131072 "$candidate/build/vz/desktop.img" | cmp -s "$tmp/old.bin" -; then
         echo 'Expected a different candidate kernel' >&2
         exit 1
     fi
